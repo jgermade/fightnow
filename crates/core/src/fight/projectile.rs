@@ -1,6 +1,11 @@
 //! The fireballs that are in the air (`0x24252`).
 
-use super::{Camera, Fighter, hit, hit::Anchor};
+use super::{
+    Camera, Effect, Fighter,
+    effects::{Effects, FIREBALL, Hit},
+    hit,
+    hit::Anchor,
+};
 use crate::{DataError, animation::Pose, boxes::BoxKind, boxes::BoxTable, rng::Rng, rom::Program};
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
@@ -53,6 +58,7 @@ pub struct Projectile {
     phase: Phase,
     stop: Option<Stop>,
     on_screen: bool,
+    visible: bool,
 }
 
 /// The projectiles of a fight, at most one for each player.
@@ -71,6 +77,11 @@ impl Projectile {
     /// It can be seen, and can hit.
     pub fn is_flying(&self) -> bool {
         self.phase == Phase::Flying
+    }
+
+    /// It has moved in the last step. The others are not drawn.
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     /// Horizontal position without the fraction.
@@ -115,6 +126,7 @@ impl Projectile {
         }
         self.on_screen = (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
             && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
+        self.visible = self.on_screen;
         Ok(())
     }
 
@@ -132,7 +144,7 @@ impl Projectile {
         program: &Program,
         victim: &mut Fighter,
         rng: &mut Rng,
-    ) -> Result<bool, DataError> {
+    ) -> Result<Option<Hit>, DataError> {
         hit::test_projectile(program, BoxTable::at(BOXES), self, victim, rng)
     }
 }
@@ -167,11 +179,12 @@ impl Projectiles {
             phase: Phase::New,
             stop: None,
             on_screen: true,
+            visible: false,
         });
     }
 
     /// Advances one step. `odd` steps are for meeting other projectiles in the first place, and
-    /// for hitting players in the second one. Returns how many effects start.
+    /// for hitting players in the second one.
     pub fn step(
         &mut self,
         program: &Program,
@@ -179,12 +192,12 @@ impl Projectiles {
         camera: &Camera,
         odd: bool,
         throwing: bool,
-        rng: &mut Rng,
-    ) -> Result<u8, DataError> {
-        let mut effects = 0;
+        (rng, effects): (&mut Rng, &mut Effects),
+    ) -> Result<(), DataError> {
         for place in [1, 0] {
             // Out of its place, to compare it with the other one.
             let Some(mut one) = self.places[place].take() else { continue };
+            one.visible = false;
             match one.phase {
                 Phase::New => one.appear(program, rng)?,
                 Phase::Flying => {
@@ -198,14 +211,16 @@ impl Projectiles {
                             (one.stop, other.stop) = (Some(Stop::Clash), Some(Stop::Clash));
                         }
                     } else if !throwing
-                        && one.hits(program, &mut fighters[usize::from(opponent)], rng)?
+                        && let Some(hit) =
+                            one.hits(program, &mut fighters[usize::from(opponent)], rng)?
                     {
                         one.stop = Some(Stop::Hit);
-                        effects += 1;
+                        effects.push_hit(hit);
                     }
                     if one.stop == Some(Stop::Clash) {
                         one.phase = Phase::Gone;
-                        effects += 1;
+                        let (owner, at) = (one.owner.into(), (one.pixel_x(), one.pixel_y()));
+                        effects.push(Effect::spark(FIREBALL, owner, at, one.faces_right));
                     } else if one.stop.is_some() || !one.on_screen {
                         one.phase = Phase::Ending;
                     } else {
@@ -221,6 +236,6 @@ impl Projectiles {
             }
             self.places[place] = Some(one);
         }
-        Ok(effects)
+        Ok(())
     }
 }

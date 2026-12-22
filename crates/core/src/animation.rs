@@ -32,6 +32,8 @@ pub struct Pose {
     pub shadow_index: u8,
     /// How somebody is held during a throw: entry of the table at `0x9392C`.
     pub hold: u8,
+    /// The player with the highest number is drawn over the other one.
+    pub front: u8,
     /// How the pose guards: 0 not at all, 1 standing and 2 crouching.
     pub guard: u8,
     /// Hits and falls treat the pose as crouching.
@@ -55,6 +57,7 @@ impl Pose {
             flip_offset: raw[0x14],
             shadow_index: raw[0x0E] & 0x7F,
             hold: raw[0x10],
+            front: raw[0x0F],
             guard: raw[0x11],
             crouched: raw[0x12] != 0,
             weakness: raw[0x15],

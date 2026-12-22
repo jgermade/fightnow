@@ -33,6 +33,8 @@ const STARTS: u32 = 0x8_3DDA;
 /// first one of the fight. In the rounds that follow, it starts after some of them.
 const WIND: i32 = 0x4000;
 const CALM: u8 = 3;
+/// Steps of a round before the props are seen.
+const HIDDEN: u8 = 2;
 
 /// Position of the camera in which every line of the second layer is in its place, and how
 /// much each line moves more than the one above it, by stage (`0x8485A`).
@@ -86,6 +88,8 @@ struct Prop {
     /// Moves with this line of the second layer, counted from the bottom. Zero for none.
     line: u16,
     in_front: bool,
+    /// Near enough to the screen to be drawn.
+    near: bool,
 }
 
 /// Somebody who watches the fight, made of tiles of a layer.
@@ -128,6 +132,8 @@ pub struct Stage {
     sky: (i32, i16),
     /// Steps before the sky starts to move.
     calm: u8,
+    /// Steps before the props are seen.
+    hidden: u8,
     far: (i16, i16),
     /// The original keeps the lines of the last steps, with the position of the camera of each
     /// one, to use them in turns. If the position is still good it calculates nothing, and the
@@ -158,6 +164,7 @@ impl Stage {
             line_camera: camera.0,
             sky: ((i32::from(start(0)?) << 16) + i32::from(first_round) * WIND, start(2)?),
             calm: if first_round { 0 } else { CALM },
+            hidden: HIDDEN,
             far: (start(8)?, start(10)?),
             turns: [0; 4],
             turn: 0,
@@ -188,7 +195,14 @@ impl Stage {
             } else if let Some((_, table)) = PROPS.iter().find(|(known, _)| *known == kind) {
                 let pose = Pose::read(program, entry(program, *table, index)?)?;
                 let line = word(6) as u16;
-                self.props.push(Prop { pose, position, far, line, in_front: raw[5] == 2 });
+                self.props.push(Prop {
+                    pose,
+                    position,
+                    far,
+                    line,
+                    in_front: raw[5] == 2,
+                    near: true,
+                });
             } else {
                 return Err(DataError { address: at });
             }
@@ -205,10 +219,16 @@ impl Stage {
         shake: i16,
         cheering: bool,
     ) -> Result<(), DataError> {
+        // They are looked for before the camera moves.
+        for i in 0..self.props.len() {
+            let ((x, _), camera) = self.place(&self.props[i]);
+            self.props[i].near = (-0x40..=0x1C0).contains(&(x - camera.0));
+        }
         self.camera = camera;
         self.line_camera = camera.0;
         let wind = if self.calm == 0 { WIND } else { 0 };
         self.calm = self.calm.saturating_sub(1);
+        self.hidden = self.hidden.saturating_sub(1);
         self.sky = (self.sky.0.wrapping_add(wind), (camera.1 - shake) >> 1);
         if self.turns[self.turn] != camera.0 {
             self.turns[self.turn] = camera.0;
@@ -292,18 +312,26 @@ impl Stage {
     /// Sprites of the stage, in drawing order: those in front of the players or those behind.
     pub fn objects(&self, program: &Program, in_front: bool) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
-        for prop in self.props.iter().filter(|prop| prop.in_front == in_front) {
-            let (mut x, y) = prop.position;
-            if prop.line != 0 {
-                x -= self.line(1023 - i32::from(prop.line)) as i16;
+        for prop in self.props.iter().filter(|prop| prop.in_front == in_front && prop.near) {
+            if self.hidden > 0 {
+                break;
             }
-            let camera = if prop.far { self.far } else { self.camera };
+            let (at, camera) = self.place(prop);
             let sprite = Sprite::read(program, prop.pose.sprite)?;
-            let parts = sprite.compose(&prop.pose, &Placement::screen((x, y), camera));
+            let parts = sprite.compose(&prop.pose, &Placement::screen(at, camera));
             // The others would come back at the opposite side.
             objects.extend(parts.into_iter().filter(|part| part.x < 0x200));
         }
         Ok(objects)
+    }
+
+    /// Position of something in the stage, and that of the camera for its layer.
+    fn place(&self, prop: &Prop) -> ((i16, i16), (i16, i16)) {
+        let (mut x, y) = prop.position;
+        if prop.line != 0 {
+            x -= self.line(1023 - i32::from(prop.line)) as i16;
+        }
+        ((x, y), if prop.far { self.far } else { self.camera })
     }
 
     /// Color of a pixel of the screen, without the sprites. `None` where nothing is drawn.
@@ -456,9 +484,13 @@ mod tests {
         let program = program();
         let mut stage = Stage::new(&program, true).unwrap();
         let post = |stage: &Stage| stage.objects(&program, true).unwrap()[0].x;
+        // It is not seen at once.
+        for _ in 0..2 {
+            assert!(stage.objects(&program, true).unwrap().is_empty());
+            stage.step(&program, (0x1C0, 0), 0, false).unwrap();
+        }
         assert!(stage.objects(&program, false).unwrap().is_empty());
-        stage.step(&program, (0x1C0, 0), 0, false).unwrap();
-        assert_eq!((stage.state().sky_x, post(&stage)), (0x100_8000, 0x1F0 - 0x1C0 + 0x40));
+        assert_eq!((stage.state().sky_x, post(&stage)), (0x100_C000, 0x1F0 - 0x1C0 + 0x40));
         // 64 pixels to the left. A line moves 1/256 more than the next one: the middle does
         // not, the third layer is 24 lines above it, and the post 61.
         stage.step(&program, (0x180, 13), 3, false).unwrap();
@@ -467,6 +499,11 @@ mod tests {
         let state = stage.state();
         assert_eq!((state.far, state.sky_y), ((0x180 + 6, 13), 5));
         assert_eq!(post(&stage), 0x1F0 - 0x180 + 0x40 - 10);
+        // When the camera comes back from far, it appears one step later.
+        for (camera, seen) in [(0x260, 0), (0x1C0, 0), (0x1C0, 1)] {
+            stage.step(&program, (camera, 0), 0, false).unwrap();
+            assert_eq!(stage.objects(&program, true).unwrap().len(), seen);
+        }
     }
 
     #[test]

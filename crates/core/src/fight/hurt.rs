@@ -1,7 +1,7 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    DefeatPhase, Fighter, HurtPhase, JumpPhase, Outcome, State, World,
+    DefeatPhase, Effect, Fighter, HurtPhase, JumpPhase, Outcome, State, World,
     fighter::{Action, Wall},
     hit::reaction,
     input, word,
@@ -12,9 +12,14 @@ use crate::{DataError, rom::Program};
 const REACTION_ACTIONS: u32 = 0x2_B53A;
 /// Displacements of a recoil on the ground: offsets for each strength.
 const RECOILS: u32 = 0x2_B6E2;
+/// How the player shakes meanwhile, and what marks the end.
+const SHAKES: u32 = 0x2_B6CA;
+const SHAKES_END: u8 = 0x11;
 /// Displacements in the air, given to the opponent against the edge of the screen.
 const AIR_RECOIL: u32 = 0x2_B6F4;
-/// Whether a hit to the body of the strongest attacks has an effect.
+/// The stars are not the same from this time on.
+const LONG_DIZZINESS: i16 = 0x8C;
+/// Whether a hit to the body of the strongest attacks makes something jump, and in which pose.
 const BODY_EFFECTS: u32 = 0x1_E700;
 /// Steps without being thrown after getting up.
 const UNTHROWABLE: u32 = 0x2_B878;
@@ -194,7 +199,7 @@ impl Fighter {
                     self.state = State::Thrown(HurtPhase::Recoil);
                     self.tumble_phase = 0;
                 }
-                if self.tumble(world.program, Fall::Throw)? {
+                if self.tumble(world, Fall::Throw)? {
                     if self.health < 0 {
                         self.state = State::Defeated(DefeatPhase::Rest);
                     } else {
@@ -220,14 +225,22 @@ impl Fighter {
         let strength = self.impact.strength;
         let recoil = word(program, RECOILS + 2 * u32::from(strength))?;
         self.recoil = RECOILS + u32::from(recoil);
+        (self.shake, self.shaking) = (SHAKES, 0);
         self.faces_right = !self.hit_to_right;
         let action = word(program, REACTION_ACTIONS + u32::from(code))?;
         self.show_entry(program, action, strength)?;
-        // The strongest hits to the head or the body have an effect that uses numbers.
+        world.effects.push(Effect::slide_dust(strength, self));
+        // The strongest hits to the head or the body make something jump.
         if strength == 2 && code <= 2 {
             let number = world.rng.next();
-            if code == 0 || byte(program, BODY_EFFECTS + u32::from(number % 32))? != 0 {
-                *world.effects += 1;
+            // One of two poses. From the body it can also be nothing.
+            let variant = if code == 0 {
+                Some(number % 2)
+            } else {
+                byte(program, BODY_EFFECTS + u32::from(number % 32))?.checked_sub(1)
+            };
+            if let Some(variant) = variant {
+                world.effects.push(Effect::piece(code + variant, self));
             }
         }
         Ok(())
@@ -238,14 +251,20 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        let program = world.program;
+        let shake = byte(program, self.shake)?;
+        if shake != SHAKES_END {
+            self.shaking += i16::from(shake as i8);
+            self.shake += 1;
+        }
         if self.hitstop > 0 {
             self.hitstop -= 1;
             return Ok(());
         }
-        let program = world.program;
         let push = byte(program, self.recoil)? as i8;
         if push < 0 {
             self.untouchable = false;
+            self.shaking = 0;
             return if self.pose.guard != 0 {
                 self.state = State::Guard { crouching: self.pose.crouched, ending: false };
                 Ok(())
@@ -340,7 +359,7 @@ impl Fighter {
             self.tumble_phase = 0;
             self.recoil = AIR_RECOIL;
         }
-        if self.tumble(world.program, Fall::Hit)? {
+        if self.tumble(world, Fall::Hit)? {
             self.state = State::Hurt(HurtPhase::Down);
             self.down_timer = 10;
             return self.decide_dizzy(world);
@@ -350,7 +369,8 @@ impl Fighter {
 
     /// Flies, bounces and slides. Returns true when it ends (`0x2C5FA`, and `0x2C7C2` after a
     /// throw).
-    pub(super) fn tumble(&mut self, program: &Program, fall: Fall) -> Result<bool, DataError> {
+    pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
+        let program = world.program;
         let thrown = fall == Fall::Throw;
         let action = if thrown { Action::Thrown } else { Action::Tumble };
         let (flight, bounce) = match fall {
@@ -397,6 +417,7 @@ impl Fighter {
                     if thrown {
                         self.take_throw_damage();
                     }
+                    world.effects.push(Effect::fall_dust(self));
                     self.tumble_phase = 3;
                     self.down_timer = 4;
                     self.airborne = false;
@@ -446,6 +467,7 @@ impl Fighter {
         let damage = core::mem::take(&mut self.throw_damage);
         self.health -= damage;
         self.settled_health -= damage;
+        self.given_points += core::mem::take(&mut self.throw_points);
     }
 
     fn start_flight(&mut self, flight: &Flight, to_right: bool) {
@@ -505,6 +527,10 @@ impl Fighter {
             self.dizzy = true;
             let entry = DIZZY_TIMES + u32::from(world.rng.next() & 0x3E);
             self.dizzy_timer = word(world.program, entry)? as i16;
+            let long = self.dizzy_timer >= LONG_DIZZINESS;
+            for number in 0..3 {
+                world.effects.push(Effect::star(number, long, self));
+            }
         }
         Ok(())
     }

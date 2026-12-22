@@ -321,6 +321,18 @@ pub struct Fighter {
     pub(super) special_timer: u8,
     /// Damage of a throw, taken on touching the ground.
     pub(super) throw_damage: i16,
+    /// How far from its place it is drawn while it shakes after a hit.
+    pub(super) shaking: i16,
+    /// Next change of `shaking`.
+    pub(super) shake: u32,
+    /// Held by the opponent, but drawn over them.
+    pub(super) held_in_front: bool,
+    /// Points of the opponent when it comes.
+    pub(super) throw_points: u32,
+    /// Points that the opponent has just got.
+    pub(super) given_points: u32,
+    /// Points of all the rounds of the fight.
+    pub score: u32,
     /// How near the player is to being dizzy, and steps left until it is forgotten.
     pub(super) stun: i16,
     pub(super) stun_timer: i16,
@@ -358,6 +370,8 @@ pub struct Fighter {
 }
 
 impl Fighter {
+    /// Points that everybody starts with, for joining.
+    pub const FIRST_SCORE: u32 = 1;
     /// Height of the ground.
     pub const GROUND: i16 = 40;
     /// Room that a player takes at the edges of the screen.
@@ -405,6 +419,12 @@ impl Fighter {
             special_velocity: (0, 0),
             special_timer: 0,
             throw_damage: 0,
+            shaking: 0,
+            shake: 0,
+            held_in_front: false,
+            throw_points: 0,
+            given_points: 0,
+            score: Self::FIRST_SCORE,
             stun: 0,
             stun_timer: 0,
             stunned: false,
@@ -440,6 +460,11 @@ impl Fighter {
         self.pose = Pose::read(program, pose)?;
         (self.timer, self.still_timer) = (timer, still_timer);
         Ok(())
+    }
+
+    /// Where it is drawn. It is not always where the hits look for it.
+    pub fn drawn_x(&self) -> i16 {
+        self.pixel_x() + if self.faces_right { -self.shaking } else { self.shaking }
     }
 
     /// Horizontal position without the fraction.

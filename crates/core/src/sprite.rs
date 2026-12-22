@@ -1,7 +1,7 @@
 //! Composition: from the sprite a pose points to, to entries of the hardware object list.
 //!
 //! Follows what the drawing code at `0x7F1A2`-`0x7F812` does. Its rotation mode (objects
-//! with a negative byte at `+0x13`) is not covered.
+//! with a negative byte at `+0x13`) is only covered without a rotation.
 
 use crate::{
     DataError,
@@ -14,6 +14,19 @@ use alloc::vec::Vec;
 /// Pointers to the two sets of layouts, used by the code at `0x7F60A`.
 const LAYOUT_SETS: u32 = 0x7_F622;
 const LAYOUT_SET_COUNT: u32 = 2;
+
+/// Address of the first position of a layout, unless its set does not exist.
+fn layout_address(program: &Program, layout: u16) -> Result<Option<u32>, DataError> {
+    let set = u32::from(layout & 0x7F80) >> 7;
+    if set >= LAYOUT_SET_COUNT {
+        return Ok(None);
+    }
+    let pointer = LAYOUT_SETS + 4 * set;
+    let set = program.u32(pointer).ok_or(DataError { address: pointer })?;
+    let address = set + 2 * u32::from(layout & 0x7F);
+    let offset = program.u16(address).ok_or(DataError { address })? as i16;
+    Ok(Some(set.wrapping_add_signed(offset.into())))
+}
 
 /// Where to draw a pose. See [`Placement::screen`] for the usual case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,15 +101,8 @@ impl Sprite {
         };
 
         let layout = word(address + 4)?;
-        let set = u32::from(layout & 0x7F80) >> 7;
-        if set >= LAYOUT_SET_COUNT {
-            return Err(DataError { address: address + 4 });
-        }
-        let pointer = LAYOUT_SETS + 4 * set;
-        let set = program.u32(pointer).ok_or(DataError { address: pointer })?;
-        let entry = set + 2 * u32::from(layout & 0x7F);
-        let mut position = set.wrapping_add_signed(signed(entry)?.into());
-
+        let mut position =
+            layout_address(program, layout)?.ok_or(DataError { address: address + 4 })?;
         let mut code_address = address + 10;
         let mut parts = Vec::with_capacity(count.into());
         while parts.len() < usize::from(count) {
@@ -112,6 +118,39 @@ impl Sprite {
             code_address += if own_attributes { 4 } else { 2 };
         }
         Ok(Self { offset: (signed(address + 6)?, signed(address + 8)?), attributes, parts })
+    }
+
+    /// A sprite that the game makes, with the codes of all the positions of a layout.
+    pub fn from_codes(
+        program: &Program,
+        attributes: u16,
+        layout: u16,
+        codes: &[u16],
+    ) -> Result<Self, DataError> {
+        let start = layout_address(program, layout)?.ok_or(DataError { address: LAYOUT_SETS })?;
+        let mut parts = Vec::new();
+        for (address, code) in (start..).step_by(4).zip(codes).filter(|(_, code)| **code != 0) {
+            let position = program.u32(address).ok_or(DataError { address })?;
+            let offset = ((position >> 16) as i16, position as i16);
+            parts.push(Part { offset, code: *code, attributes: 0 });
+        }
+        Ok(Self { offset: (0, 0), attributes, parts })
+    }
+
+    /// Lists the objects of this sprite when it opens from its center (`0x7F288`): from -16,
+    /// with everything together, to 0, which is its normal size.
+    pub fn compose_spread(&self, placement: &Placement, spread: i16) -> Vec<Object> {
+        let axis = |origin: u16, offset: i16| {
+            let scaled = ((offset + 8) * spread) >> 4;
+            origin.wrapping_add_signed(scaled + offset)
+        };
+        let object = |part: &Part| Object {
+            x: axis(placement.x, part.offset.0),
+            y: axis(placement.y, part.offset.1),
+            code: part.code,
+            attributes: self.attributes,
+        };
+        self.parts.iter().map(object).collect()
     }
 
     /// Lists the objects that draw this sprite as part of `pose`.
@@ -246,6 +285,17 @@ mod tests {
         let at = Placement { x: 100, y: 100, ..Placement::default() };
         // The flips cancel out, but the position still uses the one of the sprite.
         assert_eq!(sprite.compose(&pose(0, 0), &at), [object(84, 100, 0x50, 0x01)]);
+    }
+
+    #[test]
+    fn a_sprite_opens_from_its_center() {
+        let program = program(&[0], &[(-24, 0), (0, 0), (8, 0)]);
+        let sprite = Sprite::from_codes(&program, 0xD, 1, &[5, 0, 6]).unwrap();
+        let at = Placement { x: 100, y: 100, ..Placement::default() };
+        let spread = |spread| sprite.compose_spread(&at, spread);
+        assert_eq!(spread(-16), [object(92, 92, 5, 0xD), object(92, 92, 6, 0xD)]);
+        assert_eq!(spread(-8), [object(84, 96, 5, 0xD), object(100, 96, 6, 0xD)]);
+        assert_eq!(spread(0), [object(76, 100, 5, 0xD), object(108, 100, 6, 0xD)]);
     }
 
     #[test]

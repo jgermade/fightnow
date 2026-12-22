@@ -5,8 +5,13 @@ use fightnow_core::{
     animation::{Animation, RYU},
     boxes::{self, BoxKind, BoxTable},
     checksum::crc32,
+    fight::{Fight, KEN, RYU as RYU_FIGHTER},
+    hud::{Hud, Record},
+    rng::Rng,
     rom::RomSet,
+    scene::Scene,
     sprite::{Placement, Sprite},
+    stage::Stage,
     video::ObjectLayer,
     zip::Zip,
 };
@@ -72,4 +77,26 @@ fn ryu_actions_account_for_every_pose_in_his_data() {
             boxes.get(&rom.program, kind, index).unwrap();
         }
     }
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_scene_goes_from_front_to_back() {
+    let program = &RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}")).program;
+    let mut fight = Fight::new([RYU_FIGHTER, KEN], Rng::POWER_ON);
+    let mut stage = Stage::new(program, true).unwrap();
+    let mut hud = Hud::new(program, Record::new(program).unwrap(), &fight).unwrap();
+    fight.waiting = true;
+    for _ in 0..30 {
+        fight.step(program, [0, 0]).unwrap();
+        stage.step(program, (fight.camera.x, fight.camera.y), 0, false).unwrap();
+        hud.step(program, &mut fight).unwrap();
+    }
+    let scene = Scene::new(program, &fight, &stage, &hud).unwrap();
+    assert!(scene.board.iter().all(|object| object.code != 0));
+    let props = [true, false].map(|front| stage.objects(program, front).unwrap());
+    assert!(scene.front.starts_with(&hud.messages(program).unwrap()));
+    assert!(scene.front.ends_with(&props[0]) && scene.back.ends_with(&props[1]));
+    let length = scene.board.len() + scene.front.len() + scene.back.len();
+    assert_eq!(scene.objects().len(), length);
 }

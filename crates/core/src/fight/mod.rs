@@ -4,15 +4,18 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+pub(crate) mod effects;
 mod fighter;
 mod hit;
 mod hurt;
 mod motion;
 mod projectile;
 mod push;
+pub(crate) mod score;
 mod special;
 mod victory;
 
+pub use effects::{Effect, Layer};
 pub use fighter::{
     Attack, Character, DefeatPhase, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase,
     VictoryPhase, Wall,
@@ -21,6 +24,7 @@ pub use motion::Motion;
 pub use projectile::Projectile;
 pub use special::{Special, SpecialPhase};
 
+use effects::{Effects, Surroundings};
 use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
@@ -50,7 +54,8 @@ pub mod input {
     /// Roundhouse.
     pub const HIGH_KICK: u16 = 0x400;
 
-    pub(super) const DIRECTIONS: u16 = 0xF;
+    /// All the directions.
+    pub const DIRECTIONS: u16 = 0xF;
     pub(super) const PUNCHES: u16 = 0x70;
     pub(super) const KICKS: u16 = 0x700;
     pub(super) const ATTACKS: u16 = PUNCHES | KICKS;
@@ -93,7 +98,7 @@ struct World<'a> {
     /// See [`Fight::hold`].
     hold: &'a mut u8,
     /// See [`Fight::effects`].
-    effects: &'a mut u8,
+    effects: &'a mut Effects,
     /// See [`Fight::quake`].
     quake: &'a mut Option<Quake>,
     projectiles: &'a mut Projectiles,
@@ -242,12 +247,18 @@ pub struct Fight {
     ended: bool,
     /// See [`shake_height`](Self::shake_height).
     shaken: bool,
+    /// See [`health_before_hits`](Self::health_before_hits).
+    health: [i16; 2],
     /// Distance between the players in the last step that measured it.
     distance: i16,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
     hold: u8,
-    /// Visual effects that start in the next step. Each one uses a random number.
-    effects: u8,
+    /// See [`effects`](Self::effects).
+    effects: Effects,
+    /// See [`first_in_front`](Self::first_in_front).
+    first_in_front: bool,
+    /// The same, for when both poses say the same.
+    usually_first: bool,
     /// The ground shakes.
     quake: Option<Quake>,
     projectiles: Projectiles,
@@ -277,9 +288,12 @@ impl Fight {
             outcome: None,
             ended: false,
             shaken: false,
+            health: [Fighter::HEALTH; 2],
             distance: 0,
             hold: 0,
-            effects: 0,
+            effects: Effects::new(),
+            first_in_front: true,
+            usually_first: true,
             quake: None,
             projectiles: Projectiles::new(),
             slow_motion: SlowMotion::default(),
@@ -292,7 +306,12 @@ impl Fight {
     /// The next round of the same players.
     pub fn next_round(&self) -> Self {
         let characters = [0, 1].map(|i| self.fighters[i].character);
-        Self { wins: self.wins, clock: self.clock, ..Self::new(characters, self.rng) }
+        let mut next =
+            Self { wins: self.wins, clock: self.clock, ..Self::new(characters, self.rng) };
+        for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
+            fighter.score = last.score;
+        }
+        next
     }
 
     /// The projectiles in the air.
@@ -321,6 +340,12 @@ impl Fight {
     pub fn has_celebration(&self) -> bool {
         let pose = State::Victory(VictoryPhase::Pose);
         self.fighters.iter().any(|fighter| fighter.state == pose)
+    }
+
+    /// Ends the round at once.
+    #[cfg(test)]
+    pub(crate) fn end_now(&mut self, outcome: Outcome) {
+        (self.outcome, self.ended) = (Some(outcome), true);
     }
 
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
@@ -360,6 +385,36 @@ impl Fight {
         self.time.seconds
     }
 
+    /// The round ended because the time did.
+    pub fn is_time_over(&self) -> bool {
+        self.time.ended
+    }
+
+    /// Health of the players in the last step, before looking for hits. The original draws it.
+    pub fn health_before_hits(&self) -> [i16; 2] {
+        self.health
+    }
+
+    /// Sparks, dust and stars, in the order of their places in memory. The last ones are drawn
+    /// over the others.
+    pub fn effects(&self) -> impl DoubleEndedIterator<Item = (u8, &Effect)> {
+        self.effects.iter()
+    }
+
+    /// Takes a place in memory for something else.
+    pub(crate) fn take_place(&mut self) -> Option<u8> {
+        self.effects.take_place()
+    }
+
+    pub(crate) fn leave_place(&mut self, place: u8) {
+        self.effects.leave_place(place);
+    }
+
+    /// Whether the first player is drawn over the second one.
+    pub fn first_in_front(&self) -> bool {
+        self.first_in_front
+    }
+
     /// Who won, once the round is over.
     pub fn outcome(&self) -> Option<Outcome> {
         self.outcome
@@ -390,13 +445,13 @@ impl Fight {
         });
         self.step_fighters(program, buttons, before)?;
         let throwing = self.holder().is_some();
-        self.effects += self.projectiles.step(
+        self.projectiles.step(
             program,
             &mut self.fighters,
             &self.camera,
             !self.clock.is_multiple_of(2),
             throwing,
-            &mut self.rng,
+            (&mut self.rng, &mut self.effects),
         )?;
         self.clock = self.clock.wrapping_add(1);
         for fighter in &mut self.fighters {
@@ -407,16 +462,29 @@ impl Fight {
                 self.slow_motion.start(fighter.health < 0);
             }
         }
-        for _ in 0..core::mem::take(&mut self.effects) {
-            self.rng.next();
-        }
+        let around = Surroundings {
+            program,
+            fighters: &self.fighters,
+            camera: &self.camera,
+            clock: self.clock.wrapping_sub(1),
+            shaking: self.quake.is_some_and(|quake| quake.steps < Quake::STEPS),
+        };
+        self.effects.step(&around, &mut self.rng)?;
         self.shaken = self.shake();
         self.camera.follow(&self.fighters, throwing || self.shaken);
+        self.health = [0, 1].map(|i| self.fighters[i].health);
         if !throwing && !self.ended {
             let [one, two] = &mut self.fighters;
-            // Each spark is an effect of the next step.
-            self.effects += u8::from(hit::test(program, one, two, &mut self.rng)?);
-            self.effects += u8::from(hit::test(program, two, one, &mut self.rng)?);
+            if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {
+                self.effects.push_hit(hit);
+            }
+            if let Some(hit) = hit::test(program, two, one, &mut self.rng)? {
+                self.effects.push_hit(hit);
+            }
+        }
+        for i in 0..2 {
+            let points = core::mem::take(&mut self.fighters[i].given_points);
+            score::add(&mut self.fighters[1 - i].score, points);
         }
         self.slow_motion.expected |= self.fighters.iter().any(|fighter| fighter.slows_down);
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
@@ -434,7 +502,9 @@ impl Fight {
     ) -> Result<(), DataError> {
         if let Some(holder) = self.holder() {
             self.step_fighter(program, buttons, holder)?;
-            return self.step_fighter(program, buttons, 1 - holder);
+            self.step_fighter(program, buttons, 1 - holder)?;
+            self.order_held(holder);
+            return Ok(());
         }
         // Who goes first is drawn on every step (`0x28446`).
         let first = if self.rng.next().is_multiple_of(2) { 1 } else { 0 };
@@ -443,13 +513,16 @@ impl Fight {
             if self.holder().is_some() {
                 // A throw starts: the one who throws goes again, and then the other one.
                 self.step_fighter(program, buttons, i)?;
-                return self.step_fighter(program, buttons, 1 - i);
+                self.step_fighter(program, buttons, 1 - i)?;
+                self.order_held(i);
+                return Ok(());
             }
         }
         if self.hold > 0 {
             self.hold -= 1;
             return Ok(());
         }
+        self.update_order();
         self.update_sides();
         let moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
         push::separate(program, &mut self.fighters, moved)?;
@@ -514,6 +587,20 @@ impl Fight {
     fn measure(&mut self) {
         let [one, two] = &self.fighters;
         self.distance = ((one.pixel_x() - two.pixel_x()).abs() - Fighter::HALF_WIDTH).max(0);
+    }
+
+    /// Chooses who is drawn over the other one (`0x28566`).
+    fn update_order(&mut self) {
+        let [one, two] = [0, 1].map(|i| self.fighters[i].pose.front);
+        if one != two {
+            self.usually_first = one > two;
+        }
+        self.first_in_front = self.usually_first;
+    }
+
+    /// The same during a throw (`0x3554`).
+    fn order_held(&mut self, holder: usize) {
+        self.first_in_front = self.fighters[1 - holder].held_in_front == (holder == 1);
     }
 
     /// Decides which way each player should face (`0x285C0`). Too close, nothing changes.
@@ -866,6 +953,49 @@ mod tests {
         assert_eq!(heights[..6], [0, 0, 3, 0, 3, 0]);
         assert_eq!(heights[61..], [0, 3, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(fight.quake, None);
+    }
+
+    #[test]
+    fn the_pose_says_who_is_drawn_in_front() {
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        for (fronts, first) in [([0, 1], false), ([1, 1], false), ([2, 1], true), ([0, 0], true)] {
+            for (fighter, front) in fight.fighters.iter_mut().zip(fronts) {
+                fighter.pose.front = front;
+            }
+            fight.update_order();
+            assert_eq!(fight.first_in_front(), first, "{fronts:?}");
+        }
+        for (holder, held, first) in [(0, true, false), (0, false, true), (1, true, true)] {
+            fight.fighters[1 - holder].held_in_front = held;
+            fight.order_held(holder);
+            assert_eq!(fight.first_in_front(), first);
+        }
+    }
+
+    #[test]
+    fn those_who_are_hit_shake_and_a_spark_is_seen() {
+        let (mut program, mut fight) = close_fight(90);
+        // One pixel to each side, and it ends.
+        program = {
+            let mut data: Vec<_> = (0..0x10_0000).map(|at| program.u8(at).unwrap()).collect();
+            data[0x2_B6CA..][..4].copy_from_slice(&[2, 0xFE, 2, 0x11]);
+            Program::new(data)
+        };
+        let mut shaking = Vec::new();
+        let mut effects = 0;
+        for step in 0..30 {
+            let inputs = if step == 0 { input::LOW_PUNCH } else { 0 };
+            fight.step(&program, [inputs, 0]).unwrap();
+            effects = effects.max(fight.effects().count());
+            let two = &fight.fighters[1];
+            let shake = two.drawn_x() - two.pixel_x();
+            if shaking.last() != Some(&shake) {
+                shaking.push(shake);
+            }
+        }
+        assert_eq!(shaking, [0, 2, 0, 2, 0]);
+        assert!(effects > 0);
+        assert_eq!(fight.fighters[0].score, Fighter::FIRST_SCORE);
     }
 
     /// Made-up data: every animation is one pose of 4 steps, and each one is a box of 80 by 80

@@ -14,7 +14,7 @@ fn ryu_moves_to_the_right() {
     };
     // The players cannot move until the round starts.
     let start = walk(1);
-    assert_eq!(walk(50), start);
+    assert_eq!(walk(150), start);
     walk(10);
     let end = walk(20);
     assert!((30..70).contains(&(end - start)), "from {start} to {end}");
@@ -45,7 +45,7 @@ fn a_round_follows_a_knockout() {
     let mut demo = Demo::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
     // Ryu walks and kicks, and Ken does nothing.
     let mut wins = Vec::new();
-    for frame in 0..6000 {
+    for frame in 0..9000 {
         let kick = frame % 80 == 40;
         demo.step(if kick { input::HIGH_KICK } else { input::RIGHT }.into()).unwrap();
         if wins.last() != Some(&demo.fight().wins) {

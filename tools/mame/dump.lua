@@ -173,14 +173,15 @@ if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
-    "sky_x", "sky_y", "far_x", "far_y", "people" })
+    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
-      "projectile_pose", "projectile_timer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
+      "projectile_pose", "projectile_timer", "score" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
+  local last_board
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
   FN_STEPS_TAP = mem:install_read_tap(0xFF8596, 0xFF8597, "fn_steps", guarded(function()
     if pc.value ~= 0x283FA then return end
@@ -209,6 +210,21 @@ if os.getenv("FN_STEPS") == "1" then
       end
     end
     row[#row + 1] = table.concat(people, " ")
+    -- The first 72 places of the object list are only written when they change. After them goes
+    -- what the last step drew. Here, the first ones are empty if they have not changed.
+    local list = mem:read_u16(0xFF802A) & 0x80 ~= 0 and 0x918000 or 0x910000
+    local function objects(first, last)
+      local found = {}
+      for at = list + 8 * first, list + 8 * last, 8 do
+        if mem:read_u16(at + 6) >= 0xFF00 then break end
+        found[#found + 1] = string.format("%08x%08x", mem:read_u32(at), mem:read_u32(at + 4))
+      end
+      return table.concat(found)
+    end
+    local board = objects(0, 71)
+    row[#row + 1] = board ~= last_board and board or ""
+    last_board = board
+    row[#row + 1] = objects(72, 255)
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
@@ -222,6 +238,7 @@ if os.getenv("FN_STEPS") == "1" then
       row[#row + 1] = flying and mem:read_i16(projectile + 10) or 0
       row[#row + 1] = string.format("%06x", flying and mem:read_u32(projectile + 0x1A) or 0)
       row[#row + 1] = flying and mem:read_u16(projectile + 0x18) or 0
+      row[#row + 1] = string.format("%x", mem:read_u32(player + 0x29A))
     end
     steps:write(table.concat(row, ","), "\n")
   end))

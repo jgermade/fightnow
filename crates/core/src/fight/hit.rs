@@ -1,6 +1,8 @@
 //! Hits: which boxes touch, the damage and what they cause (`0x7D29A`).
 
-use super::{Fighter, Projectile, State, fighter::Impact, word};
+use super::{
+    Effect, Fighter, Projectile, State, effects, effects::Hit, fighter::Impact, score, word,
+};
 use crate::{
     DataError,
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
@@ -70,14 +72,15 @@ pub(super) struct Anchor {
     pub faces_right: bool,
 }
 
+fn center((at, own): (Anchor, CollisionBox)) -> (i16, i16) {
+    (at.x + if at.faces_right { -own.x } else { own.x }, at.y + own.y)
+}
+
 /// How much two boxes overlap in each direction, if they touch.
 pub(super) fn overlap(
     one: (Anchor, CollisionBox),
     two: (Anchor, CollisionBox),
 ) -> Option<(i16, i16)> {
-    let center = |(at, own): (Anchor, CollisionBox)| {
-        (at.x + if at.faces_right { -own.x } else { own.x }, at.y + own.y)
-    };
     let (a, b) = (center(one), center(two));
     let (dx, dy) = (a.0 - b.0, a.1 - b.1);
     let width = one.1.half_width + two.1.half_width;
@@ -89,30 +92,30 @@ pub(super) fn overlap(
     Some((depth(dx, width), depth(dy, height)))
 }
 
-/// Tests the attack of one fighter against the other. Returns true if it hits, even if it is
-/// blocked.
+/// Tests the attack of one fighter against the other. Returns what it shows if it hits, even if it
+/// is blocked.
 pub(super) fn test(
     program: &Program,
     attacker: &mut Fighter,
     victim: &mut Fighter,
     rng: &mut Rng,
-) -> Result<bool, DataError> {
+) -> Result<Option<Hit>, DataError> {
     let own = BoxTable::for_character(program, attacker.character.index)?;
     let index = attacker.pose.boxes[BoxKind::Attack as usize];
     let (Some(attack), Some(effect)) =
         (own.get(program, BoxKind::Attack, index)?, own.attack(program, index)?)
     else {
         victim.hit_by = 0;
-        return Ok(false);
+        return Ok(None);
     };
     if victim.untouchable || effect.id == victim.hit_by {
-        return Ok(false);
+        return Ok(None);
     }
     let striker = Striker { level: attacker.level, health: attacker.health as u16 };
     let attack = (attacker.anchor(), attack);
-    if strike(program, attack, &effect, striker, victim, rng)?.is_none() {
-        return Ok(false);
-    }
+    let Some(strike) = strike(program, attack, &effect, striker, victim, rng)? else {
+        return Ok(None);
+    };
     victim.hit_by = effect.id;
     attacker.hitstop = HITSTOP;
     // A hurricane kick pushes away from who does it, wherever they look.
@@ -125,7 +128,13 @@ pub(super) fn test(
     if victim.health < 0 {
         (victim.slows_down, victim.grip_ended) = (true, false);
     }
-    Ok(true)
+    let kind = if victim.blocked && strike.guard != Guard::Chip {
+        effects::BLOCKED
+    } else {
+        effect.strength
+    };
+    let spark = Effect::spark(kind, attacker.player.into(), strike.at, attacker.faces_right);
+    Ok(Some(Hit { spark, victim: victim.player.into(), slows_down: victim.health < 0 }))
 }
 
 /// Tests a projectile against a player (`0x7D472`). It returns the same as [`test`].
@@ -135,27 +144,29 @@ pub(super) fn test_projectile(
     projectile: &Projectile,
     victim: &mut Fighter,
     rng: &mut Rng,
-) -> Result<bool, DataError> {
+) -> Result<Option<Hit>, DataError> {
     let index = projectile.pose.boxes[BoxKind::Attack as usize];
     let (Some(attack), Some(effect)) =
         (boxes.get(program, BoxKind::Attack, index)?, boxes.attack(program, index)?)
     else {
-        return Ok(false);
+        return Ok(None);
     };
     // It does not look at who threw it.
     let striker = Striker { level: 0, health: 0x100 };
     if victim.untouchable {
-        return Ok(false);
+        return Ok(None);
     }
     let attack = (projectile.anchor(), attack);
-    let Some(guard) = strike(program, attack, &effect, striker, victim, rng)? else {
-        return Ok(false);
+    let Some(strike) = strike(program, attack, &effect, striker, victim, rng)? else {
+        return Ok(None);
     };
-    victim.slows_down = guard != Guard::Chip || victim.health < 0;
+    victim.slows_down = strike.guard != Guard::Chip || victim.health < 0;
     victim.grip_ended = false;
     victim.hit_to_right = projectile.faces_right;
     victim.hit_from_far = true;
-    Ok(true)
+    let (owner, to_right) = (projectile.owner.into(), projectile.faces_right);
+    let spark = Effect::spark(effects::FIREBALL, owner, strike.at, to_right);
+    Ok(Some(Hit { spark, victim: victim.player.into(), slows_down: victim.slows_down }))
 }
 
 /// What the damage depends on, of who hits.
@@ -166,7 +177,14 @@ struct Striker {
     health: u16,
 }
 
-/// Hits the victim if the attack touches them. Returns how they guarded, if it does.
+/// A hit that touches the victim.
+struct Strike {
+    guard: Guard,
+    /// The point between both boxes.
+    at: (i16, i16),
+}
+
+/// Hits the victim if the attack touches them.
 fn strike(
     program: &Program,
     attack: (Anchor, CollisionBox),
@@ -174,7 +192,7 @@ fn strike(
     striker: Striker,
     victim: &mut Fighter,
     rng: &mut Rng,
-) -> Result<Option<Guard>, DataError> {
+) -> Result<Option<Strike>, DataError> {
     let other = BoxTable::for_character(program, victim.character.index)?;
     let touch = |kind: BoxKind| -> Result<Option<i16>, DataError> {
         let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
@@ -183,6 +201,25 @@ fn strike(
     let depths = [touch(BoxKind::Head)?, touch(BoxKind::Body)?, touch(BoxKind::Legs)?];
     let Some(place) = place(depths) else { return Ok(None) };
     let weak = touch(BoxKind::Weak)?.is_some();
+    let kind = [BoxKind::Head, BoxKind::Body, BoxKind::Legs][usize::from(place)];
+    let middle = |kind: BoxKind| -> Result<Option<(i16, i16)>, DataError> {
+        let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
+        Ok(own.map(|own| {
+            let (one, two) = (center(attack), center((victim.anchor(), own)));
+            (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1))
+        }))
+    };
+    let mut at = middle(kind)?.unwrap_or_default();
+    // Looking for the weak box changes the point, even if the attack does not touch it.
+    if let Some((x, y)) = middle(BoxKind::Weak)? {
+        let beside = other
+            .get(program, BoxKind::Weak, victim.pose.boxes[BoxKind::Weak as usize])?
+            .is_some_and(|own| {
+                let (one, two) = (center(attack), center((victim.anchor(), own)));
+                (one.0 - two.0).abs() > attack.1.half_width + own.half_width
+            });
+        at = (x, if beside { at.1 } else { y });
+    }
 
     victim.hitstop = HITSTOP;
     let base = base_damage(program, effect, striker, victim)?;
@@ -199,12 +236,15 @@ fn strike(
             victim.blocked = false;
         }
     }
+    if !victim.blocked {
+        victim.given_points += score::attack_points(program, effect.damage)?;
+    }
     victim.next_impact = Impact {
         reaction: reaction(effect, place, victim),
         strength: effect.strength,
         special: is_special(effect, victim),
     };
-    Ok(Some(guard))
+    Ok(Some(Strike { guard, at }))
 }
 
 /// Chooses where the hit is: where the boxes overlap the most. The order of the comparisons

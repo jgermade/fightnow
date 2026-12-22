@@ -54,7 +54,8 @@ the same states on every step, from the wait before a round to the pose of the w
 `RECORD/2026-12-22.step-comparison`, `RECORD/2026-12-22.phase-2-movement`,
 `RECORD/2026-12-22.phase-2-attacks`, `RECORD/2026-12-22.phase-2-specials`,
 `RECORD/2026-12-22.phase-2-knockout`, `RECORD/2026-12-22.phase-2-clock` and
-`RECORD/2026-12-22.stage`. The stage is compared too.
+`RECORD/2026-12-22.stage`. The stage is compared too, and so is the whole list of sprites that
+the game draws (`RECORD/2026-12-22.hud`).
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 

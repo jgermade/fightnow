@@ -6,9 +6,12 @@ use fightnow_core::{
         Attack, Camera, DefeatPhase, Fight, Fighter, JumpPhase, KEN, Outcome, RYU, SpecialPhase,
         State, VictoryPhase,
     },
+    hud::{Hud, Record},
     rng::Rng,
     rom::Program,
+    scene::Scene,
     stage::Stage,
+    video::Object,
 };
 use std::{collections::HashMap, str::FromStr};
 
@@ -19,6 +22,11 @@ const FIGHT: &str = "02040a";
 const ROUNDS_TO_WIN: u8 = 2;
 /// Mode after that, while the winner celebrates.
 const VICTORY: &str = "02040c";
+
+/// While the time and the health are being scored and somebody holds a button, the original does
+/// not add the points at once. The scores take the first places of the board.
+const SCORE_PLACES: usize = 26;
+const MAX_LATE_POINTS: u32 = 600;
 
 struct Row<'a> {
     columns: &'a HashMap<&'a str, usize>,
@@ -202,6 +210,54 @@ fn stage_differences(stage: &Stage, row: &Row) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
+/// Compares what is over the fight. `board` is the part of the object list with fixed places.
+fn hud_differences(
+    fight: &Fight,
+    (hud, scene): (&Hud, &Scene),
+    row: &Row,
+    board: &str,
+) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    let raw = |object: &Object| {
+        let Object { x, y, code, attributes } = object;
+        format!("{x:04x}{y:04x}{code:04x}{attributes:04x}")
+    };
+    let theirs = |list: &str| -> Vec<String> {
+        list.as_bytes().chunks(16).map(|raw| String::from_utf8_lossy(raw).into()).collect()
+    };
+    let nothing = |object: &str| object[8..12] == *"0000";
+    for (place, (ours, theirs)) in hud.board().iter().map(raw).zip(theirs(board)).enumerate() {
+        let late = hud.is_counting() && place < SCORE_PLACES;
+        if ours != theirs && !late && !(nothing(&ours) && nothing(&theirs)) {
+            found.push(format!("place {place} is {ours}, expected {theirs}"));
+        }
+    }
+    let list = theirs(row.text("objects")?);
+    let (front, back) = list.split_at(scene.front.len().min(list.len()));
+    let ours: Vec<_> = scene.front.iter().map(raw).collect();
+    if ours != front {
+        found.push(format!("in front there is {ours:?}, expected {front:?}"));
+    }
+    let ours: Vec<_> = scene.back.iter().map(raw).collect();
+    if let Some(place) = (0..ours.len().max(back.len())).find(|&i| ours.get(i) != back.get(i)) {
+        let some = |list: &[String]| list.iter().skip(place).take(3).cloned().collect::<Vec<_>>();
+        let (ours, theirs) = (some(&ours), some(back));
+        found.push(format!("object {place} from the players on is {ours:?}, expected {theirs:?}"));
+    }
+    for (fighter, player) in fight.fighters.iter().zip(1..) {
+        let theirs: u32 = row.number(&format!("p{player}_score"))?;
+        let late = if hud.is_counting() { MAX_LATE_POINTS } else { 0 };
+        if theirs > fighter.score || theirs + late < fighter.score {
+            found.push(format!("score {player} is {}, expected {theirs}", fighter.score));
+        }
+    }
+    let waiting = row.text("mode")? == WAIT;
+    if hud.is_waiting() != waiting {
+        found.push(format!("waiting is {}, expected {waiting}", hud.is_waiting()));
+    }
+    Ok(found)
+}
+
 fn ended_by_time(fight: &Fight) -> bool {
     fight.outcome().is_some() && fight.fighters.iter().all(|fighter| fighter.health >= 0)
 }
@@ -248,16 +304,30 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         lines.next().unwrap_or_default().split(',').enumerate().map(|(i, c)| (c, i)).collect();
     let mut fight: Option<Fight> = None;
     let mut stage: Option<Stage> = None;
+    let mut hud: Option<Hud> = None;
+    // What the last step drew.
+    let mut scene: Option<Scene> = None;
+    let mut record = None;
+    let mut scores = [Fighter::FIRST_SCORE; 2];
+    let mut board = String::new();
     let mut steps = 0;
     let mut times = [0; DOING.len()];
     let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
+        let changed = row.text("board").map_err(at)?;
+        if !changed.is_empty() {
+            board = changed.into();
+        }
         if ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
             // Between rounds.
             if let Some(fight) = fight.take() {
                 wins = fight.wins;
+                scores = [0, 1].map(|i: usize| fight.fighters[i].score);
+                if let Some(hud) = &hud {
+                    record = Some(hud.record().next_round());
+                }
                 late += u32::from(ended_by_time(&fight));
             }
             // The next fight is against the computer.
@@ -269,10 +339,22 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         // Each row is the state before its step, so it is also the result of the last one.
         let fight = match &mut fight {
             Some(ours) => {
-                while !ours.starts_step() {}
+                loop {
+                    let has_step = ours.starts_step();
+                    if let Some(hud) = &mut hud {
+                        hud.frame(program, ours).map_err(|e| at(e.to_string()))?;
+                    }
+                    if has_step {
+                        break;
+                    }
+                }
                 let mut found = differences(ours, &row).map_err(at)?;
                 if let Some(stage) = &stage {
                     found.extend(stage_differences(stage, &row).map_err(at)?);
+                }
+                if let (Some(hud), Some(scene)) = (&hud, &scene) {
+                    let drawn = (hud, scene);
+                    found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
                 }
                 if !found.is_empty() {
                     return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
@@ -282,8 +364,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             }
             None => {
                 rounds += 1;
+                scene = None;
                 let fight = fight.insert(start(program, &row).map_err(at)?);
                 fight.wins = wins;
+                (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
+                let record = record.map_or_else(|| Record::new(program), Ok);
+                let new = record.and_then(|record| Hud::new(program, record, fight));
+                hud = Some(new.map_err(|e| at(e.to_string()))?);
                 stage = Some(Stage::new(program, rounds == 1).map_err(|e| at(e.to_string()))?);
                 fight
             }
@@ -304,6 +391,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             stage
                 .step(program, camera, fight.shake_height(), fight.has_celebration())
                 .map_err(|e| at(e.to_string()))?;
+        }
+        if let Some(hud) = &mut hud {
+            hud.step(program, fight).map_err(|e| at(e.to_string()))?;
+            if let Some(stage) = &stage {
+                scene =
+                    Some(Scene::new(program, fight, stage, hud).map_err(|e| at(e.to_string()))?);
+            }
         }
     }
     late += u32::from(fight.is_some_and(|fight| ended_by_time(&fight)));
@@ -330,14 +424,17 @@ mod tests {
     #[test]
     fn needs_a_fight_that_it_can_follow() {
         let program = Program::new(vec![0; 16]);
-        let header = "frame,mode,over,p1_character,p1_state";
+        let header = "frame,mode,board,over,p1_character,p1_state";
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
-        assert_eq!(check("1,020406,0,0,0000"), Err("no steps of a fight".into()));
-        assert_eq!(check("2,02040a,0,3,0000"), Err("frame 2: character 3 is not supported".into()));
+        assert_eq!(check("1,020406,,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(
-            check("3,02040a,0,0,0400"),
+            check("2,02040a,,0,3,0000"),
+            Err("frame 2: character 3 is not supported".into())
+        );
+        assert_eq!(
+            check("3,02040a,,0,0,0400"),
             Err("frame 3: player 1 is already doing something".into())
         );
-        assert_eq!(check("4,02040a"), Err("frame 4: no column p1_character".into()));
+        assert_eq!(check("4,02040a,"), Err("frame 4: no column p1_character".into()));
     }
 }

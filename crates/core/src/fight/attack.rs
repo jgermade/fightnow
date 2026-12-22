@@ -1,11 +1,12 @@
 //! Attacks from the ground and in the air, and throws.
 
 use super::{
-    Attack, Fighter, HurtPhase, Quake, Special, State, ThrowPhase, World,
+    Attack, Effect, Fighter, HurtPhase, Quake, Special, State, ThrowPhase, World,
+    effects::Kind,
     fighter::{Action, Grip},
     hit, input,
     motion::Buttons,
-    word,
+    score, word,
 };
 use crate::{DataError, boxes::BoxKind, rom::Program};
 
@@ -261,7 +262,10 @@ impl Fighter {
             ThrowPhase::Fall => {
                 if self.advance_roll() && self.touches_ground() {
                     self.state = state(ThrowPhase::End);
-                    *world.quake = world.quake.or(Some(Quake::default()));
+                    if world.quake.is_none() {
+                        *world.quake = Some(Quake::default());
+                        world.effects.push(Effect::hidden(Kind::Quake, 0));
+                    }
                 }
                 Ok(())
             }
@@ -293,14 +297,19 @@ impl Fighter {
     fn release(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         let program = world.program;
         opponent.hit_to_right = !self.faces_right;
-        opponent.throw_damage = if world.outcome.is_some() {
-            0
+        (opponent.throw_damage, opponent.throw_points) = if world.outcome.is_some() {
+            (0, 0)
         } else {
-            hit::throw_damage(program, THROW_DAMAGE, self.level, opponent.health)?
+            (
+                hit::throw_damage(program, THROW_DAMAGE, self.level, opponent.health)?,
+                score::attack_points(program, THROW_DAMAGE)?,
+            )
         };
         if opponent.health < opponent.throw_damage {
             (opponent.health, opponent.throw_damage) = (-1, 0);
+            opponent.given_points += core::mem::take(&mut opponent.throw_points);
             (opponent.slows_down, opponent.grip_ended) = (true, true);
+            world.effects.push(Effect::hidden(Kind::SlowMotion, opponent.player.into()));
         }
         opponent.state = State::Thrown(HurtPhase::Start);
         if !core::mem::take(&mut opponent.held_dizzy) {
@@ -325,6 +334,7 @@ impl Fighter {
         let [x, y, flags, variant] = program.bytes::<4>(address).ok_or(DataError { address })?;
         self.set_pixel_x(holder.pixel_x() + holder.mirrored((x as i8).into()));
         self.set_pixel_y(holder.pixel_y() + i16::from(y as i8));
+        self.held_in_front = flags & 1 != 0;
         self.faces_right = (flags & 0x20 != 0) != holder.faces_right;
         self.show(program, Action::Held, variant)
     }

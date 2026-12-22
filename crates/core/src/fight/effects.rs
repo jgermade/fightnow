@@ -1,0 +1,520 @@
+//! What the fight shows besides the players and the projectiles: sparks, dust, what jumps from
+//! those who are hit and the stars of those who are dizzy.
+//!
+//! None of it changes the fight, but some draw random numbers that the fight also uses.
+
+use super::{Camera, Fighter, State, word};
+use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
+use alloc::vec::Vec;
+
+/// Poses of the sparks, and how far they start from the hit, at random (`0x1F72E`).
+const SPARKS: u32 = 0x1_F7E4;
+const SPARK_STARTS: u32 = 0x1_F7B2;
+/// Kinds of spark that are not the strength of a hit.
+pub(super) const BLOCKED: u8 = 3;
+pub(super) const FIREBALL: u8 = 4;
+/// Palettes of the sparks of each player.
+const SPARK_PALETTES: [u16; 2] = [0xB, 0xE];
+
+/// Poses of what jumps after a hit and of the stars, from where each character has them, and
+/// how far from there at random (`0x1E784`).
+const PIECES: u32 = 0x1_EC3A;
+const PLACES: u32 = 0x1_EB50;
+const JITTER: u32 = 0x1_EC0A;
+/// Where each star starts and its velocity, in both directions.
+const STARS: u32 = 0x1_E986;
+const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
+
+/// Paths and poses of the dust (`0x1DCCE`).
+const FALL_DUST: u32 = 0x1_DD8A;
+const SLIDE_DUST: u32 = 0x1_DDEE;
+const DUST: u32 = 0x1_DE1A;
+/// Steps from a hit to the dust, by its strength.
+const SLIDE_TIMES: [u8; 3] = [0x10, 0x15, 0x18];
+
+/// Something that is only seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    kind: Kind,
+    /// The player it goes with.
+    owner: usize,
+    /// Position in the stage, with 16 fractional bits.
+    x: i32,
+    y: i32,
+    pose: Pose,
+    timer: u16,
+    faces_right: bool,
+    palette: Option<u16>,
+    layer: Layer,
+    phase: Phase,
+    visible: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    New,
+    Moving,
+    /// It goes away in the next step.
+    Ending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// 0 to 2 for the strength of the hit, or one of the constants.
+    Spark(u8),
+    /// From the head (0) or from the body (2 and 3), with the steps left and where the player
+    /// was.
+    Piece {
+        pose: u8,
+        steps: u8,
+        last: (i16, i16),
+    },
+    /// A star around the head.
+    Star {
+        number: u8,
+        long: bool,
+        waits: bool,
+        velocity: (i16, i16),
+        center: (i16, i16),
+        last: (i16, i16),
+    },
+    /// Not seen, but they take a place: the wait for the slow motion of a hit to the owner, and
+    /// the shaking of the ground.
+    SlowMotion,
+    Quake,
+    /// Steps before it starts, for those who slide.
+    Dust {
+        path: u32,
+        wait: Option<u8>,
+        start: (i16, i16),
+        to_right: bool,
+    },
+}
+
+/// Which things it is drawn over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// In front of the players.
+    Front,
+    /// Just before the player with this index.
+    Player(usize),
+    /// Behind the players.
+    Back,
+}
+
+fn place(fighter: &Fighter) -> (i16, i16) {
+    (fighter.pixel_x(), fighter.pixel_y())
+}
+
+impl Effect {
+    fn new(kind: Kind, owner: usize, (x, y): (i16, i16), faces_right: bool) -> Self {
+        Self {
+            kind,
+            owner,
+            x: i32::from(x) << 16,
+            y: i32::from(y) << 16,
+            pose: Pose::default(),
+            timer: 0,
+            faces_right,
+            palette: None,
+            layer: Layer::Front,
+            phase: Phase::New,
+            visible: false,
+        }
+    }
+
+    pub(super) fn hidden(kind: Kind, owner: usize) -> Self {
+        Self::new(kind, owner, (0, 0), false)
+    }
+
+    /// The spark of a hit of a player at a point.
+    pub(super) fn spark(kind: u8, owner: usize, at: (i16, i16), faces_right: bool) -> Self {
+        Self::new(Kind::Spark(kind), owner, at, faces_right)
+    }
+
+    /// What jumps from the head of a player, or from the body.
+    pub(super) fn piece(pose: u8, fighter: &Fighter) -> Self {
+        let last = place(fighter);
+        let kind = Kind::Piece { pose, steps: 30, last };
+        Self::new(kind, fighter.player.into(), last, fighter.faces_right)
+    }
+
+    /// One of the three stars of a dizzy player. They are not the same if it takes long.
+    pub(super) fn star(number: u8, long: bool, fighter: &Fighter) -> Self {
+        let last = place(fighter);
+        let kind = Kind::Star { number, long, waits: true, velocity: (0, 0), center: last, last };
+        Self::new(kind, fighter.player.into(), last, fighter.faces_right)
+    }
+
+    /// The dust of somebody who falls.
+    pub(super) fn fall_dust(fighter: &Fighter) -> Self {
+        let start = place(fighter);
+        let kind = Kind::Dust { path: FALL_DUST, wait: None, start, to_right: fighter.faces_right };
+        Self::new(kind, fighter.player.into(), start, false)
+    }
+
+    /// The dust of somebody pushed back by a hit.
+    pub(super) fn slide_dust(strength: u8, fighter: &Fighter) -> Self {
+        let start = place(fighter);
+        let wait = SLIDE_TIMES[usize::from(strength.min(2))];
+        let kind =
+            Kind::Dust { path: SLIDE_DUST, wait: Some(wait), start, to_right: fighter.faces_right };
+        Self::new(kind, fighter.player.into(), start, false)
+    }
+
+    /// Horizontal position without the fraction.
+    pub fn pixel_x(&self) -> i16 {
+        (self.x >> 16) as i16
+    }
+
+    /// Height without the fraction.
+    pub fn pixel_y(&self) -> i16 {
+        (self.y >> 16) as i16
+    }
+
+    /// What is shown, if it is seen.
+    pub fn pose(&self) -> Option<&Pose> {
+        self.visible.then_some(&self.pose)
+    }
+
+    /// Looking to the right.
+    pub fn faces_right(&self) -> bool {
+        self.faces_right
+    }
+
+    /// The palette, if it is not the one of the sprite.
+    pub fn palette(&self) -> Option<u16> {
+        self.palette
+    }
+
+    /// Which things it is drawn over.
+    pub fn layer(&self) -> Layer {
+        self.layer
+    }
+
+    fn move_pixels(&mut self, (x, y): (i16, i16)) {
+        self.x += i32::from(x) << 16;
+        self.y += i32::from(y) << 16;
+    }
+
+    fn show(&mut self, program: &Program, table: u32, pose: u8) -> Result<(), DataError> {
+        let address = table + u32::from(word(program, table + 2 * u32::from(pose))?);
+        self.pose = Pose::read(program, address)?;
+        self.timer = self.pose.duration;
+        Ok(())
+    }
+
+    fn animate(&mut self, program: &Program) -> Result<(), DataError> {
+        self.timer = self.timer.wrapping_sub(1);
+        if self.timer == 0 {
+            self.pose = Pose::read(program, self.pose.next(program)?)?;
+            self.timer = self.pose.duration;
+        }
+        Ok(())
+    }
+
+    /// Goes to the head or the body of a player.
+    fn go_to(&mut self, program: &Program, fighter: &Fighter, part: u8) -> Result<(), DataError> {
+        let table =
+            PLACES + u32::from(word(program, PLACES + 2 * u32::from(fighter.character.index))?);
+        let raw = word(program, table + u32::from(part))?;
+        let [x, y] = raw.to_be_bytes().map(|byte| i16::from(byte as i8));
+        let (from_x, from_y) = place(fighter);
+        self.x = i32::from(from_x + if fighter.faces_right { -x } else { x }) << 16;
+        self.y = i32::from(from_y + y) << 16;
+        Ok(())
+    }
+
+    /// Advances one step. Returns false when it is no longer there.
+    fn step(&mut self, around: &Surroundings, rng: &mut Rng) -> Result<bool, DataError> {
+        let &Surroundings { program, fighters, camera, clock, shaking } = around;
+        self.visible = false;
+        let fighter = &fighters[self.owner];
+        let now = place(fighter);
+        match (self.phase, self.kind) {
+            (Phase::Ending, _) => return Ok(false),
+            (_, Kind::SlowMotion) => return Ok(fighter.slows_down),
+            (_, Kind::Quake) => return Ok(shaking),
+            (Phase::New, Kind::Spark(kind)) => {
+                let start = SPARK_STARTS + u32::from(rng.next() & 0xC);
+                let start = [start, start + 2].map(|at| word(program, at));
+                self.move_pixels((start[0]? as i16, start[1]? as i16));
+                self.show(program, SPARKS, kind)?;
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Spark(kind)) => {
+                self.animate(program)?;
+                if self.pose.flags & 0x8000 != 0 {
+                    self.phase = Phase::Ending;
+                } else {
+                    let changes = kind < BLOCKED && self.pose.flags & 0xFF != 0;
+                    self.palette = changes.then_some(SPARK_PALETTES[self.owner]);
+                    self.visible = true;
+                }
+            }
+            (Phase::New, Kind::Piece { pose, steps, .. }) => {
+                self.show(program, PIECES, pose)?;
+                self.go_to(program, fighter, pose & 2)?;
+                self.faces_right = fighter.faces_right;
+                let number = u32::from(rng.next());
+                let jitter = |number| {
+                    let address = JITTER + number % 8;
+                    program.u8(address).ok_or(DataError { address }).map(|byte| byte as i8)
+                };
+                self.move_pixels((jitter(number)?.into(), jitter(number >> 3)?.into()));
+                self.kind = Kind::Piece { pose, steps, last: now };
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Piece { pose, steps, last }) => {
+                self.layer = Layer::Player(self.owner);
+                self.move_pixels((now.0 - last.0, now.1 - last.1));
+                self.kind = Kind::Piece { pose, steps: steps - 1, last: now };
+                if self.pose.flags & 0xFF != 0 || steps == 1 {
+                    self.phase = Phase::Ending;
+                }
+                self.animate(program)?;
+                self.visible = true;
+            }
+            (Phase::New, Kind::Star { number, long, waits: true, velocity, center, last }) => {
+                self.kind = Kind::Star { number, long, waits: false, velocity, center, last };
+            }
+            (Phase::New, Kind::Star { number, long, .. }) => {
+                self.show(program, PIECES, 4 + u8::from(long))?;
+                self.go_to(program, fighter, 4)?;
+                let center = (self.pixel_x(), self.pixel_y());
+                let start = STARS + 8 * u32::from(number);
+                let start = [0, 2, 4, 6].map(|at| word(program, start + at));
+                let [x, speed_x, y, speed_y] = start;
+                self.move_pixels((x? as i16, y? as i16));
+                let velocity = (speed_x? as i16, speed_y? as i16);
+                self.kind = Kind::Star { number, long, waits: false, velocity, center, last: now };
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Star { number, long, waits, mut velocity, mut center, last }) => {
+                if !fighter.dizzy || !matches!(fighter.state, State::Hurt(_) | State::Thrown(_)) {
+                    self.phase = Phase::Ending;
+                }
+                velocity.0 += if self.pixel_x() < center.0 { 0x100 } else { -0x100 };
+                velocity.1 += if self.pixel_y() < center.1 { 0x40 } else { -0x40 };
+                let moved = (now.0 - last.0, now.1 - last.1);
+                self.move_pixels(moved);
+                center = (center.0 + moved.0, center.1 + moved.1);
+                // They go in circles around the head.
+                self.faces_right = velocity.0 >= 0;
+                self.layer = if self.faces_right { Layer::Back } else { Layer::Front };
+                let pose = 4 + 2 * u8::from(self.faces_right) + u8::from(long);
+                self.show(program, PIECES, pose)?;
+                self.x += i32::from(velocity.0) << 8;
+                self.y += i32::from(velocity.1) << 8;
+                if !long {
+                    self.palette = Some(STAR_PALETTES[usize::from(clock / 2 % 4)]);
+                }
+                self.kind = Kind::Star { number, long, waits, velocity, center, last: now };
+                self.visible = true;
+            }
+            (Phase::New, Kind::Dust { path, wait: Some(wait), start, to_right }) if wait > 0 => {
+                self.kind = Kind::Dust { path, wait: Some(wait - 1), start, to_right };
+                if wait == 1 {
+                    self.phase = Phase::Moving;
+                }
+            }
+            (Phase::New, Kind::Dust { .. }) => self.phase = Phase::Moving,
+            (Phase::Moving, Kind::Dust { path, wait, start, to_right }) => {
+                let start = if wait.is_some() { now } else { start };
+                let [x, y, pose] = program.bytes::<3>(path).ok_or(DataError { address: path })?;
+                let x = i16::from(x as i8);
+                let x = start.0 + if to_right { x } else { -x };
+                self.x = i32::from(x) << 16;
+                self.y = i32::from(start.1 + i16::from(y as i8)) << 16;
+                self.kind = Kind::Dust { path: path + 3, wait, start, to_right };
+                match pose as i8 {
+                    0 => {}
+                    1.. => {
+                        self.show(program, DUST, pose)?;
+                        self.visible = true;
+                    }
+                    _ => self.phase = Phase::Ending,
+                }
+            }
+        }
+        self.visible &= (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
+            && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
+        Ok(true)
+    }
+}
+
+/// The places of what the stage has over the background.
+pub(crate) const STAGE_PLACES: core::ops::Range<u8> = 41..58;
+
+/// All of them, each one with a place in memory (`0x2370`). The places say in which order they
+/// go and are drawn. The one that was freed last is used first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Effects {
+    /// In the order of their places.
+    placed: Vec<(u8, Effect)>,
+    free: Vec<u8>,
+}
+
+/// What effects can look at.
+pub(super) struct Surroundings<'a> {
+    pub program: &'a Program,
+    pub fighters: &'a [Fighter; 2],
+    pub camera: &'a Camera,
+    pub clock: u8,
+    /// The ground goes on shaking.
+    pub shaking: bool,
+}
+
+impl Effects {
+    /// The free places when a fight starts. The stage and the health bars have the others, up to
+    /// the one that `ROUND` has just left.
+    pub fn new() -> Self {
+        Self {
+            placed: Vec::new(),
+            free: (0..STAGE_PLACES.start).chain([STAGE_PLACES.end]).collect(),
+        }
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (u8, &Effect)> {
+        self.placed.iter().map(|(place, effect)| (*place, effect))
+    }
+
+    /// Takes a place for something that is not here.
+    pub fn take_place(&mut self) -> Option<u8> {
+        self.free.pop()
+    }
+
+    pub fn leave_place(&mut self, place: u8) {
+        self.free.push(place);
+    }
+
+    /// Nothing starts without a free place.
+    pub fn push(&mut self, effect: Effect) {
+        let Some(place) = self.free.pop() else { return };
+        let at = self.placed.partition_point(|(other, _)| *other < place);
+        self.placed.insert(at, (place, effect));
+    }
+
+    /// The effects of a hit.
+    pub fn push_hit(&mut self, hit: Hit) {
+        if hit.slows_down {
+            self.push(Effect::hidden(Kind::SlowMotion, hit.victim));
+        }
+        self.push(hit.spark);
+    }
+
+    /// Advances one step.
+    pub fn step(&mut self, around: &Surroundings, rng: &mut Rng) -> Result<(), DataError> {
+        for (place, mut effect) in core::mem::take(&mut self.placed) {
+            if effect.step(around, rng)? {
+                self.placed.push((place, effect));
+            } else {
+                self.free.push(place);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a hit shows.
+pub(super) struct Hit {
+    pub spark: Effect,
+    pub victim: usize,
+    pub slows_down: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fight::{Fight, fighter};
+    use alloc::vec;
+
+    /// Every pose lasts one step, and the second one of a spark is the last. The dust goes 5
+    /// pixels ahead and 2 up.
+    fn program() -> Program {
+        let mut data = vec![0; 0x2_0000];
+        let mut put = |at: u32, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        put(SPARK_STARTS, &[3, 4, 3, 4, 3, 4, 3, 4]);
+        put(SPARKS, &[0x40; 5]);
+        put(SPARKS + 0x40, &[1, 0]);
+        put(SPARKS + 0x40 + 24, &[2, 1]);
+        put(SPARKS + 0x40 + 48, &[1, 0x8000]);
+        put(SLIDE_DUST, &[0x0502, 0x0105, 0x02FF]);
+        put(DUST, &[0x20, 0x20]);
+        put(DUST + 0x20, &[9]);
+        Program::new(data)
+    }
+
+    fn step(
+        effects: &mut Effects,
+        program: &Program,
+        fighters: &[Fighter; 2],
+        camera_x: i16,
+    ) -> Option<(i16, i16, Option<u16>)> {
+        let camera = Camera { x: camera_x, ..Fight::new([fighter::TEST; 2], Rng::POWER_ON).camera };
+        let around = Surroundings { program, fighters, camera: &camera, clock: 0, shaking: false };
+        effects.step(&around, &mut Rng::POWER_ON.clone()).unwrap();
+        let (_, one) = effects.iter().next()?;
+        one.pose().map(|_| (one.pixel_x(), one.pixel_y(), one.palette()))
+    }
+
+    #[test]
+    fn a_spark_appears_near_the_hit_and_ends_with_its_poses() {
+        let program = program();
+        let fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
+        for (kind, palette) in [(0, Some(0xE)), (BLOCKED, None)] {
+            let mut effects = Effects::new();
+            effects.push(Effect::spark(kind, 1, (600, 100), true));
+            let mut seen = Vec::new();
+            while effects.iter().next().is_some() {
+                seen.push(step(&mut effects, &program, &fighters, 448));
+            }
+            let at = Some((603, 104, palette));
+            assert_eq!(seen, [None, at, at, None, None]);
+        }
+        // Too far to be seen.
+        let mut effects = Effects::new();
+        effects.push(Effect::spark(0, 1, (600, 100), true));
+        assert!((0..4).all(|_| step(&mut effects, &program, &fighters, 0).is_none()));
+    }
+
+    #[test]
+    fn dust_follows_who_slides_after_a_while() {
+        let program = program();
+        let mut fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
+        let mut effects = Effects::new();
+        effects.push(Effect::slide_dust(0, &fighters[1]));
+        for _ in 0..SLIDE_TIMES[0] {
+            assert_eq!(step(&mut effects, &program, &fighters, 448), None);
+        }
+        fighters[1].x += 10 << 16;
+        let x = fighters[1].pixel_x() + if fighters[1].faces_right { 5 } else { -5 };
+        assert_eq!(step(&mut effects, &program, &fighters, 448), Some((x, 42, None)));
+    }
+
+    #[test]
+    fn the_place_that_was_freed_last_is_used_first() {
+        let program = program();
+        let mut fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
+        fighters[0].slows_down = true;
+        let mut effects = Effects::new();
+        let places = |effects: &Effects| effects.iter().map(|(at, _)| at).collect::<Vec<_>>();
+        for owner in [0, 1, 0] {
+            effects.push(Effect::hidden(Kind::SlowMotion, owner));
+        }
+        assert_eq!(places(&effects), [39, 40, 58]);
+        // The one of the player who is not waiting ends.
+        step(&mut effects, &program, &fighters, 448);
+        assert_eq!(places(&effects), [39, 58]);
+        assert_eq!(effects.take_place(), Some(40));
+        effects.push(Effect::hidden(Kind::SlowMotion, 0));
+        assert_eq!(places(&effects), [38, 39, 58]);
+        effects.leave_place(40);
+        (0..100).for_each(|_| effects.push(Effect::hidden(Kind::SlowMotion, 0)));
+        assert_eq!(effects.iter().count(), 42);
+    }
+}

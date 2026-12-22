@@ -87,13 +87,13 @@ impl Fighter {
     /// Falls after the last hit and stays on the floor (`0x2C1F4`).
     pub(super) fn advance_defeat(
         &mut self,
-        world: &World,
+        world: &mut World,
         phase: DefeatPhase,
     ) -> Result<(), DataError> {
         match phase {
             DefeatPhase::Start | DefeatPhase::Fall => {
                 self.state = State::Defeated(DefeatPhase::Fall);
-                if self.tumble(world.program, Fall::LastHit)? {
+                if self.tumble(world, Fall::LastHit)? {
                     self.state = State::Defeated(DefeatPhase::Down);
                     self.scene_ended = true;
                 }
