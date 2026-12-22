@@ -1,0 +1,70 @@
+# Started by hand: builds, publishes a GitHub release with the builds, and puts the web
+# version in GitHub Pages. In the repository settings, Pages must have "GitHub Actions" as
+# its source.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Part of the version to increase
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all the tags
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: fightnow-*
+          path: packages
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ inputs.version }}
+        run: |
+          version=$(git tag | tools/next_version.sh "$PART")
+          gh release create "$version" packages/* \
+            --target "$GITHUB_SHA" --title "$version" --generate-notes
+          echo "Released $version" >> "$GITHUB_STEP_SUMMARY"
+
+  pages:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: fightnow-web
+          path: packages
+      - run: mkdir site && tar -xzf packages/fightnow-web.tar.gz -C site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5

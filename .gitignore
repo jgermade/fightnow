@@ -3,6 +3,7 @@
 
 # Build output
 /target/
+/dist/
 __pycache__/
 
 # User-supplied ROMs and anything derived from them. Never commit these.

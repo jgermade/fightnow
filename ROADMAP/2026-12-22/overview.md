@@ -138,7 +138,8 @@ Added on 2026-12-22 from the first research pass
    from scratch. SF2Recomp is a reference only.
 2. **How is slowdown compared?** Proposal: compare per game-logic step and take the
    original's skipped steps from the MAME dump, instead of modeling 68000 timing.
-3. **SDL3 only on the desktop?** Proposal: yes, with a thin page over browser APIs on the web.
+3. **SDL3 only on the desktop?** Closed on 2026-12-22 by the user: yes, with a thin page over
+   browser APIs on the web.
 4. **Project license.** Needed before accepting any GPL-2.0 code.
 
 ## First step

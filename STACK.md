@@ -14,11 +14,14 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 |---|---|
 | Core simulation | Rust, no platform dependencies |
 | Desktop | SDL3 |
-| Web | WebAssembly |
-| FM synthesis (YM2151) | [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) over FFI |
+| Web | WebAssembly and browser APIs, without SDL3 or Emscripten |
+| FM synthesis (YM2151) | [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) over FFI, copied into the repository with its license |
 | Sound board (Z80, OKI MSM6295) | Emulated |
 
 ## Verification commands
+
+`make install` prepares the toolchain and `make test` runs what follows under *Rust* and *Web*
+(the latter only with the user's set). `make build` leaves everything in `dist/`.
 
 ### Rust
 
@@ -57,13 +60,21 @@ cargo run --release -p fightnow-viewer -- html roms/sf2.zip dumps/ryu.html
 Writes a page with Ryu's animations and boxes, to open in a browser. It contains graphics
 from the ROM: keep it in `dumps/`.
 
-### Web prototype
+### Web
 
 ```bash
-rustup target add wasm32-unknown-unknown    # once
-tools/check_web.sh                          # needs Node.js and the user's set
-python3 -m http.server -d target/web        # to try it, after the check or build_web.sh
+tools/check_web.sh    # needs Node.js and the user's set
+make up               # to try it, at http://localhost:8000
 ```
+
+## Releases
+
+- `.github/workflows/build.yml` tests and builds every commit to `main`, without the ROM.
+- `.github/workflows/release.yml` is started by hand on `main`, choosing which part of the
+  version to increase. It runs the build, publishes a GitHub release with the packages and
+  deploys the web version to GitHub Pages.
+- Git tags (`v1.2.3`) are the only record of the version; the crates stay at `0.0.0`.
+- The Rust version is fixed in `rust-toolchain.toml`.
 
 ## Boundaries and invariants
 

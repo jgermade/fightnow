@@ -1,0 +1,72 @@
+# Tests and builds everything. The user's ROM set is not available here, so the tests that
+# need it are reported as ignored.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make install
+      - run: make test
+
+  native:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: windows-latest, name: windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      NAME: fightnow-viewer-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install make if it is missing
+        if: runner.os == 'Windows'
+        run: command -v make || choco install make --yes --no-progress
+      - run: make install
+      - run: make build-native
+      - name: Pack
+        run: |
+          mkdir packages
+          if [[ $RUNNER_OS == Windows ]]; then
+            7z a "packages/$NAME.zip" ./dist/bin/*
+          else
+            tar -czf "packages/$NAME.tar.gz" -C dist/bin .
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: packages/*
+          if-no-files-found: error
+
+  web:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make install
+      - run: make build-web
+      - name: Pack
+        run: |
+          mkdir packages
+          tar -czf packages/fightnow-web.tar.gz -C dist/web .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fightnow-web
+          path: packages/*
+          if-no-files-found: error

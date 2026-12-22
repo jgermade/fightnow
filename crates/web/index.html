@@ -2,20 +2,27 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Web build prototype</title>
+<title>fightnow</title>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
     padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
   /* The arcade monitor shows the 384x224 pixels as 4:3. */
-  canvas { width: min(calc(100vw - 2rem), 768px); aspect-ratio: 4 / 3; image-rendering: pixelated;
+  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 19rem) * 4 / 3));
+    justify-self: center; aspect-ratio: 4 / 3; image-rendering: pixelated;
     background: #000; }
+  h1 { margin: 0; font-size: 1.5rem; }
   p { margin: 0; max-width: 768px; }
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
-<label>Your <code>sf2.zip</code> <input type="file" id="file" accept=".zip"></label>
+<h1>fightnow</h1>
+<p>An early prototype: for now you can only move Ryu. To play you need your own ROM set of
+  <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
+  <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
+  browser.</p>
+<label>ROM set: <input type="file" id="file" accept=".zip"></label>
 <canvas id="canvas" width="384" height="224"></canvas>
-<p>Arrows or gamepad to move, Z or the first button for a hadouken. The file stays in your browser.</p>
+<p>Arrows or gamepad to move, Z or the first button for a hadouken.</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.

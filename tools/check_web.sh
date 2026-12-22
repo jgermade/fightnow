@@ -9,7 +9,7 @@ rom=$(realpath "${1:-$root/roms/sf2.zip}")
 "$root/tools/build_web.sh"
 cd "$root"
 native=$(cargo run --quiet --release -p fightnow-web --example self_check -- "$rom")
-web=$(node --input-type=module - "$rom" target/web/fightnow_web.wasm <<'JS'
+web=$(node --input-type=module - "$rom" dist/web/fightnow_web.wasm <<'JS'
 import { readFileSync } from "node:fs";
 const [rom, wasm] = process.argv.slice(2).map(path => readFileSync(path));
 const { instance: { exports: core } } = await WebAssembly.instantiate(wasm);
