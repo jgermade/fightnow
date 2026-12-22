@@ -1,0 +1,21 @@
+[package]
+name = "fightnow-web"
+description = "Prototype of the web build: the core in WebAssembly, driven by a small page"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fightnow-core = { path = "../core" }
+
+# Same as the workspace, except that exporting functions to JavaScript needs
+# `#[unsafe(no_mangle)]`, which counts as unsafe code. There are no unsafe blocks.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

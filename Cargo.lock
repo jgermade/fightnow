@@ -12,3 +12,10 @@ version = "0.0.0"
 dependencies = [
  "fightnow-core",
 ]
+
+[[package]]
+name = "fightnow-web"
+version = "0.0.0"
+dependencies = [
+ "fightnow-core",
+]

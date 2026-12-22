@@ -8,7 +8,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned; so far: MAME tooling, ROM data in the core, and a viewer)
+## Stack (planned; so far: MAME tooling, ROM data in the core, a viewer, and a web prototype)
 
 | Piece | Choice |
 |---|---|
@@ -56,6 +56,14 @@ cargo run --release -p fightnow-viewer -- html roms/sf2.zip dumps/ryu.html
 
 Writes a page with Ryu's animations and boxes, to open in a browser. It contains graphics
 from the ROM: keep it in `dumps/`.
+
+### Web prototype
+
+```bash
+rustup target add wasm32-unknown-unknown    # once
+tools/check_web.sh                          # needs Node.js and the user's set
+python3 -m http.server -d target/web        # to try it, after the check or build_web.sh
+```
 
 ## Boundaries and invariants
 

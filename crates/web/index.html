@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web build prototype</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
+    padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
+  /* The arcade monitor shows the 384x224 pixels as 4:3. */
+  canvas { width: min(calc(100vw - 2rem), 768px); aspect-ratio: 4 / 3; image-rendering: pixelated;
+    background: #000; }
+  p { margin: 0; max-width: 768px; }
+  #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
+</style>
+<label>Your <code>sf2.zip</code> <input type="file" id="file" accept=".zip"></label>
+<canvas id="canvas" width="384" height="224"></canvas>
+<p>Arrows or gamepad to move, Z or the first button for a hadouken. The file stays in your browser.</p>
+<p id="status" role="status">Choose the ROM set to start.</p>
+<script type="module">
+// 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
+const FRAME_MS = 167680 / 1e4;
+const LEFT = 1, RIGHT = 2, DOWN = 4, PUNCH = 8;
+const KEYS = { ArrowLeft: LEFT, ArrowRight: RIGHT, ArrowDown: DOWN, KeyZ: PUNCH };
+
+const context = document.getElementById("canvas").getContext("2d");
+const status = document.getElementById("status");
+const { instance: { exports: core } } =
+  await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
+const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, length);
+const failure = () => new TextDecoder().decode(
+  new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
+
+let keys = 0;
+addEventListener("keydown", event => {
+  if (KEYS[event.code]) { keys |= KEYS[event.code]; event.preventDefault(); }
+});
+addEventListener("keyup", event => { keys &= ~(KEYS[event.code] ?? 0); });
+addEventListener("blur", () => { keys = 0; });
+
+function inputs() {
+  let held = keys;
+  for (const pad of navigator.getGamepads()) {
+    if (!pad) continue;
+    const [x = 0, y = 0] = pad.axes, on = i => pad.buttons[i]?.pressed;
+    if (x < -.5 || on(14)) held |= LEFT;
+    if (x > .5 || on(15)) held |= RIGHT;
+    if (y > .5 || on(13)) held |= DOWN;
+    if (on(0)) held |= PUNCH;
+  }
+  return held;
+}
+
+let before = 0, pending = 0, running = false;
+let frames = 0, busy = 0, since = 0;
+function tick(now) {
+  if (!running) return;
+  // After a pause, such as a hidden tab, go on from where it was.
+  pending = Math.min(pending + now - before, 4 * FRAME_MS);
+  before = now;
+  const start = performance.now();
+  let drawn = false;
+  for (; pending >= FRAME_MS; pending -= FRAME_MS, frames++, drawn = true) {
+    if (!core.frame(inputs())) { status.textContent = failure(); running = false; return; }
+  }
+  if (drawn) context.putImageData(new ImageData(bytes(core.picture(), 384 * 224 * 4), 384), 0, 0);
+  busy += performance.now() - start;
+  if (now - since >= 1000) {
+    status.textContent = `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +
+      `${(busy / frames).toFixed(2)} ms each`;
+    frames = busy = 0; since = now;
+  }
+  requestAnimationFrame(tick);
+}
+
+document.getElementById("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  running = false;
+  const data = new Uint8Array(await file.arrayBuffer());
+  const at = core.upload_buffer(data.length);
+  bytes(at, data.length).set(data);
+  if (!core.load_rom()) { status.textContent = failure(); return; }
+  event.target.blur();
+  requestAnimationFrame(now => {
+    before = since = now; pending = frames = busy = 0; running = true; tick(now);
+  });
+});
+</script>
+</html>

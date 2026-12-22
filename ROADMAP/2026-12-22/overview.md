@@ -76,7 +76,7 @@ scripted dump is reproducible; a full fight is still to be recorded.)*
 
 **Done when:** the viewer visually matches MAME. *(Met on 2026-12-22: no different pixel in
 4,822 frames. See the [record](../../RECORD/2026-12-22.phase-1-graphics.completed.md). The web
-build prototype that the risk table places in this phase is still to be done.)*
+build prototype that the risk table placed in this phase was also done.)*
 
 ### 2. Simulation
 
@@ -127,7 +127,7 @@ therefore needed from this phase on, as the only exception to "Ryu first".)*
 | Excessive scope | Do not go beyond Ryu until Phase 4 is closed |
 | Capcom claim | Own name, no assets or logos, no monetization (reduces the risk, does not remove it) |
 | *Added:* the original slows down with 68000 load, which a reimplementation does not model | Decide before Phase 2 how "matches frame by frame" treats slowdown |
-| *Added:* linking ymfm (C++) and SDL3 with Rust for the web may not work on the usual Rust WebAssembly target | Prototype the web build during Phase 1, not in Phase 4 |
+| *Added:* linking ymfm (C++) and SDL3 with Rust for the web may not work on the usual Rust WebAssembly target | Prototyped on 2026-12-22 ([record](../../RECORD/2026-12-22.web-prototype.WIP.md)): core and ymfm work there; SDL3 was not tried and is not needed on the web |
 
 ## Open decisions
 
@@ -138,12 +138,12 @@ Added on 2026-12-22 from the first research pass
    from scratch. SF2Recomp is a reference only.
 2. **How is slowdown compared?** Proposal: compare per game-logic step and take the
    original's skipped steps from the MAME dump, instead of modeling 68000 timing.
-3. **Project license.** Needed before accepting any GPL-2.0 code.
+3. **SDL3 only on the desktop?** Proposal: yes, with a thin page over browser APIs on the web.
+4. **Project license.** Needed before accepting any GPL-2.0 code.
 
 ## First step
 
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the web build prototype (see the risks), locating the RNG, and open decision 2
-before Phase 2.
+**Next:** locating the RNG, and open decision 2 before Phase 2.

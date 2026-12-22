@@ -1,0 +1,101 @@
+//! Functions called from JavaScript. The page fills or reads the buffers they point to.
+//! Pointers stop being valid when a function that changes the same buffer is called.
+#![allow(unsafe_code)]
+
+use crate::demo::{Demo, SCREEN};
+use fightnow_core::rom::RomSet;
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct State {
+    upload: Vec<u8>,
+    demo: Option<Demo>,
+    picture: Vec<u8>,
+    error: String,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+/// Keeps the error, if any, for the page to show. Returns 1 if all went well.
+fn finish(state: &mut State, result: Result<(), String>) -> u32 {
+    state.error = result.err().unwrap_or_default();
+    state.error.is_empty().into()
+}
+
+/// Makes room for a file and returns where to write it.
+#[unsafe(no_mangle)]
+pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|state| {
+        state.upload = vec![0; size];
+        state.upload.as_mut_ptr()
+    })
+}
+
+/// Reads the uploaded zip and starts the demo.
+#[unsafe(no_mangle)]
+pub extern "C" fn load_rom() -> u32 {
+    STATE.with_borrow_mut(|state| {
+        let data = std::mem::take(&mut state.upload);
+        let demo = RomSet::from_zip(&data)
+            .map_err(|e| e.to_string())
+            .and_then(|rom| Demo::new(rom).map_err(|e| e.to_string()));
+        let result = demo.map(|demo| state.demo = Some(demo));
+        finish(state, result)
+    })
+}
+
+/// Advances one frame and draws it.
+#[unsafe(no_mangle)]
+pub extern "C" fn frame(inputs: u32) -> u32 {
+    STATE.with_borrow_mut(|state| {
+        state.picture.resize(SCREEN.0 * SCREEN.1 * 4, 0);
+        let result = match &mut state.demo {
+            Some(demo) => demo.step(inputs).and_then(|()| demo.draw(&mut state.picture)),
+            None => return finish(state, Err("no ROM loaded".into())),
+        };
+        finish(state, result.map_err(|e| e.to_string()))
+    })
+}
+
+/// Where the last picture is: 384 x 224 pixels in RGBA.
+#[unsafe(no_mangle)]
+pub extern "C" fn picture() -> *const u8 {
+    STATE.with_borrow(|state| state.picture.as_ptr())
+}
+
+/// Where the text of the last error is, in UTF-8.
+#[unsafe(no_mangle)]
+pub extern "C" fn error_text() -> *const u8 {
+    STATE.with_borrow(|state| state.error.as_ptr())
+}
+
+/// Length of the text of the last error.
+#[unsafe(no_mangle)]
+pub extern "C" fn error_length() -> usize {
+    STATE.with_borrow(|state| state.error.len())
+}
+
+/// See [`Demo::self_check`]. Returns 0 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn self_check() -> u32 {
+    STATE.with_borrow_mut(|state| {
+        state.demo.as_mut().and_then(|demo| demo.self_check().ok()).unwrap_or(0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_reach_the_page() {
+        assert_eq!(frame(0), 0);
+        assert_eq!(STATE.with_borrow(|s| s.error.clone()), "no ROM loaded");
+        upload_buffer(10);
+        assert_eq!(load_rom(), 0);
+        assert_eq!(STATE.with_borrow(|s| s.error.clone()), "not a zip file");
+        assert_eq!((self_check(), error_length()), (0, "not a zip file".len()));
+    }
+}
