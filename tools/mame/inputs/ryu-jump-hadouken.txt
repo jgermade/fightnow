@@ -1,0 +1,25 @@
+# Ryu (1P) vs. Ken (2P), who stands still. Two-player match from power-on.
+# Neutral jump, forward jump, back jump and a jab hadouken.
+# Player control starts at frame 1811. Run at least 2300 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+# Neutral jump
+1850 1853 p1_up
+
+# Forward jump
+1930 1933 p1_up
+1930 1933 p1_right
+
+# Back jump
+2010 2013 p1_up
+2010 2013 p1_left
+
+# Hadouken: down, down-forward, forward + jab
+2100 2107 p1_down
+2104 2111 p1_right
+2110 2113 p1_lp

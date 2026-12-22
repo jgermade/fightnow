@@ -1,0 +1,10 @@
+# Ryu (1P) walks forward and then back; Ken (2P) stands still. Run at least 1960 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+1850 1879 p1_right
+1900 1939 p1_left

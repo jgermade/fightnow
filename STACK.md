@@ -8,7 +8,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned, nothing is implemented yet)
+## Stack (planned; only the MAME tooling exists)
 
 | Piece | Choice |
 |---|---|
@@ -20,7 +20,17 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 
 ## Verification commands
 
-None yet: there is no code. Add them here together with the first crate.
+They need MAME (0.264 was used so far; Ubuntu package `mame`) and the user's set in
+`roms/sf2.zip`. Neither is available in hosted CI.
+
+```bash
+FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-jump-hadouken.txt 2300 dumps/ryu-jump-hadouken.csv
+FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-walk.txt 1960 dumps/ryu-walk.csv
+tools/check_motion.py roms/sf2.zip dumps/ryu-jump-hadouken.csv
+tools/check_motion.py roms/sf2.zip dumps/ryu-walk.csv
+```
+
+Add the Rust commands here together with the first crate.
 
 ## Boundaries and invariants
 
@@ -34,4 +44,5 @@ None yet: there is no code. Add them here together with the first crate.
   clock and no I/O inside the simulation.
 - **MAME is the oracle**: behavior is not called faithful until compared with it.
 - **Mods can be turned off**, and with all of them off the game behaves like the original.
-- **Do not start other characters** until Phase 4 is closed with Ryu.
+- **Do not start other characters** until Phase 4 is closed with Ryu. Ken is the only
+  exception: the game does not allow Ryu vs. Ryu.

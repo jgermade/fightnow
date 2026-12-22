@@ -60,10 +60,12 @@ gantt
 - [ ] Try [SF2Recomp](https://github.com/Xalcker/SF2Recomp) and review its widescreen
       documentation. (Documentation reviewed; not built or run, which needs the ROM.)
 - [ ] Find disassemblies and documentation of the data structures. (Started.)
-- [ ] Set up MAME with Lua scripts that dump positions, states, health and RNG.
+- [ ] Set up MAME with Lua scripts that dump positions, states, health and RNG. (Done for
+      position, pose and health; states and RNG are missing.)
 - [ ] Settle the open decisions below.
 
-**Done when:** there is a reproducible dump of a fight with recorded inputs.
+**Done when:** there is a reproducible dump of a fight with recorded inputs. *(A first
+scripted dump is reproducible; a full fight is still to be recorded.)*
 
 ### 1. Graphics
 
@@ -82,7 +84,9 @@ gantt
 - [ ] RNG and the quirks that affect combos.
 - [ ] Automatic comparator against the MAME dumps.
 
-**Done when:** Ryu vs. Ryu matches frame by frame in several recorded matches.
+**Done when:** Ryu vs. Ken matches frame by frame in several recorded matches. *(Changed
+from Ryu vs. Ryu: the `sf2` set does not let both players pick the same character. Ken is
+therefore needed from this phase on, as the only exception to "Ryu first".)*
 
 ### 3. Audio
 
@@ -128,13 +132,15 @@ gantt
 Added on 2026-12-22 from the first research pass
 ([record](../../RECORD/2026-12-22.phase-0-research.WIP.md)).
 
-1. **Reimplement, or build on SF2Recomp?** According to its documentation, SF2Recomp
-   already covers much of the goal. This plan keeps the reimplementation, as written.
+1. **Reimplement, or build on SF2Recomp?** Closed on 2026-12-22 by the user: reimplement
+   from scratch. SF2Recomp is a reference only.
 2. **How is slowdown compared?** Proposal: compare per game-logic step and take the
    original's skipped steps from the MAME dump, instead of modeling 68000 timing.
 3. **Project license.** Needed before accepting any GPL-2.0 code.
 
 ## First step
 
-Record in MAME a jump and a hadouken by Ryu, dump his position on every frame, and locate
-in the ROM the tables that produce them. Requires the user's ROM.
+Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
+ROM tables that produce the movement and the animation. See the record.
+
+**Next:** the ROM loader and tile decoding of Phase 1, and locating the RNG.
