@@ -1,0 +1,9 @@
+[package]
+name = "fightnow-core"
+description = "Platform-independent core: reads the user's CPS1 ROM set and interprets its data"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -8,7 +8,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned; only the MAME tooling exists)
+## Stack (planned; so far there is the MAME tooling and the start of the core)
 
 | Piece | Choice |
 |---|---|
@@ -20,7 +20,21 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 
 ## Verification commands
 
-They need MAME (0.264 was used so far; Ubuntu package `mame`) and the user's set in
+### Rust
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Tests that need the user's set are reported as *ignored*, with the reason, when
+`roms/sf2.zip` is missing; `FIGHTNOW_ROM` points them to another file. All other tests use
+synthetic data.
+
+### Against MAME
+
+These need MAME (0.264 was used so far; Ubuntu package `mame`) and the user's set in
 `roms/sf2.zip`. Neither is available in hosted CI.
 
 ```bash
@@ -30,8 +44,6 @@ tools/check_motion.py roms/sf2.zip dumps/ryu-jump-hadouken.csv
 tools/check_motion.py roms/sf2.zip dumps/ryu-walk.csv
 ```
 
-Add the Rust commands here together with the first crate.
-
 ## Boundaries and invariants
 
 - **No Capcom assets in the repository**: no ROMs, no extracted data, no captures, no
@@ -40,6 +52,7 @@ Add the Rust commands here together with the first crate.
 - **No GPL code without a license decision.** SF2Recomp is GPL-2.0: do not copy or
   translate its code. Facts learned from its documentation must be cited and then checked
   against the ROM or MAME before the code relies on them.
+- **The core has no platform dependencies**: `crates/core` is `no_std` and does no I/O.
 - **The core is deterministic**: integer or fixed-point arithmetic, fixed time step, no
   clock and no I/O inside the simulation.
 - **MAME is the oracle**: behavior is not called faithful until compared with it.
