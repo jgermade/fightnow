@@ -8,25 +8,34 @@ use fightnow_web::demo::{Demo, SCREEN};
 fn ryu_moves_to_the_right() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut demo = Demo::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
-    let mut leftmost = |inputs, frames| {
-        (0..frames).for_each(|_| demo.step(inputs).unwrap());
-        let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
-        demo.draw(&mut picture).unwrap();
-        let background = picture[..4].to_vec();
-        // Under the health bars.
-        let used = picture[SCREEN.0 * 24 * 4..]
-            .chunks_exact(4)
-            .enumerate()
-            .filter(|(_, pixel)| *pixel != background);
-        used.map(|(i, _)| i % SCREEN.0).min().expect("Ryu is on the screen")
+    let mut walk = |frames| {
+        (0..frames).for_each(|_| demo.step(input::RIGHT.into()).unwrap());
+        demo.fight().fighters[0].pixel_x()
     };
     // The players cannot move until the round starts.
-    let start = leftmost(0, 1);
-    let waiting = leftmost(input::RIGHT.into(), 50);
-    assert!(waiting.abs_diff(start) < 5, "from {start} to {waiting}");
-    leftmost(0, 10);
-    let end = leftmost(input::RIGHT.into(), 20);
+    let start = walk(1);
+    assert_eq!(walk(50), start);
+    walk(10);
+    let end = walk(20);
     assert!((30..70).contains(&(end - start)), "from {start} to {end}");
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_stage_fills_the_screen() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let mut demo = Demo::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+    // From one end of the stage to the other.
+    for side in [input::LEFT, input::RIGHT] {
+        let both = u32::from(side) << 16 | u32::from(side);
+        (0..300).for_each(|_| demo.step(both).unwrap());
+        demo.draw(&mut picture).unwrap();
+        let sky = &picture[SCREEN.0 * 40 * 4..SCREEN.0 * 41 * 4];
+        assert!(sky.chunks_exact(4).all(|pixel| pixel[..3] != [0; 3]));
+    }
+    let camera = demo.fight().camera;
+    assert_eq!(camera.x, camera.x_range.1);
 }
 
 #[test]
@@ -39,8 +48,8 @@ fn a_round_follows_a_knockout() {
     for frame in 0..6000 {
         let kick = frame % 80 == 40;
         demo.step(if kick { input::HIGH_KICK } else { input::RIGHT }.into()).unwrap();
-        if wins.last() != Some(&demo.wins()) {
-            wins.push(demo.wins());
+        if wins.last() != Some(&demo.fight().wins) {
+            wins.push(demo.fight().wins);
         }
     }
     assert!(wins.starts_with(&[[0, 0], [1, 0], [2, 0], [0, 0]]), "{wins:?}");

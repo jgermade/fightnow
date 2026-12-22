@@ -240,6 +240,8 @@ pub struct Fight {
     outcome: Option<Outcome>,
     /// See [`has_ended`](Self::has_ended).
     ended: bool,
+    /// See [`shake_height`](Self::shake_height).
+    shaken: bool,
     /// Distance between the players in the last step that measured it.
     distance: i16,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
@@ -274,6 +276,7 @@ impl Fight {
             time: Clock::START,
             outcome: None,
             ended: false,
+            shaken: false,
             distance: 0,
             hold: 0,
             effects: 0,
@@ -297,15 +300,27 @@ impl Fight {
         self.projectiles.iter().filter(|projectile| projectile.is_flying())
     }
 
-    /// Advances one frame. In slow motion, some of them do nothing but read the input.
-    pub fn frame(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
+    /// Advances one frame. In slow motion, some of them do nothing but read the input: then it
+    /// returns false.
+    pub fn frame(&mut self, program: &Program, inputs: [u16; 2]) -> Result<bool, DataError> {
         if self.starts_step() {
-            return self.step(program, inputs);
+            return self.step(program, inputs).map(|()| true);
         }
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
         }
-        Ok(())
+        Ok(false)
+    }
+
+    /// How much of the height of the camera comes from an earthquake.
+    pub fn shake_height(&self) -> i16 {
+        if self.shaken { Quake::HEIGHT } else { 0 }
+    }
+
+    /// Somebody is in the pose of the winner.
+    pub fn has_celebration(&self) -> bool {
+        let pose = State::Victory(VictoryPhase::Pose);
+        self.fighters.iter().any(|fighter| fighter.state == pose)
     }
 
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
@@ -395,8 +410,8 @@ impl Fight {
         for _ in 0..core::mem::take(&mut self.effects) {
             self.rng.next();
         }
-        let shaken = self.shake();
-        self.camera.follow(&self.fighters, throwing || shaken);
+        self.shaken = self.shake();
+        self.camera.follow(&self.fighters, throwing || self.shaken);
         if !throwing && !self.ended {
             let [one, two] = &mut self.fighters;
             // Each spark is an effect of the next step.
@@ -723,7 +738,9 @@ mod tests {
             assert_eq!(fight.outcome(), None);
             fight.frame(&program, [0, 0]).unwrap();
             assert_eq!(fight.outcome(), Some(outcome));
-            (0..100).for_each(|_| fight.frame(&program, [0, 0]).unwrap());
+            for _ in 0..100 {
+                fight.frame(&program, [0, 0]).unwrap();
+            }
             assert!(fight.has_ended());
             assert_eq!(fight.fighters[0].state, State::Regret(VictoryPhase::Pose));
         }
@@ -734,7 +751,9 @@ mod tests {
         let program = test_program();
         let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
         fight.waiting = true;
-        (0..5).for_each(|_| fight.frame(&program, [input::RIGHT, input::UP]).unwrap());
+        for _ in 0..5 {
+            fight.frame(&program, [input::RIGHT, input::UP]).unwrap();
+        }
         assert_eq!(
             fight.fighters.clone().map(|f| (f.pixel_x(), f.state)),
             [(552, State::Ready), (728, State::Ready)]

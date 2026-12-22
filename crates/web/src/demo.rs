@@ -4,18 +4,15 @@ use fightnow_core::{
     DataError,
     checksum::crc32,
     fight::{Fight, Fighter, KEN, RYU, input},
-    palette::{Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
+    palette::{self, Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
     rng::Rng,
     rom::RomSet,
     sprite::{Placement, Sprite},
-    video::ObjectLayer,
+    stage::{self, Stage},
+    video::{ObjectLayer, SCREEN_ORIGIN},
 };
 
-/// Visible size of the arcade screen.
-pub const SCREEN: (usize, usize) = (384, 224);
-/// Object coordinates of the top left corner of the screen.
-const SCREEN_ORIGIN: (usize, usize) = (64, 16);
-const BACKGROUND: Rgb = [40, 44, 56];
+pub use fightnow_core::video::SCREEN;
 
 /// Bits of the inputs of the second player, over those of the first one.
 pub const SECOND_PLAYER: u32 = 16;
@@ -56,6 +53,7 @@ pub struct Demo {
     rom: RomSet,
     palettes: [[Rgb; 16]; SPRITE_PALETTES],
     fight: Fight,
+    stage: Stage,
     /// Frames since the start of the round, up to [`START`], or since its end.
     frames: u32,
 }
@@ -67,7 +65,10 @@ impl Demo {
         for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
             *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
         }
-        Ok(Self { rom, palettes, fight: Fight::new([RYU, KEN], Rng::POWER_ON), frames: 0 })
+        let of_stage = palette::stage_sprites(&rom.program, stage::NUMBER)?;
+        palettes[SPRITE_PALETTES / 2..].copy_from_slice(&of_stage);
+        let stage = Stage::new(&rom.program, true)?;
+        Ok(Self { rom, palettes, fight: Fight::new([RYU, KEN], Rng::POWER_ON), stage, frames: 0 })
     }
 
     /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
@@ -76,6 +77,7 @@ impl Demo {
             self.frames += 1;
             if self.frames > PAUSE {
                 self.fight = self.fight.next_round();
+                self.stage = Stage::new(&self.rom.program, false)?;
                 if self.fight.wins.contains(&ROUNDS_TO_WIN) {
                     self.fight.wins = [0; 2];
                 }
@@ -89,18 +91,23 @@ impl Demo {
             self.frames = 0;
         }
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
-        self.fight.frame(&self.rom.program, inputs)
+        if self.fight.frame(&self.rom.program, inputs)? {
+            let (camera, shake) = (self.fight.camera, self.fight.shake_height());
+            let cheering = self.fight.has_celebration();
+            self.stage.step(&self.rom.program, (camera.x, camera.y), shake, cheering)?;
+        }
+        Ok(())
     }
 
-    /// Rounds won by each player.
-    pub fn wins(&self) -> [u8; 2] {
-        self.fight.wins
+    /// The current round.
+    pub fn fight(&self) -> &Fight {
+        &self.fight
     }
 
     /// Draws the frame as RGBA.
     pub fn draw(&self, picture: &mut [u8]) -> Result<(), DataError> {
         let camera = (self.fight.camera.x, self.fight.camera.y);
-        let mut objects = Vec::new();
+        let mut objects = self.stage.objects(&self.rom.program, true)?;
         for fighter in &self.fight.fighters {
             let sprite = Sprite::read(&self.rom.program, fighter.pose.sprite)?;
             let placement = Placement {
@@ -118,6 +125,16 @@ impl Demo {
             };
             objects.extend(sprite.compose(&projectile.pose, &placement));
         }
+        for fighter in &self.fight.fighters {
+            let Some(shadow) = fighter.pose.shadow(&self.rom.program)? else { continue };
+            let sprite = Sprite::read(&self.rom.program, shadow.sprite)?;
+            let placement = Placement {
+                flip: fighter.faces_right.into(),
+                ..Placement::screen((fighter.pixel_x(), Fighter::GROUND), camera)
+            };
+            objects.extend(sprite.compose(&shadow, &placement));
+        }
+        objects.extend(self.stage.objects(&self.rom.program, false)?);
         let layer = ObjectLayer::new(&self.rom.graphics, &objects);
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % SCREEN.0 + SCREEN_ORIGIN.0, i / SCREEN.0 + SCREEN_ORIGIN.1);
@@ -127,7 +144,9 @@ impl Demo {
                 let (palette, pen) = layer.get(x, y)?;
                 Some(self.palettes[usize::from(palette)][usize::from(pen)])
             });
-            let [red, green, blue] = color.unwrap_or(BACKGROUND);
+            let color =
+                color.or_else(|| self.stage.pixel(&self.rom.graphics, i % SCREEN.0, i / SCREEN.0));
+            let [red, green, blue] = color.unwrap_or_default();
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
         Ok(())

@@ -8,6 +8,7 @@ use fightnow_core::{
     },
     rng::Rng,
     rom::Program,
+    stage::Stage,
 };
 use std::{collections::HashMap, str::FromStr};
 
@@ -181,6 +182,26 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
+fn stage_differences(stage: &Stage, row: &Row) -> Result<Vec<String>, String> {
+    let ours = stage.state();
+    let people = ours.people.iter().map(|(pose, timer)| format!("{pose:x}:{timer}"));
+    let pairs = [
+        ("sky_x", ours.sky_x.to_string()),
+        ("sky_y", ours.sky_y.to_string()),
+        ("far_x", ours.far.0.to_string()),
+        ("far_y", ours.far.1.to_string()),
+        ("people", people.collect::<Vec<_>>().join(" ")),
+    ];
+    let mut found = Vec::new();
+    for (name, ours) in pairs {
+        let theirs = row.text(name)?;
+        if ours != theirs {
+            found.push(format!("{name} is {ours}, expected {theirs}"));
+        }
+    }
+    Ok(found)
+}
+
 fn ended_by_time(fight: &Fight) -> bool {
     fight.outcome().is_some() && fight.fighters.iter().all(|fighter| fighter.health >= 0)
 }
@@ -226,6 +247,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let columns: HashMap<_, _> =
         lines.next().unwrap_or_default().split(',').enumerate().map(|(i, c)| (c, i)).collect();
     let mut fight: Option<Fight> = None;
+    let mut stage: Option<Stage> = None;
     let mut steps = 0;
     let mut times = [0; DOING.len()];
     let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
@@ -248,7 +270,10 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         let fight = match &mut fight {
             Some(ours) => {
                 while !ours.starts_step() {}
-                let found = differences(ours, &row).map_err(at)?;
+                let mut found = differences(ours, &row).map_err(at)?;
+                if let Some(stage) = &stage {
+                    found.extend(stage_differences(stage, &row).map_err(at)?);
+                }
                 if !found.is_empty() {
                     return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
                 }
@@ -259,6 +284,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 rounds += 1;
                 let fight = fight.insert(start(program, &row).map_err(at)?);
                 fight.wins = wins;
+                stage = Some(Stage::new(program, rounds == 1).map_err(|e| at(e.to_string()))?);
                 fight
             }
         };
@@ -273,6 +299,12 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             fighter.last_input = row.hex(name).map_err(at)? as u16;
         }
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
+        if let Some(stage) = &mut stage {
+            let camera = (fight.camera.x, fight.camera.y);
+            stage
+                .step(program, camera, fight.shake_height(), fight.has_celebration())
+                .map_err(|e| at(e.to_string()))?;
+        }
     }
     late += u32::from(fight.is_some_and(|fight| ended_by_time(&fight)));
     if steps == 0 {

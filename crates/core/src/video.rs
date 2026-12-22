@@ -1,7 +1,11 @@
-//! Drawing of CPS1 sprites: tile decoding and the hardware object list.
+//! Drawing of CPS1 sprites and scroll layers: tile decoding and the hardware object list.
 
 use alloc::{vec, vec::Vec};
 
+/// Visible size of the arcade screen.
+pub const SCREEN: (usize, usize) = (384, 224);
+/// Object coordinates of the top left corner of the screen.
+pub const SCREEN_ORIGIN: (usize, usize) = (64, 16);
 /// Side of a sprite tile in pixels.
 pub const TILE: usize = 16;
 
@@ -133,9 +137,111 @@ impl ObjectLayer {
     }
 }
 
+/// Graphics of the scroll layers on the `sf2` board.
+const LAYER_GRAPHICS: usize = 0x40_0000;
+
+/// One tile of a [`TileLayer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tile {
+    /// Its number, among those of the same size.
+    pub code: u16,
+    /// Bits 0-4 palette, 5 horizontal flip, 6 vertical flip.
+    pub attributes: u16,
+}
+
+/// A scroll layer: tiles of 8, 16 or 32 pixels that repeat sideways.
+#[derive(Clone)]
+pub struct TileLayer {
+    side: usize,
+    columns: usize,
+    rows: usize,
+    top: i32,
+    /// Column by column.
+    tiles: Vec<Tile>,
+}
+
+impl TileLayer {
+    /// Makes a layer of some columns and rows with the tile of each place. `top` is the
+    /// height of the first row, in pixels: there is nothing above it nor below the last one.
+    pub fn new<E>(
+        side: usize,
+        (columns, rows): (usize, usize),
+        top: i32,
+        mut tile: impl FnMut(usize, usize) -> Result<Tile, E>,
+    ) -> Result<Self, E> {
+        let places = (0..columns).flat_map(|column| (0..rows).map(move |row| (column, row)));
+        let tiles = places.map(|(column, row)| tile(column, row)).collect::<Result<_, E>>()?;
+        Ok(Self { side, columns, rows, top, tiles })
+    }
+
+    /// Side of a tile in pixels.
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> usize {
+        self.rows * self.side
+    }
+
+    /// The tile of a place, counted from the first row.
+    pub fn tile_mut(&mut self, column: usize, row: usize) -> Option<&mut Tile> {
+        let place = column % self.columns * self.rows + row;
+        if row < self.rows { self.tiles.get_mut(place) } else { None }
+    }
+
+    /// Palette and pen of a pixel, or `None` where nothing is drawn.
+    pub fn get(&self, graphics: &[u8], x: i32, y: i32) -> Option<(u8, u8)> {
+        let x = x.rem_euclid((self.columns * self.side) as i32) as usize;
+        let y = usize::try_from(y - self.top).ok()?;
+        let (column, row) = (x / self.side, y / self.side);
+        if row >= self.rows {
+            return None;
+        }
+        let Tile { code, attributes } = self.tiles[column * self.rows + row];
+        let flip = |at: usize, bit| if attributes & bit != 0 { self.side - 1 - at } else { at };
+        let (x, y) = (flip(x % self.side, FLIP_X), flip(y % self.side, FLIP_Y));
+        // The smallest tiles share the rows of the graphics in pairs: one for the even columns
+        // and one for the odd ones.
+        let (width, half) = if self.side == 8 { (16, column % 2) } else { (self.side, 0) };
+        let tile_bytes = width * self.side / 2;
+        let at = LAYER_GRAPHICS + usize::from(code) * tile_bytes;
+        let at = at + y * width / 2 + 4 * (half + x / 8);
+        let planes: [u8; 4] = *graphics.get(at..)?.first_chunk()?;
+        let pen = (0..4).fold(0, |pen, plane| pen | (planes[plane] >> (7 - x % 8) & 1) << plane);
+        (pen != TRANSPARENT_PEN).then_some(((attributes & 0x1F) as u8, pen))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_draw_tiles_of_each_size() {
+        let mut graphics = vec![0xFF; LAYER_GRAPHICS + 0x400];
+        // Plane 0 only, in the pixel (9, 1) of the second tile of 16 pixels.
+        graphics[LAYER_GRAPHICS + 0x80 + 8 + 4..][..4].copy_from_slice(&[0x40, 0, 0, 0]);
+        let layer = |side, attributes| {
+            let tile = |column, _| Ok::<_, ()>(Tile { code: column as u16 % 2, attributes });
+            TileLayer::new(side, (4, 2), 100, tile).unwrap()
+        };
+        let medium = layer(16, 3);
+        assert_eq!(medium.get(&graphics, 16 + 9, 101), Some((3, 1)));
+        assert_eq!(medium.get(&graphics, 16 + 9 - 64, 101 + 16), Some((3, 1)));
+        assert_eq!(medium.get(&graphics, 16 + 9, 102), None, "transparent");
+        assert_eq!(medium.get(&graphics, 16 + 9, 99), None);
+        assert_eq!(medium.get(&graphics, 16 + 9, 132), None);
+        assert_eq!(layer(16, FLIP_X | FLIP_Y).get(&graphics, 16 + 6, 100 + 14), Some((0, 1)));
+        // The same bytes are in the first 32 pixels tile, and in the third 8 pixels one.
+        assert_eq!(layer(32, 0).get(&graphics, 25, 108), Some((0, 1)));
+        let mut small = layer(8, 0);
+        *small.tile_mut(1, 0).unwrap() = Tile { code: 2, attributes: 0 };
+        assert_eq!(small.get(&graphics, 9, 101), Some((0, 1)));
+        *small.tile_mut(0, 0).unwrap() = Tile { code: 2, attributes: 0 };
+        assert_eq!(small.get(&graphics, 1, 101), None, "the other half");
+        assert!(small.tile_mut(0, 2).is_none());
+    }
 
     /// Graphics where every pixel of tile `n` has pen `pens[n]`.
     fn flat_tiles(pens: &[u8]) -> Vec<u8> {

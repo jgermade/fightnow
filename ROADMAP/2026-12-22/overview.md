@@ -103,7 +103,8 @@ therefore needed from this phase on, as the only exception to "Ryu first".)*
 
 ### 4. Minimal game
 
-- [ ] One stage, HUD, rounds and two players.
+- [ ] One stage, HUD, rounds and two players. (Done, but the HUD, which is a provisional one;
+      see the [record](../../RECORD/2026-12-22.stage.completed.md) of the stage.)
 - [ ] Controllers, remapping and web build.
 
 **Done when:** a full match can be played on desktop and in the browser.
@@ -152,7 +153,8 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the sound (phase 3), or the stage and the texts (phase 4). What follows a knockout and
-the clock are done: see the records of the
+**Next:** the sound (phase 3), or the HUD and the texts (phase 4). The
+[stage](../../RECORD/2026-12-22.stage.completed.md), what follows a knockout and the clock are
+done: see also the records of the
 [knockout](../../RECORD/2026-12-22.phase-2-knockout.completed.md) and the
 [clock](../../RECORD/2026-12-22.phase-2-clock.completed.md).

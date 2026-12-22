@@ -47,13 +47,14 @@ tools/compare_random.sh
 ```
 
 `compare_graphics.sh` replays every script in `tools/mame/inputs`, but `rounds-*`, and compares
-sprites, boxes and pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
+the stage, sprites, boxes and whole pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
 
 `compare_steps.sh` checks which frames advance the game and that the simulation goes through
 the same states on every step, from the wait before a round to the pose of the winner. See
 `RECORD/2026-12-22.step-comparison`, `RECORD/2026-12-22.phase-2-movement`,
 `RECORD/2026-12-22.phase-2-attacks`, `RECORD/2026-12-22.phase-2-specials`,
-`RECORD/2026-12-22.phase-2-knockout` and `RECORD/2026-12-22.phase-2-clock`.
+`RECORD/2026-12-22.phase-2-knockout`, `RECORD/2026-12-22.phase-2-clock` and
+`RECORD/2026-12-22.stage`. The stage is compared too.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 

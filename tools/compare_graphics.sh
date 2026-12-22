@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replays input scripts in MAME and compares sprites, boxes and pictures with our core.
+# Replays input scripts in MAME and compares the stage, sprites, boxes and pictures with our core.
 #
 # Usage: tools/compare_graphics.sh [INPUTS...]    (default: every script in tools/mame/inputs
 # but rounds-*, which go on after a round: there the game runs late and then does several steps
@@ -18,7 +18,7 @@ compare() {
   # Each script says in its header how many frames it needs.
   frames=$(sed -n 's/.*un at least \([0-9]*\) frames.*/\1/p' "$inputs")
   out=$root/dumps/graphics-$(basename "$inputs" .txt).csv
-  FN_FROM=1811 FN_TRACE=1811-$frames FN_SPRITES=1 FN_BOXES=1 \
+  FN_FROM=1811 FN_TRACE=1811-$frames FN_BOXES=1 \
     "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out" &&
     "$root/target/release/fightnow-viewer" compare "$rom" "$out.trace" && rm "$out.trace"
 }

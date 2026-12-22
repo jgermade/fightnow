@@ -6,10 +6,7 @@ use fightnow_core::{
 };
 use std::ops::Range;
 
-/// Visible size of the arcade screen.
-pub const SCREEN: (usize, usize) = (384, 224);
-/// Object coordinates of the top left corner of the screen.
-pub const SCREEN_ORIGIN: (usize, usize) = (64, 16);
+pub use fightnow_core::video::{SCREEN, SCREEN_ORIGIN};
 
 const RAM_START: u32 = 0xFF_8000;
 const RAM: Range<usize> = 8..0x4008;

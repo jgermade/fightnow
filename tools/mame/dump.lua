@@ -172,7 +172,8 @@ end
 if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
-    "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2" })
+    "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
+    "sky_x", "sky_y", "far_x", "far_y", "people" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
@@ -195,6 +196,19 @@ if os.getenv("FN_STEPS") == "1" then
     -- The input is read on every frame, also on those without a step.
     row[#row + 1] = string.format("%04x", mem:read_u16(0xFF865A))
     row[#row + 1] = string.format("%04x", mem:read_u16(0xFF895A))
+    row[#row + 1] = mem:read_i32(0xFF8B58)
+    for _, address in ipairs({ 0xFF8B5C, 0xFF8C58, 0xFF8C5C }) do
+      row[#row + 1] = mem:read_i16(address)
+    end
+    -- The animations of the people of the stage: address and time left.
+    local people = {}
+    for object = 0xFFC20A, 0xFFD1CA, 0xC0 do
+      if mem:read_u8(object) ~= 0 and mem:read_u8(object + 0x20) == 8 then
+        people[mem:read_u8(object + 0x21) + 1] =
+          string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
+      end
+    end
+    row[#row + 1] = table.concat(people, " ")
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)

@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 /// that follows comes right after it in the ROM.
 const LAST: u16 = 0x8000;
 const POSE_SIZE: u32 = 0x18;
+/// Offsets from here to the pose of each shadow.
+const SHADOWS: u32 = 0x7_C020;
 
 /// One step of an animation, 24 bytes in the ROM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,6 +28,8 @@ pub struct Pose {
     pub flip: u8,
     /// Added to the vertical offset of the sprite when `flip` is not zero.
     pub flip_offset: u8,
+    /// Number of its [shadow](Self::shadow). Zero means that there is none.
+    pub shadow_index: u8,
     /// How somebody is held during a throw: entry of the table at `0x9392C`.
     pub hold: u8,
     /// How the pose guards: 0 not at all, 1 standing and 2 crouching.
@@ -49,11 +53,22 @@ impl Pose {
             boxes: [raw[8], raw[9], raw[10], raw[11], raw[12], raw[13]],
             flip: raw[0x13] & 3,
             flip_offset: raw[0x14],
+            shadow_index: raw[0x0E] & 0x7F,
             hold: raw[0x10],
             guard: raw[0x11],
             crouched: raw[0x12] != 0,
             weakness: raw[0x15],
         })
+    }
+
+    /// The shadow on the floor, which is another sprite (`0x7BFCE`).
+    pub fn shadow(&self, program: &Program) -> Result<Option<Self>, DataError> {
+        if self.shadow_index == 0 {
+            return Ok(None);
+        }
+        let address = SHADOWS + 2 * u32::from(self.shadow_index);
+        let offset = program.u16(address).ok_or(DataError { address })?;
+        Self::read(program, SHADOWS + u32::from(offset)).map(Some)
     }
 
     /// Address of the pose shown after this one.

@@ -3,7 +3,9 @@
 //! The game writes an object list while the other one is on screen. The state seen at the end
 //! of frame `n` is in the list written last, which the hardware is told to show in `n + 1`.
 //! The picture of a frame is the list that was shown two frames before, so that state is on
-//! the picture of `n + 3`.
+//! the picture of `n + 3`. The scroll layers wait as long, but the people of the stage are
+//! drawn on them at once, and are on the picture of `n + 1`. The lines of the floor are those
+//! of the step before the last one, on the picture of `n + 2`.
 
 use crate::{
     image::PoseImage,
@@ -13,9 +15,11 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
+    fight::Fighter,
     palette::{Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
     rom::RomSet,
     sprite::{Placement, Sprite},
+    stage::Stage,
     video::{Object, ObjectLayer},
 };
 use std::{
@@ -25,8 +29,14 @@ use std::{
 
 const PLAYERS: [(&str, u32); 2] = [("player 1", 0xFF_83C6), ("player 2", 0xFF_86C6)];
 const CAMERA: (u32, u32) = (0xFF_8BD8, 0xFF_8BDC);
+/// Horizontal position of the sky, height added by an earthquake, and whether people cheer.
+const SKY: u32 = 0xFF_8B58;
+const SHAKE: u32 = 0xFF_8ADC;
+const CHEERING: u32 = 0xFF_8AE1;
 const PICTURE_DELAY: usize = 3;
 const LIST_DELAY: usize = 2;
+const LINES_DELAY: usize = 2;
+const PEOPLE_DELAY: usize = 1;
 
 /// Marks the origin of an object when the game draws the boxes.
 const ORIGIN_MARK: u16 = 0x801D;
@@ -42,8 +52,14 @@ pub struct Report {
     pub pictures: usize,
     /// Pixels of those pictures covered by sprites.
     pub sprite_pixels: usize,
+    /// Pixels of those pictures where only the stage is seen.
+    pub stage_pixels: usize,
+    /// Objects of the stage that are in the list the game wrote.
+    pub stage_objects: usize,
     /// Poses whose composition was compared with the list the game wrote.
     pub compositions: usize,
+    /// Shadows that are in that list.
+    pub shadows: usize,
     /// Poses compared with the picture, drawn from ROM data only.
     pub images: usize,
     /// Pixels of those poses that are equal in the picture.
@@ -62,8 +78,14 @@ pub struct Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "pictures: {} ({} sprite pixels)", self.pictures, self.sprite_pixels)?;
+        writeln!(
+            f,
+            "pictures: {} ({} pixels of sprites, {} of the stage)",
+            self.pictures, self.sprite_pixels, self.stage_pixels
+        )?;
+        writeln!(f, "stage objects equal to the game's object list: {}", self.stage_objects)?;
         writeln!(f, "compositions equal to the game's object list: {}", self.compositions)?;
+        writeln!(f, "shadows equal to the game's object list: {}", self.shadows)?;
         writeln!(
             f,
             "player 1 images: {} ({} equal pixels, {} behind other objects)",
@@ -128,10 +150,15 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
     for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
         *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
     }
+    let stages = stages(rom, frames)?;
     for (i, frame) in frames.iter().enumerate() {
-        if let Some(source) = i.checked_sub(LIST_DELAY).map(|i| &frames[i]) {
-            compare_picture(rom, source, frame, &mut report);
+        if let Some(first) = i.checked_sub(PICTURE_DELAY) {
+            let mut stage = stages[first].clone();
+            stage.show_later(&stages[i - PEOPLE_DELAY], &stages[i - LINES_DELAY]);
+            let source = &frames[i - LIST_DELAY];
+            compare_picture(rom, &stage, source, frame, &mut report);
         }
+        compare_stage_objects(rom, &stages[i], frame, &mut report)?;
         for (name, address) in PLAYERS {
             let player = match player(rom, frame, address)? {
                 Ok(player) => player,
@@ -142,6 +169,7 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
             };
             let list = frame.objects(frame.written_list());
             let in_front = compare_composition(rom, (name, frame), &player, &list, &mut report)?;
+            compare_shadow(rom, (name, frame), address, &player.pose, &list, &mut report)?;
             if address != PLAYERS[0].1 {
                 continue;
             }
@@ -159,17 +187,77 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
     Ok(report)
 }
 
-/// Draws the list the game wrote and compares it with the picture.
-fn compare_picture(rom: &RomSet, source: &Frame, picture: &Frame, report: &mut Report) {
+/// The stage at the end of each frame. Its steps are counted with the sky, which moves on all of
+/// them, and before the first frame nothing else moves.
+fn stages(rom: &RomSet, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
+    let mut stage = Stage::new(&rom.program, true)?;
+    let mut still = Some(stage.state().far);
+    let mut stages = Vec::new();
+    for frame in frames {
+        let sky = frame.u32(SKY) as i32;
+        while stage.state().sky_x < sky {
+            let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
+            let last = stage.state().sky_x + 0x4000 >= sky;
+            let camera = if last { camera } else { still.unwrap_or(camera) };
+            stage.step(&rom.program, camera, frame.i16(SHAKE), frame.u8(CHEERING) != 0)?;
+        }
+        still = None;
+        stages.push(stage.clone());
+    }
+    Ok(stages)
+}
+
+/// Looks for the objects of the stage in the list the game wrote.
+fn compare_stage_objects(
+    rom: &RomSet,
+    stage: &Stage,
+    frame: &Frame,
+    report: &mut Report,
+) -> Result<(), DataError> {
+    let list = frame.objects(frame.written_list());
+    let seen = |object: &Object| {
+        let right = SCREEN_ORIGIN.0 + SCREEN.0;
+        let left = usize::from(object.x) + 16 * usize::from(object.columns());
+        usize::from(object.x) < right && left > SCREEN_ORIGIN.0
+    };
+    for in_front in [true, false] {
+        // The game leaves out the ones that are far from the screen.
+        let ours = stage.objects(&rom.program, in_front)?;
+        let mut theirs = list.iter();
+        for object in ours.iter().filter(|object| seen(object)) {
+            if theirs.any(|other| other == object) {
+                report.stage_objects += 1;
+            } else {
+                report.mismatches.push(format!(
+                    "frame {}: {object:x?} of the stage is not in the object list",
+                    frame.number()
+                ));
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Draws the list the game wrote on the stage, and compares it with the picture.
+fn compare_picture(
+    rom: &RomSet,
+    stage: &Stage,
+    source: &Frame,
+    picture: &Frame,
+    report: &mut Report,
+) {
     let layer = ObjectLayer::new(&rom.graphics, &source.objects(source.shown_list()));
     let palettes = source.palettes();
     let mut different = 0;
     for y in 0..SCREEN.1 {
         for x in 0..SCREEN.0 {
-            // Traces are made without the scroll layers, so everything else is black.
             let drawn = layer.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1);
-            let color =
-                drawn.map_or([0; 3], |(palette, pen)| palettes[palette as usize][pen as usize]);
+            let color = match drawn {
+                Some((palette, pen)) => palettes[palette as usize][pen as usize],
+                None => stage.pixel(&rom.graphics, x, y).unwrap_or_default(),
+            };
+            report.stage_pixels += usize::from(drawn.is_none());
             report.sprite_pixels += usize::from(drawn.is_some());
             different += usize::from(color != picture.pixel(x, y));
         }
@@ -210,6 +298,34 @@ fn compare_composition(
         ));
     }
     Ok(found.map(|position| position + marks))
+}
+
+/// Looks for the shadow of a player in the list the game wrote.
+fn compare_shadow(
+    rom: &RomSet,
+    (name, frame): (&str, &Frame),
+    player: u32,
+    pose: &Pose,
+    list: &[Object],
+    report: &mut Report,
+) -> Result<(), DataError> {
+    let Some(shadow) = pose.shadow(&rom.program)? else { return Ok(()) };
+    let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
+    let placement = Placement {
+        flip: frame.u8(player + 0x12) & 3,
+        ..Placement::screen((frame.i16(player + 6), Fighter::GROUND), camera)
+    };
+    let objects = Sprite::read(&rom.program, shadow.sprite)?.compose(&shadow, &placement);
+    if list.windows(objects.len().max(1)).any(|window| window == objects) {
+        report.shadows += 1;
+    } else {
+        report.mismatches.push(format!(
+            "frame {}: the shadow of {name}, pose {:06x}, is not in the object list",
+            frame.number(),
+            pose.address
+        ));
+    }
+    Ok(())
 }
 
 /// The objects with which the game marks the boxes of a player, and the number of boxes.
