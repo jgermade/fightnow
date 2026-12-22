@@ -164,7 +164,8 @@ impl Fighter {
         opponent: &mut Fighter,
         kind: Attack,
     ) -> Result<bool, DataError> {
-        if self.opponent_at_right != self.faces_right {
+        if self.celebrate(world)? {
+        } else if self.opponent_at_right != self.faces_right {
             self.turn(world, opponent)?;
         } else if kind == Attack::Standing && world.down() {
             self.crouch(world, opponent)?;
@@ -292,10 +293,14 @@ impl Fighter {
     fn release(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         let program = world.program;
         opponent.hit_to_right = !self.faces_right;
-        opponent.throw_damage =
-            hit::throw_damage(program, THROW_DAMAGE, self.level, opponent.health)?;
+        opponent.throw_damage = if world.outcome.is_some() {
+            0
+        } else {
+            hit::throw_damage(program, THROW_DAMAGE, self.level, opponent.health)?
+        };
         if opponent.health < opponent.throw_damage {
             (opponent.health, opponent.throw_damage) = (-1, 0);
+            (opponent.slows_down, opponent.grip_ended) = (true, true);
         }
         opponent.state = State::Thrown(HurtPhase::Start);
         if !core::mem::take(&mut opponent.held_dizzy) {

@@ -1,0 +1,97 @@
+//! The scene after a round: the loser stays on the floor and the winner celebrates.
+
+use super::{DefeatPhase, Fighter, State, VictoryPhase, World, fighter::Action, hurt::Fall};
+use crate::DataError;
+
+/// Steps standing, before and after waiting for the slow motion.
+const STAND: u8 = 5;
+const WAIT: u8 = 40;
+/// Which of 16 random numbers choose the second pose, after one and two rounds won.
+const SECOND_POSE: [u16; 2] = [0x1082, 0xEF7D];
+
+impl Fighter {
+    /// Starts to celebrate if the round is over (`0x2CD9E`). Returns true if it is.
+    pub(super) fn celebrate(&mut self, world: &World) -> Result<bool, DataError> {
+        if world.outcome.is_none() {
+            return Ok(false);
+        }
+        self.dizzy = false;
+        self.state = State::Victory(VictoryPhase::Start);
+        self.show(world.program, Action::Won, 0)?;
+        Ok(true)
+    }
+
+    pub(super) fn advance_victory(
+        &mut self,
+        world: &mut World,
+        phase: VictoryPhase,
+    ) -> Result<(), DataError> {
+        let next = match phase {
+            VictoryPhase::Start => {
+                self.down_timer = STAND;
+                VictoryPhase::Stand
+            }
+            VictoryPhase::Stand | VictoryPhase::Wait => {
+                self.down_timer -= 1;
+                if self.down_timer > 0 {
+                    return Ok(());
+                }
+                if phase == VictoryPhase::Stand {
+                    VictoryPhase::SlowMotion
+                } else {
+                    VictoryPhase::Prepare
+                }
+            }
+            VictoryPhase::SlowMotion if world.slow_motion.expected => return Ok(()),
+            VictoryPhase::SlowMotion => {
+                self.down_timer = WAIT;
+                VictoryPhase::Wait
+            }
+            VictoryPhase::Prepare => {
+                if world.slow_motion.frames == 0 {
+                    self.special_timer += 1;
+                }
+                if self.special_timer < 2 {
+                    return Ok(());
+                }
+                self.scene_ended = true;
+                self.faces_right = self.opponent_at_right;
+                let number = world.rng.next() % 16;
+                let second = SECOND_POSE[usize::from(world.wins.clamp(1, 2) - 1)] >> number & 1;
+                self.show(world.program, Action::Victory, second as u8)?;
+                VictoryPhase::Pose
+            }
+            VictoryPhase::Pose => return self.advance_pose(world.program),
+        };
+        self.state = State::Victory(next);
+        if next == VictoryPhase::Prepare {
+            self.special_timer = 0;
+        } else if next == VictoryPhase::Pose {
+            self.advance_pose(world.program)?;
+        }
+        Ok(())
+    }
+
+    /// Falls after the last hit and stays on the floor (`0x2C1F4`).
+    pub(super) fn advance_defeat(
+        &mut self,
+        world: &World,
+        phase: DefeatPhase,
+    ) -> Result<(), DataError> {
+        match phase {
+            DefeatPhase::Start | DefeatPhase::Fall => {
+                self.state = State::Defeated(DefeatPhase::Fall);
+                if self.tumble(world.program, Fall::LastHit)? {
+                    self.state = State::Defeated(DefeatPhase::Down);
+                    self.scene_ended = true;
+                }
+                Ok(())
+            }
+            DefeatPhase::Rest | DefeatPhase::Down => {
+                self.state = State::Defeated(DefeatPhase::Down);
+                self.scene_ended = true;
+                self.advance_pose(world.program)
+            }
+        }
+    }
+}

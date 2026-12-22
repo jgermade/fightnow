@@ -1,7 +1,7 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    Fighter, HurtPhase, JumpPhase, State, World,
+    DefeatPhase, Fighter, HurtPhase, JumpPhase, Outcome, State, World,
     fighter::{Action, Wall},
     hit::reaction,
     input, word,
@@ -40,8 +40,19 @@ const KNOCKED: Flight = Flight { speed: (0x200, 0x5C0), gravity: 0x48 };
 const TUMBLE: Flight = Flight { speed: (0x200, 0x500), gravity: 0x48 };
 const THROWN: Flight = Flight { speed: (0x380, 0x380), gravity: 0x48 };
 const BOUNCE: Flight = Flight { speed: (0x280, 0x280), gravity: 0x48 };
+const DEFEAT: Flight = Flight { speed: (0x300, 0x700), gravity: 0x48 };
+const DEFEAT_BOUNCE: Flight = Flight { speed: (0x280, 0x300), gravity: 0x48 };
 /// Speed on the floor after the bounce, and how much it loses on each step.
 const SLIDE: (i16, i16) = (0x100, 0x14);
+
+/// Why a player tumbles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fall {
+    Hit,
+    Throw,
+    /// The hit that ends the round.
+    LastHit,
+}
 
 fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
     program.u8(address).ok_or(DataError { address })
@@ -59,10 +70,18 @@ impl Fighter {
     /// Starts to react to a hit, at the end of the step (`0x2C9B8`).
     pub(super) fn settle(&mut self, world: &mut World) -> Result<(), DataError> {
         if self.health < 0 {
-            if !matches!(self.state, State::Thrown(_)) {
-                self.state = State::Defeated;
+            if matches!(self.state, State::Thrown(_) | State::Defeated(_)) {
+                return Ok(());
+            } else if world.outcome != Some(Outcome::Winner(self.player)) {
+                self.state = State::Defeated(DefeatPhase::Start);
+                self.tumble_phase = 0;
+                self.dizzy = false;
+                self.attacking = false;
+                return Ok(());
             }
-            return Ok(());
+            // Whoever has already won cannot lose.
+            self.health = 0;
+            self.settled_health = -1;
         }
         if !self.blocked && self.health == self.settled_health {
             return Ok(());
@@ -175,9 +194,9 @@ impl Fighter {
                     self.state = State::Thrown(HurtPhase::Recoil);
                     self.tumble_phase = 0;
                 }
-                if self.tumble(world.program, true)? {
+                if self.tumble(world.program, Fall::Throw)? {
                     if self.health < 0 {
-                        self.state = State::Defeated;
+                        self.state = State::Defeated(DefeatPhase::Rest);
                     } else {
                         self.state = State::Thrown(HurtPhase::Down);
                         self.down_timer = 10;
@@ -321,7 +340,7 @@ impl Fighter {
             self.tumble_phase = 0;
             self.recoil = AIR_RECOIL;
         }
-        if self.tumble(world.program, false)? {
+        if self.tumble(world.program, Fall::Hit)? {
             self.state = State::Hurt(HurtPhase::Down);
             self.down_timer = 10;
             return self.decide_dizzy(world);
@@ -331,9 +350,14 @@ impl Fighter {
 
     /// Flies, bounces and slides. Returns true when it ends (`0x2C5FA`, and `0x2C7C2` after a
     /// throw).
-    fn tumble(&mut self, program: &Program, thrown: bool) -> Result<bool, DataError> {
-        let (action, flight) =
-            if thrown { (Action::Thrown, &THROWN) } else { (Action::Tumble, &TUMBLE) };
+    pub(super) fn tumble(&mut self, program: &Program, fall: Fall) -> Result<bool, DataError> {
+        let thrown = fall == Fall::Throw;
+        let action = if thrown { Action::Thrown } else { Action::Tumble };
+        let (flight, bounce) = match fall {
+            Fall::Hit => (&TUMBLE, &BOUNCE),
+            Fall::Throw => (&THROWN, &BOUNCE),
+            Fall::LastHit => (&DEFEAT, &DEFEAT_BOUNCE),
+        };
         match self.tumble_phase {
             0 => {
                 self.tumble_phase = 1;
@@ -387,7 +411,7 @@ impl Fighter {
                     self.advance_pose(program)?;
                 } else {
                     self.tumble_phase = 4;
-                    self.start_flight(&BOUNCE, self.hit_to_right);
+                    self.start_flight(bounce, self.hit_to_right);
                     self.show(program, action, 2)?;
                 }
             }
@@ -528,6 +552,9 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
+        if self.celebrate(world)? {
+            return Ok(());
+        }
         if !self.shown_dizzy {
             self.shown_dizzy = true;
             self.shaken = 0;

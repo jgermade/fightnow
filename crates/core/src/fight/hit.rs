@@ -122,6 +122,9 @@ pub(super) fn test(
         attacker.faces_right
     };
     victim.hit_from_far = false;
+    if victim.health < 0 {
+        (victim.slows_down, victim.grip_ended) = (true, false);
+    }
     Ok(true)
 }
 
@@ -148,7 +151,8 @@ pub(super) fn test_projectile(
     let Some(guard) = strike(program, attack, &effect, striker, victim, rng)? else {
         return Ok(false);
     };
-    victim.slows_down = guard != Guard::Chip;
+    victim.slows_down = guard != Guard::Chip || victim.health < 0;
+    victim.grip_ended = false;
     victim.hit_to_right = projectile.faces_right;
     victim.hit_from_far = true;
     Ok(true)

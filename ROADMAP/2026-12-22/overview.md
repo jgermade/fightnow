@@ -152,4 +152,5 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** what follows the end of a round, or the sound (phase 3).
+**Next:** the clock of the round, or the sound (phase 3). What follows a knockout is done: see
+the [record](../../RECORD/2026-12-22.phase-2-knockout.completed.md).

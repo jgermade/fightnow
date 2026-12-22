@@ -4,7 +4,7 @@ use super::{
     World,
     hit::Anchor,
     input, mirror,
-    motion::{self, Motion},
+    motion::{self, Followed, Motion},
     special::{Special, SpecialPhase},
     word,
 };
@@ -39,6 +39,8 @@ pub(super) const TEST: Character = Character { index: 0, actions: 0x100 };
 pub(super) enum Action {
     /// Variants: walk forward, walk back and, twice, stand.
     Stand = 0,
+    /// Standing after winning.
+    Won = 1,
     Crouch = 2,
     Rise = 3,
     /// Variants: forward, back and, twice, straight up.
@@ -74,6 +76,8 @@ pub(super) enum Action {
     DragonPunch = 39,
     /// Variants: rising, falling and, one per strength, spinning.
     HurricaneKick = 40,
+    /// Two variants.
+    Victory = 41,
     /// Variants: with punch and with kick.
     Throw = 42,
 }
@@ -122,8 +126,40 @@ pub enum State {
     Hurt(HurtPhase),
     /// Released from a throw, until they can move again.
     Thrown(HurtPhase),
-    /// Without health. What happens next is not simulated yet.
-    Defeated,
+    /// Without health.
+    Defeated(DefeatPhase),
+    /// Celebrating, after the opponent is defeated.
+    Victory(VictoryPhase),
+}
+
+/// Parts of a defeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefeatPhase {
+    /// The hit was in the last step.
+    Start,
+    /// Flying until lying on the floor.
+    Fall,
+    /// On the floor after a throw, which already was a fall.
+    Rest,
+    /// On the floor.
+    Down,
+}
+
+/// Parts of a victory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VictoryPhase {
+    /// The first step.
+    Start,
+    /// Standing for some steps.
+    Stand,
+    /// Until the slow motion ends.
+    SlowMotion,
+    /// Standing for some more steps.
+    Wait,
+    /// One step before the pose.
+    Prepare,
+    /// The final pose.
+    Pose,
 }
 
 /// Attacks from the ground.
@@ -253,6 +289,10 @@ pub struct Fighter {
     pub(super) hit_from_far: bool,
     /// Slow motion starts after the pause of the last hit.
     pub(super) slows_down: bool,
+    /// Without that pause, because it was a throw.
+    pub(super) grip_ended: bool,
+    /// Their part of the scene after a round is over.
+    pub(super) scene_ended: bool,
     /// Number of the attack that is hitting the player, or 0. Each one hits once.
     pub(super) hit_by: u8,
     /// Steps left of the pause that a hit causes to both players.
@@ -346,6 +386,8 @@ impl Fighter {
             hit_to_right: false,
             hit_from_far: false,
             slows_down: false,
+            grip_ended: false,
+            scene_ended: false,
             hit_by: 0,
             hitstop: 0,
             untouchable: false,
@@ -449,10 +491,15 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        if self.state == State::Defeated {
-            return Ok(());
+        if let State::Defeated(phase) = self.state {
+            return self.advance_defeat(world, phase);
         }
-        let free = !self.airborne
+        if world.waiting && self.pose == Pose::default() {
+            return self.show_standing(world);
+        }
+        let free = world.outcome.is_none()
+            && !world.waiting
+            && !self.airborne
             && !world.throwing
             && !matches!(self.state, State::Special { .. } | State::Hurt(_) | State::Thrown(_))
             && self.health == self.settled_health
@@ -462,7 +509,14 @@ impl Fighter {
         let motions = &mut self.motions;
         let program = world.program;
         let fireball = world.projectiles.of(self.player).is_none();
-        let followed = motion::follow(program, motions, buttons, free, fireball, world.rng)?;
+        let followed = if self.scene_ended {
+            Followed::default()
+        } else {
+            motion::follow(program, motions, buttons, free, fireball, world.rng)?
+        };
+        if world.waiting {
+            return self.advance_pose(program);
+        }
         if let Some(button) = followed.button {
             self.read_button(button);
         }
@@ -495,7 +549,8 @@ impl Fighter {
             State::Special { kind, phase } => {
                 self.advance_special(world, opponent, kind, phase)?;
             }
-            State::Defeated => {}
+            State::Victory(phase) => self.advance_victory(world, phase)?,
+            State::Defeated(_) => {}
         }
         self.forget_stun();
         self.settle(world)
@@ -543,7 +598,9 @@ impl Fighter {
 
     fn stand(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         self.read_direction(world.buttons.held);
-        if self.opponent_at_right != self.faces_right {
+        if self.celebrate(world)? {
+            return Ok(());
+        } else if self.opponent_at_right != self.faces_right {
             return self.turn(world, opponent);
         } else if world.down() {
             return self.crouch(world, opponent);
@@ -639,7 +696,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         self.advance_pose(program)?;
-        if self.opponent_at_right != self.faces_right {
+        if self.celebrate(world)? {
+            return Ok(());
+        } else if self.opponent_at_right != self.faces_right {
             return self.turn(world, opponent);
         }
         if world.down() {
@@ -701,6 +760,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         self.advance_pose(program)?;
+        if self.celebrate(world)? {
+            return Ok(());
+        }
         if world.down() {
             if self.act_crouching(world, opponent)? {
             } else if self.animation_ended() {
@@ -741,7 +803,9 @@ impl Fighter {
         ending: bool,
     ) -> Result<(), DataError> {
         let program = world.program;
-        if !crouching && !ending && self.opponent_at_right != self.faces_right {
+        if !crouching && !ending && self.celebrate(world)? {
+            return Ok(());
+        } else if !crouching && !ending && self.opponent_at_right != self.faces_right {
             return self.turn(world, opponent);
         }
         self.advance_pose(program)?;
@@ -821,7 +885,9 @@ impl Fighter {
         opponent: &mut Fighter,
         left: u8,
     ) -> Result<(), DataError> {
-        if self.opponent_at_right != self.faces_right {
+        if self.celebrate(world)? {
+            Ok(())
+        } else if self.opponent_at_right != self.faces_right {
             self.turn(world, opponent)
         } else if world.down() {
             self.crouch(world, opponent)

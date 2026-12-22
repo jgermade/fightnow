@@ -3,7 +3,7 @@
 use fightnow_core::{
     DataError,
     checksum::crc32,
-    fight::{Fight, Fighter, KEN, RYU, State, input},
+    fight::{Fight, Fighter, KEN, RYU, input},
     palette::{Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
     rng::Rng,
     rom::RomSet,
@@ -23,8 +23,13 @@ pub const SECOND_PLAYER: u32 = 16;
 /// Palette of the fireballs that come out red.
 const RED_FIREBALL: u16 = 15;
 
-/// Steps from the end of a fight to the start of the next one.
-const PAUSE: u32 = 180;
+/// Frames before the players can move, and from the final pose to the next round.
+const START: u32 = 60;
+const PAUSE: u32 = 240;
+/// Rounds to win a fight. Then the count starts again.
+const ROUNDS_TO_WIN: u8 = 2;
+/// The marks of the rounds won, below the health bars: top, size, and distance between them.
+const MARKS: (usize, usize, usize) = (24, 6, 10);
 /// The health bars: distance to the center of the screen, top and height.
 const BARS: (usize, usize, usize) = (12, 12, 8);
 const HEALTH_COLORS: [Rgb; 2] = [[250, 210, 60], [150, 30, 30]];
@@ -34,8 +39,8 @@ pub struct Demo {
     rom: RomSet,
     palettes: [[Rgb; 16]; SPRITE_PALETTES],
     fight: Fight,
-    /// Steps since somebody lost.
-    ended: u32,
+    /// Frames since the start of the round, up to [`START`], or since its end.
+    frames: u32,
 }
 
 impl Demo {
@@ -45,24 +50,34 @@ impl Demo {
         for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
             *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
         }
-        Ok(Self { rom, palettes, fight: Self::start(Rng::POWER_ON), ended: 0 })
-    }
-
-    fn start(rng: Rng) -> Fight {
-        Fight::new([RYU, KEN], rng)
+        Ok(Self { rom, palettes, fight: Fight::new([RYU, KEN], Rng::POWER_ON), frames: 0 })
     }
 
     /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
-        if self.fight.fighters.iter().any(|fighter| fighter.state == State::Defeated) {
-            self.ended += 1;
-            if self.ended > PAUSE {
-                self.fight = Self::start(self.fight.rng);
-                self.ended = 0;
+        if self.fight.has_ended() {
+            self.frames += 1;
+            if self.frames > PAUSE {
+                self.fight = self.fight.next_round();
+                if self.fight.wins.contains(&ROUNDS_TO_WIN) {
+                    self.fight.wins = [0; 2];
+                }
+                self.frames = 0;
             }
+        }
+        if self.fight.outcome().is_none() {
+            self.fight.waiting = self.frames < START;
+            self.frames += u32::from(self.fight.waiting);
+        } else if !self.fight.has_ended() {
+            self.frames = 0;
         }
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
         self.fight.frame(&self.rom.program, inputs)
+    }
+
+    /// Rounds won by each player.
+    pub fn wins(&self) -> [u8; 2] {
+        self.fight.wins
     }
 
     /// Draws the frame as RGBA.
@@ -89,7 +104,8 @@ impl Demo {
         let layer = ObjectLayer::new(&self.rom.graphics, &objects);
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % SCREEN.0 + SCREEN_ORIGIN.0, i / SCREEN.0 + SCREEN_ORIGIN.1);
-            let color = self.health_bar(i % SCREEN.0, i / SCREEN.0).or_else(|| {
+            let color = self.health_bar(i % SCREEN.0, i / SCREEN.0);
+            let color = color.or_else(|| self.mark(i % SCREEN.0, i / SCREEN.0)).or_else(|| {
                 let (palette, pen) = layer.get(x, y)?;
                 Some(self.palettes[usize::from(palette)][usize::from(pen)])
             });
@@ -97,6 +113,16 @@ impl Demo {
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
         Ok(())
+    }
+
+    /// Color of a pixel of the marks of the rounds won.
+    fn mark(&self, x: usize, y: usize) -> Option<Rgb> {
+        let (top, size, step) = MARKS;
+        let center = SCREEN.0 / 2;
+        let (player, from_center) = if x < center { (0, center - 1 - x) } else { (1, x - center) };
+        let place = from_center.checked_sub(BARS.0)?;
+        let inside = (top..top + size).contains(&y) && place % step < size;
+        (inside && place / step < self.fight.wins[player].into()).then_some(HEALTH_COLORS[0])
     }
 
     /// Color of a pixel of the health bars. They lose from the outside.

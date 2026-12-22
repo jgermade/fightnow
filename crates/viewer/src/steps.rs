@@ -2,14 +2,22 @@
 //! `tools/mame/dump.sh`.
 
 use fightnow_core::{
-    fight::{Attack, Camera, Fight, Fighter, JumpPhase, KEN, RYU, SpecialPhase, State},
+    fight::{
+        Attack, Camera, DefeatPhase, Fight, Fighter, JumpPhase, KEN, Outcome, RYU, SpecialPhase,
+        State, VictoryPhase,
+    },
     rng::Rng,
     rom::Program,
 };
 use std::{collections::HashMap, str::FromStr};
 
+/// Mode in which the players wait for the round to start.
+const WAIT: &str = "020408";
 /// Mode from the moment the players get control to the end of the round.
 const FIGHT: &str = "02040a";
+const ROUNDS_TO_WIN: u8 = 2;
+/// Mode after that, while the winner celebrates.
+const VICTORY: &str = "02040c";
 
 struct Row<'a> {
     columns: &'a HashMap<&'a str, usize>,
@@ -55,7 +63,10 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         let still = row.number(&name("still"))?;
         (fighter.health, fighter.level) =
             (row.number(&name("health"))?, row.number(&name("level"))?);
-        fighter.resume(program, pose, timer, still).map_err(|e| e.to_string())?;
+        // The first step gives them a pose.
+        if pose != 0 {
+            fighter.resume(program, pose, timer, still).map_err(|e| e.to_string())?;
+        }
         Ok(fighter)
     };
     let fighters = [fighter(1)?, fighter(2)?];
@@ -98,7 +109,20 @@ fn state_number(state: State) -> u32 {
         }
         State::Hurt(_) => 0x0E00,
         State::Thrown(_) => 0x1400,
-        State::Defeated => 0x1600,
+        State::Victory(phase) => {
+            0x1000
+                + match phase {
+                    VictoryPhase::Start => 0,
+                    VictoryPhase::Stand => 2,
+                    VictoryPhase::SlowMotion => 4,
+                    VictoryPhase::Wait => 6,
+                    VictoryPhase::Prepare | VictoryPhase::Pose => 8,
+                }
+        }
+        State::Defeated(DefeatPhase::Start) => 0x0000,
+        State::Defeated(DefeatPhase::Fall) => 0x0002,
+        State::Defeated(DefeatPhase::Rest) => 0x0200,
+        State::Defeated(DefeatPhase::Down) => 0x0004,
     }
 }
 
@@ -113,6 +137,13 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
     check("rng".into(), fight.rng.state().into(), row.hex("rng")?.into());
     check("clock".into(), fight.clock.into(), row.number("clock")?);
     check("slow motion".into(), fight.slow_frames().into(), row.number("slowmo")?);
+    let outcome = match fight.outcome() {
+        None => 0,
+        Some(Outcome::Winner(player)) => i64::from(player) + 1,
+        Some(Outcome::Draw) => 0xFF,
+    };
+    check("outcome".into(), outcome, row.number("over")?);
+    check("ended".into(), fight.has_ended().into(), (row.text("mode")? == VICTORY).into());
     check("camera x".into(), fight.camera.x.into(), row.number("camera_x")?);
     check("camera y".into(), fight.camera.y.into(), row.number("camera_y")?);
     for (fighter, player) in fight.fighters.iter().zip(1..) {
@@ -124,7 +155,11 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             fighter.state,
             State::Hurt(_) | State::Thrown(_) | State::Attack { kind: Attack::Throw(_), .. }
         );
-        let state = row.hex(&name("state"))? & if whole { 0xFFFF } else { 0xFF00 };
+        let state = match row.hex(&name("state"))? {
+            // On the floor after a throw.
+            0x0202 if fighter.state == State::Defeated(DefeatPhase::Down) => 0x0004,
+            state => state & if whole { 0xFFFF } else { 0xFF00 },
+        };
         check(name("state"), state_number(fighter.state).into(), state.into());
         check(name("health"), fighter.health.into(), row.number(&name("health"))?);
         check(name("pose"), fighter.pose.address.into(), row.hex(&name("pose"))?.into());
@@ -145,22 +180,12 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
-/// Something that we do not simulate yet has just started, and in the original too.
-fn end(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
-    for (fighter, player) in fight.fighters.iter().zip(1..) {
-        let health: i16 = row.number(&format!("p{player}_health"))?;
-        match fighter.state {
-            State::Defeated if health < 0 => {
-                return Ok(Some(format!("player {player} is defeated")));
-            }
-            _ => {}
-        }
-    }
-    Ok(None)
+fn no_one_lost(row: &Row) -> Result<bool, String> {
+    Ok(row.number::<i16>("p1_health")? >= 0 && row.number::<i16>("p2_health")? >= 0)
 }
 
 /// Names of what the players can be doing, for the summary.
-const DOING: [&str; 9] = [
+const DOING: [&str; 11] = [
     "standing",
     "crouching",
     "jumping",
@@ -170,6 +195,8 @@ const DOING: [&str; 9] = [
     "throwing",
     "in special moves",
     "hurt",
+    "defeated",
+    "celebrating",
 ];
 
 fn doing(state: State) -> usize {
@@ -183,11 +210,14 @@ fn doing(state: State) -> usize {
         State::Attack { kind: Attack::Throw(_), .. } => 6,
         State::Attack { .. } => 5,
         State::Special { .. } => 7,
-        State::Hurt(_) | State::Thrown(_) | State::Defeated => 8,
+        State::Hurt(_) | State::Thrown(_) => 8,
+        State::Defeated(_) => 9,
+        State::Victory(_) => 10,
     }
 }
 
-/// Plays the first round of a dump, until somebody wins or the time ends. Returns a summary, or the first step that is different.
+/// Plays the rounds of a dump, each one until the winner has celebrated. Returns a summary, or
+/// the first step that is different. We have no clock, so a round that it ends is left there.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut lines = dump.lines();
     let columns: HashMap<_, _> =
@@ -195,43 +225,54 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut fight: Option<Fight> = None;
     let mut steps = 0;
     let mut times = [0; DOING.len()];
-    let mut reason = "the dump ends".to_string();
+    // Rounds won by each player, rounds that the clock ended, and whether this one is such.
+    let (mut wins, mut late, mut skips) = ([0; 2], 0, false);
+    let mut rounds = 0;
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
-        let over = row.text("mode")? != FIGHT || row.text("over")? != "0";
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
+        if ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
+            // Between rounds.
+            if let Some(fight) = fight.take() {
+                wins = fight.wins;
+            }
+            // The next fight is against the computer.
+            if wins.contains(&ROUNDS_TO_WIN) {
+                break;
+            }
+            skips = false;
+            continue;
+        } else if skips {
+            continue;
+        }
         // Each row is the state before its step, so it is also the result of the last one.
         let fight = match &mut fight {
-            Some(fight) => {
-                while !fight.starts_step() {}
-                if let Some(end) = end(fight, &row).map_err(at)? {
-                    reason = end;
-                    break;
-                }
-                if over {
-                    // The step that ends the round has started another part of the game, but
-                    // the health tells who won.
-                    let found: Vec<_> = differences(fight, &row)
-                        .map_err(at)?
-                        .into_iter()
-                        .filter(|difference| difference.contains("health"))
-                        .collect();
-                    if !found.is_empty() {
-                        return Err(at(found.join("; ")));
+            Some(ours) => {
+                while !ours.starts_step() {}
+                let over: u8 = row.number("over").map_err(at)?;
+                if over != 0 && ours.outcome().is_none() && no_one_lost(&row).map_err(at)? {
+                    wins = ours.wins;
+                    if let 1..=2 = over {
+                        wins[usize::from(over) - 1] += 1;
                     }
-                    reason = "the round ends".into();
-                    break;
+                    (late, skips, fight) = (late + 1, true, None);
+                    continue;
                 }
-                let found = differences(fight, &row).map_err(at)?;
+                let found = differences(ours, &row).map_err(at)?;
                 if !found.is_empty() {
                     return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
                 }
                 steps += 1;
+                ours
+            }
+            None => {
+                rounds += 1;
+                let fight = fight.insert(start(program, &row).map_err(at)?);
+                fight.wins = wins;
                 fight
             }
-            None if over => continue,
-            None => fight.insert(start(program, &row).map_err(at)?),
         };
+        fight.waiting = row.text("mode").map_err(at)? == WAIT;
         for fighter in &fight.fighters {
             times[doing(fighter.state)] += 1;
         }
@@ -252,7 +293,11 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         .filter(|(times, _)| **times > 0)
         .map(|(times, name)| format!("{times} {name}"))
         .collect();
-    Ok(format!("{steps} steps equal, until {reason} (both players: {})", done.join(", ")))
+    Ok(format!(
+        "{steps} steps equal in {rounds} rounds, {late} of them ended by the clock (both players: \
+         {})",
+        done.join(", ")
+    ))
 }
 
 #[cfg(test)]
@@ -264,12 +309,12 @@ mod tests {
         let program = Program::new(vec![0; 16]);
         let header = "frame,mode,over,p1_character,p1_state";
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
-        assert_eq!(check("1,020408,0,0,0000"), Err("no steps of a fight".into()));
+        assert_eq!(check("1,020406,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(check("2,02040a,0,3,0000"), Err("frame 2: character 3 is not supported".into()));
         assert_eq!(
             check("3,02040a,0,0,0400"),
             Err("frame 3: player 1 is already doing something".into())
         );
-        assert_eq!(check("4,02040a"), Err("no column over".into()));
+        assert_eq!(check("4,02040a"), Err("frame 4: no column p1_character".into()));
     }
 }

@@ -1,8 +1,7 @@
 //! The simulation of a fight, one step at a time.
 //!
 //! It follows the order of the original routine (`0x283F2`), because the order changes the
-//! results. A fight ends when somebody has no health left: what the original does after that is
-//! not there yet.
+//! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
 mod fighter;
@@ -12,9 +11,11 @@ mod motion;
 mod projectile;
 mod push;
 mod special;
+mod victory;
 
 pub use fighter::{
-    Attack, Character, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, Wall,
+    Attack, Character, DefeatPhase, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase,
+    VictoryPhase, Wall,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -96,6 +97,23 @@ struct World<'a> {
     /// See [`Fight::quake`].
     quake: &'a mut Option<Quake>,
     projectiles: &'a mut Projectiles,
+    /// See [`Fight::waiting`].
+    waiting: bool,
+    /// See [`Fight::outcome`].
+    outcome: Option<Outcome>,
+    /// The slow motion before this step.
+    slow_motion: SlowMotion,
+    /// See [`Fight::wins`].
+    wins: u8,
+}
+
+/// Who won a round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The player with this index.
+    Winner(u8),
+    /// Both lost at the same time.
+    Draw,
 }
 
 impl World<'_> {
@@ -125,19 +143,25 @@ impl Quake {
     const HEIGHT: i16 = 3;
 }
 
-/// After a fireball hits, only one frame of every two has a step (`0x1E024` and `0x6ABE`).
+/// After a fireball hits, only one frame of every two has a step, and after the last hit of a
+/// round, one of every three (`0x1E024` and `0x805E`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct SlowMotion {
     /// Frames left.
     frames: u8,
     /// Frames until the next step.
     wait: u8,
+    /// Frames from a step to the next one.
+    every: u8,
+    /// A hit has asked for it, and it has not ended.
+    expected: bool,
 }
 
 impl SlowMotion {
-    const FRAMES: u8 = 60;
-    const WAIT: u8 = 2;
-    const START: Self = Self { frames: Self::FRAMES, wait: Self::WAIT };
+    fn start(&mut self, last_hit: bool) {
+        let (frames, every) = if last_hit { (180, 3) } else { (60, 2) };
+        *self = Self { frames, wait: every, every, expected: true };
+    }
 
     /// Starts a frame. Returns true if it has a step.
     fn next_frame(&mut self) -> bool {
@@ -145,9 +169,10 @@ impl SlowMotion {
             return true;
         }
         self.frames -= 1;
+        self.expected &= self.frames > 0;
         self.wait -= 1;
         if self.wait == 0 {
-            self.wait = Self::WAIT;
+            self.wait = self.every;
             return true;
         }
         false
@@ -178,6 +203,13 @@ pub struct Fight {
     pub rng: Rng,
     /// Steps done, or frames in the original. Projectiles look at whether it is odd.
     pub clock: u8,
+    /// Rounds won by each player, with this one if it has ended.
+    pub wins: [u8; 2],
+    /// The players cannot move yet. The stick movements that they start already count.
+    pub waiting: bool,
+    outcome: Option<Outcome>,
+    /// See [`has_ended`](Self::has_ended).
+    ended: bool,
     /// Distance between the players in the last step that measured it.
     distance: i16,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
@@ -207,6 +239,10 @@ impl Fight {
             camera,
             rng,
             clock: 0,
+            wins: [0; 2],
+            waiting: false,
+            outcome: None,
+            ended: false,
             distance: 0,
             hold: 0,
             effects: 0,
@@ -217,6 +253,12 @@ impl Fight {
         fight.fighters[1].player = 1;
         fight.measure();
         fight
+    }
+
+    /// The next round of the same players.
+    pub fn next_round(&self) -> Self {
+        let characters = [0, 1].map(|i| self.fighters[i].character);
+        Self { wins: self.wins, clock: self.clock, ..Self::new(characters, self.rng) }
     }
 
     /// The projectiles in the air.
@@ -237,7 +279,38 @@ impl Fight {
 
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
     pub fn starts_step(&mut self) -> bool {
+        if self.outcome.is_none() {
+            self.decide();
+        } else if !self.ended && self.fighters.iter().all(|fighter| fighter.scene_ended) {
+            // This frame has a step, even in slow motion (`0x8040`).
+            self.ended = true;
+            return true;
+        }
         self.slow_motion.next_frame()
+    }
+
+    /// Ends the round when somebody has no health left (`0x8F12`).
+    fn decide(&mut self) {
+        let lost = [0, 1].map(|i| self.fighters[i].health < 0);
+        self.outcome = match lost {
+            [false, false] => None,
+            [true, true] => Some(Outcome::Draw),
+            [one, _] => Some(Outcome::Winner(one.into())),
+        };
+        if let Some(Outcome::Winner(winner)) = self.outcome {
+            self.wins[usize::from(winner)] += 1;
+        }
+    }
+
+    /// Who won, once the round is over.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
+    /// The loser is on the floor and the winner celebrates. The fight can go on for as long as
+    /// that has to be seen.
+    pub fn has_ended(&self) -> bool {
+        self.ended
     }
 
     /// Frames of slow motion left.
@@ -270,8 +343,10 @@ impl Fight {
         self.clock = self.clock.wrapping_add(1);
         for fighter in &mut self.fighters {
             // It waits for the pause of the hit to end.
-            if fighter.hitstop == 0 && core::mem::take(&mut fighter.slows_down) {
-                self.slow_motion = SlowMotion::START;
+            if (fighter.hitstop == 0 || fighter.grip_ended)
+                && core::mem::take(&mut fighter.slows_down)
+            {
+                self.slow_motion.start(fighter.health < 0);
             }
         }
         for _ in 0..core::mem::take(&mut self.effects) {
@@ -279,12 +354,13 @@ impl Fight {
         }
         let shaken = self.shake();
         self.camera.follow(&self.fighters, throwing || shaken);
-        if !throwing {
+        if !throwing && !self.ended {
             let [one, two] = &mut self.fighters;
             // Each spark is an effect of the next step.
             self.effects += u8::from(hit::test(program, one, two, &mut self.rng)?);
             self.effects += u8::from(hit::test(program, two, one, &mut self.rng)?);
         }
+        self.slow_motion.expected |= self.fighters.iter().any(|fighter| fighter.slows_down);
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
         }
@@ -339,6 +415,10 @@ impl Fight {
             effects: &mut self.effects,
             quake: &mut self.quake,
             projectiles: &mut self.projectiles,
+            waiting: self.waiting,
+            outcome: self.outcome,
+            slow_motion: self.slow_motion,
+            wins: self.wins[index],
         };
         let [one, two] = &mut self.fighters;
         let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
@@ -550,14 +630,55 @@ mod tests {
     }
 
     #[test]
-    fn without_health_there_is_nothing_else_to_do() {
+    fn the_winner_celebrates_when_the_loser_is_on_the_floor() {
         let (program, mut fight) = close_fight(90);
-        fight.fighters[1].health = 5;
-        fight.fighters[1].settled_health = 5;
-        fight.step(&program, [input::LOW_PUNCH, 0]).unwrap();
-        (0..30).for_each(|_| fight.step(&program, [0, 0]).unwrap());
-        let [_, two] = &fight.fighters;
-        assert_eq!((two.health, two.state), (-1, State::Defeated));
+        (fight.fighters[1].health, fight.fighters[1].settled_health) = (5, 5);
+        let mut slow = 0;
+        for frame in 0..600 {
+            let punch = if frame == 0 { input::LOW_PUNCH } else { 0 };
+            fight.frame(&program, [punch, 0]).unwrap();
+            slow = slow.max(fight.slow_frames());
+            if fight.has_ended() {
+                break;
+            }
+        }
+        assert!(fight.has_ended());
+        assert_eq!((fight.outcome(), fight.wins, slow), (Some(Outcome::Winner(0)), [1, 0], 180));
+        let [one, two] = &fight.fighters;
+        assert_eq!(one.state, State::Victory(VictoryPhase::Pose));
+        assert_eq!((two.health, two.state), (-1, State::Defeated(DefeatPhase::Down)));
+
+        let next = fight.next_round();
+        assert_eq!((next.outcome(), next.wins), (None, [1, 0]));
+        assert!(next.fighters.iter().all(|fighter| fighter.health == Fighter::HEALTH));
+    }
+
+    #[test]
+    fn nobody_wins_when_both_lose_at_the_same_time() {
+        let (program, mut fight) = close_fight(90);
+        for fighter in &mut fight.fighters {
+            fighter.health = -1;
+        }
+        for _ in 0..200 {
+            fight.frame(&program, [0, 0]).unwrap();
+        }
+        assert!(fight.has_ended());
+        assert_eq!((fight.outcome(), fight.wins), (Some(Outcome::Draw), [0, 0]));
+    }
+
+    #[test]
+    fn the_players_wait_for_the_round_to_start() {
+        let program = test_program();
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        fight.waiting = true;
+        (0..5).for_each(|_| fight.frame(&program, [input::RIGHT, input::UP]).unwrap());
+        assert_eq!(
+            fight.fighters.clone().map(|f| (f.pixel_x(), f.state)),
+            [(552, State::Ready), (728, State::Ready)]
+        );
+        fight.waiting = false;
+        fight.frame(&program, [input::RIGHT, input::UP]).unwrap();
+        assert_eq!(fight.fighters[1].state, State::Jump(JumpPhase::Start));
     }
 
     #[test]

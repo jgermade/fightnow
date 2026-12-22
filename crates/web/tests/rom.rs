@@ -20,7 +20,28 @@ fn ryu_moves_to_the_right() {
             .filter(|(_, pixel)| *pixel != background);
         used.map(|(i, _)| i % SCREEN.0).min().expect("Ryu is on the screen")
     };
+    // The players cannot move until the round starts.
     let start = leftmost(0, 1);
+    let waiting = leftmost(input::RIGHT.into(), 50);
+    assert!(waiting.abs_diff(start) < 5, "from {start} to {waiting}");
+    leftmost(0, 10);
     let end = leftmost(input::RIGHT.into(), 20);
     assert!((30..70).contains(&(end - start)), "from {start} to {end}");
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn a_round_follows_a_knockout() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let mut demo = Demo::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    // Ryu walks and kicks, and Ken does nothing.
+    let mut wins = Vec::new();
+    for frame in 0..6000 {
+        let kick = frame % 80 == 40;
+        demo.step(if kick { input::HIGH_KICK } else { input::RIGHT }.into()).unwrap();
+        if wins.last() != Some(&demo.wins()) {
+            wins.push(demo.wins());
+        }
+    }
+    assert!(wins.starts_with(&[[0, 0], [1, 0], [2, 0], [0, 0]]), "{wins:?}");
 }

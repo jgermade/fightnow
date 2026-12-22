@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Replays input scripts in MAME and compares sprites, boxes and pictures with our core.
 #
-# Usage: tools/compare_graphics.sh [INPUTS...]    (default: every script in tools/mame/inputs)
+# Usage: tools/compare_graphics.sh [INPUTS...]    (default: every script in tools/mame/inputs
+# but rounds-*, which go on after a round: there the game runs late and then does several steps
+# in one frame, and between rounds the picture fades)
 # The trace of each script takes some hundred MB in dumps/ and is deleted if it matches.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 rom=$(realpath "${ROM_DIR:-$root/roms}/sf2.zip")
-[[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/*.txt
+shopt -s extglob
+[[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/!(rounds-*).txt
 cargo build --quiet --release --manifest-path "$root/Cargo.toml"
 
 compare() {
