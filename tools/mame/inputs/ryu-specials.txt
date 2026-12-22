@@ -1,0 +1,51 @@
+# Ryu (1P) does his special moves; Ken (2P) stands still.
+# Run at least 2710 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+# Hadouken, strong
+1850 1857 p1_down
+1854 1861 p1_right
+1860 1863 p1_mp
+
+# Hadouken, fierce
+1980 1987 p1_down
+1984 1991 p1_right
+1990 1993 p1_hp
+
+# Shoryuken, jab
+2110 2113 p1_right
+2115 2123 p1_down
+2119 2126 p1_right
+2122 2125 p1_lp
+
+# Shoryuken, strong
+2200 2203 p1_right
+2205 2213 p1_down
+2209 2216 p1_right
+2212 2215 p1_mp
+
+# Shoryuken, fierce
+2290 2293 p1_right
+2295 2303 p1_down
+2299 2306 p1_right
+2302 2305 p1_hp
+
+# Hurricane kick, short
+2380 2387 p1_down
+2384 2391 p1_left
+2390 2393 p1_lk
+
+# Hurricane kick, forward
+2490 2497 p1_down
+2494 2501 p1_left
+2500 2503 p1_mk
+
+# Hurricane kick, roundhouse
+2600 2607 p1_down
+2604 2611 p1_left
+2610 2613 p1_hk

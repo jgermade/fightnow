@@ -1,0 +1,74 @@
+# Ryu (1P) does every normal attack out of reach of Ken (2P), who stands still.
+# Run at least 2852 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+# Standing jab
+1850 1852 p1_lp
+
+# Standing strong
+1900 1902 p1_mp
+
+# Standing fierce
+1950 1952 p1_hp
+
+# Standing short
+2000 2002 p1_lk
+
+# Standing forward
+2050 2052 p1_mk
+
+# Standing roundhouse
+2100 2102 p1_hk
+
+# Crouching jab
+2150 2170 p1_down
+2158 2160 p1_lp
+
+# Crouching strong
+2205 2225 p1_down
+2213 2215 p1_mp
+
+# Crouching fierce
+2260 2280 p1_down
+2268 2270 p1_hp
+
+# Crouching short
+2315 2335 p1_down
+2323 2325 p1_lk
+
+# Crouching forward
+2370 2390 p1_down
+2378 2380 p1_mk
+
+# Crouching roundhouse
+2425 2445 p1_down
+2433 2435 p1_hk
+
+# Neutral jump jab
+2480 2483 p1_up
+2498 2500 p1_lp
+
+# Neutral jump strong
+2542 2545 p1_up
+2560 2562 p1_mp
+
+# Neutral jump fierce
+2604 2607 p1_up
+2622 2624 p1_hp
+
+# Neutral jump short
+2666 2669 p1_up
+2684 2686 p1_lk
+
+# Neutral jump forward
+2728 2731 p1_up
+2746 2748 p1_mk
+
+# Neutral jump roundhouse
+2790 2793 p1_up
+2808 2810 p1_hk

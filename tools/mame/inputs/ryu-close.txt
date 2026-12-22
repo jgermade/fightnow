@@ -1,0 +1,66 @@
+# Ryu (1P) does jumping and close attacks on Ken (2P) and ends up facing left.
+# Run at least 2892 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+# Forward jump jab
+1850 1853 p1_up
+1850 1853 p1_right
+1870 1872 p1_lp
+
+# Forward jump strong
+1912 1915 p1_up
+1912 1915 p1_left
+1932 1934 p1_mp
+
+# Forward jump fierce
+1974 1977 p1_up
+1974 1977 p1_right
+1994 1996 p1_hp
+
+# Forward jump short
+2036 2039 p1_up
+2036 2039 p1_left
+2056 2058 p1_lk
+
+# Forward jump forward
+2098 2101 p1_up
+2098 2101 p1_right
+2118 2120 p1_mk
+
+# Forward jump roundhouse
+2160 2163 p1_up
+2160 2163 p1_left
+2180 2182 p1_hk
+
+# Walk up to Ken
+2222 2297 p1_right
+
+# Close jab
+2302 2304 p1_lp
+
+# Close strong
+2372 2374 p1_mp
+
+# Close fierce
+2442 2444 p1_hp
+
+# Close short
+2512 2514 p1_lk
+
+# Close forward
+2582 2584 p1_mk
+
+# Close roundhouse
+2652 2654 p1_hk
+
+# Jump over Ken, then crouch and attack facing left
+2722 2725 p1_up
+2722 2725 p1_right
+2792 2812 p1_down
+2800 2802 p1_mk
+2842 2844 p1_hp

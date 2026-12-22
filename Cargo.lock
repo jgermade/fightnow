@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "fightnow-core"
 version = "0.0.0"
+
+[[package]]
+name = "fightnow-viewer"
+version = "0.0.0"
+dependencies = [
+ "fightnow-core",
+]

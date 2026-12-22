@@ -9,6 +9,11 @@
 --   FN_SNAPS   optional comma-separated frames to capture as PNG
 --   FN_WRAM    optional comma-separated frames whose 64 KiB of work RAM are saved
 --              as `FN_OUT.FRAME.bin`
+--   FN_TRACE   optional range `FIRST-LAST` of frames whose video state and picture are
+--              written to `FN_OUT.trace` (see `write_trace` for the format)
+--   FN_SPRITES set to 1 to hide the scroll layers, leaving only sprites on black
+--   FN_BOXES   set to 1 to make the game draw its own collision boxes, a debugging aid
+--              left in the program (code at 0x7F880)
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
@@ -76,13 +81,56 @@ local READ = {
   u32 = function(a) return string.format("%06x", mem:read_u32(a)) end,
 }
 
+local frame = 0
+
+-- One record per frame: frame number (u32), CPS-A object and palette base registers (u16),
+-- work RAM 0xFF8000-0xFFBFFF, both object lists, sprite palettes (all big-endian), and the
+-- picture (384 x 224 x 32-bit little-endian xRGB).
+local trace, trace_first, trace_last
+if os.getenv("FN_TRACE") then
+  trace_first, trace_last = os.getenv("FN_TRACE"):match("^(%d+)-(%d+)$")
+  trace_first = assert(tonumber(trace_first), "FN_TRACE must be FIRST-LAST")
+  trace_last = tonumber(trace_last)
+  trace = assert(io.open(out_path .. ".trace", "wb"))
+end
+
+-- Video registers are write-only, so keep the last values written.
+local registers = {}
+FN_REGISTERS_TAP = mem:install_write_tap(0x800100, 0x80010B, "fn_registers", function(offset, data)
+  registers[offset] = data
+end)
+if os.getenv("FN_SPRITES") == "1" then
+  -- CPS-B layer control: these three bits enable the scroll layers.
+  FN_LAYERS_TAP = mem:install_write_tap(0x800166, 0x800167, "fn_layers", function(_, data)
+    return data & ~0x38
+  end)
+end
+if os.getenv("FN_BOXES") == "1" then
+  -- The sprite code draws the boxes when a debug flag and a DIP switch are both set. Setting
+  -- them for real changes the rest of the game, so only the code that draws sees them.
+  local pc = machine.devices[":maincpu"].state["CURPC"]
+  FN_FLAG_TAP = mem:install_read_tap(0xFF82D6, 0xFF82D7, "fn_flag", function(_, data)
+    if pc.value == 0x7F190 then return data | 0x0001 end
+  end)
+  FN_SWITCH_TAP = mem:install_read_tap(0xFF808A, 0xFF808B, "fn_switch", function(_, data)
+    if pc.value == 0x7F196 then return data | 0x0200 end
+  end)
+end
+
+local function write_trace()
+  local pixels, width, height = screen:pixels()
+  assert(width == 384 and height == 224, "unexpected screen size")
+  trace:write(string.pack(">I4I2I2", frame, registers[0x800100] or 0, registers[0x80010A] or 0),
+    mem:read_range(0xFF8000, 0xFFBFFF, 8), mem:read_range(0x910000, 0x9107FF, 8),
+    mem:read_range(0x918000, 0x9187FF, 8), mem:read_range(0x900000, 0x9003FF, 8), pixels)
+end
+
 local header = { "frame", "tick", "mode", "slowmo", "in1", "in2" }
 for p = 1, 2 do
   for _, f in ipairs(FIELDS) do header[#header + 1] = "p" .. p .. "_" .. f[1] end
 end
 out:write(table.concat(header, ","), "\n")
 
-local frame = 0
 local function on_frame()
   frame = frame + 1
   if frame >= from then
@@ -104,12 +152,14 @@ local function on_frame()
     file:write(mem:read_range(0xFF0000, 0xFFFFFF, 8))
     file:close()
   end
+  if trace and frame >= trace_first and frame <= trace_last then write_trace() end
   -- Inputs set here are the ones the game sees during the next frame. Release first so
   -- that adjacent ranges of the same key do not cancel each other.
   for _, e in ipairs(events) do if frame == e.last then e.field:clear_value() end end
   for _, e in ipairs(events) do if frame + 1 == e.first then e.field:set_value(1) end end
   if frame >= frames then
     out:close()
+    if trace then trace:close() end
     machine:exit()
   end
 end

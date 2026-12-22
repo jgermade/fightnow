@@ -1,0 +1,55 @@
+# Ryu (1P) is hit, blocks, is thrown and is knocked down by Ken (2P).
+# Run at least 2980 frames.
+700  705  coin1
+720  725  coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+
+# Ken walks up to Ryu
+1850 1925 p2_left
+
+# Ryu takes a standing jab
+1930 1932 p2_lp
+
+# Ryu takes a standing strong
+2000 2002 p2_mp
+
+# Ryu takes a standing fierce
+2070 2072 p2_hp
+
+# Ryu takes a standing short
+2140 2142 p2_lk
+
+# Ryu takes a standing forward
+2210 2212 p2_mk
+
+# Ryu takes a standing roundhouse
+2280 2282 p2_hk
+
+# Ryu blocks standing
+2410 2470 p1_left
+2410 2440 p2_left
+2445 2447 p2_mp
+
+# Ryu blocks crouching
+2490 2550 p1_left
+2490 2550 p1_down
+2490 2510 p2_left
+2520 2540 p2_down
+2528 2530 p2_mk
+
+# Ryu is hit crouching
+2570 2630 p1_down
+2570 2590 p2_left
+2600 2602 p2_mp
+
+# Ken throws Ryu
+2650 2740 p2_left
+2710 2712 p2_hp
+
+# Ken sweeps Ryu
+2830 2870 p2_left
+2875 2895 p2_down
+2883 2885 p2_hk
