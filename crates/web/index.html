@@ -29,18 +29,18 @@
 <label>ROM set: <input type="file" id="file" accept=".zip"></label>
 <canvas id="canvas" width="384" height="224"></canvas>
 <fieldset id="mode">
-  <legend>Keyboard</legend>
-  <label><input type="radio" name="players" value="1" checked> One player</label>
-  <label><input type="radio" name="players" value="2"> Two players</label>
+  <legend>Players</legend>
+  <label><input type="radio" name="players" value="1" checked> One</label>
+  <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
 <table>
   <tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr>
-  <tr class="one"><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
-  <tr class="two" hidden><th>Ryu</th><td>R D F G</td><td>W S X</td><td>Q A Z</td></tr>
-  <tr class="two" hidden><th>Ken</th><td>Arrows</td><td>U I O</td><td>J K L</td></tr>
-  <tr><th>Gamepads</th><td>Stick or pad</td><td>X Y RB</td><td>A B RT</td></tr>
+  <tr data-setups="one keyboard-pad"><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
+  <tr data-setups="keyboard"><th>Ryu</th><td>R D F G</td><td>W S X</td><td>Q A Z</td></tr>
+  <tr data-setups="keyboard"><th>Ken</th><td>Arrows</td><td>U I O</td><td>J K L</td></tr>
+  <tr><th id="pads"></th><td>Stick or pad</td><td>X Y RB</td><td>A B RT</td></tr>
 </table><p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
-  button when close.</p>
+  button when close. A gamepad is found when you press one of its buttons.</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
@@ -48,7 +48,7 @@ const FRAME_MS = 167680 / 1e4;
 const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
 const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
 const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
-// Keys of each player in the order of ACTIONS, alone and with two at the same keyboard.
+// Keys of each player in the order of ACTIONS: one at the keyboard, and two.
 const ARROWS = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"];
 const LAYOUTS = {
   1: [[...ARROWS, "KeyA", "KeyS", "KeyD", "KeyZ", "KeyX", "KeyC"]],
@@ -68,27 +68,44 @@ const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, leng
 const failure = () => new TextDecoder().decode(
   new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
 
+// Who uses what. With two players and one gamepad, it is for Ken, and Ryu has the keyboard.
+const SETUPS = {
+  one: { players: 1, pads: "Ryu, gamepad" },
+  keyboard: { players: 2, pads: "Gamepads" },
+  "keyboard-pad": { players: 1, pads: "Ken, gamepad" },
+  pads: { players: 1, pads: "Gamepads" },
+};
 const mode = document.getElementById("mode");
-let keys = 0, bindings;
+const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
+let keys = 0, bindings, setup;
 function choose() {
-  const players = mode.querySelector(":checked").value;
-  [keys, bindings] = [0, layout(players)];
-  document.querySelectorAll(".one").forEach(row => { row.hidden = players !== "1"; });
-  document.querySelectorAll(".two").forEach(row => { row.hidden = players !== "2"; });
+  const next = mode.querySelector(":checked").value === "1" ? "one"
+    : ["keyboard", "keyboard-pad"][gamepads().length] ?? "pads";
+  if (next === setup) return;
+  setup = next;
+  [keys, bindings] = [0, layout(SETUPS[setup].players)];
+  document.querySelectorAll("[data-setups]").forEach(row => {
+    row.hidden = !row.dataset.setups.split(" ").includes(setup);
+  });
+  document.getElementById("pads").textContent = SETUPS[setup].pads;
 }
-mode.addEventListener("change", event => { choose(); event.target.blur(); });
+mode.addEventListener("change", choose);
+// Even if it was already chosen: with the focus there, the arrows would change it.
+mode.addEventListener("click", event => { event.target.blur(); });
+addEventListener("gamepadconnected", choose);
+addEventListener("gamepaddisconnected", choose);
 choose(); // The browser may remember the choice when the page is loaded again.
 addEventListener("keydown", event => {
-  if (event.target.closest?.("input")) return; // choosing the keyboard
+  if (event.target.closest?.("input")) return; // choosing the players
   if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) { keys |= bindings[event.code]; event.preventDefault(); }
 });
 addEventListener("keyup", event => { keys &= ~(bindings[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
 
 function inputs() {
-  let held = keys;
-  const pads = [...navigator.getGamepads()].filter(pad => pad).slice(0, 2);
-  for (const [player, pad] of pads.entries()) {
+  let held = setup === "pads" ? 0 : keys;
+  for (const [i, pad] of gamepads().slice(0, 2).entries()) {
+    const player = { one: 0, "keyboard-pad": 1 }[setup] ?? i;
     const hold = action => { held |= action << player * SECOND_PLAYER; };
     const [x = 0, y = 0] = pad.axes, on = i => pad.buttons[i]?.pressed;
     if (x < -.5 || on(14)) hold(LEFT);
