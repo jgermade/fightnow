@@ -5,7 +5,7 @@ use fightnow_core::{
     checksum::crc32,
     fight::{Fight, KEN, RYU, input},
     hud::{Hud, Record},
-    palette::{self, Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
+    palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::RomSet,
     scene::Scene,
@@ -45,12 +45,7 @@ pub struct Demo {
 impl Demo {
     /// Starts a fight between Ryu and Ken.
     pub fn new(rom: RomSet) -> Result<Self, DataError> {
-        let mut palettes = [[[0; 3]; 16]; SPRITE_PALETTES];
-        for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
-            *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
-        }
-        let of_stage = palette::stage_sprites(&rom.program, stage::NUMBER)?;
-        palettes[SPRITE_PALETTES / 2..].copy_from_slice(&of_stage);
+        let palettes = palette::sprites(&rom.program, stage::NUMBER)?;
         let stage = Stage::new(&rom.program, true)?;
         let fight = Fight::new([RYU, KEN], Rng::POWER_ON);
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;

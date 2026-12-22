@@ -18,6 +18,9 @@ const COMMON_SPRITE_PALETTES: u32 = 0x8_ACBA;
 const LAYER_PALETTES: [u32; 3] = [0xC_0000, 0xC_5000, 0xC_A000];
 /// Palettes 16-31 of the sprites, which are those of the stage.
 const STAGE_SPRITE_PALETTES: u32 = 0x8_AEBA;
+/// The color of the shadows by stage, and the palette where it goes, as its pen 0 (`0x2052`).
+const SHADOW_COLORS: u32 = 0x2066;
+const SHADOW_PALETTE: usize = 10;
 
 /// Converts a hardware color: four bits each of brightness, red, green and blue.
 ///
@@ -60,10 +63,21 @@ pub fn stage_layer(
     (first..).step_by(32).take(32).map(|address| read(program, address)).collect()
 }
 
-/// The palettes 16 to 31 of the sprites in a stage.
-pub fn stage_sprites(program: &Program, stage: u32) -> Result<Vec<[Rgb; 16]>, DataError> {
+/// All the palettes of the sprites in a stage.
+pub fn sprites(program: &Program, stage: u32) -> Result<[[Rgb; 16]; SPRITE_PALETTES], DataError> {
+    let mut palettes = [[[0; 3]; 16]; SPRITE_PALETTES];
+    let (common, of_stage) = palettes.split_at_mut(SPRITE_PALETTES / 2);
+    for (index, palette) in common.iter_mut().enumerate() {
+        *palette = common_sprite_palette(program, index as u8)?.map(decode_color);
+    }
     let first = STAGE_SPRITE_PALETTES + 0x200 * stage;
-    (first..).step_by(32).take(16).map(|address| read(program, address)).collect()
+    for (palette, address) in of_stage.iter_mut().zip((first..).step_by(32)) {
+        *palette = read(program, address)?;
+    }
+    let address = SHADOW_COLORS + 2 * stage;
+    let shadow = program.u16(address).ok_or(DataError { address })?;
+    palettes[SHADOW_PALETTE][0] = decode_color(shadow.wrapping_add(0xF000));
+    Ok(palettes)
 }
 
 #[cfg(test)]
@@ -85,5 +99,16 @@ mod tests {
         let program = Program::new(data);
         assert_eq!(common_sprite_palette(&program, 1).unwrap()[..3], [0xF123, 0xF456, 0xF000]);
         assert_eq!(common_sprite_palette(&program, 2), Err(DataError { address: 0x8_ACFA }));
+    }
+
+    #[test]
+    fn a_stage_has_its_own_palettes_and_color_of_the_shadows() {
+        let mut data = alloc::vec![0; 0x9_0000];
+        data[0x2066 + 2..][..2].copy_from_slice(&[0x08, 0x40]);
+        data[0x8_ACBA..][..2].copy_from_slice(&[0x0F, 0x00]);
+        data[0x8_AEBA + 0x200 + 32..][..2].copy_from_slice(&[0x00, 0x0F]);
+        let palettes = sprites(&Program::new(data), 1).unwrap();
+        assert_eq!((palettes[0][0], palettes[17][0]), ([255, 0, 0], [0, 0, 255]));
+        assert_eq!((palettes[10][0], palettes[10][1]), ([136, 68, 0], [0, 0, 0]));
     }
 }

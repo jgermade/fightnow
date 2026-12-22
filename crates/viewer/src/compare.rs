@@ -16,10 +16,10 @@ use fightnow_core::{
     animation::Pose,
     boxes::{BoxKind, BoxTable},
     fight::Fighter,
-    palette::{Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
+    palette::{self, Rgb, SPRITE_PALETTES},
     rom::RomSet,
     sprite::{Placement, Sprite},
-    stage::Stage,
+    stage::{self, Stage},
     video::{Object, ObjectLayer},
 };
 use std::{
@@ -50,6 +50,8 @@ const BOX_PALETTES: [u16; 6] = [0, 1, 7, 1, 10, 7];
 pub struct Report {
     /// Pictures compared with the object list that the hardware was showing.
     pub pictures: usize,
+    /// Palettes of the sprites compared with video RAM.
+    pub palettes: usize,
     /// Pixels of those pictures covered by sprites.
     pub sprite_pixels: usize,
     /// Pixels of those pictures where only the stage is seen.
@@ -83,6 +85,7 @@ impl fmt::Display for Report {
             "pictures: {} ({} pixels of sprites, {} of the stage)",
             self.pictures, self.sprite_pixels, self.stage_pixels
         )?;
+        writeln!(f, "sprite palettes compared with video RAM: {}", self.palettes)?;
         writeln!(f, "stage objects equal to the game's object list: {}", self.stage_objects)?;
         writeln!(f, "compositions equal to the game's object list: {}", self.compositions)?;
         writeln!(f, "shadows equal to the game's object list: {}", self.shadows)?;
@@ -146,17 +149,15 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
         report.mismatches.push(format!("frames missing after {}", gap[0].number()));
         return Ok(report);
     }
-    let mut palettes = [[[0; 3]; 16]; SPRITE_PALETTES];
-    for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
-        *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
-    }
+    let palettes = palette::sprites(&rom.program, stage::NUMBER)?;
     let stages = stages(rom, frames)?;
     for (i, frame) in frames.iter().enumerate() {
         if let Some(first) = i.checked_sub(PICTURE_DELAY) {
             let mut stage = stages[first].clone();
             stage.show_later(&stages[i - PEOPLE_DELAY], &stages[i - LINES_DELAY]);
             let source = &frames[i - LIST_DELAY];
-            compare_picture(rom, &stage, source, frame, &mut report);
+            compare_palettes(source, &palettes, &mut report);
+            compare_picture(rom, (&stage, &palettes), source, frame, &mut report);
         }
         compare_stage_objects(rom, &stages[i], frame, &mut report)?;
         for (name, address) in PLAYERS {
@@ -239,16 +240,30 @@ fn compare_stage_objects(
     Ok(())
 }
 
+/// Compares our palettes of the sprites with those of the game. Pen 15 is never drawn.
+fn compare_palettes(frame: &Frame, palettes: &[[Rgb; 16]; SPRITE_PALETTES], report: &mut Report) {
+    for (index, (ours, theirs)) in palettes.iter().zip(frame.palettes()).enumerate() {
+        report.palettes += 1;
+        if let Some(pen) = (0..15).find(|&pen| ours[pen] != theirs[pen]) {
+            report.mismatches.push(format!(
+                "frame {}: pen {pen} of sprite palette {index} is {:?}, expected {:?}",
+                frame.number(),
+                ours[pen],
+                theirs[pen]
+            ));
+        }
+    }
+}
+
 /// Draws the list the game wrote on the stage, and compares it with the picture.
 fn compare_picture(
     rom: &RomSet,
-    stage: &Stage,
+    (stage, palettes): (&Stage, &[[Rgb; 16]; SPRITE_PALETTES]),
     source: &Frame,
     picture: &Frame,
     report: &mut Report,
 ) {
     let layer = ObjectLayer::new(&rom.graphics, &source.objects(source.shown_list()));
-    let palettes = source.palettes();
     let mut different = 0;
     for y in 0..SCREEN.1 {
         for x in 0..SCREEN.0 {
