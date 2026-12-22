@@ -8,7 +8,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned; so far there is the MAME tooling and the start of the core)
+## Stack (planned; so far: MAME tooling, ROM data in the core, and a viewer)
 
 | Piece | Choice |
 |---|---|
@@ -42,7 +42,20 @@ FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-jump-hadouken.txt 2300 dum
 FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-walk.txt 1960 dumps/ryu-walk.csv
 tools/check_motion.py roms/sf2.zip dumps/ryu-jump-hadouken.csv
 tools/check_motion.py roms/sf2.zip dumps/ryu-walk.csv
+tools/compare_graphics.sh
 ```
+
+`compare_graphics.sh` replays every script in `tools/mame/inputs` and compares sprites,
+boxes and pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
+
+### Viewer
+
+```bash
+cargo run --release -p fightnow-viewer -- html roms/sf2.zip dumps/ryu.html
+```
+
+Writes a page with Ryu's animations and boxes, to open in a browser. It contains graphics
+from the ROM: keep it in `dumps/`.
 
 ## Boundaries and invariants
 

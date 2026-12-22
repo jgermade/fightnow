@@ -58,3 +58,39 @@ impl PoseImage {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crops_to_the_contents_and_mirrors_around_the_origin() {
+        // One sprite at address 0: a single tile, 8 pixels to the right and 16 up.
+        const LAYOUT_SETS: usize = 0x7_F622;
+        let mut program = vec![0; LAYOUT_SETS + 8];
+        let words = [1u16, 5, 0, 0, 0, 1];
+        program[..12].copy_from_slice(&words.map(u16::to_be_bytes).concat());
+        program[LAYOUT_SETS + 2..][..2].copy_from_slice(&[1, 0]);
+        program[0x100..][..6].copy_from_slice(&[0, 2, 0, 8, 0xFF, 0xF0]);
+        // Tile 1 is transparent (pen 15) but for two pixels with pen 14 in its second row.
+        let mut graphics = vec![0xFF; 256];
+        graphics[128 + 8] = 0b1001_1111;
+        let pose = Pose {
+            address: 0,
+            duration: 1,
+            flags: 0,
+            sprite: 0,
+            boxes: [0; 6],
+            flip: 0,
+            flip_offset: 0,
+        };
+
+        let image = PoseImage::render(&Program::new(program), &graphics, &pose).unwrap();
+        assert_eq!((image.left, image.top, image.width), (9, -15, 2));
+        assert_eq!(image.pixels, [Some((5, 14)); 2]);
+        assert_eq!(
+            image.visible(true).collect::<Vec<_>>(),
+            [(-10, -15, (5, 14)), (-11, -15, (5, 14))]
+        );
+    }
+}

@@ -69,12 +69,14 @@ scripted dump is reproducible; a full fight is still to be recorded.)*
 
 ### 1. Graphics
 
-- [ ] ROM loader and validation.
-- [ ] Decode tiles and palettes.
-- [ ] Locate the composition and animation tables.
-- [ ] Viewer for Ryu with all his animations and boxes.
+- [x] ROM loader and validation.
+- [x] Decode tiles and palettes.
+- [x] Locate the composition and animation tables.
+- [x] Viewer for Ryu with all his animations and boxes.
 
-**Done when:** the viewer visually matches MAME.
+**Done when:** the viewer visually matches MAME. *(Met on 2026-12-22: no different pixel in
+4,822 frames. See the [record](../../RECORD/2026-12-22.phase-1-graphics.completed.md). The web
+build prototype that the risk table places in this phase is still to be done.)*
 
 ### 2. Simulation
 
@@ -143,4 +145,5 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the ROM loader and tile decoding of Phase 1, and locating the RNG.
+**Next:** the web build prototype (see the risks), locating the RNG, and open decision 2
+before Phase 2.

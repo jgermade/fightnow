@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ryu animation viewer</title>
+<style>
+  :root { color-scheme: dark; --line: #3a3d44; --soft: #a5a9b4; --accent: #ffc857; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template: 1fr / 19rem 1fr;
+    background: #17181b; color: #eceef2; font: 14px/1.45 system-ui, sans-serif; }
+  nav { overflow-y: auto; border-right: 1px solid var(--line); padding: .5rem; }
+  nav h2 { margin: .6rem .4rem .2rem; font-size: 13px; font-weight: 600; }
+  nav h2 small { color: var(--soft); font-weight: 400; }
+  button { font: inherit; color: inherit; background: #26282d; border: 1px solid var(--line);
+    border-radius: 4px; padding: .2rem .55rem; cursor: pointer; }
+  button:hover { border-color: var(--soft); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); }
+  nav button { margin: 2px; min-width: 2.2rem; }
+  button[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: #17181b; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #stage { flex: 1; min-height: 0; display: grid; place-items: safe center; overflow: auto; }
+  canvas { image-rendering: pixelated; }
+  .bar { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center;
+    padding: .5rem .8rem; border-top: 1px solid var(--line); }
+  .bar label { display: inline-flex; gap: .35rem; align-items: center; }
+  .key { width: .8rem; height: .8rem; border: 2px solid; }
+  #poses { max-height: 6.5rem; overflow-y: auto; }
+  #info { font: 13px/1.5 ui-monospace, monospace; color: var(--soft); min-height: 3rem; white-space: pre-wrap; }
+  @media (max-width: 700px) { body { grid-template: 11rem 1fr / 1fr; }
+    nav { border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+<nav id="actions" aria-label="Actions"></nav>
+<main>
+  <div id="stage"><canvas id="canvas"></canvas></div>
+  <div class="bar" id="poses" aria-label="Poses"></div>
+  <div class="bar">
+    <button id="play"></button>
+    <button id="back">Previous pose</button>
+    <button id="next">Next pose</button>
+    <label>Speed <select id="speed">
+      <option value="1">100%</option><option value=".5">50%</option>
+      <option value=".25">25%</option><option value=".1">10%</option></select></label>
+    <label>Zoom <select id="zoom"><option>1</option><option>2</option><option selected>3</option>
+      <option>4</option><option>6</option></select></label>
+    <label><input type="checkbox" id="right"> Face right</label>
+    <label><input type="checkbox" id="sprite" checked> Sprite</label>
+    <label><input type="checkbox" id="origin" checked> Origin</label>
+  </div>
+  <div class="bar" id="kinds"></div>
+  <div class="bar" id="info"></div>
+</main>
+<script>
+"use strict";
+// Written by the Rust side (html.rs). The pictures are the ones the comparator checks.
+const DATA = /*DATA*/null;
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const KINDS = [["Head", "#5ad1ff"], ["Body", "#4d8dff"], ["Legs", "#9a7bff"],
+  ["Fourth (unidentified)", "#ff9f43"], ["Attack", "#ff4d5e"], ["Push", "#5ee08a"]];
+const FRAME_MS = 1000 * 167680 / 1e7;
+
+const $ = id => document.getElementById(id);
+const canvas = $("canvas"), context = canvas.getContext("2d");
+const digit = Object.fromEntries([...ALPHABET].map((c, i) => [c, i]));
+
+// Facing left. The mirrored picture is drawn from the same pixels.
+const sheets = DATA.images.map(({ width, pixels }) => {
+  const sheet = document.createElement("canvas");
+  sheet.width = width; sheet.height = pixels.length / width;
+  const target = sheet.getContext("2d"), image = target.createImageData(sheet.width, sheet.height);
+  [...pixels].forEach((c, i) => {
+    const color = DATA.colors[digit[c] - 1];
+    if (color) image.data.set([...color, 255], 4 * i);
+  });
+  target.putImageData(image, 0, 0);
+  return sheet;
+});
+
+// One size for all poses, so that the character does not jump around.
+const reach = { side: 0, up: 0, down: 0 };
+for (const pose of DATA.poses) {
+  const image = DATA.images[pose.image], sheet = sheets[pose.image];
+  const rectangles = pose.boxes.map(([, x, y, w, h]) => [x - w, -y - h, x + w, -y + h]);
+  rectangles.push([image.left, image.top, image.left + sheet.width, image.top + sheet.height]);
+  for (const [left, top, right, bottom] of rectangles) {
+    reach.side = Math.max(reach.side, -left, right);
+    reach.up = Math.max(reach.up, -top); reach.down = Math.max(reach.down, bottom);
+  }
+}
+const MARGIN = 6;
+let current, index = 0, elapsed = 0, playing = true, before = 0;
+
+function draw() {
+  const zoom = Number($("zoom").value), right = $("right").checked;
+  const pose = DATA.poses[current.poses[index]], image = DATA.images[pose.image];
+  canvas.width = zoom * 2 * (reach.side + MARGIN);
+  canvas.height = zoom * (reach.up + reach.down + 2 * MARGIN);
+  context.setTransform(zoom, 0, 0, zoom, zoom * (reach.side + MARGIN), zoom * (reach.up + MARGIN));
+  context.imageSmoothingEnabled = false;
+  context.save();
+  if (right) context.scale(-1, 1);
+  if ($("sprite").checked) context.drawImage(sheets[pose.image], image.left, image.top);
+  context.lineWidth = 1;
+  for (const [kind, x, y, w, h] of pose.boxes) {
+    if (!$("kind" + kind).checked) continue;
+    context.strokeStyle = KINDS[kind][1]; context.fillStyle = KINDS[kind][1] + "33";
+    context.fillRect(x - w, -y - h, 2 * w, 2 * h);
+    context.strokeRect(x - w + .5, -y - h + .5, 2 * w - 1, 2 * h - 1);
+  }
+  context.restore();
+  if ($("origin").checked) {
+    context.fillStyle = "#fff";
+    context.fillRect(-5, 0, 10, 1); context.fillRect(-.5, -5, 1, 10);
+  }
+  [...$("poses").children].forEach((b, i) => b.setAttribute("aria-current", i === index));
+  $("info").textContent = `pose ${pose.address}  duration ${pose.duration}  flags ${pose.flags}` +
+    `  sprite ${pose.sprite}\n` + (pose.boxes.map(([kind, x, y, w, h]) =>
+      `${KINDS[kind][0]} center ${x},${y} size ${2 * w}x${2 * h}`).join("   ") || "no boxes");
+}
+
+function show(position) { index = position; elapsed = 0; draw(); }
+function following() { return index + 1 < current.poses.length ? index + 1 : current.loop; }
+function setPlaying(value) { playing = value; $("play").textContent = value ? "Pause" : "Play"; }
+
+function select(animation, button) {
+  current = animation;
+  document.querySelector("nav [aria-current=true]")?.setAttribute("aria-current", "false");
+  button.setAttribute("aria-current", "true");
+  $("poses").replaceChildren(...animation.poses.map((pose, i) => {
+    const item = document.createElement("button");
+    item.textContent = `${i + 1}${i === animation.loop ? " (loop)" : ""}`;
+    item.title = `${DATA.poses[pose].duration} frames`;
+    item.onclick = () => { setPlaying(false); show(i); };
+    return item;
+  }));
+  show(0);
+}
+
+function tick(now) {
+  const passed = (now - before) / FRAME_MS * Number($("speed").value);
+  before = now;
+  if (playing && passed < 60) {
+    elapsed += passed;
+    let changed = false;
+    while (elapsed >= DATA.poses[current.poses[index]].duration) {
+      elapsed -= DATA.poses[current.poses[index]].duration;
+      changed ||= following() !== index;
+      index = following();
+    }
+    if (changed) draw();
+  }
+  requestAnimationFrame(tick);
+}
+
+DATA.actions.forEach((action, i) => {
+  const title = document.createElement("h2");
+  title.textContent = action.name + " ";
+  const number = document.createElement("small");
+  number.textContent = `#${i}`;
+  title.append(number);
+  $("actions").append(title);
+  action.variants.forEach((animation, variant) => {
+    const button = document.createElement("button");
+    button.textContent = variant;
+    button.setAttribute("aria-label", `${action.name}, variant ${variant}`);
+    button.onclick = () => select(DATA.animations[animation], button);
+    $("actions").append(button);
+  });
+});
+KINDS.forEach(([name, color], i) => {
+  const label = document.createElement("label"), box = document.createElement("input");
+  box.type = "checkbox"; box.id = "kind" + i; box.checked = true; box.onchange = draw;
+  const key = document.createElement("span");
+  key.className = "key"; key.style.borderColor = color;
+  label.append(box, key, name);
+  $("kinds").append(label);
+});
+for (const id of ["zoom", "right", "sprite", "origin"]) $(id).onchange = draw;
+$("play").onclick = () => setPlaying(!playing);
+$("next").onclick = () => { setPlaying(false); show(following()); };
+$("back").onclick = () => { setPlaying(false); show((index || current.poses.length) - 1); };
+const fits = [...$("zoom").options].map(o => o.value)
+  .filter(z => z <= 3 && z * 2 * (reach.side + MARGIN) <= $("stage").clientWidth);
+$("zoom").value = fits.at(-1) ?? "1";
+setPlaying(true);
+document.querySelector("nav button").click();
+requestAnimationFrame(now => { before = now; tick(now); });
+</script>
+</html>

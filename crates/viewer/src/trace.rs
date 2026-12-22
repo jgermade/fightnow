@@ -100,3 +100,30 @@ impl Frame<'_> {
         [self.0[at + 2], self.0[at + 1], self.0[at]]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_each_part_of_a_record() {
+        let mut data = vec![0; 2 * RECORD];
+        assert!(frames(&data[1..]).is_err());
+        assert!(frames(&[]).is_err());
+        let record = &mut data[RECORD..];
+        record[..8].copy_from_slice(&[0, 0, 7, 0x30, 0x91, 0x80, 0x90, 0]);
+        record[RAM][0x3C6 + 6..][..4].copy_from_slice(&[0xFF, 0xFE, 0x12, 0x34]);
+        record[RAM][0x2B] = 0x80;
+        record[LISTS[1].clone()][..16]
+            .copy_from_slice(&[0, 1, 0, 2, 0, 3, 0, 4, 9, 9, 9, 9, 9, 9, 0xFF, 0]);
+        record[PALETTES][32 + 2..][..2].copy_from_slice(&[0xFF, 0x00]);
+        record[PICTURE][4 * SCREEN.0..][..4].copy_from_slice(&[3, 2, 1, 0]);
+
+        let frame = frames(&data).unwrap()[1];
+        assert_eq!((frame.number(), frame.shown_list(), frame.written_list()), (1840, 1, 1));
+        assert_eq!((frame.i16(0xFF_83CC), frame.u32(0xFF_83CC)), (-2, 0xFFFE_1234));
+        assert_eq!(frame.objects(1), [Object { x: 1, y: 2, code: 3, attributes: 4 }]);
+        assert_eq!(frame.palettes()[1][1], [255, 0, 0]);
+        assert_eq!((frame.pixel(0, 1), frame.pixel(1, 1)), ([1, 2, 3], [0, 0, 0]));
+    }
+}
