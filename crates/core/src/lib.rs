@@ -13,6 +13,7 @@ pub mod boxes;
 pub mod checksum;
 pub mod inflate;
 pub mod palette;
+pub mod rng;
 pub mod rom;
 pub mod sprite;
 pub mod video;

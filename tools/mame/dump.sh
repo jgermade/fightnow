@@ -2,8 +2,8 @@
 # Replays an input script in MAME and writes a per-frame CSV dump.
 #
 # Usage: tools/mame/dump.sh INPUTS FRAMES OUT.csv
-# Optional environment: FN_FROM, FN_SNAPS, FN_WRAM, FN_TRACE, FN_SPRITES, FN_BOXES (see
-# dump.lua), MAME, ROM_DIR.
+# Optional environment: FN_FROM, FN_SNAPS, FN_WRAM, FN_TRACE, FN_SPRITES, FN_BOXES,
+# FN_RNG (see dump.lua), MAME, ROM_DIR.
 # Captures go next to OUT.csv, in OUT.csv.snap/. Everything written is derived from the
 # ROM: keep it under dumps/ or .tmp/, never in git.
 set -euo pipefail

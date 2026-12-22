@@ -14,6 +14,9 @@
 --   FN_SPRITES set to 1 to hide the scroll layers, leaving only sprites on black
 --   FN_BOXES   set to 1 to make the game draw its own collision boxes, a debugging aid
 --              left in the program (code at 0x7F880)
+--   FN_RNG     set to 1 to write every use of the random number generator to `FN_OUT.rng`,
+--              as CSV: frame being computed, address that called it, state before the call.
+--              Any other write to the state is listed with its address and the new state
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
@@ -117,6 +120,26 @@ if os.getenv("FN_BOXES") == "1" then
   end)
 end
 
+local rng
+if os.getenv("FN_RNG") == "1" then
+  rng = assert(io.open(out_path .. ".rng", "w"))
+  rng:write("frame,kind,address,state\n")
+  local state = machine.devices[":maincpu"].state
+  -- The game runs its tasks in user mode, whose stack is not the one MAME calls SP.
+  local pc, sp = state["CURPC"], state["USP"]
+  -- The routine starts at 0xDF8 reading its state, with the return address on the stack.
+  FN_RNG_READ = mem:install_read_tap(0xFF82C4, 0xFF82C5, "fn_rng_read", function(_, data)
+    if pc.value == 0xDF8 then
+      rng:write(string.format("%d,call,%06x,%04x\n", frame + 1, mem:read_u32(sp.value) - 4, data))
+    end
+  end)
+  FN_RNG_WRITE = mem:install_write_tap(0xFF82C4, 0xFF82C5, "fn_rng_write", function(_, data)
+    if pc.value < 0xDF8 or pc.value > 0xE0C then
+      rng:write(string.format("%d,write,%06x,%04x\n", frame + 1, pc.value, data))
+    end
+  end)
+end
+
 local function write_trace()
   local pixels, width, height = screen:pixels()
   assert(width == 384 and height == 224, "unexpected screen size")
@@ -160,6 +183,7 @@ local function on_frame()
   if frame >= frames then
     out:close()
     if trace then trace:close() end
+    if rng then rng:close() end
     machine:exit()
   end
 end

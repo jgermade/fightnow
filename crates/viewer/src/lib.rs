@@ -4,4 +4,5 @@ pub mod compare;
 pub mod html;
 pub mod image;
 pub mod load;
+pub mod random;
 pub mod trace;

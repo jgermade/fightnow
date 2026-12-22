@@ -46,10 +46,13 @@ FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-walk.txt 1960 dumps/ryu-wa
 tools/check_motion.py roms/sf2.zip dumps/ryu-jump-hadouken.csv
 tools/check_motion.py roms/sf2.zip dumps/ryu-walk.csv
 tools/compare_graphics.sh
+tools/compare_random.sh
 ```
 
 `compare_graphics.sh` replays every script in `tools/mame/inputs` and compares sprites,
 boxes and pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
+
+`compare_random.sh` checks every random number of the same scripts, from power-on.
 
 ### Viewer
 

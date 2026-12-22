@@ -61,7 +61,7 @@ gantt
       documentation. (Documentation reviewed; not built or run, which needs the ROM.)
 - [ ] Find disassemblies and documentation of the data structures. (Started.)
 - [ ] Set up MAME with Lua scripts that dump positions, states, health and RNG. (Done for
-      position, pose and health; states and RNG are missing.)
+      position, pose, health and RNG; states are missing.)
 - [ ] Settle the open decisions below.
 
 **Done when:** there is a reproducible dump of a fight with recorded inputs. *(A first
@@ -83,7 +83,8 @@ build prototype that the risk table placed in this phase was also done.)*
 - [ ] Walking, crouching, jumping and pushing.
 - [ ] Attacks, hitboxes, hitstun, blocking and dizziness.
 - [ ] Specials with their input windows; projectiles.
-- [ ] RNG and the quirks that affect combos.
+- [ ] RNG and the quirks that affect combos. (Generator done; each use comes with the move or
+      effect that makes it, see the [record](../../RECORD/2026-12-22.rng.completed.md).)
 - [ ] Automatic comparator against the MAME dumps.
 
 **Done when:** Ryu vs. Ken matches frame by frame in several recorded matches. *(Changed
@@ -147,4 +148,4 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** locating the RNG, and open decision 2 before Phase 2.
+**Next:** open decision 2, before Phase 2.
