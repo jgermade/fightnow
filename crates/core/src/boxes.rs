@@ -20,8 +20,8 @@ pub enum BoxKind {
     Body,
     /// Vulnerable: legs.
     Legs,
-    /// Used by few poses. Its purpose has not been checked.
-    Fourth,
+    /// Hits here can do more damage. See [`Pose::weakness`](crate::animation::Pose::weakness).
+    Weak,
     /// Hits the opponent.
     Attack,
     /// Keeps the players apart.
@@ -31,7 +31,7 @@ pub enum BoxKind {
 impl BoxKind {
     /// All kinds, in the order of [`Pose::boxes`](crate::animation::Pose::boxes).
     pub const ALL: [Self; 6] =
-        [Self::Head, Self::Body, Self::Legs, Self::Fourth, Self::Attack, Self::Push];
+        [Self::Head, Self::Body, Self::Legs, Self::Weak, Self::Attack, Self::Push];
 }
 
 /// A box relative to the character's origin, as it is when facing left.
@@ -45,6 +45,26 @@ pub struct CollisionBox {
     pub half_width: i16,
     /// Distance from the center to the top and bottom edges.
     pub half_height: i16,
+}
+
+/// The rest of an attack box, as the ROM has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackEffect {
+    /// Entry of the table of damage.
+    pub damage: u8,
+    /// Boxes in a row with the same number hit only once.
+    pub id: u8,
+    /// 0 to 2 say which guards stop it and how a standing opponent reacts. From 3 on, the
+    /// reaction is the one in `reaction`.
+    pub height: u8,
+    /// 0 to 2: how long the opponent is pushed back and how much it dizzies.
+    pub strength: u8,
+    /// Entry of the table of random changes of the damage.
+    pub spread: u8,
+    /// The same, when the attacker has little health.
+    pub spread_hurt: u8,
+    /// Number of the reaction.
+    pub reaction: u8,
 }
 
 /// Edges of a box in object coordinates. The right and bottom edges are exclusive.
@@ -97,11 +117,7 @@ impl BoxTable {
         if index == 0 {
             return Ok(None);
         }
-        // The table starts with the offset of the list of each kind.
-        let header = self.address + 2 * kind as u32;
-        let list = program.i16(header).ok_or(DataError { address: header })?;
-        let size = if kind == BoxKind::Attack { 12 } else { 4 };
-        let address = self.address.wrapping_add_signed(list.into()) + size * u32::from(index);
+        let address = self.entry(program, kind, index)?;
         let raw = program.bytes::<4>(address).ok_or(DataError { address })?;
         let [x, y, half_width, half_height] = raw.map(|byte| i16::from(byte as i8));
         // Attacks too long for a signed byte store the distance, unsigned, somewhere else.
@@ -113,6 +129,33 @@ impl BoxTable {
             _ => x,
         };
         Ok(Some(CollisionBox { x, y, half_width, half_height }))
+    }
+
+    /// What the attack box with that index does when it hits.
+    pub fn attack(&self, program: &Program, index: u8) -> Result<Option<AttackEffect>, DataError> {
+        if index == 0 {
+            return Ok(None);
+        }
+        let address = self.entry(program, BoxKind::Attack, index)? + 4;
+        let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
+        let [damage, id, _sound, height, strength, spread, spread_hurt, reaction] = raw;
+        Ok(Some(AttackEffect {
+            damage: damage & 0x7F,
+            id: if id & 0x80 == 0 { id } else { 1 },
+            height,
+            strength,
+            spread,
+            spread_hurt,
+            reaction,
+        }))
+    }
+
+    fn entry(&self, program: &Program, kind: BoxKind, index: u8) -> Result<u32, DataError> {
+        // The table starts with the offset of the list of each kind.
+        let header = self.address + 2 * kind as u32;
+        let list = program.i16(header).ok_or(DataError { address: header })?;
+        let size = if kind == BoxKind::Attack { 12 } else { 4 };
+        Ok(self.address.wrapping_add_signed(list.into()) + size * u32::from(index))
     }
 }
 

@@ -1,0 +1,287 @@
+//! Hits: which boxes touch, the damage and what they cause (`0x7D29A`).
+
+use super::{Fighter, State, fighter::Impact, word};
+use crate::{
+    DataError,
+    boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
+    rng::Rng,
+    rom::Program,
+};
+
+/// Damage of each attack, 32 bytes per attack: one per level.
+const DAMAGE: u32 = 0x9_9E2A;
+/// Damage that depends on the health of the opponent: 16 bytes per attack.
+const RELATIVE_DAMAGE: u32 = 0x9_A06C;
+/// Defense of each player, 32 bytes per player: one per level.
+const DEFENSE: u32 = 0x9_9CAA;
+/// Random changes of the damage, in groups of 32.
+const SPREAD: u32 = 0x9_37EC;
+/// Damage of a throw (`0x3158`): nothing in it is random.
+pub(super) fn throw_damage(
+    program: &Program,
+    attack: u8,
+    level: u8,
+    health: i16,
+) -> Result<i16, DataError> {
+    let damage = byte(program, DAMAGE + 32 * u32::from(attack) + u32::from(level))? as i8;
+    spare(program, damage.into(), health)
+}
+
+/// Reduces the damage when there is little health left.
+const LAST_HEALTH: u32 = 0x9_390C;
+/// Which guards stop each attack.
+const GUARDS: u32 = 0x7_D95A;
+/// Bits that say when the game favors a player.
+const LUCK: u32 = 0x9_9886;
+
+/// Reactions that this module chooses.
+pub(super) mod reaction {
+    /// Blocked, standing.
+    pub const GUARD: u8 = 6;
+    /// Blocked, crouching.
+    pub const GUARD_LOW: u8 = 8;
+    pub const CROUCHED: u8 = 0x0A;
+    pub const LOW: u8 = 0x0C;
+    pub const KNOCKDOWN: u8 = 0x0E;
+    pub const AIR: u8 = 0x10;
+    /// Falls and gets up dizzy, or falls after a strong hit in the air.
+    pub const TUMBLE: u8 = 0x12;
+}
+
+fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
+    program.u8(address).ok_or(DataError { address })
+}
+
+/// Draws two numbers that, very rarely, favor a player (`0x2BB8`): a button gives a special
+/// move, or a hit is blocked on its own.
+pub(super) fn lucky(program: &Program, rng: &mut Rng) -> Result<bool, DataError> {
+    let bits = byte(program, LUCK + u32::from(rng.next() % 64))?;
+    Ok(bits >> (rng.next() % 8) & 1 != 0)
+}
+
+/// How much two boxes overlap vertically, if they touch.
+pub(super) fn overlap(
+    one: (&Fighter, CollisionBox),
+    two: (&Fighter, CollisionBox),
+) -> Option<(i16, i16)> {
+    let center = |(fighter, own): (&Fighter, CollisionBox)| {
+        (fighter.pixel_x() + fighter.mirrored(own.x), fighter.pixel_y() + own.y)
+    };
+    let (a, b) = (center(one), center(two));
+    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+    let width = one.1.half_width + two.1.half_width;
+    let height = one.1.half_height + two.1.half_height;
+    if dx.abs() > width || dy.abs() > height {
+        return None;
+    }
+    let depth = |d: i16, size| if d < 0 { d + size } else { d - size };
+    Some((depth(dx, width), depth(dy, height)))
+}
+
+/// Tests the attack of one fighter against the other. Returns true if it hits, even if it is
+/// blocked.
+pub(super) fn test(
+    program: &Program,
+    attacker: &mut Fighter,
+    victim: &mut Fighter,
+    rng: &mut Rng,
+) -> Result<bool, DataError> {
+    let own = BoxTable::for_character(program, attacker.character.index)?;
+    let index = attacker.pose.boxes[BoxKind::Attack as usize];
+    let (Some(attack), Some(effect)) =
+        (own.get(program, BoxKind::Attack, index)?, own.attack(program, index)?)
+    else {
+        victim.hit_by = 0;
+        return Ok(false);
+    };
+    if victim.untouchable || effect.id == victim.hit_by {
+        return Ok(false);
+    }
+    let other = BoxTable::for_character(program, victim.character.index)?;
+    let touch = |kind: BoxKind| -> Result<Option<i16>, DataError> {
+        let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
+        Ok(own.and_then(|own| overlap((attacker, attack), (victim, own))).map(|(_, y)| y.abs()))
+    };
+    let depths = [touch(BoxKind::Head)?, touch(BoxKind::Body)?, touch(BoxKind::Legs)?];
+    let Some(place) = place(depths) else { return Ok(false) };
+    let weak = touch(BoxKind::Weak)?.is_some();
+
+    victim.hit_by = effect.id;
+    attacker.hitstop = 14;
+    victim.hitstop = 14;
+    let base = base_damage(program, &effect, attacker, victim)?;
+    let guard = guard(program, &effect, place, victim, rng)?;
+    victim.blocked = guard != Guard::Open;
+    if guard != Guard::Closed {
+        let base = if weak { weaken(base, victim.pose.weakness) } else { base };
+        let mut damage = final_damage(program, base, &effect, attacker, victim, rng)?;
+        if guard == Guard::Chip {
+            damage = (damage / 4).max(1);
+        }
+        victim.health = (victim.health - damage).max(-1);
+        if victim.health < 0 {
+            victim.blocked = false;
+        }
+    }
+    victim.next_impact = Impact {
+        reaction: reaction(&effect, place, victim),
+        strength: effect.strength,
+        special: is_special(&effect, victim),
+    };
+    victim.hit_to_right = attacker.faces_right;
+    Ok(true)
+}
+
+/// Chooses where the hit is: where the boxes overlap the most. The order of the comparisons
+/// matters when it is the same.
+fn place(depths: [Option<i16>; 3]) -> Option<u8> {
+    let [head, body, legs] = depths;
+    match (head, body, legs) {
+        (None, None, None) => None,
+        (Some(head), Some(body), Some(legs)) if body < head => {
+            Some(if head >= legs { 0 } else { 2 })
+        }
+        (Some(_), Some(body), Some(legs)) => Some(if body >= legs { 1 } else { 2 }),
+        (head, body, Some(legs)) => {
+            let (other, place) = if head.is_some() { (head, 0) } else { (body, 1) };
+            Some(if other.is_none_or(|other| legs > other) { 2 } else { place })
+        }
+        (head, Some(body), None) => Some(u8::from(head.is_none_or(|head| body > head))),
+        (Some(_), None, None) => Some(0),
+    }
+}
+
+/// How much of a hit gets through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guard {
+    Open,
+    /// Blocked, but it takes some health.
+    Chip,
+    Closed,
+}
+
+fn guard(
+    program: &Program,
+    effect: &AttackEffect,
+    place: u8,
+    victim: &Fighter,
+    rng: &mut Rng,
+) -> Result<Guard, DataError> {
+    let ready = !victim.airborne
+        && !matches!(victim.state, State::Hurt(_) | State::Thrown(_))
+        && !victim.blocked
+        && victim.health >= 0
+        && victim.health == victim.settled_health
+        && !victim.dizzy;
+    if ready && lucky(program, rng)? {
+        return Ok(if effect.height == 3 { Guard::Chip } else { Guard::Closed });
+    }
+    let row = GUARDS + 2 * u32::from(victim.pose.guard);
+    let row = GUARDS + u32::from(word(program, row)?);
+    let entry = row + 4 * u32::from(effect.height & 3) + u32::from(place);
+    Ok(match byte(program, entry)? as i8 {
+        0 => Guard::Open,
+        1.. => Guard::Closed,
+        _ => Guard::Chip,
+    })
+}
+
+/// Entry of the damage tables of an attack, before anything random.
+fn base_damage(
+    program: &Program,
+    effect: &AttackEffect,
+    attacker: &Fighter,
+    victim: &Fighter,
+) -> Result<i16, DataError> {
+    let attack = u32::from(effect.damage);
+    if attack < 0x20 {
+        let entry = DAMAGE + 32 * attack + u32::from(attacker.level);
+        return byte(program, entry).map(|damage| i16::from(damage as i8));
+    }
+    let entry = RELATIVE_DAMAGE + 16 * (attack - 0x20);
+    let value = |index: u32| word(program, entry + 2 * index).map(|word| word as i16);
+    // The original looks at the health of the attacker, probably by mistake.
+    Ok(if attacker.health <= value(1)? {
+        value(2)?
+    } else if attacker.health >= value(3)? {
+        value(4)?
+    } else {
+        victim.health - (victim.health >> value(0)?)
+    })
+}
+
+/// Extra damage for hits on the fourth box (`0x7D7F0`).
+fn weaken(damage: i16, weakness: u8) -> i16 {
+    match weakness {
+        1 => damage + damage / 2,
+        2 => damage * 2,
+        3 => damage * 3,
+        4 => damage + damage / 4,
+        _ => damage,
+    }
+}
+
+fn final_damage(
+    program: &Program,
+    base: i16,
+    effect: &AttackEffect,
+    attacker: &Fighter,
+    victim: &Fighter,
+    rng: &mut Rng,
+) -> Result<i16, DataError> {
+    let spread = if attacker.health >= 60 { effect.spread } else { effect.spread_hurt };
+    let entry = SPREAD + 32 * u32::from(spread) + u32::from(rng.next() % 32);
+    let damage = (base + i16::from(byte(program, entry)? as i8)).max(1);
+    let entry = DEFENSE + 32 * u32::from(victim.player) + u32::from(victim.level);
+    let defense = i16::from(byte(program, entry)?);
+    let damage = (damage - damage * defense / 32).max(1);
+    spare(program, damage, victim.health)
+}
+
+/// Reduces the damage when there is little health left (`0x7D860`).
+fn spare(program: &Program, damage: i16, health: i16) -> Result<i16, DataError> {
+    if !(0..31).contains(&health) {
+        return Ok(damage);
+    }
+    let less = i16::from(byte(program, LAST_HEALTH + health as u32)?);
+    Ok((damage - damage * less / 32).max(1))
+}
+
+/// Attacks above the third height carry their own reaction.
+fn is_special(effect: &AttackEffect, victim: &Fighter) -> bool {
+    effect.height == 3 && !(victim.airborne && matches!(effect.reaction, 0x14 | 0x16 | 0x20))
+}
+
+/// Chooses the reaction (`0x7D990`).
+fn reaction(effect: &AttackEffect, place: u8, victim: &Fighter) -> u8 {
+    let crouched = victim.pose.crouched;
+    let guard = if crouched { reaction::GUARD_LOW } else { reaction::GUARD };
+    match effect.height {
+        3 if victim.airborne && !is_special(effect, victim) => reaction::TUMBLE,
+        0..=2 | 4 if victim.airborne => reaction::AIR,
+        _ if victim.blocked => guard,
+        3.. => effect.reaction,
+        0 if !crouched => 2 * place,
+        1 => reaction::KNOCKDOWN,
+        2 if !crouched => reaction::LOW,
+        _ => reaction::CROUCHED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_where_the_boxes_overlap_the_most() {
+        assert_eq!(place([None, None, None]), None);
+        assert_eq!(place([Some(5), None, None]), Some(0));
+        assert_eq!(place([Some(5), Some(5), None]), Some(0));
+        assert_eq!(place([Some(5), Some(6), None]), Some(1));
+        assert_eq!(place([None, Some(5), Some(5)]), Some(1));
+        assert_eq!(place([None, None, Some(0)]), Some(2));
+        assert_eq!(place([Some(5), Some(5), Some(5)]), Some(1));
+        assert_eq!(place([Some(5), Some(4), Some(6)]), Some(2));
+        assert_eq!(place([Some(6), Some(4), Some(6)]), Some(0));
+    }
+}

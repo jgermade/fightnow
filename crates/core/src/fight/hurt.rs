@@ -1,0 +1,560 @@
+//! What happens to a player after a hit: recoil, falls and dizziness.
+
+use super::{
+    Fighter, HurtPhase, JumpPhase, State, World,
+    fighter::{Action, Wall},
+    hit::reaction,
+    input, word,
+};
+use crate::{DataError, rom::Program};
+
+/// Action of each reaction, 2 bytes each.
+const REACTION_ACTIONS: u32 = 0x2_B53A;
+/// Displacements of a recoil on the ground: offsets for each strength.
+const RECOILS: u32 = 0x2_B6E2;
+/// Displacements in the air, given to the opponent against the edge of the screen.
+const AIR_RECOIL: u32 = 0x2_B6F4;
+/// Whether a hit to the body of the strongest attacks has an effect.
+const BODY_EFFECTS: u32 = 0x1_E700;
+/// Steps without being thrown after getting up.
+const UNTHROWABLE: u32 = 0x2_B878;
+/// Steps of dizziness.
+const DIZZY_TIMES: u32 = 0x2_C502;
+/// How much each strength dizzies, and for how long it is remembered.
+const STUN: u32 = 0x2_CBAA;
+/// The same for special moves.
+const SPECIAL_STUN: u32 = 0x2_CC2E;
+/// Random changes of the dizziness by hits and by throws.
+const STUN_SPREAD: u32 = 0x2_CCCE;
+const THROW_STUN_SPREAD: u32 = 0x3358;
+/// From here on, the player gets dizzy.
+const STUN_LIMIT: u16 = 30;
+
+/// Vertical speed and gravity, and horizontal speed.
+struct Flight {
+    speed: (i16, i16),
+    gravity: i16,
+}
+
+const KNOCKED: Flight = Flight { speed: (0x200, 0x5C0), gravity: 0x48 };
+const TUMBLE: Flight = Flight { speed: (0x200, 0x500), gravity: 0x48 };
+const THROWN: Flight = Flight { speed: (0x380, 0x380), gravity: 0x48 };
+const BOUNCE: Flight = Flight { speed: (0x280, 0x280), gravity: 0x48 };
+/// Speed on the floor after the bounce, and how much it loses on each step.
+const SLIDE: (i16, i16) = (0x100, 0x14);
+
+fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
+    program.u8(address).ok_or(DataError { address })
+}
+
+impl Fighter {
+    /// Dizziness is forgotten some time after the last hit.
+    pub(super) fn forget_stun(&mut self) {
+        self.stun_timer = (self.stun_timer - 1).max(0);
+        if self.stun_timer == 0 {
+            self.stun = 0;
+        }
+    }
+
+    /// Starts to react to a hit, at the end of the step (`0x2C9B8`).
+    pub(super) fn settle(&mut self, world: &mut World) -> Result<(), DataError> {
+        if self.health < 0 {
+            if !matches!(self.state, State::Thrown(_)) {
+                self.state = State::Defeated;
+            }
+            return Ok(());
+        }
+        if !self.blocked && self.health == self.settled_health {
+            return Ok(());
+        }
+        self.settled_health = self.health;
+        self.attacking = false;
+        self.impact = self.next_impact;
+        if !core::mem::take(&mut self.dizzy) && !self.blocked {
+            self.add_stun(world)?;
+        }
+        self.state = State::Hurt(HurtPhase::Start);
+        self.blocked = false;
+        self.untouchable = !self.stunned && matches!(self.impact.reaction, 0x16 | 0x20);
+        Ok(())
+    }
+
+    fn add_stun(&mut self, world: &mut World) -> Result<(), DataError> {
+        if self.stunned {
+            self.make_stunned();
+            return Ok(());
+        }
+        let program = world.program;
+        let (amount, time) = if (0x20..0x80).contains(&self.hit_by) {
+            let list = SPECIAL_STUN + 4 * u32::from(self.hit_by & 0xF);
+            let list = SPECIAL_STUN + u32::from(word(program, list)?);
+            (word(program, list)?, word(program, list + 2)?)
+        } else if self.impact.special {
+            (if self.impact.reaction == 0x16 { 8 } else { 15 }, 120)
+        } else {
+            match self.impact.reaction {
+                reaction::LOW => (15, 50),
+                reaction::KNOCKDOWN => (8, 130),
+                _ => {
+                    let list = STUN + 4 * u32::from(self.impact.strength);
+                    (word(program, list)?, word(program, list + 2)?)
+                }
+            }
+        };
+        self.stun_by(world, amount, time, STUN_SPREAD)
+    }
+
+    pub(super) fn add_throw_stun(&mut self, world: &mut World) -> Result<(), DataError> {
+        if self.stunned {
+            (self.stun, self.stun_timer) = (0, 0);
+            return Ok(());
+        }
+        self.stun_by(world, 10, 100, THROW_STUN_SPREAD)
+    }
+
+    fn stun_by(
+        &mut self,
+        world: &mut World,
+        amount: u16,
+        time: u16,
+        spread: u32,
+    ) -> Result<(), DataError> {
+        let change = byte(world.program, spread + u32::from(world.rng.next() % 32))? as i8;
+        self.stun = self.stun.wrapping_add(amount as i16).wrapping_add(change.into());
+        self.stun_timer = self.stun_timer.wrapping_add(time as i16);
+        if self.stun as u16 >= STUN_LIMIT {
+            if spread == STUN_SPREAD {
+                self.make_stunned();
+            } else {
+                (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
+            }
+        }
+        Ok(())
+    }
+
+    /// The player falls, unless the reaction already is a fall, and will get up dizzy.
+    fn make_stunned(&mut self) {
+        (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
+        if !matches!(self.impact.reaction, 0x0E | 0x18 | 0x1A | 0x1C | 0x1E | 0x22) {
+            self.impact.reaction = reaction::TUMBLE;
+        }
+    }
+
+    pub(super) fn advance_hurt(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: HurtPhase,
+    ) -> Result<(), DataError> {
+        match (self.impact.reaction, phase) {
+            (_, HurtPhase::Down) => self.lie_down(world, State::Hurt),
+            (_, HurtPhase::GetUp) => self.get_up(world, opponent, State::Hurt),
+            (_, HurtPhase::Dizzy) => self.advance_dizzy(world, opponent),
+            (reaction::KNOCKDOWN | reaction::AIR, _) => {
+                self.advance_knocked(world, opponent, phase)
+            }
+            (reaction::TUMBLE, _) => self.advance_tumble(world, opponent, phase),
+            (_, HurtPhase::Start) => self.start_recoil(world),
+            _ => self.advance_recoil(world, opponent),
+        }
+    }
+
+    /// Falls after a throw. The numbers are those of the throws of Ryu and Ken.
+    pub(super) fn advance_thrown(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: HurtPhase,
+    ) -> Result<(), DataError> {
+        match phase {
+            HurtPhase::Down => self.lie_down(world, State::Thrown),
+            HurtPhase::GetUp => self.get_up(world, opponent, State::Thrown),
+            HurtPhase::Dizzy => self.advance_dizzy(world, opponent),
+            _ => {
+                if phase == HurtPhase::Start {
+                    self.state = State::Thrown(HurtPhase::Recoil);
+                    self.tumble_phase = 0;
+                }
+                if self.tumble(world.program, true)? {
+                    if self.health < 0 {
+                        self.state = State::Defeated;
+                    } else {
+                        self.state = State::Thrown(HurtPhase::Down);
+                        self.down_timer = 10;
+                        self.decide_dizzy(world)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn start_recoil(&mut self, world: &mut World) -> Result<(), DataError> {
+        let program = world.program;
+        let code = self.impact.reaction;
+        self.state = State::Hurt(HurtPhase::Recoil);
+        self.impact.strength = match code {
+            reaction::LOW | 0x16 => 0,
+            0x14 => 2,
+            _ => self.impact.strength,
+        };
+        let strength = self.impact.strength;
+        let recoil = word(program, RECOILS + 2 * u32::from(strength))?;
+        self.recoil = RECOILS + u32::from(recoil);
+        self.faces_right = !self.hit_to_right;
+        let action = word(program, REACTION_ACTIONS + u32::from(code))?;
+        self.show_entry(program, action, strength)?;
+        // The strongest hits to the head or the body have an effect that uses numbers.
+        if strength == 2 && code <= 2 {
+            let number = world.rng.next();
+            if code == 0 || byte(program, BODY_EFFECTS + u32::from(number % 32))? != 0 {
+                *world.effects += 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn advance_recoil(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.hitstop > 0 {
+            self.hitstop -= 1;
+            return Ok(());
+        }
+        let program = world.program;
+        let push = byte(program, self.recoil)? as i8;
+        if push < 0 {
+            self.untouchable = false;
+            return if self.pose.guard != 0 {
+                self.state = State::Guard { crouching: self.pose.crouched, ending: false };
+                Ok(())
+            } else if self.pose.crouched {
+                self.stay_down(world, opponent)
+            } else {
+                self.start_standing(world, opponent)
+            };
+        }
+        self.recoil += 1;
+        let push = i16::from(push);
+        let (push, edge) =
+            if self.hit_to_right { (push, Wall::Right) } else { (-push, Wall::Left) };
+        if self.wall == Some(edge) {
+            opponent.move_pixels(-push);
+        } else {
+            self.move_pixels(push);
+        }
+        if matches!(self.impact.reaction, reaction::GUARD | reaction::GUARD_LOW) {
+            // The stick can change how the player guards.
+            let action = if world.down() { Action::GuardLowHit } else { Action::GuardHit };
+            self.show(program, action, 0)?;
+        }
+        self.advance_pose(program)
+    }
+
+    /// Flies back and falls to the floor, or on their feet if they were in the air.
+    fn advance_knocked(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: HurtPhase,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        let in_air = self.impact.reaction == reaction::AIR;
+        match phase {
+            HurtPhase::Start => {
+                self.state = State::Hurt(HurtPhase::Freeze);
+                self.faces_right = !self.hit_to_right;
+                let action = if in_air { Action::KnockedInAir } else { Action::KnockedDown };
+                return self.show(program, action, 0);
+            }
+            HurtPhase::Freeze => {
+                if self.hitstop > 0 {
+                    self.hitstop -= 1;
+                    return Ok(());
+                }
+                self.state = State::Hurt(HurtPhase::Recoil);
+                self.start_flight(&KNOCKED, !self.faces_right);
+                (self.wall_hit, self.wall_pause) = (false, 0);
+                self.recoil = AIR_RECOIL;
+                if in_air {
+                    self.set_pixel_y(self.pixel_y() + 16);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        if self.pause_at_wall() {
+            return Ok(());
+        }
+        self.move_in_air();
+        self.bounce_on_wall();
+        if !self.touches_ground() {
+            self.push_from_wall(program, opponent)?;
+            return self.advance_pose(program);
+        }
+        if in_air {
+            self.draw_unthrowable(world)?;
+            self.untouchable = false;
+            self.attacking = false;
+            self.airborne = false;
+            self.show(program, Action::Land, 0)?;
+            self.state = State::Jump(JumpPhase::Landing(7));
+            return self.land(world, opponent, 7);
+        }
+        self.state = State::Hurt(HurtPhase::Down);
+        self.down_timer = 10;
+        self.airborne = false;
+        self.show(program, Action::KnockedDown, 1)?;
+        self.decide_dizzy(world)
+    }
+
+    fn advance_tumble(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: HurtPhase,
+    ) -> Result<(), DataError> {
+        if phase == HurtPhase::Start {
+            self.state = State::Hurt(HurtPhase::Recoil);
+            self.tumble_phase = 0;
+            self.recoil = AIR_RECOIL;
+        }
+        if self.tumble(world.program, false)? {
+            self.state = State::Hurt(HurtPhase::Down);
+            self.down_timer = 10;
+            return self.decide_dizzy(world);
+        }
+        if self.tumble_phase >= 2 { self.push_from_wall(world.program, opponent) } else { Ok(()) }
+    }
+
+    /// Flies, bounces and slides. Returns true when it ends (`0x2C5FA`, and `0x2C7C2` after a
+    /// throw).
+    fn tumble(&mut self, program: &Program, thrown: bool) -> Result<bool, DataError> {
+        let (action, flight) =
+            if thrown { (Action::Thrown, &THROWN) } else { (Action::Tumble, &TUMBLE) };
+        match self.tumble_phase {
+            0 => {
+                self.tumble_phase = 1;
+                (self.wall_hit, self.wall_pause) = (false, 0);
+                self.airborne = true;
+                if !thrown {
+                    self.set_pixel_y(self.pixel_y() + 16);
+                }
+                self.show(program, action, 0)?;
+            }
+            1 => {
+                self.hitstop = self.hitstop.saturating_sub(1);
+                if self.hitstop == 0 {
+                    self.tumble_phase = 2;
+                    self.start_flight(flight, self.hit_to_right);
+                }
+                self.thrown_left = self.velocity.0 < 0;
+            }
+            2 => {
+                if self.pause_at_wall() {
+                    return if thrown {
+                        Ok(false)
+                    } else {
+                        self.advance_pose(program).map(|()| false)
+                    };
+                } else if thrown && self.wall_hit && self.wall_pause == 0 && self.resumes_late {
+                    // After a throw, the pause takes one more step.
+                    self.resumes_late = false;
+                    return Ok(false);
+                }
+                self.move_in_air();
+                if self.bounce_on_wall() && thrown {
+                    self.resumes_late = true;
+                    self.take_throw_damage();
+                }
+                if self.velocity.1 < 0 && self.touches_ground() {
+                    if thrown {
+                        self.take_throw_damage();
+                    }
+                    self.tumble_phase = 3;
+                    self.down_timer = 4;
+                    self.airborne = false;
+                    self.show(program, action, 1)?;
+                } else {
+                    self.advance_pose(program)?;
+                }
+            }
+            3 => {
+                self.down_timer -= 1;
+                if self.down_timer > 0 {
+                    self.advance_pose(program)?;
+                } else {
+                    self.tumble_phase = 4;
+                    self.start_flight(&BOUNCE, self.hit_to_right);
+                    self.show(program, action, 2)?;
+                }
+            }
+            4 => {
+                self.move_in_air();
+                if self.wall.is_some() {
+                    self.velocity.0 = 0;
+                }
+                if self.touches_ground() {
+                    self.tumble_phase = 5;
+                    let direction = if self.hit_to_right { 1 } else { -1 };
+                    self.velocity = (SLIDE.0 * direction, 0);
+                    self.deceleration = (SLIDE.1 * direction, 0);
+                    self.airborne = false;
+                    self.show(program, action, 3)?;
+                } else {
+                    self.advance_pose(program)?;
+                }
+            }
+            _ => {
+                let speed = self.velocity.0 - self.deceleration.0;
+                self.velocity.0 = if (speed < 0) == (self.velocity.0 < 0) { speed } else { 0 };
+                self.x += i32::from(self.velocity.0) << 8;
+                self.advance_pose(program)?;
+                return Ok(self.velocity.0 == 0 || self.wall.is_some());
+            }
+        }
+        Ok(false)
+    }
+
+    fn take_throw_damage(&mut self) {
+        let damage = core::mem::take(&mut self.throw_damage);
+        self.health -= damage;
+        self.settled_health -= damage;
+    }
+
+    fn start_flight(&mut self, flight: &Flight, to_right: bool) {
+        self.airborne = true;
+        self.velocity = flight.speed;
+        self.deceleration = (0, flight.gravity);
+        if !to_right {
+            self.velocity.0 = -self.velocity.0;
+        }
+        self.thrown_left = !to_right;
+    }
+
+    /// Waits after flying into the edge of the screen. Returns true until it ends.
+    fn pause_at_wall(&mut self) -> bool {
+        if self.wall_pause == 0 {
+            return false;
+        }
+        self.wall_hit = true;
+        self.wall_pause -= 1;
+        self.wall_pause > 0
+    }
+
+    /// Stops at the edge of the screen, only once. Returns true when it does.
+    fn bounce_on_wall(&mut self) -> bool {
+        let stops = self.wall.is_some() && !self.wall_hit;
+        if stops {
+            self.wall_pause = 12;
+            self.velocity = (0, self.velocity.1.min(0));
+        }
+        stops
+    }
+
+    /// When the edge of the screen stops a player, the recoil is for the opponent.
+    fn push_from_wall(
+        &mut self,
+        program: &Program,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        let push = byte(program, self.recoil)? as i8;
+        if push < 0 {
+            return Ok(());
+        }
+        self.recoil += 1;
+        let push = i16::from(push);
+        match self.wall {
+            Some(Wall::Left) if self.thrown_left => opponent.move_pixels(push),
+            Some(Wall::Right) if !self.thrown_left => opponent.move_pixels(-push),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// On reaching the floor, decides for how long the player will be dizzy.
+    fn decide_dizzy(&mut self, world: &mut World) -> Result<(), DataError> {
+        if core::mem::take(&mut self.stunned) {
+            self.dizzy = true;
+            let entry = DIZZY_TIMES + u32::from(world.rng.next() & 0x3E);
+            self.dizzy_timer = word(world.program, entry)? as i16;
+        }
+        Ok(())
+    }
+
+    fn lie_down(&mut self, world: &World, state: fn(HurtPhase) -> State) -> Result<(), DataError> {
+        self.down_timer -= 1;
+        if self.down_timer > 0 {
+            return Ok(());
+        }
+        self.state = state(HurtPhase::GetUp);
+        self.show(world.program, Action::GetUp, 0)
+    }
+
+    fn get_up(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        state: fn(HurtPhase) -> State,
+    ) -> Result<(), DataError> {
+        self.advance_pose(world.program)?;
+        if self.pose_mark() == 0 {
+            return Ok(());
+        }
+        self.draw_unthrowable(world)?;
+        self.untouchable = false;
+        if self.dizzy {
+            self.state = state(HurtPhase::Dizzy);
+            self.shown_dizzy = false;
+            self.unthrowable = 0;
+            return Ok(());
+        }
+        self.start_standing(world, opponent)
+    }
+
+    fn draw_unthrowable(&mut self, world: &mut World) -> Result<(), DataError> {
+        let entry = UNTHROWABLE + u32::from(world.rng.next() % 32);
+        self.unthrowable = byte(world.program, entry)?;
+        Ok(())
+    }
+
+    /// Dizzy: moving the stick and pressing buttons makes it shorter (`0x2C4DC`).
+    fn advance_dizzy(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        if !self.shown_dizzy {
+            self.shown_dizzy = true;
+            self.shaken = 0;
+            return self.show(program, Action::Dizzy, 0);
+        }
+        self.dizzy_timer -= 1;
+        self.advance_pose(program)?;
+        if self.dizzy_timer != 0 {
+            let buttons = world.buttons;
+            if self.last_input & input::DIRECTIONS == 0 && buttons.pressed & input::DIRECTIONS != 0
+            {
+                self.shaken += 2;
+            }
+            if buttons.pressed & input::ATTACKS != 0 {
+                self.shaken += 1;
+            }
+            if self.shaken < 3 {
+                return Ok(());
+            }
+            self.shaken = 0;
+            self.dizzy_timer -= self.timer as i16;
+            self.timer = 1;
+            self.advance_pose(program)?;
+            if self.dizzy_timer > 0 {
+                return Ok(());
+            }
+        }
+        self.dizzy = false;
+        self.start_standing(world, opponent)
+    }
+}

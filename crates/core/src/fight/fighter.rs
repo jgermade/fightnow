@@ -1,8 +1,9 @@
 //! One player: what they are doing and how they move.
 
 use super::{
-    input,
+    World, input, mirror,
     motion::{self, Motion},
+    word,
 };
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
 
@@ -26,14 +27,13 @@ pub struct Character {
 pub const RYU: Character = Character { index: 0, actions: 0x7_6BF6 };
 /// Ken.
 pub const KEN: Character = Character { index: 4, actions: 0x5_D136 };
-
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character = Character { index: 0, actions: 0x100 };
 
 /// Actions of the table of animations.
 #[derive(Clone, Copy)]
-enum Action {
+pub(super) enum Action {
     /// Variants: walk forward, walk back and, twice, stand.
     Stand = 0,
     Crouch = 2,
@@ -43,6 +43,31 @@ enum Action {
     Land = 5,
     Turn = 6,
     TurnCrouching = 7,
+    Guard = 9,
+    GuardEnd = 10,
+    GuardLow = 11,
+    GuardLowEnd = 12,
+    /// Hit while guarding.
+    GuardHit = 15,
+    GuardLowHit = 16,
+    KnockedDown = 18,
+    Tumble = 19,
+    GetUp = 20,
+    Dizzy = 21,
+    KnockedInAir = 22,
+    Thrown = 24,
+    Held = 31,
+    /// Variants of the attacks standing: 2 per strength, close and far.
+    Punch = 32,
+    Kick = 33,
+    /// Variants: one per strength.
+    CrouchPunch = 34,
+    CrouchKick = 35,
+    /// Variants: 2 per strength, for straight and diagonal jumps.
+    JumpPunch = 36,
+    JumpKick = 37,
+    /// Variants: with punch and with kick.
+    Throw = 42,
 }
 
 /// What a player is doing.
@@ -64,6 +89,52 @@ pub enum State {
         /// Without standing up.
         crouching: bool,
     },
+    /// Guarding, because the opponent attacks.
+    Guard {
+        /// Without standing up.
+        crouching: bool,
+        /// No longer needed: going back to normal.
+        ending: bool,
+    },
+    /// Attacking from the ground.
+    Attack {
+        /// Which attack.
+        kind: Attack,
+        /// The animation has started. That is one step later than the button.
+        started: bool,
+    },
+    /// Doing a special move, which is not simulated yet: the player stays like this.
+    Special,
+    /// Hit, until they can move again.
+    Hurt(HurtPhase),
+    /// Released from a throw, until they can move again.
+    Thrown(HurtPhase),
+    /// Without health. What happens next is not simulated yet.
+    Defeated,
+}
+
+/// Attacks from the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attack {
+    /// Standing.
+    Standing,
+    /// Crouching.
+    Crouching,
+    /// Holding the opponent.
+    Throw(ThrowPhase),
+}
+
+/// Parts of a throw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThrowPhase {
+    /// Before letting the opponent go. Ken's throw with a kick goes on with the next two.
+    Hold,
+    /// In the air with the opponent.
+    Leap,
+    /// In the air, without the opponent.
+    Fall,
+    /// Until the animation ends.
+    End,
 }
 
 /// Parts of a jump.
@@ -73,8 +144,45 @@ pub enum JumpPhase {
     Start,
     /// In the air.
     Air,
+    /// In the air, attacking.
+    Attack,
     /// Back on the ground, with the steps left until the player can walk.
     Landing(u8),
+}
+
+/// Parts of the time in which a player cannot move after a hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HurtPhase {
+    /// The hit was in the last step.
+    Start,
+    /// Frozen before flying away.
+    Freeze,
+    /// Pushed back or falling.
+    Recoil,
+    /// On the floor.
+    Down,
+    /// Getting up.
+    GetUp,
+    /// Dizzy.
+    Dizzy,
+}
+
+/// Whether a player takes part in a throw that has not ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grip {
+    None,
+    Holding,
+    Held,
+}
+
+/// What a hit does to a player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Impact {
+    /// Number of the reaction. See [`reaction`](super::hit::reaction).
+    pub reaction: u8,
+    pub strength: u8,
+    /// The attack chose its own reaction.
+    pub special: bool,
 }
 
 /// An edge of the screen that stops a player.
@@ -91,6 +199,10 @@ pub enum Wall {
 pub struct Fighter {
     /// Who they are.
     pub character: Character,
+    /// 0 for the first player and 1 for the second one.
+    pub(super) player: u8,
+    /// Entry of the tables of damage and defense.
+    pub level: u8,
     /// Horizontal position in the stage.
     pub x: i32,
     /// Height. The ground is at [`GROUND`](Self::GROUND).
@@ -113,12 +225,71 @@ pub struct Fighter {
     pub pose: Pose,
     /// Steps left of the pose.
     pub timer: u16,
+    /// Health left, or -1 without any.
+    pub health: i16,
+    /// The health for which the player has already reacted.
+    pub(super) settled_health: i16,
+    /// The last hit was blocked.
+    pub(super) blocked: bool,
+    /// The hit to which the player reacts, and the last one, which replaces it.
+    pub(super) impact: Impact,
+    pub(super) next_impact: Impact,
+    /// The last hit pushes to the right.
+    pub(super) hit_to_right: bool,
+    /// Number of the attack that is hitting the player, or 0. Each one hits once.
+    pub(super) hit_by: u8,
+    /// Steps left of the pause that a hit causes to both players.
+    pub(super) hitstop: u8,
+    /// Attacks go through. Only some reactions use it.
+    pub(super) untouchable: bool,
+    /// An attack is going on, so the opponent can guard.
+    pub(super) attacking: bool,
+    /// Last attack button: a kick, and its strength from 0 to 2.
+    pub(super) kick: bool,
+    pub(super) strength: u8,
+    /// Steps left in which a special move can replace the attack.
+    pub(super) cancel_timer: u8,
+    /// The attack is the close version.
+    pub(super) close: bool,
+    pub(super) grip: Grip,
+    /// They were dizzy when the opponent held them.
+    pub(super) held_dizzy: bool,
+    /// Velocity in Ken's rolling throw, with 16 fractional bits.
+    pub(super) roll: (i32, i32),
+    /// Damage of a throw, taken on touching the ground.
+    pub(super) throw_damage: i16,
+    /// How near the player is to being dizzy, and steps left until it is forgotten.
+    pub(super) stun: i16,
+    pub(super) stun_timer: i16,
+    /// They will be dizzy after getting up.
+    pub(super) stunned: bool,
+    /// They are dizzy, or falling to be so.
+    pub(super) dizzy: bool,
+    pub(super) dizzy_timer: i16,
+    /// The animation has started.
+    pub(super) shown_dizzy: bool,
+    /// Effort to stop being dizzy.
+    pub(super) shaken: u8,
+    /// Steps left without being thrown, after getting up.
+    pub(super) unthrowable: u8,
+    /// Address of the next displacement of a recoil.
+    pub(super) recoil: u32,
+    /// Flying to the left after a hit.
+    pub(super) thrown_left: bool,
+    pub(super) wall_pause: u8,
+    pub(super) wall_hit: bool,
+    pub(super) resumes_late: bool,
+    pub(super) tumble_phase: u8,
+    /// Steps on the floor or before a bounce.
+    pub(super) down_timer: u8,
     /// Stick, as [`read_direction`](Self::read_direction) leaves it.
     direction: u8,
     /// The direction that the animation shows.
     shown_direction: u8,
     motions: [Motion; 3],
     still_timer: u8,
+    /// Input of the last step.
+    pub(super) last_input: u16,
 }
 
 impl Fighter {
@@ -126,11 +297,15 @@ impl Fighter {
     pub const GROUND: i16 = 40;
     /// Room that a player takes at the edges of the screen.
     pub const HALF_WIDTH: i16 = 40;
+    /// Health at the start of a round.
+    pub const HEALTH: i16 = 144;
 
     /// A player at the start of a fight. The first step gives them a pose.
     pub fn ready(character: Character, x: i16, faces_right: bool) -> Self {
         Self {
             character,
+            player: 0,
+            level: 0,
             x: i32::from(x) << 16,
             y: i32::from(Self::GROUND) << 16,
             velocity: (0, 0),
@@ -140,26 +315,47 @@ impl Fighter {
             state: State::Ready,
             airborne: false,
             wall: None,
-            pose: Pose {
-                address: 0,
-                duration: 0,
-                flags: 0,
-                sprite: 0,
-                boxes: [0; 6],
-                flip: 0,
-                flip_offset: 0,
-            },
+            pose: Pose::default(),
             timer: 0,
+            health: Self::HEALTH,
+            settled_health: Self::HEALTH,
+            blocked: false,
+            impact: Impact::default(),
+            next_impact: Impact::default(),
+            hit_to_right: false,
+            hit_by: 0,
+            hitstop: 0,
+            untouchable: false,
+            attacking: false,
+            kick: false,
+            strength: 0,
+            cancel_timer: 0,
+            close: false,
+            grip: Grip::None,
+            held_dizzy: false,
+            roll: (0, 0),
+            throw_damage: 0,
+            stun: 0,
+            stun_timer: 0,
+            stunned: false,
+            dizzy: false,
+            dizzy_timer: 0,
+            shown_dizzy: false,
+            shaken: 0,
+            unthrowable: 0,
+            recoil: 0,
+            thrown_left: false,
+            wall_pause: 0,
+            wall_hit: false,
+            resumes_late: false,
+            tumble_phase: 0,
+            down_timer: 0,
             direction: 2,
             shown_direction: 2,
             motions: [Motion::default(); 3],
             still_timer: 0,
+            last_input: 0,
         }
-    }
-
-    /// Starts the animation of standing or walking.
-    fn show_standing(&mut self, program: &Program) -> Result<(), DataError> {
-        self.show(program, Action::Stand, self.relative_direction())
     }
 
     /// Continues from a pose taken from a dump of the original.
@@ -221,131 +417,113 @@ impl Fighter {
     /// Advances one step (`0x2AB98`).
     pub(super) fn step(
         &mut self,
-        program: &Program,
-        held: u16,
-        rng: &mut Rng,
+        world: &mut World,
+        opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        let direction = self.toward_left(held);
-        motion::follow(program, &mut self.motions, direction, rng)?;
-        let down = held & input::DOWN != 0;
-        let up = held & input::UP != 0;
-        let turned = self.opponent_at_right != self.faces_right;
+        if matches!(self.state, State::Special | State::Defeated) {
+            return Ok(());
+        }
+        let free = !self.airborne
+            && !world.throwing
+            && !matches!(self.state, State::Hurt(_) | State::Thrown(_))
+            && self.health == self.settled_health
+            && !self.blocked
+            && self.cancel_timer > 0;
+        let buttons = world.buttons;
+        let motions = &mut self.motions;
+        let program = world.program;
+        let special = motion::follow(program, motions, buttons, free, world.rng)?;
+        if special && !world.skip_specials {
+            self.state = State::Special;
+            return Ok(());
+        }
+        self.unthrowable = self.unthrowable.saturating_sub(1);
+        if self.grip == Grip::Held {
+            self.forget_stun();
+            return self.follow_holder(world, opponent);
+        }
         match self.state {
             State::Ready => {
                 self.state = State::Stand;
-                self.show_standing(program)?;
-                self.stand(program, held)
+                self.show_standing(world)?;
+                self.stand(world, opponent)?;
             }
-            State::Stand => self.stand(program, held),
-            State::Crouch { rising } => {
-                self.advance_pose(program)?;
-                if turned {
-                    self.turn(program, held)
-                } else if down && rising {
-                    self.state = State::Crouch { rising: false };
-                    self.continue_as(program, Action::Crouch)
-                } else if down {
-                    Ok(())
-                } else if up {
-                    self.jump(program, held)
-                } else if rising {
-                    if self.animation_ended() { self.start_standing(program, held) } else { Ok(()) }
-                } else if self.pose_mark() == 2 {
-                    // Too late to go back: first the pose has to end.
-                    Ok(())
-                } else {
-                    self.state = State::Crouch { rising: true };
-                    self.continue_as(program, Action::Rise)
-                }
+            State::Stand => self.stand(world, opponent)?,
+            State::Crouch { rising } => self.stay_crouched(world, opponent, rising)?,
+            State::Jump(phase) => self.advance_jump(world, opponent, phase)?,
+            State::Turn { crouching } => self.advance_turn(world, opponent, crouching)?,
+            State::Guard { crouching, ending } => {
+                self.advance_guard(world, opponent, crouching, ending)?;
             }
-            State::Jump(JumpPhase::Start) => {
-                self.advance_pose(program)?;
-                if self.pose_mark() == 0 {
-                    self.state = State::Jump(JumpPhase::Air);
-                    self.airborne = true;
-                }
-                Ok(())
+            State::Attack { kind, started } => {
+                self.advance_attack(world, opponent, kind, started)?;
             }
-            State::Jump(JumpPhase::Air) => self.fly(program),
-            State::Jump(JumpPhase::Landing(left)) => {
-                if turned {
-                    self.turn(program, held)
-                } else if down {
-                    self.crouch(program)
-                } else if up {
-                    self.jump(program, held)
-                } else if left == 1 {
-                    self.start_standing(program, held)
-                } else {
-                    self.state = State::Jump(JumpPhase::Landing(left - 1));
-                    Ok(())
-                }
-            }
-            State::Turn { crouching } => {
-                self.advance_pose(program)?;
-                if !down && !crouching && held & (input::LEFT | input::RIGHT) != 0 {
-                    self.start_standing(program, held)
-                } else if !down && up {
-                    self.jump(program, held)
-                } else if self.animation_ended() {
-                    if down {
-                        self.end_turn_crouching(program, held)
-                    } else {
-                        self.start_standing(program, held)
-                    }
-                } else if down != crouching {
-                    self.state = State::Turn { crouching: down };
-                    let action = if down { Action::TurnCrouching } else { Action::Turn };
-                    self.continue_as(program, action)
-                } else {
-                    Ok(())
-                }
-            }
+            State::Hurt(phase) => self.advance_hurt(world, opponent, phase)?,
+            State::Thrown(phase) => self.advance_thrown(world, opponent, phase)?,
+            State::Special | State::Defeated => {}
         }
+        self.forget_stun();
+        self.settle(world)
     }
 
-    /// Stops at the edges of the screen (`0x2D98`). Only whole pixels change.
-    pub(super) fn keep_on_screen(&mut self, left: i16, width: i16) {
+    /// Stops at the edges of the screen (`0x2D98`), and with them who they hold or who holds
+    /// them. Only whole pixels change.
+    pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
         self.wall = None;
         let (first, last) = (left + Self::HALF_WIDTH, left + width - Self::HALF_WIDTH);
-        if self.pixel_x() <= first {
-            self.wall = Some(Wall::Left);
-            self.move_pixels(first - self.pixel_x());
-        }
-        if self.pixel_x() >= last {
-            self.wall = Some(Wall::Right);
-            self.move_pixels(last - self.pixel_x());
+        let x = self.pixel_x();
+        let mut stop = |wall, edge: i16| {
+            self.wall = Some(wall);
+            let distance = edge - x;
+            self.move_pixels(distance);
+            if self.grip != Grip::None {
+                opponent.move_pixels(distance);
+            }
+        };
+        if x <= first {
+            stop(Wall::Left, first);
+        } else if x >= last {
+            stop(Wall::Right, last);
         }
     }
 
-    fn start_standing(&mut self, program: &Program, held: u16) -> Result<(), DataError> {
+    pub(super) fn start_standing(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         self.state = State::Stand;
-        self.read_direction(held);
+        self.attacking = false;
+        self.airborne = false;
+        self.read_direction(world.buttons.held);
         self.direction |= 2;
         self.shown_direction = self.direction;
-        self.show_standing(program)?;
-        self.stand(program, held)
+        self.show_standing(world)?;
+        self.stand(world, opponent)
     }
 
-    fn stand(&mut self, program: &Program, held: u16) -> Result<(), DataError> {
-        self.read_direction(held);
+    fn show_standing(&mut self, world: &World) -> Result<(), DataError> {
+        self.show(world.program, Action::Stand, self.relative_direction())
+    }
+
+    fn stand(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        self.read_direction(world.buttons.held);
         if self.opponent_at_right != self.faces_right {
-            return self.turn(program, held);
-        } else if held & input::DOWN != 0 {
-            return self.crouch(program);
-        } else if held & input::UP != 0 {
-            return self.jump(program, held);
+            return self.turn(world, opponent);
+        } else if world.down() {
+            return self.crouch(world, opponent);
+        } else if self.act_standing(world, opponent)? {
+            return Ok(());
         }
         if self.direction != self.shown_direction {
             self.shown_direction = self.direction;
-            self.show_standing(program)?;
+            self.show_standing(world)?;
         }
-        self.advance_pose(program)?;
+        self.advance_pose(world.program)?;
         let speed = match self.relative_direction() {
             variant @ 0..=1 => {
                 let entry = 16 * u32::from(self.character.index) + 4 * u32::from(variant);
-                let address = WALK_TABLE + entry;
-                program.i16(address).ok_or(DataError { address })?
+                word(world.program, WALK_TABLE + entry)? as i16
             }
             _ => 0,
         };
@@ -353,61 +531,315 @@ impl Fighter {
         Ok(())
     }
 
-    fn crouch(&mut self, program: &Program) -> Result<(), DataError> {
-        self.state = State::Crouch { rising: false };
-        self.show(program, Action::Crouch, 0)
+    /// What can start from any pose standing: attack, jump or guard.
+    pub(super) fn act_standing(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if self.attack_standing(world, opponent)? {
+            return Ok(true);
+        } else if world.up() {
+            self.jump(world)?;
+            return Ok(true);
+        }
+        let guards = self.should_guard(world, opponent);
+        if guards {
+            self.state = State::Guard { crouching: false, ending: false };
+            self.show(world.program, Action::Guard, 0)?;
+        }
+        Ok(guards)
     }
 
-    /// Starts to turn around (`0x2CF60`).
-    fn turn(&mut self, program: &Program, held: u16) -> Result<(), DataError> {
-        self.faces_right = self.opponent_at_right;
-        if held & input::DOWN != 0 {
-            self.state = State::Turn { crouching: true };
-            self.show(program, Action::TurnCrouching, 0)
-        } else if held & input::UP != 0 {
-            self.jump(program, held)
-        } else if held & (input::LEFT | input::RIGHT) != 0 {
-            self.start_standing(program, held)
-        } else {
-            self.state = State::Turn { crouching: false };
-            self.show(program, Action::Turn, 0)
+    /// What can start from any pose crouching: attack or guard.
+    pub(super) fn act_crouching(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<bool, DataError> {
+        if self.attack_crouching(world)? {
+            return Ok(true);
         }
+        let guards = self.should_guard(world, opponent);
+        if guards {
+            self.guard_low(world)?;
+        }
+        Ok(guards)
+    }
+
+    fn guard_low(&mut self, world: &World) -> Result<(), DataError> {
+        self.state = State::Guard { crouching: true, ending: false };
+        self.show(world.program, Action::GuardLow, 0)
+    }
+
+    pub(super) fn crouch(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
+        if self.act_crouching(world, opponent)? {
+            return Ok(());
+        }
+        self.state = State::Crouch { rising: false };
+        self.show(world.program, Action::Crouch, 0)
     }
 
     /// Goes on crouching, already down, in the same step (`0x2AD4E`).
-    fn end_turn_crouching(&mut self, program: &Program, held: u16) -> Result<(), DataError> {
+    pub(super) fn stay_down(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.attacking = false;
         self.state = State::Crouch { rising: false };
-        self.show(program, Action::Crouch, 2)?;
+        self.show(world.program, Action::Crouch, 2)?;
+        self.stay_crouched(world, opponent, false)
+    }
+
+    pub(super) fn stay_crouched(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        rising: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
         self.advance_pose(program)?;
-        if self.opponent_at_right != self.faces_right { self.turn(program, held) } else { Ok(()) }
+        if self.opponent_at_right != self.faces_right {
+            return self.turn(world, opponent);
+        }
+        if world.down() {
+            if !self.act_crouching(world, opponent)? && rising {
+                self.state = State::Crouch { rising: false };
+                self.continue_as(program, Action::Crouch)?;
+            }
+        } else if self.act_standing(world, opponent)? {
+        } else if rising {
+            if self.animation_ended() {
+                self.start_standing(world, opponent)?;
+            }
+        } else if self.pose_mark() != 2 {
+            // With that mark it is too late: first the pose has to end.
+            self.state = State::Crouch { rising: true };
+            self.continue_as(program, Action::Rise)?;
+        }
+        Ok(())
+    }
+
+    /// Starts to stand up in the same step (`0x2AD90`).
+    pub(super) fn rise(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.state = State::Crouch { rising: true };
+        self.show(world.program, Action::Rise, 0)?;
+        self.stay_crouched(world, opponent, true)
+    }
+
+    /// Starts to turn around (`0x2CF60`).
+    pub(super) fn turn(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.faces_right = self.opponent_at_right;
+        if world.down() {
+            if !self.act_crouching(world, opponent)? {
+                self.state = State::Turn { crouching: true };
+                self.show(world.program, Action::TurnCrouching, 0)?;
+            }
+        } else if self.act_standing(world, opponent)? {
+        } else if world.sideways() {
+            self.start_standing(world, opponent)?;
+        } else {
+            self.state = State::Turn { crouching: false };
+            self.show(world.program, Action::Turn, 0)?;
+        }
+        Ok(())
+    }
+
+    fn advance_turn(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        crouching: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        self.advance_pose(program)?;
+        if world.down() {
+            if self.act_crouching(world, opponent)? {
+            } else if self.animation_ended() {
+                self.stay_down(world, opponent)?;
+            } else if !crouching {
+                self.state = State::Turn { crouching: true };
+                self.continue_as(program, Action::TurnCrouching)?;
+            }
+        } else if !crouching && world.sideways() {
+            self.start_standing(world, opponent)?;
+        } else if self.act_standing(world, opponent)? {
+            // The original guards crouching here, although down is not held.
+            if crouching && matches!(self.state, State::Guard { .. }) {
+                self.guard_low(world)?;
+            }
+        } else if self.animation_ended() {
+            self.start_standing(world, opponent)?;
+        } else if crouching {
+            self.state = State::Turn { crouching: false };
+            self.continue_as(program, Action::Turn)?;
+        }
+        Ok(())
+    }
+
+    /// Guards when away from the opponent is held and there is an attack near (`0x2CCEE`).
+    fn should_guard(&self, world: &World, opponent: &Fighter) -> bool {
+        opponent.attacking
+            && world.distance <= 0xE0
+            && mirror(world.buttons.held, self.faces_right) & input::RIGHT != 0
+    }
+
+    fn advance_guard(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        crouching: bool,
+        ending: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        if !crouching && !ending && self.opponent_at_right != self.faces_right {
+            return self.turn(world, opponent);
+        }
+        self.advance_pose(program)?;
+        if ending && self.animation_ended() {
+            return if crouching {
+                self.stay_down(world, opponent)
+            } else {
+                self.start_standing(world, opponent)
+            };
+        }
+        let guards = self.should_guard(world, opponent);
+        if (guards, world.down()) != (!ending, crouching) || (!crouching && !ending) {
+            self.state = State::Guard { crouching: world.down(), ending: !guards };
+            let action = match (world.down(), guards) {
+                (false, true) => (crouching || ending).then_some(Action::Guard),
+                (false, false) => Some(Action::GuardEnd),
+                (true, true) => Some(Action::GuardLow),
+                (true, false) => Some(Action::GuardLowEnd),
+            };
+            if let Some(action) = action {
+                self.continue_as(program, action)?;
+            }
+        }
+        let attacks = if world.down() {
+            self.attack_crouching(world)?
+        } else {
+            self.attack_standing(world, opponent)?
+        };
+        if !attacks && world.up() { self.jump(world) } else { Ok(()) }
     }
 
     /// Prepares a jump (`0x2D008`).
-    fn jump(&mut self, program: &Program, held: u16) -> Result<(), DataError> {
+    pub(super) fn jump(&mut self, world: &World) -> Result<(), DataError> {
         self.state = State::Jump(JumpPhase::Start);
-        self.read_direction(held);
+        self.read_direction(world.buttons.held);
         let variant = self.relative_direction();
         let entry = 32 * u32::from(self.character.index) + 8 * u32::from(variant);
-        let address = JUMP_TABLE + entry;
-        let word = |at| program.i16(address + at).ok_or(DataError { address });
-        self.velocity = (self.mirrored(word(0)?), word(4)?);
-        self.deceleration = (self.mirrored(word(2)?), word(6)?);
-        self.show(program, Action::Jump, variant)
+        let value = |at| word(world.program, JUMP_TABLE + entry + at).map(|word| word as i16);
+        self.velocity = (self.mirrored(value(0)?), value(4)?);
+        self.deceleration = (self.mirrored(value(2)?), value(6)?);
+        self.show(world.program, Action::Jump, variant)
+    }
+
+    fn advance_jump(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: JumpPhase,
+    ) -> Result<(), DataError> {
+        match phase {
+            JumpPhase::Start => {
+                self.advance_pose(world.program)?;
+                if self.pose_mark() == 0 {
+                    self.state = State::Jump(JumpPhase::Air);
+                    self.airborne = true;
+                }
+                Ok(())
+            }
+            JumpPhase::Air => {
+                if self.attack_in_air(world)? {
+                    self.state = State::Jump(JumpPhase::Attack);
+                    self.attacking = true;
+                    self.fly_unless_frozen(world.program)
+                } else {
+                    self.fly(world.program)
+                }
+            }
+            JumpPhase::Attack => self.fly_unless_frozen(world.program),
+            JumpPhase::Landing(left) => self.land(world, opponent, left),
+        }
+    }
+
+    /// Back on the ground (`0x2B10E`).
+    pub(super) fn land(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        left: u8,
+    ) -> Result<(), DataError> {
+        if self.opponent_at_right != self.faces_right {
+            self.turn(world, opponent)
+        } else if world.down() {
+            self.crouch(world, opponent)
+        } else if self.act_standing(world, opponent)? {
+            Ok(())
+        } else if left == 1 {
+            self.start_standing(world, opponent)
+        } else {
+            self.state = State::Jump(JumpPhase::Landing(left - 1));
+            Ok(())
+        }
+    }
+
+    fn fly_unless_frozen(&mut self, program: &Program) -> Result<(), DataError> {
+        if self.hitstop > 0 {
+            self.hitstop -= 1;
+            return Ok(());
+        }
+        self.fly(program)
     }
 
     fn fly(&mut self, program: &Program) -> Result<(), DataError> {
-        self.velocity.0 -= self.deceleration.0;
-        self.velocity.1 -= self.deceleration.1;
-        self.x += i32::from(self.velocity.0) << 8;
-        self.y += i32::from(self.velocity.1) << 8;
-        if self.velocity.1 < 0 && self.pixel_y() < Self::GROUND {
-            // Only the whole part is corrected.
-            self.y = i32::from(Self::GROUND) << 16 | (self.y & 0xFFFF);
+        self.move_in_air();
+        if self.velocity.1 < 0 && self.touches_ground() {
             self.state = State::Jump(JumpPhase::Landing(7));
             self.airborne = false;
+            self.attacking = false;
             return self.show(program, Action::Land, 0);
         }
         self.advance_pose(program)
+    }
+
+    pub(super) fn move_in_air(&mut self) {
+        self.velocity.0 = self.velocity.0.wrapping_sub(self.deceleration.0);
+        self.velocity.1 = self.velocity.1.wrapping_sub(self.deceleration.1);
+        self.x += i32::from(self.velocity.0) << 8;
+        self.y += i32::from(self.velocity.1) << 8;
+    }
+
+    /// Stops a fall at the ground. Only the whole part of the height is corrected.
+    pub(super) fn touches_ground(&mut self) -> bool {
+        let touches = self.pixel_y() < Self::GROUND;
+        if touches {
+            self.set_pixel_y(Self::GROUND);
+        }
+        touches
+    }
+
+    pub(super) fn set_pixel_x(&mut self, x: i16) {
+        self.x = i32::from(x) << 16 | (self.x & 0xFFFF);
+    }
+
+    pub(super) fn set_pixel_y(&mut self, y: i16) {
+        self.y = i32::from(y) << 16 | (self.y & 0xFFFF);
     }
 
     /// Bit 0 is right. Bit 1 means that the stick is centered, and then bit 0 stays as it was.
@@ -426,16 +858,25 @@ impl Fighter {
         self.direction ^ u8::from(self.faces_right)
     }
 
-    /// The input as if the player faced left.
-    fn toward_left(&self, held: u16) -> u16 {
-        let sides = if self.faces_right { (held & 1) << 1 | (held >> 1) & 1 } else { held & 3 };
-        held & (input::UP | input::DOWN) | sides
+    pub(super) fn show(
+        &mut self,
+        program: &Program,
+        action: Action,
+        variant: u8,
+    ) -> Result<(), DataError> {
+        self.show_entry(program, 2 * action as u16, variant)
     }
 
-    fn show(&mut self, program: &Program, action: Action, variant: u8) -> Result<(), DataError> {
-        let word = |address| program.u16(address).map(u32::from).ok_or(DataError { address });
-        let list = self.character.actions + word(self.character.actions + 2 * action as u32)?;
-        let first = list + word(list + 2 * u32::from(variant))?;
+    /// Shows the action at an offset of the table.
+    pub(super) fn show_entry(
+        &mut self,
+        program: &Program,
+        offset: u16,
+        variant: u8,
+    ) -> Result<(), DataError> {
+        let actions = self.character.actions;
+        let list = actions + u32::from(word(program, actions + u32::from(offset))?);
+        let first = list + u32::from(word(program, list + 2 * u32::from(variant))?);
         self.pose = Pose::read(program, first)?;
         self.timer = self.pose.duration;
         Ok(())
@@ -449,7 +890,7 @@ impl Fighter {
         Ok(())
     }
 
-    fn advance_pose(&mut self, program: &Program) -> Result<(), DataError> {
+    pub(super) fn advance_pose(&mut self, program: &Program) -> Result<(), DataError> {
         self.timer = self.timer.wrapping_sub(1);
         if self.timer == 0 {
             self.pose = Pose::read(program, self.pose.next(program)?)?;
@@ -459,11 +900,11 @@ impl Fighter {
     }
 
     /// The low byte of the flags, whose meaning depends on the animation.
-    fn pose_mark(&self) -> u8 {
+    pub(super) fn pose_mark(&self) -> u8 {
         self.pose.flags as u8
     }
 
-    fn animation_ended(&self) -> bool {
+    pub(super) fn animation_ended(&self) -> bool {
         self.pose.flags & 0x8000 != 0
     }
 }

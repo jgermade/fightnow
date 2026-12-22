@@ -1,23 +1,24 @@
 //! Recognizes the stick movements of the special moves (`0x32AC6`).
 //!
-//! The button that ends them is not handled yet. They are followed anyway because every
-//! direction that fits draws a random number: how long the next one can take.
+//! Every direction that fits draws a random number: how long the next one can take.
 
+use super::input;
 use crate::{DataError, rng::Rng, rom::Program};
 
-/// Directions of a movement and where its waiting times are.
+/// Directions of a movement, its buttons, and where its waiting times are.
 struct Shape {
     /// Low bits of the input words, for a fighter that faces left.
     directions: [u16; 3],
+    buttons: u16,
     /// Address of 32 waiting times.
     waits: u32,
 }
 
 /// In the order in which they are checked: hurricane kick, dragon punch and fireball.
 const SHAPES: [Shape; 3] = [
-    Shape { directions: [4, 5, 1], waits: 0x3_2C58 },
-    Shape { directions: [2, 4, 6], waits: 0x3_2C7A },
-    Shape { directions: [4, 6, 2], waits: 0x3_2C38 },
+    Shape { directions: [4, 5, 1], buttons: input::KICKS, waits: 0x3_2C58 },
+    Shape { directions: [2, 4, 6], buttons: input::PUNCHES, waits: 0x3_2C7A },
+    Shape { directions: [4, 6, 2], buttons: input::PUNCHES, waits: 0x3_2C38 },
 ];
 /// Steps in which the button can come after the last direction.
 const BUTTON_WAIT: u8 = 12;
@@ -31,13 +32,28 @@ pub struct Motion {
     pub wait: u8,
 }
 
-/// Follows the three movements. `direction` is mirrored if the fighter faces right.
+/// Input of a player in one step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Buttons {
+    pub held: u16,
+    /// Held now and not in the last step.
+    pub pressed: u16,
+    /// The opposite.
+    pub released: u16,
+    /// The direction, as if the player faced left. It does not change during the step, even if
+    /// the player turns.
+    pub mirrored: u16,
+}
+
+/// Follows the three movements. Returns true if one of them ends: pressing or releasing its
+/// button while `free`, which means that the player can do a special move.
 pub(super) fn follow(
     program: &Program,
     motions: &mut [Motion; 3],
-    direction: u16,
+    buttons: Buttons,
+    free: bool,
     rng: &mut Rng,
-) -> Result<(), DataError> {
+) -> Result<bool, DataError> {
     for (motion, shape) in motions.iter_mut().zip(&SHAPES) {
         if motion.done > 0 {
             motion.wait = motion.wait.wrapping_sub(1);
@@ -46,18 +62,34 @@ pub(super) fn follow(
                 continue;
             }
         }
-        if shape.directions.get(usize::from(motion.done)) != Some(&direction) {
+        let next = shape.directions.get(usize::from(motion.done));
+        if next.is_some_and(|&next| next != buttons.mirrored) {
             continue;
         }
-        motion.done += 1;
-        motion.wait = if usize::from(motion.done) == shape.directions.len() {
-            BUTTON_WAIT
-        } else {
+        if motion.done < 2 {
+            motion.done += 1;
             let address = shape.waits + u32::from(rng.next() % 32);
-            program.u8(address).ok_or(DataError { address })?
+            motion.wait = program.u8(address).ok_or(DataError { address })?;
+            continue;
+        }
+        let used = match buttons.pressed & shape.buttons {
+            0 => buttons.released & shape.buttons,
+            pressed => pressed,
         };
+        if used == 0 {
+            if next.is_some() {
+                *motion = Motion { done: 3, wait: BUTTON_WAIT };
+            }
+        } else if free {
+            // Stronger buttons have to come sooner.
+            let in_time = input::strength(used) * 2 < motion.wait;
+            motion.done = 0;
+            if in_time {
+                return Ok(true);
+            }
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -70,9 +102,10 @@ mod tests {
         let program = Program::new(vec![5; 0x3_3000]);
         let mut rng = Rng::POWER_ON;
         let mut motions = [Motion::default(); 3];
-        let mut hold = |direction, steps| {
+        let mut hold = |held, steps| {
+            let buttons = Buttons { held, mirrored: held, ..Buttons::default() };
             for _ in 0..steps {
-                follow(&program, &mut motions, direction, &mut rng).unwrap();
+                follow(&program, &mut motions, buttons, true, &mut rng).unwrap();
             }
             motions.map(|m| (m.done, m.wait))
         };
@@ -84,5 +117,22 @@ mod tests {
         assert_eq!(hold(2, 1), [(1, 1), (1, 5), (3, 12)]);
         assert_eq!(hold(0, 1), [(0, 0), (1, 4), (3, 11)]);
         assert_eq!(hold(0, 11), [(0, 0), (0, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn a_button_ends_the_movement() {
+        let program = Program::new(vec![5; 0x3_3000]);
+        let end = |pressed, free, wait| {
+            let mut motions = [Motion::default(), Motion::default(), Motion { done: 3, wait }];
+            let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
+            let mut rng = Rng::POWER_ON;
+            let ends = follow(&program, &mut motions, buttons, free, &mut rng).unwrap();
+            (ends, motions[2].done)
+        };
+        assert_eq!(end(input::HIGH_PUNCH, true, 6), (true, 0));
+        assert_eq!(end(input::HIGH_PUNCH, true, 5), (false, 0));
+        assert_eq!(end(input::LOW_PUNCH, true, 2), (true, 0));
+        assert_eq!(end(input::LOW_PUNCH, false, 6), (false, 3));
+        assert_eq!(end(input::LOW_KICK, true, 6), (false, 3));
     }
 }

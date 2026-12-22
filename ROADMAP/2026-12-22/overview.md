@@ -82,7 +82,8 @@ build prototype that the risk table placed in this phase was also done.)*
 
 - [x] Walking, crouching, jumping and pushing. (See the
       [record](../../RECORD/2026-12-22.phase-2-movement.completed.md).)
-- [ ] Attacks, hitboxes, hitstun, blocking and dizziness.
+- [x] Normal attacks, throws, hitboxes, hitstun, blocking and dizziness. (See the
+      [record](../../RECORD/2026-12-22.phase-2-attacks.completed.md).)
 - [ ] Specials with their input windows; projectiles.
 - [ ] RNG and the quirks that affect combos. (Generator done; each use comes with the move or
       effect that makes it, see the [record](../../RECORD/2026-12-22.rng.completed.md).)
@@ -150,4 +151,4 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the attacks of Phase 2: normal moves, boxes, hits and blocking.
+**Next:** the special moves of Ryu and Ken, with their projectiles.

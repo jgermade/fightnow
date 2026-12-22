@@ -2,7 +2,7 @@
 //! `tools/mame/dump.sh`.
 
 use fightnow_core::{
-    fight::{Camera, Fight, Fighter, JumpPhase, KEN, RYU, State},
+    fight::{Attack, Camera, Fight, Fighter, JumpPhase, KEN, RYU, State},
     rng::Rng,
     rom::Program,
 };
@@ -53,22 +53,24 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         (fighter.x, fighter.y) = (row.position(player, "x")?, row.position(player, "y")?);
         let (pose, timer) = (row.hex(&name("pose"))?, row.number(&name("pose_timer"))?);
         let still = row.number(&name("still"))?;
+        (fighter.health, fighter.level) =
+            (row.number(&name("health"))?, row.number(&name("level"))?);
         fighter.resume(program, pose, timer, still).map_err(|e| e.to_string())?;
         Ok(fighter)
     };
-    Ok(Fight {
-        fighters: [fighter(1)?, fighter(2)?],
-        camera: Camera {
-            x: row.number("camera_x")?,
-            y: row.number("camera_y")?,
-            x_range: (row.number("camera_left")?, row.number("camera_right")?),
-            y_range: (row.number("camera_bottom")?, row.number("camera_top")?),
-        },
-        rng: Rng::from_state(row.hex("rng")? as u16),
-    })
+    let fighters = [fighter(1)?, fighter(2)?];
+    let camera = Camera {
+        x: row.number("camera_x")?,
+        y: row.number("camera_y")?,
+        x_range: (row.number("camera_left")?, row.number("camera_right")?),
+        y_range: (row.number("camera_bottom")?, row.number("camera_top")?),
+    };
+    let rng = Rng::from_state(row.hex("rng")? as u16);
+    Ok(Fight::resume(fighters, camera, rng))
 }
 
-/// The number that the original uses for a state.
+/// The number that the original uses for a state. The low byte is the part of the state, and it
+/// is left out where ours are not the same.
 fn state_number(state: State) -> u32 {
     match state {
         State::Ready => 0x0000,
@@ -76,8 +78,18 @@ fn state_number(state: State) -> u32 {
         State::Crouch { rising } => 0x0200 + 2 * u32::from(rising),
         State::Jump(JumpPhase::Start) => 0x0400,
         State::Jump(JumpPhase::Air) => 0x0402,
+        State::Jump(JumpPhase::Attack) => 0x0406,
         State::Jump(JumpPhase::Landing(_)) => 0x0404,
         State::Turn { crouching } => 0x0600 + 2 * u32::from(crouching),
+        State::Guard { crouching, ending } => {
+            0x0800 + 4 * u32::from(crouching) + 2 * u32::from(ending)
+        }
+        State::Attack { kind: Attack::Throw(_), .. } => 0x0A00,
+        State::Attack { started, .. } => 0x0A00 + 2 * u32::from(started),
+        State::Special => 0x0C00,
+        State::Hurt(_) => 0x0E00,
+        State::Thrown(_) => 0x1400,
+        State::Defeated => 0x1600,
     }
 }
 
@@ -97,33 +109,90 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
         check(name("x"), fighter.x.into(), row.position(player, "x")?.into());
         check(name("y"), fighter.y.into(), row.position(player, "y")?.into());
         check(name("facing"), fighter.faces_right.into(), row.number(&name("facing"))?);
-        check(name("state"), state_number(fighter.state).into(), row.hex(&name("state"))?.into());
+        let whole = !matches!(
+            fighter.state,
+            State::Hurt(_) | State::Thrown(_) | State::Attack { kind: Attack::Throw(_), .. }
+        );
+        let state = row.hex(&name("state"))? & if whole { 0xFFFF } else { 0xFF00 };
+        check(name("state"), state_number(fighter.state).into(), state.into());
+        check(name("health"), fighter.health.into(), row.number(&name("health"))?);
         check(name("pose"), fighter.pose.address.into(), row.hex(&name("pose"))?.into());
         check(name("pose_timer"), fighter.timer.into(), row.number(&name("pose_timer"))?);
     }
     Ok(found)
 }
 
-/// Plays the first round of a dump, until somebody wins or the time ends. Returns a summary, or the first step that is different.
+/// Something that we do not simulate yet has just started, and in the original too.
+fn end(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
+    for (fighter, player) in fight.fighters.iter().zip(1..) {
+        let state = row.hex(&format!("p{player}_state"))? >> 8;
+        let health: i16 = row.number(&format!("p{player}_health"))?;
+        match fighter.state {
+            State::Special if state == 0x0C => {
+                return Ok(Some(format!("player {player} starts a special move")));
+            }
+            State::Defeated if health < 0 => {
+                return Ok(Some(format!("player {player} is defeated")));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Names of what the players can be doing, for the summary.
+const DOING: [&str; 8] =
+    ["standing", "crouching", "jumping", "turning", "guarding", "attacking", "throwing", "hurt"];
+
+fn doing(state: State) -> usize {
+    match state {
+        State::Ready | State::Stand => 0,
+        State::Crouch { .. } => 1,
+        State::Jump(JumpPhase::Attack) => 5,
+        State::Jump(_) => 2,
+        State::Turn { .. } => 3,
+        State::Guard { .. } => 4,
+        State::Attack { kind: Attack::Throw(_), .. } => 6,
+        State::Attack { .. } | State::Special => 5,
+        State::Hurt(_) | State::Thrown(_) | State::Defeated => 7,
+    }
+}
+
+/// Plays the first round of a dump, until somebody wins, the time ends or a special move
+/// starts. Returns a summary, or the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut lines = dump.lines();
     let columns: HashMap<_, _> =
         lines.next().unwrap_or_default().split(',').enumerate().map(|(i, c)| (c, i)).collect();
     let mut fight: Option<Fight> = None;
     let mut steps = 0;
-    let mut states = [0; 4];
+    let mut times = [0; DOING.len()];
+    let mut reason = "the dump ends".to_string();
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
-        if row.text("mode")? != FIGHT || row.text("over")? != "0" {
-            if fight.is_some() {
-                break;
-            }
-            continue;
-        }
+        let over = row.text("mode")? != FIGHT || row.text("over")? != "0";
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
         // Each row is the state before its step, so it is also the result of the last one.
         let fight = match &mut fight {
             Some(fight) => {
+                if let Some(end) = end(fight, &row).map_err(at)? {
+                    reason = end;
+                    break;
+                }
+                if over {
+                    // The step that ends the round has started another part of the game, but
+                    // the health tells who won.
+                    let found: Vec<_> = differences(fight, &row)
+                        .map_err(at)?
+                        .into_iter()
+                        .filter(|difference| difference.contains("health"))
+                        .collect();
+                    if !found.is_empty() {
+                        return Err(at(found.join("; ")));
+                    }
+                    reason = "the round ends".into();
+                    break;
+                }
                 let found = differences(fight, &row).map_err(at)?;
                 if !found.is_empty() {
                     return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
@@ -131,15 +200,11 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 steps += 1;
                 fight
             }
+            None if over => continue,
             None => fight.insert(start(program, &row).map_err(at)?),
         };
         for fighter in &fight.fighters {
-            states[match fighter.state {
-                State::Ready | State::Stand => 0,
-                State::Crouch { .. } => 1,
-                State::Jump(_) => 2,
-                State::Turn { .. } => 3,
-            }] += 1;
+            times[doing(fighter.state)] += 1;
         }
         let inputs = [row.hex("in1").map_err(at)? as u16, row.hex("in2").map_err(at)? as u16];
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
@@ -147,11 +212,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     if steps == 0 {
         return Err("no steps of a fight".into());
     }
-    let [stand, crouch, jump, turn] = states;
-    Ok(format!(
-        "{steps} steps equal (both players: {stand} standing or walking, {crouch} crouching, \
-         {jump} jumping, {turn} turning)"
-    ))
+    let done: Vec<_> = times
+        .iter()
+        .zip(DOING)
+        .filter(|(times, _)| **times > 0)
+        .map(|(times, name)| format!("{times} {name}"))
+        .collect();
+    Ok(format!("{steps} steps equal, until {reason} (both players: {})", done.join(", ")))
 }
 
 #[cfg(test)]

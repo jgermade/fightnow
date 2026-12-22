@@ -9,7 +9,7 @@ const LAST: u16 = 0x8000;
 const POSE_SIZE: u32 = 0x18;
 
 /// One step of an animation, 24 bytes in the ROM.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pose {
     /// Where the pose is.
     pub address: u32,
@@ -26,6 +26,14 @@ pub struct Pose {
     pub flip: u8,
     /// Added to the vertical offset of the sprite when `flip` is not zero.
     pub flip_offset: u8,
+    /// How somebody is held during a throw: entry of the table at `0x9392C`.
+    pub hold: u8,
+    /// How the pose guards: 0 not at all, 1 standing and 2 crouching.
+    pub guard: u8,
+    /// Hits and falls treat the pose as crouching.
+    pub crouched: bool,
+    /// Entry of the table of extra damage for hits on the fourth box.
+    pub weakness: u8,
 }
 
 impl Pose {
@@ -41,6 +49,10 @@ impl Pose {
             boxes: [raw[8], raw[9], raw[10], raw[11], raw[12], raw[13]],
             flip: raw[0x13] & 3,
             flip_offset: raw[0x14],
+            hold: raw[0x10],
+            guard: raw[0x11],
+            crouched: raw[0x12] != 0,
+            weakness: raw[0x15],
         })
     }
 

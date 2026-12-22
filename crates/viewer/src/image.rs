@@ -83,6 +83,7 @@ mod tests {
             boxes: [0; 6],
             flip: 0,
             flip_offset: 0,
+            ..Pose::default()
         };
 
         let image = PoseImage::render(&Program::new(program), &graphics, &pose).unwrap();

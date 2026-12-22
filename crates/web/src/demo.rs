@@ -1,9 +1,9 @@
-//! What the prototype shows: Ryu and Ken, who can move but not attack yet.
+//! What the prototype shows: Ryu and Ken, with their normal attacks and throws.
 
 use fightnow_core::{
     DataError,
     checksum::crc32,
-    fight::{Fight, KEN, RYU, input},
+    fight::{Fight, Fighter, KEN, RYU, State, input},
     palette::{Rgb, SPRITE_PALETTES, common_sprite_palette, decode_color},
     rng::Rng,
     rom::RomSet,
@@ -18,13 +18,21 @@ const SCREEN_ORIGIN: (usize, usize) = (64, 16);
 const BACKGROUND: Rgb = [40, 44, 56];
 
 /// Bits of the inputs of the second player, over those of the first one.
-pub const SECOND_PLAYER: u32 = 4;
+pub const SECOND_PLAYER: u32 = 16;
+
+/// Steps from the end of a fight to the start of the next one.
+const PAUSE: u32 = 180;
+/// The health bars: distance to the center of the screen, top and height.
+const BARS: (usize, usize, usize) = (12, 12, 8);
+const HEALTH_COLORS: [Rgb; 2] = [[250, 210, 60], [150, 30, 30]];
 
 /// State of the prototype.
 pub struct Demo {
     rom: RomSet,
     palettes: [[Rgb; 16]; SPRITE_PALETTES],
     fight: Fight,
+    /// Steps since somebody lost.
+    ended: u32,
 }
 
 impl Demo {
@@ -34,12 +42,25 @@ impl Demo {
         for (index, palette) in palettes.iter_mut().enumerate().take(SPRITE_PALETTES / 2) {
             *palette = common_sprite_palette(&rom.program, index as u8)?.map(decode_color);
         }
-        Ok(Self { rom, palettes, fight: Fight::new([RYU, KEN], Rng::POWER_ON) })
+        Ok(Self { rom, palettes, fight: Self::start(Rng::POWER_ON), ended: 0 })
+    }
+
+    fn start(rng: Rng) -> Fight {
+        let mut fight = Fight::new([RYU, KEN], rng);
+        fight.skip_specials = true;
+        fight
     }
 
     /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
-        let inputs = [inputs & 0xF, inputs >> SECOND_PLAYER & 0xF].map(|i| i as u16);
+        if self.fight.fighters.iter().any(|fighter| fighter.state == State::Defeated) {
+            self.ended += 1;
+            if self.ended > PAUSE {
+                self.fight = Self::start(self.fight.rng);
+                self.ended = 0;
+            }
+        }
+        let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
         self.fight.step(&self.rom.program, inputs)
     }
 
@@ -58,32 +79,53 @@ impl Demo {
         let layer = ObjectLayer::new(&self.rom.graphics, &objects);
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % SCREEN.0 + SCREEN_ORIGIN.0, i / SCREEN.0 + SCREEN_ORIGIN.1);
-            let [red, green, blue] = layer.get(x, y).map_or(BACKGROUND, |(palette, pen)| {
-                self.palettes[usize::from(palette)][usize::from(pen)]
+            let color = self.health_bar(i % SCREEN.0, i / SCREEN.0).or_else(|| {
+                let (palette, pen) = layer.get(x, y)?;
+                Some(self.palettes[usize::from(palette)][usize::from(pen)])
             });
+            let [red, green, blue] = color.unwrap_or(BACKGROUND);
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
         Ok(())
     }
 
+    /// Color of a pixel of the health bars. They lose from the outside.
+    fn health_bar(&self, x: usize, y: usize) -> Option<Rgb> {
+        let (margin, top, height) = BARS;
+        let center = SCREEN.0 / 2;
+        let (fighter, from_center) = if x < center { (0, center - 1 - x) } else { (1, x - center) };
+        let place = from_center.checked_sub(margin)?;
+        if !(top..top + height).contains(&y) || place >= Fighter::HEALTH as usize {
+            return None;
+        }
+        let lost = place as i16 >= self.fight.fighters[fighter].health;
+        Some(HEALTH_COLORS[usize::from(lost)])
+    }
+
     /// Checksum of the pictures of a fixed sequence of inputs, to compare the web build with
     /// the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
-        const SCRIPT: [u16; 8] = [
-            0,
-            input::RIGHT,
-            input::DOWN,
-            input::LEFT,
-            input::UP,
-            input::UP | input::RIGHT,
-            input::LEFT << SECOND_PLAYER | input::RIGHT,
-            input::UP << SECOND_PLAYER,
+        // What each player holds, for one second each.
+        const SCRIPT: [[u16; 2]; 12] = [
+            [0, 0],
+            [input::RIGHT, 0],
+            [input::DOWN, 0],
+            [input::UP, 0],
+            [input::RIGHT, input::LEFT],
+            [input::HIGH_KICK, 0],
+            [input::RIGHT, input::LEFT],
+            [input::RIGHT | input::MIDDLE_PUNCH, 0],
+            [0, input::LEFT],
+            [input::DOWN | input::HIGH_KICK, input::RIGHT],
+            [input::UP | input::RIGHT, input::UP],
+            [input::LOW_KICK, input::LOW_PUNCH],
         ];
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut checksums = Vec::new();
-        for inputs in SCRIPT {
+        for [one, two] in SCRIPT {
+            let inputs = u32::from(one) | u32::from(two) << SECOND_PLAYER;
             for _ in 0..60 {
-                self.step(inputs.into())?;
+                self.step(inputs)?;
                 self.draw(&mut picture)?;
                 checksums.extend(crc32(&picture).to_le_bytes());
             }

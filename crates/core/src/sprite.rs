@@ -183,7 +183,16 @@ mod tests {
     }
 
     fn pose(flip: u8, flip_offset: u8) -> Pose {
-        Pose { address: 0, duration: 1, flags: 0, sprite: SPRITE, boxes: [0; 6], flip, flip_offset }
+        Pose {
+            address: 0,
+            duration: 1,
+            flags: 0,
+            sprite: SPRITE,
+            boxes: [0; 6],
+            flip,
+            flip_offset,
+            ..Pose::default()
+        }
     }
 
     fn object(x: u16, y: u16, code: u16, attributes: u16) -> Object {

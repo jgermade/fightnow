@@ -174,7 +174,7 @@ if os.getenv("FN_STEPS") == "1" then
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top" })
   for p = 1, 2 do
-    for _, name in ipairs({ "character", "state", "still" }) do header[#header + 1] = "p" .. p .. "_" .. name end
+    for _, name in ipairs({ "character", "state", "still", "level" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
@@ -195,6 +195,7 @@ if os.getenv("FN_STEPS") == "1" then
       row[#row + 1] = mem:read_u8(player + 0x291)
       row[#row + 1] = string.format("%04x", mem:read_u8(player + 3) * 256 + mem:read_u8(player + 4))
       row[#row + 1] = mem:read_u8(player + 0x193)
+      row[#row + 1] = mem:read_u16(player + 0x58)
     end
     steps:write(table.concat(row, ","), "\n")
   end))

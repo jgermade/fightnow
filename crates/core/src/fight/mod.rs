@@ -1,15 +1,23 @@
 //! The simulation of a fight, one step at a time.
 //!
 //! It follows the order of the original routine (`0x283F2`), because the order changes the
-//! results. So far the fighters walk, crouch, jump, turn around and push each other. Buttons
-//! are ignored: attacks, and everything they cause, are not there yet.
+//! results. Ryu and Ken can do everything but special moves, and a fight ends when somebody has
+//! no health left: what the original does after that is not there yet.
 
+mod attack;
 mod fighter;
+mod hit;
+mod hurt;
 mod motion;
 mod push;
 
-pub use fighter::{Character, Fighter, JumpPhase, KEN, RYU, State, Wall};
+pub use fighter::{
+    Attack, Character, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, Wall,
+};
 pub use motion::Motion;
+
+use fighter::Grip;
+use motion::Buttons;
 
 use crate::{DataError, rng::Rng, rom::Program};
 
@@ -23,10 +31,95 @@ pub mod input {
     pub const DOWN: u16 = 4;
     /// Up.
     pub const UP: u16 = 8;
+    /// Jab.
+    pub const LOW_PUNCH: u16 = 0x10;
+    /// Strong.
+    pub const MIDDLE_PUNCH: u16 = 0x20;
+    /// Fierce.
+    pub const HIGH_PUNCH: u16 = 0x40;
+    /// Short.
+    pub const LOW_KICK: u16 = 0x100;
+    /// Forward.
+    pub const MIDDLE_KICK: u16 = 0x200;
+    /// Roundhouse.
+    pub const HIGH_KICK: u16 = 0x400;
+
+    pub(super) const DIRECTIONS: u16 = 0xF;
+    pub(super) const PUNCHES: u16 = 0x70;
+    pub(super) const KICKS: u16 = 0x700;
+    pub(super) const ATTACKS: u16 = PUNCHES | KICKS;
+
+    /// Strength of an attack, from 0 to 2. Punches, and then the weakest, go first.
+    pub(super) const fn strength(buttons: u16) -> u8 {
+        let same = if buttons & PUNCHES != 0 { buttons >> 4 } else { buttons >> 8 };
+        same.trailing_zeros() as u8
+    }
+
+    /// The button of an attack.
+    pub(super) const fn attack(kick: bool, strength: u8) -> u16 {
+        (if kick { LOW_KICK } else { LOW_PUNCH }) << strength
+    }
 }
 
 /// Width of the part of the stage that is seen.
 const SCREEN_WIDTH: i16 = 384;
+
+/// Reads a word of the program ROM.
+fn word(program: &Program, address: u32) -> Result<u16, DataError> {
+    program.u16(address).ok_or(DataError { address })
+}
+
+/// Swaps left and right in an input word if the fighter faces right.
+fn mirror(held: u16, faces_right: bool) -> u16 {
+    let swapped = held & !3 | (held & 1) << 1 | held >> 1 & 1;
+    if faces_right { swapped } else { held }
+}
+
+/// What a fighter needs to advance one step, besides the opponent.
+struct World<'a> {
+    program: &'a Program,
+    rng: &'a mut Rng,
+    buttons: Buttons,
+    /// Between the players, without the room that they take.
+    distance: i16,
+    /// See [`Fight::skip_specials`].
+    skip_specials: bool,
+    /// Somebody is holding the opponent.
+    throwing: bool,
+    /// See [`Fight::hold`].
+    hold: &'a mut u8,
+    /// See [`Fight::effects`].
+    effects: &'a mut u8,
+    /// See [`Fight::quake`].
+    quake: &'a mut Option<Quake>,
+}
+
+impl World<'_> {
+    fn down(&self) -> bool {
+        self.buttons.held & input::DOWN != 0
+    }
+
+    fn up(&self) -> bool {
+        self.buttons.held & input::UP != 0
+    }
+
+    fn sideways(&self) -> bool {
+        self.buttons.held & (input::LEFT | input::RIGHT) != 0
+    }
+}
+
+/// The camera going up and down.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Quake {
+    steps: u8,
+    /// Where the camera goes back to.
+    camera_y: i16,
+}
+
+impl Quake {
+    const STEPS: u8 = 64;
+    const HEIGHT: i16 = 3;
+}
 
 /// The part of the stage that is seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +143,17 @@ pub struct Fight {
     pub camera: Camera,
     /// The random numbers.
     pub rng: Rng,
+    /// Special moves are not simulated yet: who starts one stops there. With this, a normal
+    /// attack comes out instead, or nothing.
+    pub skip_specials: bool,
+    /// Distance between the players in the last step that measured it.
+    distance: i16,
+    /// Steps left, after a throw, in which the players neither turn nor push each other.
+    hold: u8,
+    /// Visual effects that start in the next step. Each one uses a random number.
+    effects: u8,
+    /// The ground shakes.
+    quake: Option<Quake>,
 }
 
 impl Fight {
@@ -59,7 +163,24 @@ impl Fight {
         let [one, two] = characters;
         let fighters =
             [Fighter::ready(one, camera.x + 104, true), Fighter::ready(two, camera.x + 280, false)];
-        Self { fighters, camera, rng }
+        Self::resume(fighters, camera, rng)
+    }
+
+    /// Continues with players who are both ready.
+    pub fn resume(fighters: [Fighter; 2], camera: Camera, rng: Rng) -> Self {
+        let mut fight = Self {
+            fighters,
+            camera,
+            rng,
+            skip_specials: false,
+            distance: 0,
+            hold: 0,
+            effects: 0,
+            quake: None,
+        };
+        fight.fighters[1].player = 1;
+        fight.measure();
+        fight
     }
 
     /// Advances one step with the input words of both players.
@@ -68,18 +189,115 @@ impl Fight {
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.count_standing_still(program, input, &mut self.rng)?;
         }
+        let buttons = [0, 1].map(|i| {
+            let (held, last) = (inputs[i], self.fighters[i].last_input);
+            let mirrored = mirror(held, self.fighters[i].faces_right) & input::DIRECTIONS;
+            Buttons { held, pressed: held & !last, released: last & !held, mirrored }
+        });
+        self.step_fighters(program, buttons, before)?;
+        for _ in 0..core::mem::take(&mut self.effects) {
+            self.rng.next();
+        }
+        let throwing = self.holder().is_some();
+        let shaken = self.shake();
+        self.camera.follow(&self.fighters, throwing || shaken);
+        if !throwing {
+            let [one, two] = &mut self.fighters;
+            // Each spark is an effect of the next step.
+            self.effects += u8::from(hit::test(program, one, two, &mut self.rng)?);
+            self.effects += u8::from(hit::test(program, two, one, &mut self.rng)?);
+        }
+        for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
+            fighter.last_input = input;
+        }
+        Ok(())
+    }
+
+    /// The part of a step that moves the players.
+    fn step_fighters(
+        &mut self,
+        program: &Program,
+        buttons: [Buttons; 2],
+        before: [i32; 2],
+    ) -> Result<(), DataError> {
+        if let Some(holder) = self.holder() {
+            self.step_fighter(program, buttons, holder)?;
+            return self.step_fighter(program, buttons, 1 - holder);
+        }
         // Who goes first is drawn on every step (`0x28446`).
-        let order = if self.rng.next().is_multiple_of(2) { [1, 0] } else { [0, 1] };
-        for i in order {
-            let fighter = &mut self.fighters[i];
-            fighter.step(program, inputs[i], &mut self.rng)?;
-            fighter.keep_on_screen(self.camera.x, SCREEN_WIDTH);
+        let first = if self.rng.next().is_multiple_of(2) { 1 } else { 0 };
+        for i in [first, 1 - first] {
+            self.step_fighter(program, buttons, i)?;
+            if self.holder().is_some() {
+                // A throw starts: the one who throws goes again, and then the other one.
+                self.step_fighter(program, buttons, i)?;
+                return self.step_fighter(program, buttons, 1 - i);
+            }
+        }
+        if self.hold > 0 {
+            self.hold -= 1;
+            return Ok(());
         }
         self.update_sides();
         let moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
         push::separate(program, &mut self.fighters, moved)?;
-        self.camera.follow(&self.fighters);
+        self.measure();
         Ok(())
+    }
+
+    fn step_fighter(
+        &mut self,
+        program: &Program,
+        buttons: [Buttons; 2],
+        index: usize,
+    ) -> Result<(), DataError> {
+        let mut world = World {
+            program,
+            rng: &mut self.rng,
+            buttons: buttons[index],
+            distance: self.distance,
+            skip_specials: self.skip_specials,
+            throwing: self.fighters.iter().any(|fighter| fighter.grip != Grip::None),
+            hold: &mut self.hold,
+            effects: &mut self.effects,
+            quake: &mut self.quake,
+        };
+        let [one, two] = &mut self.fighters;
+        let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
+        fighter.step(&mut world, opponent)?;
+        fighter.keep_on_screen(opponent, self.camera.x, SCREEN_WIDTH);
+        Ok(())
+    }
+
+    /// Shakes the camera when somebody falls with all their weight (`0x1DB56`). Returns true
+    /// in the steps in which it is out of its place.
+    fn shake(&mut self) -> bool {
+        let Some(quake) = &mut self.quake else { return false };
+        let shakes = quake.steps > 0 && quake.steps < Quake::STEPS && quake.steps % 2 == 0;
+        if quake.steps > 0 && !shakes {
+            self.camera.y = quake.camera_y;
+        } else {
+            quake.camera_y = self.camera.y;
+        }
+        if shakes {
+            self.camera.y += Quake::HEIGHT;
+        }
+        quake.steps += 1;
+        if quake.steps > Quake::STEPS {
+            self.quake = None;
+        }
+        shakes
+    }
+
+    /// Who is throwing the opponent.
+    fn holder(&self) -> Option<usize> {
+        self.fighters.iter().position(|fighter| fighter.grip == Grip::Holding)
+    }
+
+    /// Measures the distance between the players (`0x28694`).
+    fn measure(&mut self) {
+        let [one, two] = &self.fighters;
+        self.distance = ((one.pixel_x() - two.pixel_x()).abs() - Fighter::HALF_WIDTH).max(0);
     }
 
     /// Decides which way each player should face (`0x285C0`). Too close, nothing changes.
@@ -95,7 +313,7 @@ impl Fight {
 
 impl Camera {
     /// Moves after the players (`0x83620`).
-    fn follow(&mut self, fighters: &[Fighter; 2]) {
+    fn follow(&mut self, fighters: &[Fighter; 2], steady: bool) {
         let [one, two] = fighters;
         let (left, right) = if two.pixel_x() > one.pixel_x() { (one, two) } else { (two, one) };
         let left = left.pixel_x() - Fighter::HALF_WIDTH;
@@ -111,6 +329,10 @@ impl Camera {
         };
         self.x = (self.x + wanted.clamp(-6, 6)).clamp(self.x_range.0, self.x_range.1);
 
+        // During a throw or a quake it does not go up or down.
+        if steady {
+            return;
+        }
         let highest = one.pixel_y().max(two.pixel_y()).min(0xA8);
         let wanted = match (highest - Fighter::GROUND) / 8 - self.y {
             3.. => 2,
@@ -124,7 +346,7 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
+    use alloc::{vec, vec::Vec};
 
     fn fight(one: i16, two: i16) -> Fight {
         let mut fight = Fight::new([RYU, KEN], Rng::POWER_ON);
@@ -134,7 +356,7 @@ mod tests {
 
     fn follow(one: i16, two: i16) -> i16 {
         let mut fight = fight(one, two);
-        fight.camera.follow(&fight.fighters);
+        fight.camera.follow(&fight.fighters, false);
         fight.camera.x - 448
     }
 
@@ -155,7 +377,7 @@ mod tests {
     fn the_camera_stops_at_the_ends_of_the_stage() {
         let mut fight = fight(300, 400);
         fight.camera.x = 258;
-        fight.camera.follow(&fight.fighters);
+        fight.camera.follow(&fight.fighters, false);
         assert_eq!(fight.camera.x, 256);
     }
 
@@ -204,24 +426,140 @@ mod tests {
         assert_eq!(two.pixel_x() - one.pixel_x(), SCREEN_WIDTH - 80);
     }
 
-    /// Made-up data: every animation is one pose of 4 steps.
+    /// Two players near each other, already standing.
+    fn close_fight(distance: i16) -> (Program, Fight) {
+        let program = test_program();
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        fight.fighters[1].x = fight.fighters[0].x + (i32::from(distance) << 16);
+        fight.step(&program, [0, 0]).unwrap();
+        (program, fight)
+    }
+
+    #[test]
+    fn a_punch_hurts_and_pushes_back() {
+        let (program, mut fight) = close_fight(90);
+        let mut play = |inputs, steps| {
+            (0..steps).for_each(|_| fight.step(&program, inputs).unwrap());
+            fight.fighters.clone().map(|f| (f.health, f.pixel_x(), f.state))
+        };
+        let attack = |started| State::Attack { kind: Attack::Standing, started };
+        assert_eq!(play([input::LOW_PUNCH, 0], 1)[0], (144, 552, attack(false)));
+        // It touches as soon as it is shown, and hits only once.
+        assert_eq!(play([0, 0], 1), [(144, 552, attack(true)), (134, 642, State::Stand)]);
+        assert_eq!(play([0, 0], 1)[1], (134, 642, State::Hurt(HurtPhase::Start)));
+        // Both stop for 14 steps. Then the one who was hit goes back 3 and 2 pixels.
+        let hurt = State::Hurt(HurtPhase::Recoil);
+        assert_eq!(play([0, 0], 15)[1], (134, 642, hurt));
+        assert_eq!(play([0, 0], 2)[1], (134, 647, hurt));
+        assert_eq!(play([0, 0], 1), [(144, 552, State::Stand), (134, 647, State::Stand)]);
+    }
+
+    #[test]
+    fn holding_away_from_an_attack_blocks_it() {
+        let (program, mut fight) = close_fight(90);
+        fight.step(&program, [input::LOW_PUNCH, 0]).unwrap();
+        fight.fighters[1].state = State::Guard { crouching: false, ending: false };
+        fight.fighters[1].pose.guard = 1;
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            fight.step(&program, [0, input::RIGHT]).unwrap();
+            seen.push(matches!(fight.fighters[1].state, State::Hurt(_)));
+        }
+        assert!(seen.contains(&true));
+        assert_eq!(fight.fighters[1].health, 144);
+        // The guard ends with the attack.
+        assert_eq!(fight.fighters[1].state, State::Stand);
+    }
+
+    #[test]
+    fn without_health_there_is_nothing_else_to_do() {
+        let (program, mut fight) = close_fight(90);
+        fight.fighters[1].health = 5;
+        fight.fighters[1].settled_health = 5;
+        fight.step(&program, [input::LOW_PUNCH, 0]).unwrap();
+        (0..30).for_each(|_| fight.step(&program, [0, 0]).unwrap());
+        let [_, two] = &fight.fighters;
+        assert_eq!((two.health, two.state), (-1, State::Defeated));
+    }
+
+    #[test]
+    fn a_direction_and_a_button_throw_from_near() {
+        for (distance, throws) in [(50, true), (90, false)] {
+            let (program, mut fight) = close_fight(distance);
+            fight.step(&program, [input::RIGHT | input::MIDDLE_PUNCH, 0]).unwrap();
+            let state = fight.fighters[0].state;
+            let throwing = matches!(state, State::Attack { kind: Attack::Throw(_), .. });
+            assert_eq!(throwing, throws, "{distance}: {state:?}");
+            if throws {
+                // Throws start with the opponent behind.
+                let [one, two] = &fight.fighters;
+                assert_eq!(two.pixel_x() - one.pixel_x(), -20);
+                (0..200).for_each(|_| fight.step(&program, [0, 0]).unwrap());
+                let [one, two] = &fight.fighters;
+                assert_eq!((one.state, two.state), (State::Stand, State::Stand));
+                assert_eq!((one.health, two.health), (144, 144 - 30));
+            }
+        }
+    }
+
+    #[test]
+    fn the_quake_puts_the_camera_back() {
+        let (_, mut fight) = close_fight(90);
+        fight.quake = Some(Quake::default());
+        let heights: Vec<_> = (0..70)
+            .map(|_| {
+                fight.shake();
+                fight.camera.y
+            })
+            .collect();
+        assert_eq!(heights[..6], [0, 0, 3, 0, 3, 0]);
+        assert_eq!(heights[61..], [0, 3, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(fight.quake, None);
+    }
+
+    /// Made-up data: every animation is one pose of 4 steps, and each one is a box of 80 by 80
+    /// pixels where the attacks hit. Those of the attacks reach 60 pixels ahead.
     fn test_program() -> Program {
+        const ACTIONS: u32 = 0x100;
         let mut data = vec![0; 0x10_0000];
         let mut put = |address: u32, words: &[i16]| {
             for (i, word) in words.iter().enumerate() {
                 data[address as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        // Actions 0-7, all of them with the same 4 variants.
-        put(0x100, &[0x20; 8]);
-        put(0x120, &[0x20; 4]);
-        put(0x140, &[4, i16::MIN]);
-        put(0x140 + 24, &[0, 0x140]);
+        // Lists of 4 equal variants: standing, attacking, and what ends a throw or a fall.
+        for (kind, boxes) in [(0, [0x0001, 0, 1]), (1, [1, 0, 0x0101]), (2, [1, 0, 1])] {
+            let list = ACTIONS + 0x60 + 0x40 * kind;
+            let mark = if kind == 2 { i16::MIN + 1 } else { i16::MIN };
+            put(list, &[8; 4]);
+            put(list + 8, &[4, mark, 0, 0, boxes[0], boxes[1], boxes[2]]);
+            put(list + 8 + 24, &[0, list as i16 + 8]);
+        }
+        put(ACTIONS, &[0x60; 43]);
+        put(ACTIONS + 2 * 32, &[0xA0; 2]);
+        put(ACTIONS + 2 * 20, &[0xE0]);
+        put(ACTIONS + 2 * 42, &[0xE0]);
         // Character 0: speed forward and back, and jumps, facing left.
         put(0x2_D1E6, &[-0x200, 0, 0x300, 0]);
         put(0x2_D066 + 16, &[0, 0, 0x800, 0x100, 0, 0, 0x800, 0x100]);
         put(0x2_87A0, &[0x0808; 8]);
         put(0x3_2C38, &[0x0808; 49]);
+        // Its boxes: a body, and an attack that does the damage number 1.
+        put(0x3486, &[0, 0x4000, 20, 0]);
+        put(0x4000, &[0x100, 0x20, 0x100, 0x100, 0x40, 0x60]);
+        put(0x4000 + 0x20 + 4, &[0x0028, 0x2828]);
+        put(0x4000 + 0x40 + 12, &[0xD028_u16 as i16, 0x0C28, 0x0101, 0, 0, 0]);
+        // Damage 1 and that of throws, and the guard of a standing pose.
+        put(0x9_9E2A + 32, &[0x0A00]);
+        put(0x9_9E2A + 32 * 13, &[0x1E00]);
+        put(0x7_D95A, &[6, 22]);
+        put(0x7_D95A + 22, &[0x0101; 8]);
+        // Going back 3 and then 2 pixels.
+        put(0x2_B6E2, &[6, 6, 6, 0x0302, -1]);
+        // Throwing from 30 pixels, holding at 20.
+        put(0x3_25AE, &[-30, 0, 20, 20]);
+        put(0x9_392C, &[2, 2, 0xEC00_u16 as i16]);
+        put(0x2_C502, &[1; 32]);
         Program::new(data)
     }
 }

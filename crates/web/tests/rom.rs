@@ -13,7 +13,11 @@ fn ryu_moves_to_the_right() {
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         demo.draw(&mut picture).unwrap();
         let background = picture[..4].to_vec();
-        let used = picture.chunks_exact(4).enumerate().filter(|(_, pixel)| *pixel != background);
+        // Under the health bars.
+        let used = picture[SCREEN.0 * 24 * 4..]
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, pixel)| *pixel != background);
         used.map(|(i, _)| i % SCREEN.0).min().expect("Ryu is on the screen")
     };
     let start = leftmost(0, 1);

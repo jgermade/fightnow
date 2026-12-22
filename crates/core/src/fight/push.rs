@@ -1,28 +1,11 @@
 //! Keeps the players from overlapping (`0x7E516`).
 
-use super::{Fighter, fighter::Wall};
+use super::{Fighter, fighter::Wall, hit};
 use crate::{
     DataError,
-    boxes::{BoxKind, BoxTable, CollisionBox},
+    boxes::{BoxKind, BoxTable},
     rom::Program,
 };
-
-/// How far the first player has to go to the left, or to the right if negative, for the
-/// boxes to stop overlapping. They also touch when only their edges do.
-fn overlap(fighters: &[Fighter; 2], boxes: [CollisionBox; 2]) -> Option<i16> {
-    let [one, two] = fighters;
-    let center = |fighter: &Fighter, own: CollisionBox| {
-        (fighter.pixel_x() + fighter.mirrored(own.x), fighter.pixel_y() + own.y)
-    };
-    let (a, b) = (center(one, boxes[0]), center(two, boxes[1]));
-    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
-    let width = boxes[0].half_width + boxes[1].half_width;
-    let height = boxes[0].half_height + boxes[1].half_height;
-    if dx.abs() > width || dy.abs() > height {
-        return None;
-    }
-    Some(if dx < 0 { dx + width } else { dx - width })
-}
 
 /// Moves the players apart. `moved` is how many pixels each one moved in this step.
 pub(super) fn separate(
@@ -40,7 +23,9 @@ pub(super) fn separate(
         )?;
     }
     let [Some(one), Some(two)] = boxes else { return Ok(()) };
-    let Some(overlap) = overlap(fighters, [one, two]) else { return Ok(()) };
+    let [first, second] = &*fighters;
+    // How far the first player has to go to the left, or to the right if negative.
+    let Some((overlap, _)) = hit::overlap((first, one), (second, two)) else { return Ok(()) };
     let [one, two] = fighters;
     let both_move = one.velocity.0 != 0 && two.velocity.0 != 0;
     match (one.wall, two.wall) {
@@ -87,7 +72,10 @@ fn share(one: &mut Fighter, two: &mut Fighter, overlap: i16, moved: [i16; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fight::{KEN, RYU};
+    use crate::{
+        boxes::CollisionBox,
+        fight::{KEN, RYU},
+    };
 
     fn pair(one: i16, two: i16) -> [Fighter; 2] {
         [Fighter::ready(RYU, one, true), Fighter::ready(KEN, two, false)]
@@ -97,7 +85,10 @@ mod tests {
     fn measures_the_overlap() {
         let own = CollisionBox { x: 4, y: 30, half_width: 20, half_height: 30 };
         // Facing each other, the boxes are 4 pixels behind each center.
-        let overlap = |one, two| overlap(&pair(one, two), [own, own]);
+        let overlap = |one, two| {
+            let [one, two] = &pair(one, two);
+            hit::overlap((one, own), (two, own)).map(|(x, _)| x)
+        };
         assert_eq!(overlap(100, 131), Some(1));
         assert_eq!(overlap(100, 132), Some(0));
         assert_eq!(overlap(100, 133), None);

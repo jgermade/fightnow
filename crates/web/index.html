@@ -8,29 +8,46 @@
   body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
     padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
   /* The arcade monitor shows the 384x224 pixels as 4:3. */
-  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 19rem) * 4 / 3));
+  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 25rem) * 4 / 3));
     justify-self: center; aspect-ratio: 4 / 3; image-rendering: pixelated;
     background: #000; }
   h1 { margin: 0; font-size: 1.5rem; }
   p { margin: 0; max-width: 768px; }
+  table { justify-self: start; border-spacing: 1.5rem 0; margin-left: -1.5rem; }
+  th { text-align: left; font-weight: 600; }
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: for now Ryu and Ken can only move. To play you need your own ROM set of
+<p>An early prototype: Ryu and Ken with their normal attacks and throws, without special moves
+  or sound. To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
   browser.</p>
 <label>ROM set: <input type="file" id="file" accept=".zip"></label>
 <canvas id="canvas" width="384" height="224"></canvas>
-<p>Ryu moves with the arrows or the first gamepad, and Ken with W, A, S and D or the second one.</p>
+<table>
+  <tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr>
+  <tr><th>Ryu</th><td>W A S D</td><td>U I O</td><td>J K L</td></tr>
+  <tr><th>Ken</th><td>Arrows</td><td>Numpad 4 5 6</td><td>Numpad 1 2 3</td></tr>
+  <tr><th>Gamepads</th><td>Stick or pad</td><td>X Y RB</td><td>A B RT</td></tr>
+</table>
+<p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
+  button when close.</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
 const FRAME_MS = 167680 / 1e4;
-const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 4;
-const KEYS = { ArrowLeft: LEFT, ArrowRight: RIGHT, ArrowDown: DOWN, ArrowUp: UP,
-  KeyA: LEFT << SECOND_PLAYER, KeyD: RIGHT << SECOND_PLAYER, KeyS: DOWN << SECOND_PLAYER,
-  KeyW: UP << SECOND_PLAYER };
+const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
+const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
+const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
+const KEYS = Object.fromEntries([
+  ["KeyD", "KeyA", "KeyS", "KeyW", "KeyU", "KeyI", "KeyO", "KeyJ", "KeyK", "KeyL"],
+  ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Numpad4", "Numpad5", "Numpad6",
+    "Numpad1", "Numpad2", "Numpad3"],
+].flatMap((keys, player) =>
+  keys.map((key, i) => [key, ACTIONS[i] << player * SECOND_PLAYER])));
+// Buttons of the standard gamepad for the attacks, in the order of ACTIONS.
+const PAD_ATTACKS = [2, 3, 5, 0, 1, 7];
 
 const context = document.getElementById("canvas").getContext("2d");
 const status = document.getElementById("status");
@@ -42,7 +59,7 @@ const failure = () => new TextDecoder().decode(
 
 let keys = 0;
 addEventListener("keydown", event => {
-  if (KEYS[event.code]) { keys |= KEYS[event.code]; event.preventDefault(); }
+  if (KEYS[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) { keys |= KEYS[event.code]; event.preventDefault(); }
 });
 addEventListener("keyup", event => { keys &= ~(KEYS[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
@@ -51,12 +68,13 @@ function inputs() {
   let held = keys;
   const pads = [...navigator.getGamepads()].filter(pad => pad).slice(0, 2);
   for (const [player, pad] of pads.entries()) {
-    const hold = direction => { held |= direction << player * SECOND_PLAYER; };
+    const hold = action => { held |= action << player * SECOND_PLAYER; };
     const [x = 0, y = 0] = pad.axes, on = i => pad.buttons[i]?.pressed;
     if (x < -.5 || on(14)) hold(LEFT);
     if (x > .5 || on(15)) hold(RIGHT);
     if (y > .5 || on(13)) hold(DOWN);
     if (y < -.5 || on(12)) hold(UP);
+    PAD_ATTACKS.forEach((button, i) => { if (on(button)) hold(ACTIONS[4 + i]); });
   }
   return held;
 }
