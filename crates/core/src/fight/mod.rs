@@ -1,23 +1,28 @@
 //! The simulation of a fight, one step at a time.
 //!
 //! It follows the order of the original routine (`0x283F2`), because the order changes the
-//! results. Ryu and Ken can do everything but special moves, and a fight ends when somebody has
-//! no health left: what the original does after that is not there yet.
+//! results. A fight ends when somebody has no health left: what the original does after that is
+//! not there yet.
 
 mod attack;
 mod fighter;
 mod hit;
 mod hurt;
 mod motion;
+mod projectile;
 mod push;
+mod special;
 
 pub use fighter::{
     Attack, Character, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, Wall,
 };
 pub use motion::Motion;
+pub use projectile::Projectile;
+pub use special::{Special, SpecialPhase};
 
 use fighter::Grip;
 use motion::Buttons;
+use projectile::Projectiles;
 
 use crate::{DataError, rng::Rng, rom::Program};
 
@@ -82,8 +87,6 @@ struct World<'a> {
     buttons: Buttons,
     /// Between the players, without the room that they take.
     distance: i16,
-    /// See [`Fight::skip_specials`].
-    skip_specials: bool,
     /// Somebody is holding the opponent.
     throwing: bool,
     /// See [`Fight::hold`].
@@ -92,6 +95,7 @@ struct World<'a> {
     effects: &'a mut u8,
     /// See [`Fight::quake`].
     quake: &'a mut Option<Quake>,
+    projectiles: &'a mut Projectiles,
 }
 
 impl World<'_> {
@@ -121,6 +125,35 @@ impl Quake {
     const HEIGHT: i16 = 3;
 }
 
+/// After a fireball hits, only one frame of every two has a step (`0x1E024` and `0x6ABE`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SlowMotion {
+    /// Frames left.
+    frames: u8,
+    /// Frames until the next step.
+    wait: u8,
+}
+
+impl SlowMotion {
+    const FRAMES: u8 = 60;
+    const WAIT: u8 = 2;
+    const START: Self = Self { frames: Self::FRAMES, wait: Self::WAIT };
+
+    /// Starts a frame. Returns true if it has a step.
+    fn next_frame(&mut self) -> bool {
+        if self.frames == 0 {
+            return true;
+        }
+        self.frames -= 1;
+        self.wait -= 1;
+        if self.wait == 0 {
+            self.wait = Self::WAIT;
+            return true;
+        }
+        false
+    }
+}
+
 /// The part of the stage that is seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Camera {
@@ -143,9 +176,8 @@ pub struct Fight {
     pub camera: Camera,
     /// The random numbers.
     pub rng: Rng,
-    /// Special moves are not simulated yet: who starts one stops there. With this, a normal
-    /// attack comes out instead, or nothing.
-    pub skip_specials: bool,
+    /// Steps done, or frames in the original. Projectiles look at whether it is odd.
+    pub clock: u8,
     /// Distance between the players in the last step that measured it.
     distance: i16,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
@@ -154,6 +186,8 @@ pub struct Fight {
     effects: u8,
     /// The ground shakes.
     quake: Option<Quake>,
+    projectiles: Projectiles,
+    slow_motion: SlowMotion,
 }
 
 impl Fight {
@@ -172,15 +206,43 @@ impl Fight {
             fighters,
             camera,
             rng,
-            skip_specials: false,
+            clock: 0,
             distance: 0,
             hold: 0,
             effects: 0,
             quake: None,
+            projectiles: Projectiles::new(),
+            slow_motion: SlowMotion::default(),
         };
         fight.fighters[1].player = 1;
         fight.measure();
         fight
+    }
+
+    /// The projectiles in the air.
+    pub fn projectiles(&self) -> impl Iterator<Item = &Projectile> {
+        self.projectiles.iter().filter(|projectile| projectile.is_flying())
+    }
+
+    /// Advances one frame. In slow motion, some of them do nothing but read the input.
+    pub fn frame(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
+        if self.starts_step() {
+            return self.step(program, inputs);
+        }
+        for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
+            fighter.last_input = input;
+        }
+        Ok(())
+    }
+
+    /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
+    pub fn starts_step(&mut self) -> bool {
+        self.slow_motion.next_frame()
+    }
+
+    /// Frames of slow motion left.
+    pub fn slow_frames(&self) -> u8 {
+        self.slow_motion.frames
     }
 
     /// Advances one step with the input words of both players.
@@ -188,6 +250,7 @@ impl Fight {
         let before = [self.fighters[0].x, self.fighters[1].x];
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.count_standing_still(program, input, &mut self.rng)?;
+            fighter.throw_wait = fighter.throw_wait.saturating_sub(1);
         }
         let buttons = [0, 1].map(|i| {
             let (held, last) = (inputs[i], self.fighters[i].last_input);
@@ -195,10 +258,25 @@ impl Fight {
             Buttons { held, pressed: held & !last, released: last & !held, mirrored }
         });
         self.step_fighters(program, buttons, before)?;
+        let throwing = self.holder().is_some();
+        self.effects += self.projectiles.step(
+            program,
+            &mut self.fighters,
+            &self.camera,
+            !self.clock.is_multiple_of(2),
+            throwing,
+            &mut self.rng,
+        )?;
+        self.clock = self.clock.wrapping_add(1);
+        for fighter in &mut self.fighters {
+            // It waits for the pause of the hit to end.
+            if fighter.hitstop == 0 && core::mem::take(&mut fighter.slows_down) {
+                self.slow_motion = SlowMotion::START;
+            }
+        }
         for _ in 0..core::mem::take(&mut self.effects) {
             self.rng.next();
         }
-        let throwing = self.holder().is_some();
         let shaken = self.shake();
         self.camera.follow(&self.fighters, throwing || shaken);
         if !throwing {
@@ -256,11 +334,11 @@ impl Fight {
             rng: &mut self.rng,
             buttons: buttons[index],
             distance: self.distance,
-            skip_specials: self.skip_specials,
             throwing: self.fighters.iter().any(|fighter| fighter.grip != Grip::None),
             hold: &mut self.hold,
             effects: &mut self.effects,
             quake: &mut self.quake,
+            projectiles: &mut self.projectiles,
         };
         let [one, two] = &mut self.fighters;
         let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
@@ -503,6 +581,76 @@ mod tests {
     }
 
     #[test]
+    fn a_fireball_hits_from_far_and_slows_the_fight() {
+        let (program, mut fight) = close_fight(170);
+        fight.fighters[0].start_special(Special::Fireball);
+        let mut lost = Vec::new();
+        for _ in 0..100 {
+            fight.step(&program, [0, 0]).unwrap();
+            lost.extend((fight.fighters[1].health < 144).then_some(fight.projectiles().count()));
+            if fight.slow_frames() > 0 {
+                break;
+            }
+        }
+        assert_eq!((fight.fighters[0].health, fight.fighters[1].health), (144, 134));
+        // It goes away when it hits, and time slows down when the pause ends.
+        assert_eq!(lost[..14], [0; 14]);
+        assert!(lost.len() < 20);
+        let steps = (0..60).filter(|_| fight.starts_step()).count();
+        assert_eq!((steps, fight.slow_frames()), (30, 0));
+    }
+
+    #[test]
+    fn two_fireballs_stop_each_other() {
+        let (program, mut fight) = close_fight(300);
+        for fighter in &mut fight.fighters {
+            fighter.start_special(Special::Fireball);
+        }
+        let mut seen = Vec::new();
+        for _ in 0..100 {
+            fight.step(&program, [0, 0]).unwrap();
+            seen.push(fight.projectiles().count());
+        }
+        assert!(seen.contains(&2));
+        assert_eq!(seen[99], 0);
+        assert_eq!(fight.projectiles.iter().count(), 0);
+        assert_eq!(fight.fighters.map(|f| f.health), [144, 144]);
+    }
+
+    #[test]
+    fn a_player_has_only_one_fireball() {
+        let (program, mut fight) = close_fight(300);
+        let free = |fight: &mut Fight| {
+            fight.step(&program, [0, 0]).unwrap();
+            fight.projectiles.of(0).is_none()
+        };
+        assert!(free(&mut fight));
+        fight.fighters[0].start_special(Special::Fireball);
+        // Two steps to throw it.
+        assert_eq!([free(&mut fight), free(&mut fight), free(&mut fight)], [true, false, false]);
+        assert!((0..150).any(|_| free(&mut fight)));
+    }
+
+    #[test]
+    fn the_other_special_moves_go_through_the_air() {
+        for special in [Special::DragonPunch, Special::HurricaneKick] {
+            let (program, mut fight) = close_fight(300);
+            let start = fight.fighters[0].pixel_x();
+            fight.fighters[0].start_special(special);
+            let mut highest = 0;
+            while matches!(fight.fighters[0].state, State::Special { .. }) {
+                fight.step(&program, [0, 0]).unwrap();
+                highest = highest.max(fight.fighters[0].pixel_y());
+            }
+            (0..10).for_each(|_| fight.step(&program, [0, 0]).unwrap());
+            let one = &fight.fighters[0];
+            assert!(highest > Fighter::GROUND + 10 && one.pixel_x() > start + 10, "{special:?}");
+            assert_eq!((one.pixel_y(), one.airborne), (Fighter::GROUND, false));
+            assert_eq!((one.state, one.attacking), (State::Stand, false), "{special:?}");
+        }
+    }
+
+    #[test]
     fn the_quake_puts_the_camera_back() {
         let (_, mut fight) = close_fight(90);
         fight.quake = Some(Quake::default());
@@ -560,6 +708,17 @@ mod tests {
         put(0x3_25AE, &[-30, 0, 20, 20]);
         put(0x9_392C, &[2, 2, 0xEC00_u16 as i16]);
         put(0x2_C502, &[1; 32]);
+        // Fireballs: their speed, animation, and boxes to meet others and to hit.
+        for strength in 0..3 {
+            put(0x2_4362 + 4 * strength, &[2, 0x5000]);
+        }
+        put(0x2_5000, &[0x300, 0, -0x300, 0]);
+        put(0x2_4402, &[8; 3]);
+        put(0x2_440A, &[2, i16::MIN, 0, 0, 0, 0, 0x0101]);
+        put(0x2_440A + 24, &[2, 0x440A]);
+        put(0x2_49C0, &[12, 12, 12, 12, 24, 12]);
+        put(0x2_49C0 + 12 + 4, &[0, 0x1010]);
+        put(0x2_49C0 + 24 + 12, &[0, 0x1020, 0x0101, 0, 0, 0]);
         Program::new(data)
     }
 }

@@ -1,6 +1,6 @@
 //! Hits: which boxes touch, the damage and what they cause (`0x7D29A`).
 
-use super::{Fighter, State, fighter::Impact, word};
+use super::{Fighter, Projectile, State, fighter::Impact, word};
 use crate::{
     DataError,
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
@@ -27,6 +27,8 @@ pub(super) fn throw_damage(
     spare(program, damage.into(), health)
 }
 
+/// Pause of a hit for both players.
+const HITSTOP: u8 = 14;
 /// Reduces the damage when there is little health left.
 const LAST_HEALTH: u32 = 0x9_390C;
 /// Which guards stop each attack.
@@ -46,6 +48,7 @@ pub(super) mod reaction {
     pub const AIR: u8 = 0x10;
     /// Falls and gets up dizzy, or falls after a strong hit in the air.
     pub const TUMBLE: u8 = 0x12;
+    pub const HURRICANE: u8 = 0x20;
 }
 
 fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
@@ -59,13 +62,21 @@ pub(super) fn lucky(program: &Program, rng: &mut Rng) -> Result<bool, DataError>
     Ok(bits >> (rng.next() % 8) & 1 != 0)
 }
 
-/// How much two boxes overlap vertically, if they touch.
+/// Where the boxes of something are.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Anchor {
+    pub x: i16,
+    pub y: i16,
+    pub faces_right: bool,
+}
+
+/// How much two boxes overlap in each direction, if they touch.
 pub(super) fn overlap(
-    one: (&Fighter, CollisionBox),
-    two: (&Fighter, CollisionBox),
+    one: (Anchor, CollisionBox),
+    two: (Anchor, CollisionBox),
 ) -> Option<(i16, i16)> {
-    let center = |(fighter, own): (&Fighter, CollisionBox)| {
-        (fighter.pixel_x() + fighter.mirrored(own.x), fighter.pixel_y() + own.y)
+    let center = |(at, own): (Anchor, CollisionBox)| {
+        (at.x + if at.faces_right { -own.x } else { own.x }, at.y + own.y)
     };
     let (a, b) = (center(one), center(two));
     let (dx, dy) = (a.0 - b.0, a.1 - b.1);
@@ -97,24 +108,85 @@ pub(super) fn test(
     if victim.untouchable || effect.id == victim.hit_by {
         return Ok(false);
     }
+    let striker = Striker { level: attacker.level, health: attacker.health as u16 };
+    let attack = (attacker.anchor(), attack);
+    if strike(program, attack, &effect, striker, victim, rng)?.is_none() {
+        return Ok(false);
+    }
+    victim.hit_by = effect.id;
+    attacker.hitstop = HITSTOP;
+    // A hurricane kick pushes away from who does it, wherever they look.
+    victim.hit_to_right = if effect.reaction == reaction::HURRICANE {
+        attacker.pixel_x() < victim.pixel_x()
+    } else {
+        attacker.faces_right
+    };
+    victim.hit_from_far = false;
+    Ok(true)
+}
+
+/// Tests a projectile against a player (`0x7D472`). It returns the same as [`test`].
+pub(super) fn test_projectile(
+    program: &Program,
+    boxes: BoxTable,
+    projectile: &Projectile,
+    victim: &mut Fighter,
+    rng: &mut Rng,
+) -> Result<bool, DataError> {
+    let index = projectile.pose.boxes[BoxKind::Attack as usize];
+    let (Some(attack), Some(effect)) =
+        (boxes.get(program, BoxKind::Attack, index)?, boxes.attack(program, index)?)
+    else {
+        return Ok(false);
+    };
+    // It does not look at who threw it.
+    let striker = Striker { level: 0, health: 0x100 };
+    if victim.untouchable {
+        return Ok(false);
+    }
+    let attack = (projectile.anchor(), attack);
+    let Some(guard) = strike(program, attack, &effect, striker, victim, rng)? else {
+        return Ok(false);
+    };
+    victim.slows_down = guard != Guard::Chip;
+    victim.hit_to_right = projectile.faces_right;
+    victim.hit_from_far = true;
+    Ok(true)
+}
+
+/// What the damage depends on, of who hits.
+#[derive(Clone, Copy)]
+struct Striker {
+    level: u8,
+    /// Without a sign: whoever has just lost counts as having a lot.
+    health: u16,
+}
+
+/// Hits the victim if the attack touches them. Returns how they guarded, if it does.
+fn strike(
+    program: &Program,
+    attack: (Anchor, CollisionBox),
+    effect: &AttackEffect,
+    striker: Striker,
+    victim: &mut Fighter,
+    rng: &mut Rng,
+) -> Result<Option<Guard>, DataError> {
     let other = BoxTable::for_character(program, victim.character.index)?;
     let touch = |kind: BoxKind| -> Result<Option<i16>, DataError> {
         let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
-        Ok(own.and_then(|own| overlap((attacker, attack), (victim, own))).map(|(_, y)| y.abs()))
+        Ok(own.and_then(|own| overlap(attack, (victim.anchor(), own))).map(|(_, y)| y.abs()))
     };
     let depths = [touch(BoxKind::Head)?, touch(BoxKind::Body)?, touch(BoxKind::Legs)?];
-    let Some(place) = place(depths) else { return Ok(false) };
+    let Some(place) = place(depths) else { return Ok(None) };
     let weak = touch(BoxKind::Weak)?.is_some();
 
-    victim.hit_by = effect.id;
-    attacker.hitstop = 14;
-    victim.hitstop = 14;
-    let base = base_damage(program, &effect, attacker, victim)?;
-    let guard = guard(program, &effect, place, victim, rng)?;
+    victim.hitstop = HITSTOP;
+    let base = base_damage(program, effect, striker, victim)?;
+    let guard = guard(program, effect, place, victim, rng)?;
     victim.blocked = guard != Guard::Open;
     if guard != Guard::Closed {
         let base = if weak { weaken(base, victim.pose.weakness) } else { base };
-        let mut damage = final_damage(program, base, &effect, attacker, victim, rng)?;
+        let mut damage = final_damage(program, base, effect, striker, victim, rng)?;
         if guard == Guard::Chip {
             damage = (damage / 4).max(1);
         }
@@ -124,12 +196,11 @@ pub(super) fn test(
         }
     }
     victim.next_impact = Impact {
-        reaction: reaction(&effect, place, victim),
+        reaction: reaction(effect, place, victim),
         strength: effect.strength,
-        special: is_special(&effect, victim),
+        special: is_special(effect, victim),
     };
-    victim.hit_to_right = attacker.faces_right;
-    Ok(true)
+    Ok(Some(guard))
 }
 
 /// Chooses where the hit is: where the boxes overlap the most. The order of the comparisons
@@ -190,21 +261,21 @@ fn guard(
 fn base_damage(
     program: &Program,
     effect: &AttackEffect,
-    attacker: &Fighter,
+    striker: Striker,
     victim: &Fighter,
 ) -> Result<i16, DataError> {
     let attack = u32::from(effect.damage);
     if attack < 0x20 {
-        let entry = DAMAGE + 32 * attack + u32::from(attacker.level);
+        let entry = DAMAGE + 32 * attack + u32::from(striker.level);
         return byte(program, entry).map(|damage| i16::from(damage as i8));
     }
     let entry = RELATIVE_DAMAGE + 16 * (attack - 0x20);
-    let value = |index: u32| word(program, entry + 2 * index).map(|word| word as i16);
+    let value = |index: u32| word(program, entry + 2 * index);
     // The original looks at the health of the attacker, probably by mistake.
-    Ok(if attacker.health <= value(1)? {
-        value(2)?
-    } else if attacker.health >= value(3)? {
-        value(4)?
+    Ok(if striker.health <= value(1)? {
+        value(2)? as i16
+    } else if striker.health >= value(3)? {
+        value(4)? as i16
     } else {
         victim.health - (victim.health >> value(0)?)
     })
@@ -225,11 +296,11 @@ fn final_damage(
     program: &Program,
     base: i16,
     effect: &AttackEffect,
-    attacker: &Fighter,
+    striker: Striker,
     victim: &Fighter,
     rng: &mut Rng,
 ) -> Result<i16, DataError> {
-    let spread = if attacker.health >= 60 { effect.spread } else { effect.spread_hurt };
+    let spread = if striker.health >= 60 { effect.spread } else { effect.spread_hurt };
     let entry = SPREAD + 32 * u32::from(spread) + u32::from(rng.next() % 32);
     let damage = (base + i16::from(byte(program, entry)? as i8)).max(1);
     let entry = DEFENSE + 32 * u32::from(victim.player) + u32::from(victim.level);

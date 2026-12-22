@@ -107,6 +107,11 @@ impl BoxTable {
         program.u32(address).map(|address| Self { address }).ok_or(DataError { address })
     }
 
+    /// Boxes that do not belong to a character.
+    pub const fn at(address: u32) -> Self {
+        Self { address }
+    }
+
     /// Reads the box with the index that a pose gives, where zero means none.
     pub fn get(
         &self,

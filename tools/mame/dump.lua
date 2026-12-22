@@ -172,9 +172,10 @@ end
 if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
-    "camera_left", "camera_right", "camera_bottom", "camera_top" })
+    "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2" })
   for p = 1, 2 do
-    for _, name in ipairs({ "character", "state", "still", "level" }) do header[#header + 1] = "p" .. p .. "_" .. name end
+    for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
+      "projectile_pose", "projectile_timer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
@@ -190,12 +191,23 @@ if os.getenv("FN_STEPS") == "1" then
     for _, address in ipairs({ 0xFF8BD8, 0xFF8BDC, 0xFF89D0, 0xFF89D2, 0xFF89D4, 0xFF89D6 }) do
       row[#row + 1] = mem:read_i16(address)
     end
+    row[#row + 1] = mem:read_u8(0xFF801D)
+    -- The input is read on every frame, also on those without a step.
+    row[#row + 1] = string.format("%04x", mem:read_u16(0xFF865A))
+    row[#row + 1] = string.format("%04x", mem:read_u16(0xFF895A))
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
       row[#row + 1] = string.format("%04x", mem:read_u8(player + 3) * 256 + mem:read_u8(player + 4))
       row[#row + 1] = mem:read_u8(player + 0x193)
       row[#row + 1] = mem:read_u16(player + 0x58)
+      -- Zeros unless the projectile is flying.
+      local projectile = 0xFF0000 + mem:read_u16(player + 0x1D4)
+      local flying = projectile > 0xFF0000 and mem:read_u8(projectile + 2) == 2
+      row[#row + 1] = flying and mem:read_i16(projectile + 6) or 0
+      row[#row + 1] = flying and mem:read_i16(projectile + 10) or 0
+      row[#row + 1] = string.format("%06x", flying and mem:read_u32(projectile + 0x1A) or 0)
+      row[#row + 1] = flying and mem:read_u16(projectile + 0x18) or 0
     end
     steps:write(table.concat(row, ","), "\n")
   end))

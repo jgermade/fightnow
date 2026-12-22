@@ -25,7 +25,9 @@ pub(super) fn separate(
     let [Some(one), Some(two)] = boxes else { return Ok(()) };
     let [first, second] = &*fighters;
     // How far the first player has to go to the left, or to the right if negative.
-    let Some((overlap, _)) = hit::overlap((first, one), (second, two)) else { return Ok(()) };
+    let Some((overlap, _)) = hit::overlap((first.anchor(), one), (second.anchor(), two)) else {
+        return Ok(());
+    };
     let [one, two] = fighters;
     let both_move = one.velocity.0 != 0 && two.velocity.0 != 0;
     match (one.wall, two.wall) {
@@ -87,7 +89,7 @@ mod tests {
         // Facing each other, the boxes are 4 pixels behind each center.
         let overlap = |one, two| {
             let [one, two] = &pair(one, two);
-            hit::overlap((one, own), (two, own)).map(|(x, _)| x)
+            hit::overlap((one.anchor(), own), (two.anchor(), own)).map(|(x, _)| x)
         };
         assert_eq!(overlap(100, 131), Some(1));
         assert_eq!(overlap(100, 132), Some(0));

@@ -1,0 +1,226 @@
+//! The fireballs that are in the air (`0x24252`).
+
+use super::{Camera, Fighter, hit, hit::Anchor};
+use crate::{DataError, animation::Pose, boxes::BoxKind, boxes::BoxTable, rng::Rng, rom::Program};
+
+/// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
+const VELOCITIES: u32 = 0x2_4362;
+/// Animation of each strength.
+const ANIMATIONS: u32 = 0x2_4402;
+const BOXES: u32 = 0x2_49C0;
+/// Where it appears, from the player.
+const START: (i16, i16) = (0x50, 0x38);
+
+/// Parts of the life of a projectile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Just thrown.
+    New,
+    Flying,
+    /// It hit or left the screen. The player still cannot throw another one.
+    Ending,
+    /// The player can throw another one.
+    Gone,
+}
+
+/// Why a projectile ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Hit,
+    /// It met the projectile of the opponent.
+    Clash,
+}
+
+/// A fireball.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Projectile {
+    /// The player who threw it, 0 or 1.
+    pub owner: u8,
+    /// 0 to 2.
+    pub strength: u8,
+    /// Horizontal position in the stage, with 16 fractional bits.
+    pub x: i32,
+    /// Height, like that of the players.
+    pub y: i32,
+    /// Going to the right.
+    pub faces_right: bool,
+    /// Sometimes it is red, but it does the same.
+    pub red: bool,
+    /// What is shown.
+    pub pose: Pose,
+    /// Steps left of the pose.
+    pub timer: u16,
+    phase: Phase,
+    stop: Option<Stop>,
+    on_screen: bool,
+}
+
+/// The projectiles of a fight, at most one for each player.
+///
+/// The place that each one takes matters: it says in which steps it can hit a player and in
+/// which ones it can meet another projectile. The last place that was free is used first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Projectiles {
+    places: [Option<Projectile>; 2],
+    /// Free places, from the one marked by `used` on.
+    order: [usize; 2],
+    used: usize,
+}
+
+impl Projectile {
+    /// It can be seen, and can hit.
+    pub fn is_flying(&self) -> bool {
+        self.phase == Phase::Flying
+    }
+
+    /// Horizontal position without the fraction.
+    pub fn pixel_x(&self) -> i16 {
+        (self.x >> 16) as i16
+    }
+
+    /// Height without the fraction.
+    pub fn pixel_y(&self) -> i16 {
+        (self.y >> 16) as i16
+    }
+
+    pub(super) fn anchor(&self) -> Anchor {
+        Anchor { x: self.pixel_x(), y: self.pixel_y(), faces_right: self.faces_right }
+    }
+
+    fn appear(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
+        self.phase = Phase::Flying;
+        self.on_screen = true;
+        let ahead = if self.faces_right { START.0 } else { -START.0 };
+        self.x += i32::from(ahead) << 16;
+        self.y += i32::from(START.1) << 16;
+        let address = ANIMATIONS + 2 * u32::from(self.strength);
+        let first = program.u16(address).ok_or(DataError { address })?;
+        self.pose = Pose::read(program, ANIMATIONS + u32::from(first))?;
+        self.timer = self.pose.duration;
+        self.red = rng.next() == 0;
+        Ok(())
+    }
+
+    fn fly(&mut self, program: &Program, camera: &Camera) -> Result<(), DataError> {
+        let address = VELOCITIES + 4 * u32::from(self.strength);
+        let list = program.u32(address).ok_or(DataError { address })?;
+        let address = list + if self.faces_right { 0 } else { 4 };
+        let speed = |address| program.i16(address).ok_or(DataError { address });
+        self.x += i32::from(speed(address)?) << 8;
+        self.y += i32::from(speed(address + 2)?) << 8;
+        self.timer -= 1;
+        if self.timer == 0 {
+            self.pose = Pose::read(program, self.pose.next(program)?)?;
+            self.timer = self.pose.duration;
+        }
+        self.on_screen = (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
+            && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
+        Ok(())
+    }
+
+    /// Whether it touches another one (`0x7D56A`). They use the boxes that keep players apart.
+    fn meets(&self, program: &Program, other: &Self) -> Result<bool, DataError> {
+        let table = BoxTable::at(BOXES);
+        let own =
+            |one: &Self| table.get(program, BoxKind::Push, one.pose.boxes[BoxKind::Push as usize]);
+        let (Some(one), Some(two)) = (own(self)?, own(other)?) else { return Ok(false) };
+        Ok(hit::overlap((self.anchor(), one), (other.anchor(), two)).is_some())
+    }
+
+    fn hits(
+        &self,
+        program: &Program,
+        victim: &mut Fighter,
+        rng: &mut Rng,
+    ) -> Result<bool, DataError> {
+        hit::test_projectile(program, BoxTable::at(BOXES), self, victim, rng)
+    }
+}
+
+impl Projectiles {
+    pub fn new() -> Self {
+        Self { places: [None, None], order: [0, 1], used: 0 }
+    }
+
+    /// All that have not ended.
+    pub fn iter(&self) -> impl Iterator<Item = &Projectile> {
+        self.places.iter().flatten()
+    }
+
+    /// The one that keeps a player from throwing another.
+    pub fn of(&self, player: u8) -> Option<&Projectile> {
+        self.iter().find(|one| one.owner == player && one.phase != Phase::Gone)
+    }
+
+    pub fn throw(&mut self, owner: &Fighter) {
+        let Some(&place) = self.order.get(self.used) else { return };
+        self.used += 1;
+        self.places[place] = Some(Projectile {
+            owner: owner.player,
+            strength: owner.strength,
+            x: owner.x,
+            y: owner.y,
+            faces_right: owner.faces_right,
+            red: false,
+            pose: Pose::default(),
+            timer: 0,
+            phase: Phase::New,
+            stop: None,
+            on_screen: true,
+        });
+    }
+
+    /// Advances one step. `odd` steps are for meeting other projectiles in the first place, and
+    /// for hitting players in the second one. Returns how many effects start.
+    pub fn step(
+        &mut self,
+        program: &Program,
+        fighters: &mut [Fighter; 2],
+        camera: &Camera,
+        odd: bool,
+        throwing: bool,
+        rng: &mut Rng,
+    ) -> Result<u8, DataError> {
+        let mut effects = 0;
+        for place in [1, 0] {
+            // Out of its place, to compare it with the other one.
+            let Some(mut one) = self.places[place].take() else { continue };
+            match one.phase {
+                Phase::New => one.appear(program, rng)?,
+                Phase::Flying => {
+                    let opponent = 1 - one.owner;
+                    if odd == (place == 0) {
+                        let other = self.places[1 - place].as_mut();
+                        let other = other.filter(|o| o.owner == opponent && o.phase != Phase::Gone);
+                        if let Some(other) = other
+                            && one.meets(program, other)?
+                        {
+                            (one.stop, other.stop) = (Some(Stop::Clash), Some(Stop::Clash));
+                        }
+                    } else if !throwing
+                        && one.hits(program, &mut fighters[usize::from(opponent)], rng)?
+                    {
+                        one.stop = Some(Stop::Hit);
+                        effects += 1;
+                    }
+                    if one.stop == Some(Stop::Clash) {
+                        one.phase = Phase::Gone;
+                        effects += 1;
+                    } else if one.stop.is_some() || !one.on_screen {
+                        one.phase = Phase::Ending;
+                    } else {
+                        one.fly(program, camera)?;
+                    }
+                }
+                Phase::Ending => one.phase = Phase::Gone,
+                Phase::Gone => {
+                    self.used -= 1;
+                    self.order[self.used] = place;
+                    continue;
+                }
+            }
+            self.places[place] = Some(one);
+        }
+        Ok(effects)
+    }
+}

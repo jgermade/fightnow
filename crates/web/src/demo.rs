@@ -1,4 +1,4 @@
-//! What the prototype shows: Ryu and Ken, with their normal attacks and throws.
+//! What the prototype shows: Ryu and Ken, with all their moves.
 
 use fightnow_core::{
     DataError,
@@ -19,6 +19,9 @@ const BACKGROUND: Rgb = [40, 44, 56];
 
 /// Bits of the inputs of the second player, over those of the first one.
 pub const SECOND_PLAYER: u32 = 16;
+
+/// Palette of the fireballs that come out red.
+const RED_FIREBALL: u16 = 15;
 
 /// Steps from the end of a fight to the start of the next one.
 const PAUSE: u32 = 180;
@@ -46,9 +49,7 @@ impl Demo {
     }
 
     fn start(rng: Rng) -> Fight {
-        let mut fight = Fight::new([RYU, KEN], rng);
-        fight.skip_specials = true;
-        fight
+        Fight::new([RYU, KEN], rng)
     }
 
     /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
@@ -61,7 +62,7 @@ impl Demo {
             }
         }
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
-        self.fight.step(&self.rom.program, inputs)
+        self.fight.frame(&self.rom.program, inputs)
     }
 
     /// Draws the frame as RGBA.
@@ -75,6 +76,15 @@ impl Demo {
                 ..Placement::screen((fighter.pixel_x(), fighter.pixel_y()), camera)
             };
             objects.extend(sprite.compose(&fighter.pose, &placement));
+        }
+        for projectile in self.fight.projectiles() {
+            let sprite = Sprite::read(&self.rom.program, projectile.pose.sprite)?;
+            let placement = Placement {
+                flip: projectile.faces_right.into(),
+                palette: projectile.red.then_some(RED_FIREBALL),
+                ..Placement::screen((projectile.pixel_x(), projectile.pixel_y()), camera)
+            };
+            objects.extend(sprite.compose(&projectile.pose, &placement));
         }
         let layer = ObjectLayer::new(&self.rom.graphics, &objects);
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
@@ -105,26 +115,31 @@ impl Demo {
     /// Checksum of the pictures of a fixed sequence of inputs, to compare the web build with
     /// the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
-        // What each player holds, for one second each.
-        const SCRIPT: [[u16; 2]; 12] = [
-            [0, 0],
-            [input::RIGHT, 0],
-            [input::DOWN, 0],
-            [input::UP, 0],
-            [input::RIGHT, input::LEFT],
-            [input::HIGH_KICK, 0],
-            [input::RIGHT, input::LEFT],
-            [input::RIGHT | input::MIDDLE_PUNCH, 0],
-            [0, input::LEFT],
-            [input::DOWN | input::HIGH_KICK, input::RIGHT],
-            [input::UP | input::RIGHT, input::UP],
-            [input::LOW_KICK, input::LOW_PUNCH],
+        // Frames, and what each player holds in them.
+        const SCRIPT: [(u32, [u16; 2]); 17] = [
+            (60, [0, 0]),
+            (4, [input::DOWN, input::DOWN]),
+            (4, [input::DOWN | input::RIGHT, input::DOWN | input::RIGHT]),
+            (4, [input::RIGHT, input::RIGHT]),
+            (4, [input::HIGH_PUNCH, input::LOW_KICK]),
+            (120, [0, 0]),
+            (60, [input::RIGHT, 0]),
+            (60, [input::DOWN, 0]),
+            (60, [input::UP, 0]),
+            (60, [input::HIGH_KICK, 0]),
+            (60, [input::RIGHT, input::LEFT]),
+            (60, [input::RIGHT | input::MIDDLE_PUNCH, 0]),
+            (60, [0, input::LEFT]),
+            (60, [input::DOWN | input::HIGH_KICK, input::RIGHT]),
+            (60, [input::UP | input::RIGHT, input::UP]),
+            (60, [input::LOW_KICK, input::LOW_PUNCH]),
+            (60, [0, 0]),
         ];
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut checksums = Vec::new();
-        for [one, two] in SCRIPT {
+        for (frames, [one, two]) in SCRIPT {
             let inputs = u32::from(one) | u32::from(two) << SECOND_PLAYER;
-            for _ in 0..60 {
+            for _ in 0..frames {
                 self.step(inputs)?;
                 self.draw(&mut picture)?;
                 checksums.extend(crc32(&picture).to_le_bytes());

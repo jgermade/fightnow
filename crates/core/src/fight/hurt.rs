@@ -240,7 +240,7 @@ impl Fighter {
         let push = i16::from(push);
         let (push, edge) =
             if self.hit_to_right { (push, Wall::Right) } else { (-push, Wall::Left) };
-        if self.wall == Some(edge) {
+        if self.wall == Some(edge) && !self.hit_from_far {
             opponent.move_pixels(-push);
         } else {
             self.move_pixels(push);
@@ -467,6 +467,7 @@ impl Fighter {
         self.recoil += 1;
         let push = i16::from(push);
         match self.wall {
+            _ if self.hit_from_far => {}
             Some(Wall::Left) if self.thrown_left => opponent.move_pixels(push),
             Some(Wall::Right) if !self.thrown_left => opponent.move_pixels(-push),
             _ => {}

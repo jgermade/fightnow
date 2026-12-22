@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Replays input scripts in MAME and checks how the game advances: which frames have a step,
-# and in the scripts with movement, that the simulation goes through the same states.
+# and that the simulation goes through the same states.
 #
 # Usage: tools/compare_steps.sh [INPUTS...]    (default: every script in tools/mame/inputs)
 set -euo pipefail
@@ -21,9 +21,11 @@ compare() {
   FN_STEPS=1 "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out"
   "$root/tools/check_steps.py" "$out"
   case $name in
-    ryu-walk | ryu-normals | ryu-close | ryu-hurt | ryu-ko | move-* | fight-*) "$viewer" steps "$rom" "$out.steps" ;;
-    ryu-jump-hadouken) "$root/tools/check_motion.py" "$rom" "$out.steps" ;;
+    ryu-* | move-* | fight-* | special-*) "$viewer" steps "$rom" "$out.steps" ;;
   esac
+  if [[ $name == ryu-jump-hadouken ]]; then
+    "$root/tools/check_motion.py" "$rom" "$out.steps"
+  fi
 }
 
 # One MAME per processor, so that each has one for itself.

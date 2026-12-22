@@ -1,8 +1,11 @@
 //! One player: what they are doing and how they move.
 
 use super::{
-    World, input, mirror,
+    World,
+    hit::Anchor,
+    input, mirror,
     motion::{self, Motion},
+    special::{Special, SpecialPhase},
     word,
 };
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
@@ -66,6 +69,11 @@ pub(super) enum Action {
     /// Variants: 2 per strength, for straight and diagonal jumps.
     JumpPunch = 36,
     JumpKick = 37,
+    /// Variants of the special moves: one per strength.
+    Fireball = 38,
+    DragonPunch = 39,
+    /// Variants: rising, falling and, one per strength, spinning.
+    HurricaneKick = 40,
     /// Variants: with punch and with kick.
     Throw = 42,
 }
@@ -103,8 +111,13 @@ pub enum State {
         /// The animation has started. That is one step later than the button.
         started: bool,
     },
-    /// Doing a special move, which is not simulated yet: the player stays like this.
-    Special,
+    /// Doing a special move.
+    Special {
+        /// Which one.
+        kind: Special,
+        /// Part of the move.
+        phase: SpecialPhase,
+    },
     /// Hit, until they can move again.
     Hurt(HurtPhase),
     /// Released from a throw, until they can move again.
@@ -236,6 +249,10 @@ pub struct Fighter {
     pub(super) next_impact: Impact,
     /// The last hit pushes to the right.
     pub(super) hit_to_right: bool,
+    /// The last hit was from a projectile, so the recoil is never for the opponent.
+    pub(super) hit_from_far: bool,
+    /// Slow motion starts after the pause of the last hit.
+    pub(super) slows_down: bool,
     /// Number of the attack that is hitting the player, or 0. Each one hits once.
     pub(super) hit_by: u8,
     /// Steps left of the pause that a hit causes to both players.
@@ -254,8 +271,10 @@ pub struct Fighter {
     pub(super) grip: Grip,
     /// They were dizzy when the opponent held them.
     pub(super) held_dizzy: bool,
-    /// Velocity in Ken's rolling throw, with 16 fractional bits.
-    pub(super) roll: (i32, i32),
+    /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
+    pub(super) special_velocity: (i32, i32),
+    /// Turns left of a hurricane kick, or steps without moving after a fireball.
+    pub(super) special_timer: u8,
     /// Damage of a throw, taken on touching the ground.
     pub(super) throw_damage: i16,
     /// How near the player is to being dizzy, and steps left until it is forgotten.
@@ -270,6 +289,8 @@ pub struct Fighter {
     pub(super) shown_dizzy: bool,
     /// Effort to stop being dizzy.
     pub(super) shaken: u8,
+    /// Steps left without throwing, after a hurricane kick.
+    pub(super) throw_wait: u8,
     /// Steps left without being thrown, after getting up.
     pub(super) unthrowable: u8,
     /// Address of the next displacement of a recoil.
@@ -288,8 +309,8 @@ pub struct Fighter {
     shown_direction: u8,
     motions: [Motion; 3],
     still_timer: u8,
-    /// Input of the last step.
-    pub(super) last_input: u16,
+    /// Input of the last step. Buttons are pressed or released since then.
+    pub last_input: u16,
 }
 
 impl Fighter {
@@ -323,6 +344,8 @@ impl Fighter {
             impact: Impact::default(),
             next_impact: Impact::default(),
             hit_to_right: false,
+            hit_from_far: false,
+            slows_down: false,
             hit_by: 0,
             hitstop: 0,
             untouchable: false,
@@ -333,7 +356,8 @@ impl Fighter {
             close: false,
             grip: Grip::None,
             held_dizzy: false,
-            roll: (0, 0),
+            special_velocity: (0, 0),
+            special_timer: 0,
             throw_damage: 0,
             stun: 0,
             stun_timer: 0,
@@ -342,6 +366,7 @@ impl Fighter {
             dizzy_timer: 0,
             shown_dizzy: false,
             shaken: 0,
+            throw_wait: 0,
             unthrowable: 0,
             recoil: 0,
             thrown_left: false,
@@ -379,6 +404,10 @@ impl Fighter {
     /// Height without the fraction.
     pub fn pixel_y(&self) -> i16 {
         (self.y >> 16) as i16
+    }
+
+    pub(super) fn anchor(&self) -> Anchor {
+        Anchor { x: self.pixel_x(), y: self.pixel_y(), faces_right: self.faces_right }
     }
 
     /// Moves to the right.
@@ -420,22 +449,25 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        if matches!(self.state, State::Special | State::Defeated) {
+        if self.state == State::Defeated {
             return Ok(());
         }
         let free = !self.airborne
             && !world.throwing
-            && !matches!(self.state, State::Hurt(_) | State::Thrown(_))
+            && !matches!(self.state, State::Special { .. } | State::Hurt(_) | State::Thrown(_))
             && self.health == self.settled_health
             && !self.blocked
             && self.cancel_timer > 0;
         let buttons = world.buttons;
         let motions = &mut self.motions;
         let program = world.program;
-        let special = motion::follow(program, motions, buttons, free, world.rng)?;
-        if special && !world.skip_specials {
-            self.state = State::Special;
-            return Ok(());
+        let fireball = world.projectiles.of(self.player).is_none();
+        let followed = motion::follow(program, motions, buttons, free, fireball, world.rng)?;
+        if let Some(button) = followed.button {
+            self.read_button(button);
+        }
+        if let Some(special) = followed.special {
+            self.start_special(special);
         }
         self.unthrowable = self.unthrowable.saturating_sub(1);
         if self.grip == Grip::Held {
@@ -460,7 +492,10 @@ impl Fighter {
             }
             State::Hurt(phase) => self.advance_hurt(world, opponent, phase)?,
             State::Thrown(phase) => self.advance_thrown(world, opponent, phase)?,
-            State::Special | State::Defeated => {}
+            State::Special { kind, phase } => {
+                self.advance_special(world, opponent, kind, phase)?;
+            }
+            State::Defeated => {}
         }
         self.forget_stun();
         self.settle(world)
@@ -692,8 +727,9 @@ impl Fighter {
 
     /// Guards when away from the opponent is held and there is an attack near (`0x2CCEE`).
     fn should_guard(&self, world: &World, opponent: &Fighter) -> bool {
-        opponent.attacking
-            && world.distance <= 0xE0
+        let projectile = world.projectiles.of(opponent.player);
+        let near = projectile.is_some_and(|p| (p.pixel_x() - self.pixel_x()).abs() <= 0xE0);
+        (near || opponent.attacking && world.distance <= 0xE0)
             && mirror(world.buttons.held, self.faces_right) & input::RIGHT != 0
     }
 

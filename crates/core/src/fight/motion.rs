@@ -2,11 +2,12 @@
 //!
 //! Every direction that fits draws a random number: how long the next one can take.
 
-use super::input;
+use super::{input, special::Special};
 use crate::{DataError, rng::Rng, rom::Program};
 
 /// Directions of a movement, its buttons, and where its waiting times are.
 struct Shape {
+    special: Special,
     /// Low bits of the input words, for a fighter that faces left.
     directions: [u16; 3],
     buttons: u16,
@@ -16,9 +17,24 @@ struct Shape {
 
 /// In the order in which they are checked: hurricane kick, dragon punch and fireball.
 const SHAPES: [Shape; 3] = [
-    Shape { directions: [4, 5, 1], buttons: input::KICKS, waits: 0x3_2C58 },
-    Shape { directions: [2, 4, 6], buttons: input::PUNCHES, waits: 0x3_2C7A },
-    Shape { directions: [4, 6, 2], buttons: input::PUNCHES, waits: 0x3_2C38 },
+    Shape {
+        special: Special::HurricaneKick,
+        directions: [4, 5, 1],
+        buttons: input::KICKS,
+        waits: 0x3_2C58,
+    },
+    Shape {
+        special: Special::DragonPunch,
+        directions: [2, 4, 6],
+        buttons: input::PUNCHES,
+        waits: 0x3_2C7A,
+    },
+    Shape {
+        special: Special::Fireball,
+        directions: [4, 6, 2],
+        buttons: input::PUNCHES,
+        waits: 0x3_2C38,
+    },
 ];
 /// Steps in which the button can come after the last direction.
 const BUTTON_WAIT: u8 = 12;
@@ -45,15 +61,26 @@ pub(super) struct Buttons {
     pub mirrored: u16,
 }
 
-/// Follows the three movements. Returns true if one of them ends: pressing or releasing its
-/// button while `free`, which means that the player can do a special move.
+/// What the stick movements give in a step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Followed {
+    /// The move that starts.
+    pub special: Option<Special>,
+    /// The button that ended a movement, even if it was too late for the move.
+    pub button: Option<u16>,
+}
+
+/// Follows the three movements. They end pressing or releasing a button while `free`, which
+/// means that the player can do a special move. Without `fireball`, that one does not start.
 pub(super) fn follow(
     program: &Program,
     motions: &mut [Motion; 3],
     buttons: Buttons,
     free: bool,
+    fireball: bool,
     rng: &mut Rng,
-) -> Result<bool, DataError> {
+) -> Result<Followed, DataError> {
+    let mut followed = Followed::default();
     for (motion, shape) in motions.iter_mut().zip(&SHAPES) {
         if motion.done > 0 {
             motion.wait = motion.wait.wrapping_sub(1);
@@ -81,15 +108,17 @@ pub(super) fn follow(
                 *motion = Motion { done: 3, wait: BUTTON_WAIT };
             }
         } else if free {
+            followed.button = Some(used);
             // Stronger buttons have to come sooner.
-            let in_time = input::strength(used) * 2 < motion.wait;
-            motion.done = 0;
-            if in_time {
-                return Ok(true);
+            if input::strength(used) * 2 >= motion.wait {
+                motion.done = 0;
+            } else if shape.special != Special::Fireball || fireball {
+                followed.special = Some(shape.special);
+                break;
             }
         }
     }
-    Ok(false)
+    Ok(followed)
 }
 
 #[cfg(test)]
@@ -105,7 +134,7 @@ mod tests {
         let mut hold = |held, steps| {
             let buttons = Buttons { held, mirrored: held, ..Buttons::default() };
             for _ in 0..steps {
-                follow(&program, &mut motions, buttons, true, &mut rng).unwrap();
+                follow(&program, &mut motions, buttons, true, true, &mut rng).unwrap();
             }
             motions.map(|m| (m.done, m.wait))
         };
@@ -122,17 +151,19 @@ mod tests {
     #[test]
     fn a_button_ends_the_movement() {
         let program = Program::new(vec![5; 0x3_3000]);
-        let end = |pressed, free, wait| {
+        let end = |pressed, free, fireball, wait| {
             let mut motions = [Motion::default(), Motion::default(), Motion { done: 3, wait }];
             let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
             let mut rng = Rng::POWER_ON;
-            let ends = follow(&program, &mut motions, buttons, free, &mut rng).unwrap();
-            (ends, motions[2].done)
+            let ends = follow(&program, &mut motions, buttons, free, fireball, &mut rng).unwrap();
+            (ends.special, ends.button, motions[2].done)
         };
-        assert_eq!(end(input::HIGH_PUNCH, true, 6), (true, 0));
-        assert_eq!(end(input::HIGH_PUNCH, true, 5), (false, 0));
-        assert_eq!(end(input::LOW_PUNCH, true, 2), (true, 0));
-        assert_eq!(end(input::LOW_PUNCH, false, 6), (false, 3));
-        assert_eq!(end(input::LOW_KICK, true, 6), (false, 3));
+        let (high, low) = (input::HIGH_PUNCH, input::LOW_PUNCH);
+        assert_eq!(end(high, true, true, 6), (Some(Special::Fireball), Some(high), 3));
+        assert_eq!(end(high, true, true, 5), (None, Some(high), 0));
+        assert_eq!(end(low, true, true, 2), (Some(Special::Fireball), Some(low), 3));
+        assert_eq!(end(low, true, false, 2), (None, Some(low), 3));
+        assert_eq!(end(low, false, true, 6), (None, None, 3));
+        assert_eq!(end(input::LOW_KICK, true, true, 6), (None, None, 3));
     }
 }

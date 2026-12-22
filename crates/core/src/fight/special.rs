@@ -1,0 +1,214 @@
+//! Special moves: the fireball, the hurricane kick and the dragon punch (`0x32CC0`).
+
+use super::{
+    Fighter, JumpPhase, State, World,
+    fighter::{Action, State::Special as Doing},
+};
+use crate::DataError;
+
+/// Steps that the player stays still after throwing the fireball.
+const RECOVERY: u8 = 0x28;
+/// What a hurricane kick and a dragon punch lose of their vertical speed, for each step.
+const GRAVITY: i32 = 0x6000;
+/// The same for the horizontal speed of a dragon punch.
+const DRAG: i32 = 0x8000;
+
+/// Steps without throwing after a hurricane kick.
+const THROW_WAITS: u32 = 0x3_2FAA;
+
+/// The special moves of Ryu and Ken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Special {
+    /// Hadouken.
+    Fireball,
+    /// Tatsumaki.
+    HurricaneKick,
+    /// Shoryuken.
+    DragonPunch,
+}
+
+/// Parts of a special move. None of them has all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialPhase {
+    /// Decided, but not shown yet.
+    Start,
+    /// Before throwing the fireball or leaving the ground.
+    Prepare,
+    /// Going up. A dragon punch stops moving forward before it stops going up.
+    Rise,
+    /// Moving forward in the air, without falling.
+    Spin,
+    /// Until touching the ground.
+    Fall,
+    /// Already on the ground.
+    Land,
+    /// The last steps until the player can move.
+    End,
+}
+
+impl Fighter {
+    pub(super) fn start_special(&mut self, kind: Special) {
+        self.state = Doing { kind, phase: SpecialPhase::Start };
+        self.attacking = true;
+        self.cancel_timer = 5;
+    }
+
+    pub(super) fn advance_special(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        kind: Special,
+        phase: SpecialPhase,
+    ) -> Result<(), DataError> {
+        if self.hitstop > 0 {
+            self.hitstop -= 1;
+            return Ok(());
+        }
+        match kind {
+            Special::Fireball => self.advance_fireball(world, opponent, phase),
+            Special::HurricaneKick => self.advance_hurricane(world, opponent, phase),
+            Special::DragonPunch => self.advance_dragon(world, opponent, phase),
+        }
+    }
+
+    fn advance_fireball(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: SpecialPhase,
+    ) -> Result<(), DataError> {
+        let state = |phase| Doing { kind: Special::Fireball, phase };
+        match phase {
+            SpecialPhase::Start => {
+                self.state = state(SpecialPhase::Prepare);
+                return self.show(world.program, Action::Fireball, self.strength);
+            }
+            SpecialPhase::Prepare => {
+                if self.animation_ended() {
+                    self.state = state(SpecialPhase::End);
+                    self.special_timer = RECOVERY;
+                    world.projectiles.throw(self);
+                }
+            }
+            _ => {
+                self.special_timer -= 1;
+                if self.special_timer == 0 {
+                    return self.start_standing(world, opponent);
+                }
+            }
+        }
+        self.advance_pose(world.program)
+    }
+
+    fn advance_dragon(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: SpecialPhase,
+    ) -> Result<(), DataError> {
+        let state = |phase| Doing { kind: Special::DragonPunch, phase };
+        match phase {
+            SpecialPhase::Start => {
+                self.state = state(SpecialPhase::Prepare);
+                let strength = i32::from(self.strength);
+                self.special_velocity = ((4 + 2 * strength) << 16, (5 + 2 * strength) << 16);
+                return self.show(world.program, Action::DragonPunch, self.strength);
+            }
+            SpecialPhase::Prepare => {
+                if self.pose_mark() == 0 {
+                    self.state = state(SpecialPhase::Rise);
+                    self.airborne = true;
+                }
+            }
+            SpecialPhase::Rise if self.special_velocity.0 < 0 => {
+                self.state = state(SpecialPhase::Fall);
+            }
+            SpecialPhase::Rise => {
+                self.move_up();
+                let speed = self.special_velocity.0;
+                self.x += if self.faces_right { speed } else { -speed };
+                self.special_velocity.0 -= DRAG;
+            }
+            SpecialPhase::Fall => {
+                self.move_up();
+                if self.special_velocity.1 < 0 && self.touches_ground() {
+                    self.state = state(SpecialPhase::Land);
+                    self.airborne = false;
+                } else if self.pose_mark() != 0 {
+                    // The pose for the ground waits until the player gets there.
+                    return Ok(());
+                }
+            }
+            SpecialPhase::Land => {
+                if self.animation_ended() {
+                    self.state = state(SpecialPhase::End);
+                    return Ok(());
+                }
+            }
+            _ => return self.start_standing(world, opponent),
+        }
+        self.advance_pose(world.program)
+    }
+
+    fn advance_hurricane(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: SpecialPhase,
+    ) -> Result<(), DataError> {
+        // Variants of the animation: rising, falling, and spinning with each strength.
+        const RISE: u8 = 0;
+        const FALL: u8 = 1;
+        const SPIN: u8 = 2;
+        let program = world.program;
+        let state = |phase| Doing { kind: Special::HurricaneKick, phase };
+        match phase {
+            SpecialPhase::Start => {
+                self.state = state(SpecialPhase::Rise);
+                self.special_timer = self.strength + 2;
+                let speed = 0x2_8000 + 0x8000 * i32::from(self.strength);
+                self.special_velocity = (if self.faces_right { speed } else { -speed }, 0x4_0000);
+                self.airborne = true;
+                return self.show(program, Action::HurricaneKick, RISE);
+            }
+            SpecialPhase::Rise => {
+                self.x += self.special_velocity.0;
+                self.move_up();
+                if self.special_velocity.1 < 0 {
+                    self.state = state(SpecialPhase::Spin);
+                    self.show(program, Action::HurricaneKick, SPIN + self.strength)?;
+                }
+            }
+            SpecialPhase::Spin => {
+                if self.animation_ended() {
+                    if self.special_timer == 0 {
+                        self.state = state(SpecialPhase::Fall);
+                        self.show(program, Action::HurricaneKick, FALL)?;
+                    } else {
+                        self.special_timer -= 1;
+                    }
+                }
+                self.x += self.special_velocity.0;
+            }
+            _ => {
+                self.x += self.special_velocity.0;
+                self.move_up();
+                if self.touches_ground() {
+                    let address = THROW_WAITS + u32::from(world.rng.next() % 16);
+                    self.throw_wait = program.u8(address).ok_or(DataError { address })?;
+                    self.airborne = false;
+                    self.attacking = false;
+                    self.show(program, Action::Land, 0)?;
+                    self.state = State::Jump(JumpPhase::Landing(7));
+                    return self.land(world, opponent, 7);
+                }
+            }
+        }
+        self.advance_pose(program)
+    }
+
+    fn move_up(&mut self) {
+        self.y += self.special_velocity.1;
+        self.special_velocity.1 -= GRAVITY;
+    }
+}

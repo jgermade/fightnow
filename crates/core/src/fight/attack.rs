@@ -1,7 +1,7 @@
 //! Attacks from the ground and in the air, and throws.
 
 use super::{
-    Attack, Fighter, HurtPhase, Quake, State, ThrowPhase, World,
+    Attack, Fighter, HurtPhase, Quake, Special, State, ThrowPhase, World,
     fighter::{Action, Grip},
     hit, input,
     motion::Buttons,
@@ -20,6 +20,8 @@ const BODY_SIZE: u32 = 0x3486 + 4;
 const HOLDS: u32 = 0x9_392C;
 /// Damage of the throws of Ryu and Ken, as an entry of the table of damage.
 const THROW_DAMAGE: u8 = 13;
+/// Which of 32 random numbers turn a punch into a fireball and not into a dragon punch.
+const LUCKY_FIREBALL: u32 = 0xBBBB_BBBB;
 
 impl Fighter {
     /// Keeps which button was pressed. Returns false if there is none.
@@ -27,10 +29,14 @@ impl Fighter {
         self.cancel_timer = 5;
         let pressed = buttons.pressed & input::ATTACKS;
         if pressed != 0 {
-            self.kick = pressed & input::PUNCHES == 0;
-            self.strength = input::strength(pressed);
+            self.read_button(pressed);
         }
         pressed != 0
+    }
+
+    pub(super) fn read_button(&mut self, button: u16) {
+        self.kick = button & input::PUNCHES == 0;
+        self.strength = input::strength(button);
     }
 
     pub(super) fn attack_standing(
@@ -66,6 +72,8 @@ impl Fighter {
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
+        // No special move can start until another button is looked for, on the ground.
+        self.cancel_timer = 0;
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
         let variant = 2 * self.strength + u8::from(self.velocity.0 != 0);
         self.show(world.program, action, variant)?;
@@ -74,18 +82,20 @@ impl Fighter {
 
     /// Any attack from the ground can turn into a special move (`0x32698`).
     fn lucky_special(&mut self, world: &mut World) -> Result<bool, DataError> {
-        let lucky = hit::lucky(world.program, world.rng)?;
-        if lucky {
-            if !self.kick {
-                // Chooses between the fireball and the dragon punch.
-                world.rng.next();
-            }
-            if world.skip_specials {
-                return Ok(false);
-            }
-            self.state = State::Special;
+        if !hit::lucky(world.program, world.rng)? {
+            return Ok(false);
         }
-        Ok(lucky)
+        let special = if self.kick {
+            Special::HurricaneKick
+        } else if LUCKY_FIREBALL >> (world.rng.next() % 32) & 1 == 0 {
+            Special::DragonPunch
+        } else if world.projectiles.of(self.player).is_none() {
+            Special::Fireball
+        } else {
+            return Ok(false);
+        };
+        self.start_special(special);
+        Ok(true)
     }
 
     fn start_attack(&mut self, kind: Attack) {
@@ -173,7 +183,7 @@ impl Fighter {
     fn grab(&mut self, world: &World, opponent: &mut Fighter) -> Result<bool, DataError> {
         // This one is decided when the button is pressed, not when the attack starts.
         self.close = self.is_close(world)?;
-        if self.strength == 0 || !world.sideways() {
+        if self.strength == 0 || !world.sideways() || self.throw_wait > 0 {
             return Ok(false);
         }
         let ready = |fighter: &Fighter| {
@@ -225,7 +235,8 @@ impl Fighter {
         if !started {
             self.state = state(phase);
             if self.character == super::KEN {
-                self.roll = (if self.faces_right { -0x4_8000 } else { 0x4_8000 }, 0x2_0000);
+                self.special_velocity =
+                    (if self.faces_right { -0x4_8000 } else { 0x4_8000 }, 0x2_0000);
             }
             return self.show(program, Action::Throw, self.kick.into());
         }
@@ -271,10 +282,10 @@ impl Fighter {
 
     /// Moves in Ken's roll. Returns true while it goes down.
     fn advance_roll(&mut self) -> bool {
-        self.x += self.roll.0;
-        self.y += self.roll.1;
-        self.roll.1 -= 0x2000;
-        self.roll.1 < 0
+        self.x += self.special_velocity.0;
+        self.y += self.special_velocity.1;
+        self.special_velocity.1 -= 0x2000;
+        self.special_velocity.1 < 0
     }
 
     /// Lets the opponent go (`0x3200`). The damage comes when they touch the ground.

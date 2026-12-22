@@ -2,7 +2,7 @@
 //! `tools/mame/dump.sh`.
 
 use fightnow_core::{
-    fight::{Attack, Camera, Fight, Fighter, JumpPhase, KEN, RYU, State},
+    fight::{Attack, Camera, Fight, Fighter, JumpPhase, KEN, RYU, SpecialPhase, State},
     rng::Rng,
     rom::Program,
 };
@@ -66,7 +66,9 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         y_range: (row.number("camera_bottom")?, row.number("camera_top")?),
     };
     let rng = Rng::from_state(row.hex("rng")? as u16);
-    Ok(Fight::resume(fighters, camera, rng))
+    let mut fight = Fight::resume(fighters, camera, rng);
+    fight.clock = row.number("clock")?;
+    Ok(fight)
 }
 
 /// The number that the original uses for a state. The low byte is the part of the state, and it
@@ -86,7 +88,14 @@ fn state_number(state: State) -> u32 {
         }
         State::Attack { kind: Attack::Throw(_), .. } => 0x0A00,
         State::Attack { started, .. } => 0x0A00 + 2 * u32::from(started),
-        State::Special => 0x0C00,
+        State::Special { phase, .. } => {
+            0x0C00
+                + match phase {
+                    SpecialPhase::Start => 0,
+                    SpecialPhase::End => 4,
+                    _ => 2,
+                }
+        }
         State::Hurt(_) => 0x0E00,
         State::Thrown(_) => 0x1400,
         State::Defeated => 0x1600,
@@ -102,6 +111,8 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
         }
     };
     check("rng".into(), fight.rng.state().into(), row.hex("rng")?.into());
+    check("clock".into(), fight.clock.into(), row.number("clock")?);
+    check("slow motion".into(), fight.slow_frames().into(), row.number("slowmo")?);
     check("camera x".into(), fight.camera.x.into(), row.number("camera_x")?);
     check("camera y".into(), fight.camera.y.into(), row.number("camera_y")?);
     for (fighter, player) in fight.fighters.iter().zip(1..) {
@@ -119,18 +130,26 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
         check(name("pose"), fighter.pose.address.into(), row.hex(&name("pose"))?.into());
         check(name("pose_timer"), fighter.timer.into(), row.number(&name("pose_timer"))?);
     }
+    for player in 0..2 {
+        let name = |field| format!("p{}_projectile_{field}", player + 1);
+        let mut projectiles = fight.projectiles();
+        let ours = projectiles.find(|projectile| projectile.owner == player);
+        let pose = ours.map_or(0, |ours| ours.pose.address);
+        check(name("pose"), pose.into(), row.hex(&name("pose"))?.into());
+        if let Some(ours) = ours {
+            check(name("x"), ours.pixel_x().into(), row.number(&name("x"))?);
+            check(name("y"), ours.pixel_y().into(), row.number(&name("y"))?);
+            check(name("timer"), ours.timer.into(), row.number(&name("timer"))?);
+        }
+    }
     Ok(found)
 }
 
 /// Something that we do not simulate yet has just started, and in the original too.
 fn end(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
     for (fighter, player) in fight.fighters.iter().zip(1..) {
-        let state = row.hex(&format!("p{player}_state"))? >> 8;
         let health: i16 = row.number(&format!("p{player}_health"))?;
         match fighter.state {
-            State::Special if state == 0x0C => {
-                return Ok(Some(format!("player {player} starts a special move")));
-            }
             State::Defeated if health < 0 => {
                 return Ok(Some(format!("player {player} is defeated")));
             }
@@ -141,8 +160,17 @@ fn end(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
 }
 
 /// Names of what the players can be doing, for the summary.
-const DOING: [&str; 8] =
-    ["standing", "crouching", "jumping", "turning", "guarding", "attacking", "throwing", "hurt"];
+const DOING: [&str; 9] = [
+    "standing",
+    "crouching",
+    "jumping",
+    "turning",
+    "guarding",
+    "attacking",
+    "throwing",
+    "in special moves",
+    "hurt",
+];
 
 fn doing(state: State) -> usize {
     match state {
@@ -153,13 +181,13 @@ fn doing(state: State) -> usize {
         State::Turn { .. } => 3,
         State::Guard { .. } => 4,
         State::Attack { kind: Attack::Throw(_), .. } => 6,
-        State::Attack { .. } | State::Special => 5,
-        State::Hurt(_) | State::Thrown(_) | State::Defeated => 7,
+        State::Attack { .. } => 5,
+        State::Special { .. } => 7,
+        State::Hurt(_) | State::Thrown(_) | State::Defeated => 8,
     }
 }
 
-/// Plays the first round of a dump, until somebody wins, the time ends or a special move
-/// starts. Returns a summary, or the first step that is different.
+/// Plays the first round of a dump, until somebody wins or the time ends. Returns a summary, or the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut lines = dump.lines();
     let columns: HashMap<_, _> =
@@ -175,6 +203,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         // Each row is the state before its step, so it is also the result of the last one.
         let fight = match &mut fight {
             Some(fight) => {
+                while !fight.starts_step() {}
                 if let Some(end) = end(fight, &row).map_err(at)? {
                     reason = end;
                     break;
@@ -207,6 +236,11 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             times[doing(fighter.state)] += 1;
         }
         let inputs = [row.hex("in1").map_err(at)? as u16, row.hex("in2").map_err(at)? as u16];
+        // The original reads the input also in the frames that have no step, and it does not see
+        // the buttons that were pressed in one of them.
+        for (fighter, name) in fight.fighters.iter_mut().zip(["last1", "last2"]) {
+            fighter.last_input = row.hex(name).map_err(at)? as u16;
+        }
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
     }
     if steps == 0 {

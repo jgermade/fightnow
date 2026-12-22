@@ -50,9 +50,9 @@ tools/compare_random.sh
 boxes and pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
 
 `compare_steps.sh` checks which frames advance the game and that the simulation goes through
-the same states on every step, until the round ends or a special move starts. See
-`RECORD/2026-12-22.step-comparison`, `RECORD/2026-12-22.phase-2-movement` and
-`RECORD/2026-12-22.phase-2-attacks`.
+the same states on every step, until the round ends. See
+`RECORD/2026-12-22.step-comparison`, `RECORD/2026-12-22.phase-2-movement`,
+`RECORD/2026-12-22.phase-2-attacks` and `RECORD/2026-12-22.phase-2-specials`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
