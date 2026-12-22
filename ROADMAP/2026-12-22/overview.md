@@ -1,0 +1,140 @@
+# Plan: moddable Street Fighter II engine
+
+## Goal
+
+Reimplement the SF2 engine with arcade-faithful behavior and open it to mods (widescreen
+among others). The user supplies their CPS1 ROM; graphics, music and game data are read
+from it. The repository contains nothing from Capcom.
+
+**Starting assumption:** *The World Warrior*, MAME set `sf2` (World 910522). Other
+revisions come later.
+
+## Principles
+
+1. **Deterministic core:** integers or fixed point, fixed step (~59.64 Hz), no clock or
+   I/O inside the simulation.
+2. **MAME as the oracle:** nothing counts as faithful until compared frame by frame.
+3. **Mods can be disabled:** with all of them off, the game behaves like the original.
+4. **Zero assets in the repository:** no ROMs, extracted data or captures.
+
+The planned stack is in [`STACK.md`](../../STACK.md).
+
+## Architecture
+
+```text
+user's ROM
+  └─ loader (CRC32 validation)
+       ├─ graphics: tiles, palettes, sprite composition
+       ├─ data: animations, hitboxes, frame data, speeds
+       └─ audio: Z80 program and samples
+
+inputs ─> core (simulation) ─> state ─┬─> renderer
+                                      └─> sound commands ─> audio subsystem
+```
+
+## Schedule
+
+The original plan gives no durations. **The bars show order and dependencies only; the
+dates are placeholders, not estimates.** Replace them when Phase 0 closes.
+
+```mermaid
+gantt
+    title Order of phases (placeholder dates)
+    dateFormat YYYY-MM-DD
+    section Foundations
+    Phase 0 Research            :p0, 2026-12-22, 14d
+    Phase 1 Graphics            :p1, after p0, 14d
+    section Engine
+    Phase 2 Simulation          :p2, after p1, 14d
+    Phase 3 Audio               :p3, after p2, 14d
+    section Product
+    Phase 4 Minimal game        :p4, after p3, 14d
+    Phase 5 Widescreen and mods :p5, after p4, 14d
+    Phase 6 Content and extras  :p6, after p5, 14d
+```
+
+## Phases
+
+### 0. Research
+
+- [ ] Try [SF2Recomp](https://github.com/Xalcker/SF2Recomp) and review its widescreen
+      documentation. (Documentation reviewed; not built or run, which needs the ROM.)
+- [ ] Find disassemblies and documentation of the data structures. (Started.)
+- [ ] Set up MAME with Lua scripts that dump positions, states, health and RNG.
+- [ ] Settle the open decisions below.
+
+**Done when:** there is a reproducible dump of a fight with recorded inputs.
+
+### 1. Graphics
+
+- [ ] ROM loader and validation.
+- [ ] Decode tiles and palettes.
+- [ ] Locate the composition and animation tables.
+- [ ] Viewer for Ryu with all his animations and boxes.
+
+**Done when:** the viewer visually matches MAME.
+
+### 2. Simulation
+
+- [ ] Walking, crouching, jumping and pushing.
+- [ ] Attacks, hitboxes, hitstun, blocking and dizziness.
+- [ ] Specials with their input windows; projectiles.
+- [ ] RNG and the quirks that affect combos.
+- [ ] Automatic comparator against the MAME dumps.
+
+**Done when:** Ryu vs. Ryu matches frame by frame in several recorded matches.
+
+### 3. Audio
+
+- [ ] Emulate the Z80, YM2151 and OKI.
+- [ ] Send from the core the same commands as the 68000.
+
+**Done when:** the command sequence matches MAME's.
+
+### 4. Minimal game
+
+- [ ] One stage, HUD, rounds and two players.
+- [ ] Controllers, remapping and web build.
+
+**Done when:** a full match can be played on desktop and in the browser.
+
+### 5. Widescreen and mods
+
+- [ ] **Visual:** wider field of view, original game limits.
+- [ ] **Wide logic:** walls and distances change; flagged as a different mode.
+- [ ] Review stage edges, HUD and transitions.
+- [ ] Define the mod format and, optionally, user-supplied audio tracks.
+
+### 6. Content and extras
+
+- [ ] Remaining characters, one at a time, each validated.
+- [ ] Bosses, AI and bonus stages.
+- [ ] Training mode and rollback netcode.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Locating and understanding the ROM tables | Phases 0 and 1 before writing physics |
+| Subtle behavior divergences | Comparator in local CI, with the ROM outside the repository |
+| CPU AI is a lot of work | Prioritize player versus player |
+| Excessive scope | Do not go beyond Ryu until Phase 4 is closed |
+| Capcom claim | Own name, no assets or logos, no monetization (reduces the risk, does not remove it) |
+| *Added:* the original slows down with 68000 load, which a reimplementation does not model | Decide before Phase 2 how "matches frame by frame" treats slowdown |
+| *Added:* linking ymfm (C++) and SDL3 with Rust for the web may not work on the usual Rust WebAssembly target | Prototype the web build during Phase 1, not in Phase 4 |
+
+## Open decisions
+
+Added on 2026-12-22 from the first research pass
+([record](../../RECORD/2026-12-22.phase-0-research.WIP.md)).
+
+1. **Reimplement, or build on SF2Recomp?** According to its documentation, SF2Recomp
+   already covers much of the goal. This plan keeps the reimplementation, as written.
+2. **How is slowdown compared?** Proposal: compare per game-logic step and take the
+   original's skipped steps from the MAME dump, instead of modeling 68000 timing.
+3. **Project license.** Needed before accepting any GPL-2.0 code.
+
+## First step
+
+Record in MAME a jump and a hadouken by Ryu, dump his position on every frame, and locate
+in the ROM the tables that produce them. Requires the user's ROM.

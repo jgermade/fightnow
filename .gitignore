@@ -1,0 +1,11 @@
+# Scratch space (see AGENTS.md)
+.tmp/
+
+# Build output
+/target/
+
+# User-supplied ROMs and anything derived from them. Never commit these.
+/roms/
+/dumps/
+*.zip
+*.7z
