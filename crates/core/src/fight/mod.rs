@@ -179,6 +179,35 @@ impl SlowMotion {
     }
 }
 
+/// The time left in a round (`0x90EC`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Clock {
+    seconds: u8,
+    /// Frames until the next second.
+    frames: u8,
+    /// The time has ended.
+    ended: bool,
+}
+
+impl Clock {
+    /// The first second is longer than the others. None of them is a real one.
+    const START: Self = Self { seconds: 99, frames: 40, ended: false };
+    const FRAMES: u8 = 30;
+
+    fn advance(&mut self) {
+        self.frames -= 1;
+        if self.frames > 0 {
+            return;
+        }
+        self.frames = Self::FRAMES;
+        if self.seconds == 0 {
+            self.ended = true;
+        } else {
+            self.seconds -= 1;
+        }
+    }
+}
+
 /// The part of the stage that is seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Camera {
@@ -207,6 +236,7 @@ pub struct Fight {
     pub wins: [u8; 2],
     /// The players cannot move yet. The stick movements that they start already count.
     pub waiting: bool,
+    time: Clock,
     outcome: Option<Outcome>,
     /// See [`has_ended`](Self::has_ended).
     ended: bool,
@@ -241,6 +271,7 @@ impl Fight {
             clock: 0,
             wins: [0; 2],
             waiting: false,
+            time: Clock::START,
             outcome: None,
             ended: false,
             distance: 0,
@@ -280,7 +311,10 @@ impl Fight {
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
     pub fn starts_step(&mut self) -> bool {
         if self.outcome.is_none() {
-            self.decide();
+            if !self.waiting {
+                self.time.advance();
+                self.decide();
+            }
         } else if !self.ended && self.fighters.iter().all(|fighter| fighter.scene_ended) {
             // This frame has a step, even in slow motion (`0x8040`).
             self.ended = true;
@@ -289,17 +323,26 @@ impl Fight {
         self.slow_motion.next_frame()
     }
 
-    /// Ends the round when somebody has no health left (`0x8F12`).
+    /// Ends the round when somebody has no health left, or the time does (`0x8F12`). Then the
+    /// one with more health wins.
     fn decide(&mut self) {
         let lost = [0, 1].map(|i| self.fighters[i].health < 0);
-        self.outcome = match lost {
-            [false, false] => None,
-            [true, true] => Some(Outcome::Draw),
-            [one, _] => Some(Outcome::Winner(one.into())),
+        let [one, two] = [0, 1].map(|i| self.fighters[i].health);
+        self.outcome = if !self.time.ended && lost == [false, false] {
+            None
+        } else if one == two {
+            Some(Outcome::Draw)
+        } else {
+            Some(Outcome::Winner((one < two).into()))
         };
         if let Some(Outcome::Winner(winner)) = self.outcome {
             self.wins[usize::from(winner)] += 1;
         }
+    }
+
+    /// The time left, as the original shows it: from 99 to 0.
+    pub fn time_left(&self) -> u8 {
+        self.time.seconds
     }
 
     /// Who won, once the round is over.
@@ -664,6 +707,26 @@ mod tests {
         }
         assert!(fight.has_ended());
         assert_eq!((fight.outcome(), fight.wins), (Some(Outcome::Draw), [0, 0]));
+    }
+
+    #[test]
+    fn when_the_time_ends_the_one_with_more_health_wins() {
+        for (health, outcome) in [(100, Outcome::Winner(1)), (144, Outcome::Draw)] {
+            let (program, mut fight) = close_fight(90);
+            (fight.fighters[0].health, fight.fighters[0].settled_health) = (health, health);
+            let mut times = Vec::new();
+            for _ in 0..3009 {
+                fight.frame(&program, [0, 0]).unwrap();
+                times.push(fight.time_left());
+            }
+            assert_eq!((times[38], times[39], times[69], times[3008]), (99, 98, 97, 0));
+            assert_eq!(fight.outcome(), None);
+            fight.frame(&program, [0, 0]).unwrap();
+            assert_eq!(fight.outcome(), Some(outcome));
+            (0..100).for_each(|_| fight.frame(&program, [0, 0]).unwrap());
+            assert!(fight.has_ended());
+            assert_eq!(fight.fighters[0].state, State::Regret(VictoryPhase::Pose));
+        }
     }
 
     #[test]

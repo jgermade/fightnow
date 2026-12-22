@@ -26,6 +26,23 @@ const RED_FIREBALL: u16 = 15;
 /// Frames before the players can move, and from the final pose to the next round.
 const START: u32 = 60;
 const PAUSE: u32 = 240;
+/// The clock, between the health bars: top, width of a digit, distance between them, and how
+/// many times bigger they are than here.
+const CLOCK: (usize, usize, usize, usize) = (11, 3, 4, 2);
+/// Rows of each digit, from the top. The highest bit is the left one.
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 1, 1, 1],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+const CLOCK_COLOR: Rgb = [236, 238, 242];
 /// Rounds to win a fight. Then the count starts again.
 const ROUNDS_TO_WIN: u8 = 2;
 /// The marks of the rounds won, below the health bars: top, size, and distance between them.
@@ -105,7 +122,8 @@ impl Demo {
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % SCREEN.0 + SCREEN_ORIGIN.0, i / SCREEN.0 + SCREEN_ORIGIN.1);
             let color = self.health_bar(i % SCREEN.0, i / SCREEN.0);
-            let color = color.or_else(|| self.mark(i % SCREEN.0, i / SCREEN.0)).or_else(|| {
+            let color = color.or_else(|| self.mark(i % SCREEN.0, i / SCREEN.0));
+            let color = color.or_else(|| self.clock(i % SCREEN.0, i / SCREEN.0)).or_else(|| {
                 let (palette, pen) = layer.get(x, y)?;
                 Some(self.palettes[usize::from(palette)][usize::from(pen)])
             });
@@ -113,6 +131,17 @@ impl Demo {
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
         Ok(())
+    }
+
+    /// Color of a pixel of the clock.
+    fn clock(&self, x: usize, y: usize) -> Option<Rgb> {
+        let (top, width, step, scale) = CLOCK;
+        let left = (SCREEN.0 - (step + width) * scale) / 2;
+        let (x, y) = (x.checked_sub(left)? / scale, y.checked_sub(top)? / scale);
+        let time = self.fight.time_left();
+        let digit = *[time / 10, time % 10].get(x / step)?;
+        let row = DIGITS[usize::from(digit)].get(y)?;
+        (x % step < width && row >> (width - 1 - x % step) & 1 != 0).then_some(CLOCK_COLOR)
     }
 
     /// Color of a pixel of the marks of the rounds won.

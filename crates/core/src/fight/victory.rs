@@ -1,6 +1,8 @@
 //! The scene after a round: the loser stays on the floor and the winner celebrates.
 
-use super::{DefeatPhase, Fighter, State, VictoryPhase, World, fighter::Action, hurt::Fall};
+use super::{
+    DefeatPhase, Fighter, Outcome, State, VictoryPhase, World, fighter::Action, hurt::Fall,
+};
 use crate::DataError;
 
 /// Steps standing, before and after waiting for the slow motion.
@@ -12,11 +14,13 @@ const SECOND_POSE: [u16; 2] = [0x1082, 0xEF7D];
 impl Fighter {
     /// Starts to celebrate if the round is over (`0x2CD9E`). Returns true if it is.
     pub(super) fn celebrate(&mut self, world: &World) -> Result<bool, DataError> {
-        if world.outcome.is_none() {
-            return Ok(false);
-        }
+        let Some(outcome) = world.outcome else { return Ok(false) };
         self.dizzy = false;
-        self.state = State::Victory(VictoryPhase::Start);
+        self.state = if outcome == Outcome::Winner(self.player) {
+            State::Victory(VictoryPhase::Start)
+        } else {
+            State::Regret(VictoryPhase::Start)
+        };
         self.show(world.program, Action::Won, 0)?;
         Ok(true)
     }
@@ -26,6 +30,7 @@ impl Fighter {
         world: &mut World,
         phase: VictoryPhase,
     ) -> Result<(), DataError> {
+        let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
             VictoryPhase::Start => {
                 self.down_timer = STAND;
@@ -38,6 +43,11 @@ impl Fighter {
                 }
                 if phase == VictoryPhase::Stand {
                     VictoryPhase::SlowMotion
+                } else if regrets {
+                    self.scene_ended = true;
+                    self.show(world.program, Action::Regret, 0)?;
+                    self.state = State::Regret(VictoryPhase::Pose);
+                    return Ok(());
                 } else {
                     VictoryPhase::Prepare
                 }
@@ -61,9 +71,11 @@ impl Fighter {
                 self.show(world.program, Action::Victory, second as u8)?;
                 VictoryPhase::Pose
             }
+            // After a draw they do not move.
+            VictoryPhase::Pose if world.outcome == Some(Outcome::Draw) => return Ok(()),
             VictoryPhase::Pose => return self.advance_pose(world.program),
         };
-        self.state = State::Victory(next);
+        self.state = if regrets { State::Regret(next) } else { State::Victory(next) };
         if next == VictoryPhase::Prepare {
             self.special_timer = 0;
         } else if next == VictoryPhase::Pose {

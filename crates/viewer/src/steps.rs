@@ -109,8 +109,9 @@ fn state_number(state: State) -> u32 {
         }
         State::Hurt(_) => 0x0E00,
         State::Thrown(_) => 0x1400,
-        State::Victory(phase) => {
-            0x1000
+        State::Victory(phase) | State::Regret(phase) => {
+            let first = if matches!(state, State::Regret(_)) { 0x1200 } else { 0x1000 };
+            first
                 + match phase {
                     VictoryPhase::Start => 0,
                     VictoryPhase::Stand => 2,
@@ -180,12 +181,12 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
     Ok(found)
 }
 
-fn no_one_lost(row: &Row) -> Result<bool, String> {
-    Ok(row.number::<i16>("p1_health")? >= 0 && row.number::<i16>("p2_health")? >= 0)
+fn ended_by_time(fight: &Fight) -> bool {
+    fight.outcome().is_some() && fight.fighters.iter().all(|fighter| fighter.health >= 0)
 }
 
 /// Names of what the players can be doing, for the summary.
-const DOING: [&str; 11] = [
+const DOING: [&str; 12] = [
     "standing",
     "crouching",
     "jumping",
@@ -197,6 +198,7 @@ const DOING: [&str; 11] = [
     "hurt",
     "defeated",
     "celebrating",
+    "regretting",
 ];
 
 fn doing(state: State) -> usize {
@@ -213,11 +215,12 @@ fn doing(state: State) -> usize {
         State::Hurt(_) | State::Thrown(_) => 8,
         State::Defeated(_) => 9,
         State::Victory(_) => 10,
+        State::Regret(_) => 11,
     }
 }
 
 /// Plays the rounds of a dump, each one until the winner has celebrated. Returns a summary, or
-/// the first step that is different. We have no clock, so a round that it ends is left there.
+/// the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut lines = dump.lines();
     let columns: HashMap<_, _> =
@@ -225,9 +228,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut fight: Option<Fight> = None;
     let mut steps = 0;
     let mut times = [0; DOING.len()];
-    // Rounds won by each player, rounds that the clock ended, and whether this one is such.
-    let (mut wins, mut late, mut skips) = ([0; 2], 0, false);
-    let mut rounds = 0;
+    let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
@@ -235,29 +236,18 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             // Between rounds.
             if let Some(fight) = fight.take() {
                 wins = fight.wins;
+                late += u32::from(ended_by_time(&fight));
             }
             // The next fight is against the computer.
             if wins.contains(&ROUNDS_TO_WIN) {
                 break;
             }
-            skips = false;
-            continue;
-        } else if skips {
             continue;
         }
         // Each row is the state before its step, so it is also the result of the last one.
         let fight = match &mut fight {
             Some(ours) => {
                 while !ours.starts_step() {}
-                let over: u8 = row.number("over").map_err(at)?;
-                if over != 0 && ours.outcome().is_none() && no_one_lost(&row).map_err(at)? {
-                    wins = ours.wins;
-                    if let 1..=2 = over {
-                        wins[usize::from(over) - 1] += 1;
-                    }
-                    (late, skips, fight) = (late + 1, true, None);
-                    continue;
-                }
                 let found = differences(ours, &row).map_err(at)?;
                 if !found.is_empty() {
                     return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
@@ -284,6 +274,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         }
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
     }
+    late += u32::from(fight.is_some_and(|fight| ended_by_time(&fight)));
     if steps == 0 {
         return Err("no steps of a fight".into());
     }
@@ -294,7 +285,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         .map(|(times, name)| format!("{times} {name}"))
         .collect();
     Ok(format!(
-        "{steps} steps equal in {rounds} rounds, {late} of them ended by the clock (both players: \
+        "{steps} steps equal in {rounds} rounds, {late} of them until the time ended (both players: \
          {})",
         done.join(", ")
     ))

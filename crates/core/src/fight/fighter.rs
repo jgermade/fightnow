@@ -61,6 +61,8 @@ pub(super) enum Action {
     Dizzy = 21,
     KnockedInAir = 22,
     Thrown = 24,
+    /// The time ended.
+    Regret = 30,
     Held = 31,
     /// Variants of the attacks standing: 2 per strength, close and far.
     Punch = 32,
@@ -128,8 +130,10 @@ pub enum State {
     Thrown(HurtPhase),
     /// Without health.
     Defeated(DefeatPhase),
-    /// Celebrating, after the opponent is defeated.
+    /// Celebrating, after winning.
     Victory(VictoryPhase),
+    /// Regretting that the time ended, without having won. The last part is another pose.
+    Regret(VictoryPhase),
 }
 
 /// Parts of a defeat.
@@ -549,7 +553,7 @@ impl Fighter {
             State::Special { kind, phase } => {
                 self.advance_special(world, opponent, kind, phase)?;
             }
-            State::Victory(phase) => self.advance_victory(world, phase)?,
+            State::Victory(phase) | State::Regret(phase) => self.advance_victory(world, phase)?,
             State::Defeated(_) => {}
         }
         self.forget_stun();
