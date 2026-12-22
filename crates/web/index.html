@@ -8,13 +8,16 @@
   body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
     padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
   /* The arcade monitor shows the 384x224 pixels as 4:3. */
-  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 25rem) * 4 / 3));
+  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 27rem) * 4 / 3));
     justify-self: center; aspect-ratio: 4 / 3; image-rendering: pixelated;
     background: #000; }
   h1 { margin: 0; font-size: 1.5rem; }
   p { margin: 0; max-width: 768px; }
   table { justify-self: start; border-spacing: 1.5rem 0; margin-left: -1.5rem; }
   th { text-align: left; font-weight: 600; }
+  fieldset { justify-self: start; border: 0; margin: 0; padding: 0; }
+  legend { float: left; margin-right: 1rem; font-weight: 600; }
+  fieldset label { margin-right: 1rem; }
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
@@ -25,13 +28,18 @@
   browser.</p>
 <label>ROM set: <input type="file" id="file" accept=".zip"></label>
 <canvas id="canvas" width="384" height="224"></canvas>
+<fieldset id="mode">
+  <legend>Keyboard</legend>
+  <label><input type="radio" name="players" value="1" checked> One player</label>
+  <label><input type="radio" name="players" value="2"> Two players</label>
+</fieldset>
 <table>
   <tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr>
-  <tr><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
-  <tr><th>Ken</th><td>I J K L</td><td>R T Y</td><td>F G H</td></tr>
+  <tr class="one"><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
+  <tr class="two" hidden><th>Ryu</th><td>R D F G</td><td>W S X</td><td>Q A Z</td></tr>
+  <tr class="two" hidden><th>Ken</th><td>Arrows</td><td>U I O</td><td>J K L</td></tr>
   <tr><th>Gamepads</th><td>Stick or pad</td><td>X Y RB</td><td>A B RT</td></tr>
-</table>
-<p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
+</table><p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
   button when close.</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
@@ -40,11 +48,14 @@ const FRAME_MS = 167680 / 1e4;
 const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
 const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
 const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
-const KEYS = Object.fromEntries([
-  ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "KeyA", "KeyS", "KeyD",
-    "KeyZ", "KeyX", "KeyC"],
-  ["KeyL", "KeyJ", "KeyK", "KeyI", "KeyR", "KeyT", "KeyY", "KeyF", "KeyG", "KeyH"],
-].flatMap((keys, player) =>
+// Keys of each player in the order of ACTIONS, alone and with two at the same keyboard.
+const ARROWS = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"];
+const LAYOUTS = {
+  1: [[...ARROWS, "KeyA", "KeyS", "KeyD", "KeyZ", "KeyX", "KeyC"]],
+  2: [["KeyG", "KeyD", "KeyF", "KeyR", "KeyW", "KeyS", "KeyX", "KeyQ", "KeyA", "KeyZ"],
+    [...ARROWS, "KeyU", "KeyI", "KeyO", "KeyJ", "KeyK", "KeyL"]],
+};
+const layout = players => Object.fromEntries(LAYOUTS[players].flatMap((keys, player) =>
   keys.map((key, i) => [key, ACTIONS[i] << player * SECOND_PLAYER])));
 // Buttons of the standard gamepad for the attacks, in the order of ACTIONS.
 const PAD_ATTACKS = [2, 3, 5, 0, 1, 7];
@@ -57,11 +68,21 @@ const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, leng
 const failure = () => new TextDecoder().decode(
   new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
 
-let keys = 0;
+const mode = document.getElementById("mode");
+let keys = 0, bindings;
+function choose() {
+  const players = mode.querySelector(":checked").value;
+  [keys, bindings] = [0, layout(players)];
+  document.querySelectorAll(".one").forEach(row => { row.hidden = players !== "1"; });
+  document.querySelectorAll(".two").forEach(row => { row.hidden = players !== "2"; });
+}
+mode.addEventListener("change", event => { choose(); event.target.blur(); });
+choose(); // The browser may remember the choice when the page is loaded again.
 addEventListener("keydown", event => {
-  if (KEYS[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) { keys |= KEYS[event.code]; event.preventDefault(); }
+  if (event.target.closest?.("input")) return; // choosing the keyboard
+  if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) { keys |= bindings[event.code]; event.preventDefault(); }
 });
-addEventListener("keyup", event => { keys &= ~(KEYS[event.code] ?? 0); });
+addEventListener("keyup", event => { keys &= ~(bindings[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
 
 function inputs() {
