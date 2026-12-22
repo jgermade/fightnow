@@ -1,5 +1,6 @@
 # Started by hand: builds, publishes a GitHub release with the builds, and puts the web
-# version in GitHub Pages. In the repository settings, Pages must have "GitHub Actions" as
+# version in GitHub Pages. A pre-release is numbered v1.2.3-rc.1 and leaves Pages as it is,
+# because there is a single site and it shows the last full release. In the repository settings, Pages must have "GitHub Actions" as
 # its source.
 name: Release
 
@@ -12,6 +13,10 @@ on:
         options: [patch, minor, major]
         default: patch
         required: true
+      prerelease:
+        description: Pre-release (does not update the website)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,14 +47,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PART: ${{ inputs.version }}
+          PRE: ${{ inputs.prerelease && 'pre' || '' }}
         run: |
-          version=$(git tag | tools/next_version.sh "$PART")
+          version=$(git tag | tools/next_version.sh "$PART" "$PRE")
           gh release create "$version" packages/* \
-            --target "$GITHUB_SHA" --title "$version" --generate-notes
+            --target "$GITHUB_SHA" --title "$version" --generate-notes ${PRE:+--prerelease}
           echo "Released $version" >> "$GITHUB_STEP_SUMMARY"
 
   pages:
     needs: release
+    if: ${{ !inputs.prerelease }}
     runs-on: ubuntu-latest
     permissions:
       pages: write

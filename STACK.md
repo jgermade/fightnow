@@ -73,6 +73,8 @@ make up               # to try it, at http://localhost:8000
 - `.github/workflows/release.yml` is started by hand on `main`, choosing which part of the
   version to increase. It runs the build, publishes a GitHub release with the packages and
   deploys the web version to GitHub Pages.
+- Its pre-release option publishes `v1.2.3-rc.1`, `-rc.2`... of the chosen version, marked as
+  a pre-release, and does not touch GitHub Pages.
 - Git tags (`v1.2.3`) are the only record of the version; the crates stay at `0.0.0`.
 - The Rust version is fixed in `rust-toolchain.toml`.
 
