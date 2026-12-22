@@ -1,0 +1,156 @@
+//! Collision boxes.
+//!
+//! Follows the code at `0x7F8D8`-`0x7FA1E`, which draws them as a debugging aid, and at
+//! `0x7E3D2`-`0x7E508`, which tests them.
+
+use crate::{DataError, rom::Program, sprite::Placement};
+
+/// Table with 8 bytes per character that starts with a pointer to its boxes.
+const CHARACTERS: u32 = 0x3486;
+
+/// Ryu's position in the tables ordered by character.
+pub const RYU: u8 = 0;
+
+/// Kinds of boxes, in the order in which poses list them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxKind {
+    /// Vulnerable: head.
+    Head,
+    /// Vulnerable: body.
+    Body,
+    /// Vulnerable: legs.
+    Legs,
+    /// Used by few poses. Its purpose has not been checked.
+    Fourth,
+    /// Hits the opponent.
+    Attack,
+    /// Keeps the players apart.
+    Push,
+}
+
+impl BoxKind {
+    /// All kinds, in the order of [`Pose::boxes`](crate::animation::Pose::boxes).
+    pub const ALL: [Self; 6] =
+        [Self::Head, Self::Body, Self::Legs, Self::Fourth, Self::Attack, Self::Push];
+}
+
+/// A box relative to the character's origin, as it is when facing left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollisionBox {
+    /// Center. Mirrored when the character faces right.
+    pub x: i16,
+    /// Center. It grows upwards.
+    pub y: i16,
+    /// Distance from the center to the left and right edges.
+    pub half_width: i16,
+    /// Distance from the center to the top and bottom edges.
+    pub half_height: i16,
+}
+
+/// Edges of a box in object coordinates. The right and bottom edges are exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edges {
+    /// Left edge.
+    pub left: i16,
+    /// Top edge.
+    pub top: i16,
+    /// Right edge.
+    pub right: i16,
+    /// Bottom edge.
+    pub bottom: i16,
+}
+
+impl CollisionBox {
+    /// Places the box where the sprite of the same pose is drawn.
+    pub fn place(&self, placement: &Placement) -> Edges {
+        let x = placement.x as i16 + if placement.flip & 1 == 0 { self.x } else { -self.x };
+        let y = placement.y as i16 + if placement.flip & 2 == 0 { -self.y } else { self.y };
+        Edges {
+            left: x - self.half_width,
+            top: y - self.half_height,
+            right: x + self.half_width,
+            bottom: y + self.half_height,
+        }
+    }
+}
+
+/// The boxes of a character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxTable {
+    address: u32,
+}
+
+impl BoxTable {
+    /// Finds the boxes of a character.
+    pub fn for_character(program: &Program, character: u8) -> Result<Self, DataError> {
+        let address = CHARACTERS + 8 * u32::from(character);
+        program.u32(address).map(|address| Self { address }).ok_or(DataError { address })
+    }
+
+    /// Reads the box with the index that a pose gives, where zero means none.
+    pub fn get(
+        &self,
+        program: &Program,
+        kind: BoxKind,
+        index: u8,
+    ) -> Result<Option<CollisionBox>, DataError> {
+        if index == 0 {
+            return Ok(None);
+        }
+        // The table starts with the offset of the list of each kind.
+        let header = self.address + 2 * kind as u32;
+        let list = program.i16(header).ok_or(DataError { address: header })?;
+        let size = if kind == BoxKind::Attack { 12 } else { 4 };
+        let address = self.address.wrapping_add_signed(list.into()) + size * u32::from(index);
+        let raw = program.bytes::<4>(address).ok_or(DataError { address })?;
+        let [x, y, half_width, half_height] = raw.map(|byte| i16::from(byte as i8));
+        // Attacks too long for a signed byte store the distance, unsigned, somewhere else.
+        let x = match kind {
+            BoxKind::Attack => match program.u8(address + 5) {
+                Some(far) if far & 0x80 != 0 => -i16::from(far),
+                _ => x,
+            },
+            _ => x,
+        };
+        Ok(Some(CollisionBox { x, y, half_width, half_height }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn boxes_are_mirrored_with_the_character() {
+        let head = CollisionBox { x: -4, y: 80, half_width: 10, half_height: 8 };
+        let at = Placement { x: 200, y: 216, ..Placement::default() };
+        let edges = |left, top, right, bottom| Edges { left, top, right, bottom };
+        assert_eq!(head.place(&at), edges(186, 128, 206, 144));
+        assert_eq!(head.place(&Placement { flip: 1, ..at }), edges(194, 128, 214, 144));
+        assert_eq!(head.place(&Placement { flip: 2, ..at }), edges(186, 288, 206, 304));
+    }
+
+    #[test]
+    fn finds_boxes_by_kind_and_index() {
+        const TABLE: usize = 0x4000;
+        let mut data = vec![0; TABLE + 0x100];
+        data[CHARACTERS as usize + 8..][..4].copy_from_slice(&(TABLE as u32).to_be_bytes());
+        let mut header = [0u8; 12];
+        (header[3], header[9]) = (0x20, 0x40); // body and attack lists
+        data[TABLE..][..12].copy_from_slice(&header);
+        data[TABLE + 0x20 + 8..][..4].copy_from_slice(&[0xFE, 0x30, 10, 20]);
+        data[TABLE + 0x40 + 12..][..6].copy_from_slice(&[0xF0, 0x40, 8, 9, 0, 0x7F]);
+        data[TABLE + 0x40 + 24..][..6].copy_from_slice(&[0, 0x40, 8, 9, 0, 0xC8]);
+        let program = Program::new(data);
+        let table = BoxTable::for_character(&program, 1).unwrap();
+        let get = |kind, index| table.get(&program, kind, index).unwrap();
+
+        assert_eq!(get(BoxKind::Body, 0), None);
+        let found =
+            |x, y, half_width, half_height| Some(CollisionBox { x, y, half_width, half_height });
+        assert_eq!(get(BoxKind::Body, 2), found(-2, 0x30, 10, 20));
+        assert_eq!(get(BoxKind::Attack, 1), found(-16, 0x40, 8, 9));
+        assert_eq!(get(BoxKind::Attack, 2), found(-200, 0x40, 8, 9));
+    }
+}

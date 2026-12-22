@@ -1,7 +1,16 @@
 //! Checks against the user's ROM set. Ignored, with a reason, when the set is not there.
 //! They hold no data taken from the ROM, only checksums and addresses.
 
-use fightnow_core::{checksum::crc32, rom::RomSet, zip::Zip};
+use fightnow_core::{
+    animation::{Animation, RYU},
+    boxes::{self, BoxKind, BoxTable},
+    checksum::crc32,
+    rom::RomSet,
+    sprite::{Placement, Sprite},
+    video::ObjectLayer,
+    zip::Zip,
+};
+use std::collections::BTreeMap;
 
 fn rom_bytes() -> Vec<u8> {
     std::fs::read(env!("FIGHTNOW_ROM_PATH")).expect("the ROM set could be read at build time")
@@ -31,4 +40,36 @@ fn loads_from_zip_and_from_loose_files() {
         .collect();
     assert!(files.iter().zip(zip.entries()).all(|((_, data), e)| crc32(data) == e.crc));
     assert!(RomSet::from_files(&files).is_ok_and(|set| set == from_zip));
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn ryu_actions_account_for_every_pose_in_his_data() {
+    let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
+    let boxes = BoxTable::for_character(&rom.program, boxes::RYU).unwrap();
+    let mut poses = BTreeMap::new();
+    for start in RYU.read(&rom.program).unwrap().into_iter().flatten() {
+        let animation = Animation::read(&rom.program, start).unwrap();
+        poses.extend(animation.poses.into_iter().map(|pose| (pose.address, pose)));
+    }
+    // The poses are stored one after another, between the action table and another table.
+    let mut address = 0x7_6D80;
+    for pose in poses.values() {
+        assert_eq!(pose.address, address, "a pose that no action uses");
+        address += if pose.flags & 0x8000 == 0 { 24 } else { 28 };
+    }
+    assert_eq!((address, poses.len()), (0x7_9478, 402));
+
+    let at = Placement { x: 256, y: 320, ..Placement::default() };
+    for pose in poses.values() {
+        assert_ne!(pose.duration, 0);
+        let sprite = Sprite::read(&rom.program, pose.sprite).unwrap();
+        let objects = sprite.compose(pose, &at);
+        assert_eq!(objects.len(), sprite.parts.len(), "no object is out of range");
+        let layer = ObjectLayer::new(&rom.graphics, &objects);
+        assert!((0..512 * 512).any(|i| layer.get(i % 512, i / 512).is_some()));
+        for (kind, index) in BoxKind::ALL.into_iter().zip(pose.boxes) {
+            boxes.get(&rom.program, kind, index).unwrap();
+        }
+    }
 }

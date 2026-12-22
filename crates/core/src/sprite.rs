@@ -1,0 +1,255 @@
+//! Composition: from the sprite a pose points to, to entries of the hardware object list.
+//!
+//! Follows what the drawing code at `0x7F1A2`-`0x7F812` does. Its rotation mode (objects
+//! with a negative byte at `+0x13`) is not covered.
+
+use crate::{
+    DataError,
+    animation::Pose,
+    rom::Program,
+    video::{FLIP_X, FLIP_Y, Object},
+};
+use alloc::vec::Vec;
+
+/// Pointers to the two sets of layouts, used by the code at `0x7F60A`.
+const LAYOUT_SETS: u32 = 0x7_F622;
+const LAYOUT_SET_COUNT: u32 = 2;
+
+/// Where to draw a pose. See [`Placement::screen`] for the usual case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Placement {
+    /// Position of the character's origin (between the feet) in object coordinates.
+    pub x: u16,
+    /// See `x`. It grows downwards.
+    pub y: u16,
+    /// Bit 0 flips horizontally and bit 1 vertically. Graphics are drawn facing left.
+    pub flip: u8,
+    /// Moves the sprite backwards.
+    pub shift: i16,
+    /// Replaces the palette of the sprite.
+    pub palette: Option<u16>,
+}
+
+impl Placement {
+    /// Converts a position in the stage to object coordinates like the game does.
+    ///
+    /// In the stage, y grows upwards.
+    pub fn screen(position: (i16, i16), camera: (i16, i16)) -> Self {
+        let x = position.0.wrapping_sub(camera.0).wrapping_add(0x40) as u16;
+        let y = position.1.wrapping_sub(camera.1) as u16;
+        // Only the low byte is negated.
+        let y = (y & 0xFF00 | !y & 0x00FF).wrapping_add(1);
+        Self { x, y, ..Self::default() }
+    }
+}
+
+/// A sprite as stored in the ROM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sprite {
+    /// Offset from the character's origin, towards the front.
+    pub offset: (i16, i16),
+    /// Common attributes, as in [`Object::attributes`].
+    pub attributes: u16,
+    /// Objects it is made of, in drawing order.
+    pub parts: Vec<Part>,
+}
+
+/// One object of a [`Sprite`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    /// Offset of the unflipped top left corner.
+    pub offset: (i16, i16),
+    /// Tile code.
+    pub code: u16,
+    /// Flips and palette, combined with those of the sprite by exclusive or.
+    pub attributes: u16,
+}
+
+impl Sprite {
+    /// Reads the sprite at an address.
+    ///
+    /// Format, in words: count, attributes, layout, x offset, y offset and the tile codes.
+    /// If bit 15 of the count is set, each code is followed by its own attributes. If the
+    /// attributes give a block size, there is a single code for the whole block. The layout
+    /// lists the position of every tile; a code of zero skips a position.
+    pub fn read(program: &Program, address: u32) -> Result<Self, DataError> {
+        let word = |address| program.u16(address).ok_or(DataError { address });
+        let signed = |address| word(address).map(|value| value as i16);
+        let count = word(address)?;
+        let own_attributes = count & 0x8000 != 0;
+        let mut attributes = word(address + 2)?;
+        let count = if own_attributes {
+            attributes &= 0x00E0;
+            count & 0x7FFF
+        } else if count != 0 && attributes & 0xFF00 != 0 {
+            1
+        } else {
+            count
+        };
+
+        let layout = word(address + 4)?;
+        let set = u32::from(layout & 0x7F80) >> 7;
+        if set >= LAYOUT_SET_COUNT {
+            return Err(DataError { address: address + 4 });
+        }
+        let pointer = LAYOUT_SETS + 4 * set;
+        let set = program.u32(pointer).ok_or(DataError { address: pointer })?;
+        let entry = set + 2 * u32::from(layout & 0x7F);
+        let mut position = set.wrapping_add_signed(signed(entry)?.into());
+
+        let mut code_address = address + 10;
+        let mut parts = Vec::with_capacity(count.into());
+        while parts.len() < usize::from(count) {
+            let code = word(code_address)?;
+            if code != 0 {
+                parts.push(Part {
+                    offset: (signed(position)?, signed(position + 2)?),
+                    code,
+                    attributes: if own_attributes { word(code_address + 2)? } else { 0 },
+                });
+            }
+            position += 4;
+            code_address += if own_attributes { 4 } else { 2 };
+        }
+        Ok(Self { offset: (signed(address + 6)?, signed(address + 8)?), attributes, parts })
+    }
+
+    /// Lists the objects that draw this sprite as part of `pose`.
+    pub fn compose(&self, pose: &Pose, placement: &Placement) -> Vec<Object> {
+        let mut attributes = self.attributes ^ u16::from(pose.flip) << 5;
+        if let Some(palette) = placement.palette {
+            attributes = attributes & 0xFFE0 | palette;
+        }
+        attributes ^= u16::from(placement.flip & 3) << 5;
+
+        let offset_x = self.offset.0.wrapping_sub(placement.shift);
+        let raise = if pose.flip == 0 { 0 } else { pose.flip_offset.into() };
+        let offset_y = self.offset.1.wrapping_add(raise);
+
+        // A flipped object is placed by its opposite edge. Flips of single tiles do not move
+        // them.
+        let common = Object { x: 0, y: 0, code: 0, attributes };
+        let axis = |origin: u16, offset: i16, part: i16, flipped: bool, size: u16| {
+            if flipped {
+                origin.wrapping_sub_signed(part).wrapping_sub(size).wrapping_add_signed(offset)
+            } else {
+                origin.wrapping_add_signed(part).wrapping_sub_signed(offset)
+            }
+        };
+        let (flip_x, flip_y) = (attributes & FLIP_X != 0, attributes & FLIP_Y != 0);
+        self.parts
+            .iter()
+            .map(|part| Object {
+                x: axis(placement.x, offset_x, part.offset.0, flip_x, 16 * common.columns()),
+                // The vertical offset has the opposite sign.
+                y: axis(
+                    placement.y,
+                    offset_y.wrapping_neg(),
+                    part.offset.1,
+                    flip_y,
+                    16 * common.rows(),
+                ) & 0x1FF,
+                code: part.code,
+                attributes: attributes ^ part.attributes,
+            })
+            // Objects out of the 512 pixels of the hardware are dropped, not wrapped.
+            .filter(|object| object.x < 0x200)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    const SPRITE: u32 = 0x100;
+    const LAYOUT: u32 = 0x200;
+
+    /// A program with one sprite, using layout 1 of set 0.
+    fn program(sprite: &[u16], layout: &[(i16, i16)]) -> Program {
+        let mut data = vec![0; LAYOUT_SETS as usize + 8];
+        let mut put = |address: u32, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[address as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        put(SPRITE, sprite);
+        put(LAYOUT_SETS, &[0, LAYOUT as u16, 0, 0]);
+        put(LAYOUT + 2, &[8]);
+        let layout: Vec<_> = layout.iter().flat_map(|&(x, y)| [x as u16, y as u16]).collect();
+        put(LAYOUT + 8, &layout);
+        Program::new(data)
+    }
+
+    fn pose(flip: u8, flip_offset: u8) -> Pose {
+        Pose { address: 0, duration: 1, flags: 0, sprite: SPRITE, boxes: [0; 6], flip, flip_offset }
+    }
+
+    fn object(x: u16, y: u16, code: u16, attributes: u16) -> Object {
+        Object { x, y, code, attributes }
+    }
+
+    #[test]
+    fn stage_position_to_object_coordinates() {
+        let placement = Placement::screen((500, 40), (400, 0));
+        assert_eq!((placement.x, placement.y), (164, 216));
+        assert_eq!(Placement::screen((0, 0), (0, 0)).y, 256);
+    }
+
+    #[test]
+    fn plain_tiles_skip_empty_positions() {
+        let program =
+            program(&[2, 0x0001, 1, 10, 0xFFFC, 0x11, 0, 0x22], &[(-8, -32), (8, -32), (-8, -16)]);
+        let sprite = Sprite::read(&program, SPRITE).unwrap();
+        let at = Placement { x: 200, y: 216, ..Placement::default() };
+        assert_eq!(
+            sprite.compose(&pose(0, 9), &at),
+            [object(182, 180, 0x11, 1), object(182, 196, 0x22, 1)]
+        );
+        assert_eq!(
+            sprite.compose(&pose(0, 0), &Placement { flip: 1, ..at }),
+            [object(202, 180, 0x11, 0x21), object(202, 196, 0x22, 0x21)]
+        );
+        assert_eq!(
+            sprite.compose(&pose(2, 4), &at),
+            [object(182, 232, 0x11, 0x41), object(182, 216, 0x22, 0x41)]
+        );
+        let changed = Placement { shift: 3, palette: Some(7), ..at };
+        assert_eq!(sprite.compose(&pose(0, 0), &changed)[0], object(185, 180, 0x11, 7));
+    }
+
+    #[test]
+    fn blocks_have_one_code_and_flip_by_their_whole_size() {
+        let program = program(&[6, 0x1201, 1, 0, 0, 0x50], &[(-24, -32)]);
+        let sprite = Sprite::read(&program, SPRITE).unwrap();
+        assert_eq!(sprite.parts.len(), 1);
+        let at = Placement { x: 100, y: 100, ..Placement::default() };
+        assert_eq!(sprite.compose(&pose(0, 0), &at), [object(76, 68, 0x50, 0x1201)]);
+        let flipped = Placement { flip: 3, ..at };
+        assert_eq!(sprite.compose(&pose(0, 0), &flipped), [object(76, 100, 0x50, 0x1261)]);
+    }
+
+    #[test]
+    fn tiles_with_their_own_attributes() {
+        let program = program(&[0x8001, 0xFF3F, 1, 0, 0, 0x50, 0x0021], &[(0, 0)]);
+        let sprite = Sprite::read(&program, SPRITE).unwrap();
+        let at = Placement { x: 100, y: 100, ..Placement::default() };
+        // The flips cancel out, but the position still uses the one of the sprite.
+        assert_eq!(sprite.compose(&pose(0, 0), &at), [object(84, 100, 0x50, 0x01)]);
+    }
+
+    #[test]
+    fn objects_out_of_range_are_dropped() {
+        let program = program(&[2, 1, 1, 0, 0, 1, 2], &[(-16, 0), (0, 0)]);
+        let sprite = Sprite::read(&program, SPRITE).unwrap();
+        let at = Placement { x: 10, y: 0, ..Placement::default() };
+        assert_eq!(sprite.compose(&pose(0, 0), &at), [object(10, 0, 2, 1)]);
+    }
+
+    #[test]
+    fn unknown_layout_sets_are_an_error() {
+        let program = program(&[1, 1, 0x100, 0, 0, 1], &[(0, 0)]);
+        assert_eq!(Sprite::read(&program, SPRITE), Err(DataError { address: SPRITE + 4 }));
+    }
+}
