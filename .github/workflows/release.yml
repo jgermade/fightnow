@@ -1,7 +1,7 @@
 # Started by hand: builds, publishes a GitHub release with the builds, and puts the web
-# version in GitHub Pages. A pre-release is numbered v1.2.3-rc.1 and leaves Pages as it is,
-# because there is a single site and it shows the last full release. In the repository
-# settings, Pages must have "GitHub Actions" as its source.
+# version in GitHub Pages. A pre-release is numbered v1.2.3-rc.1 and also updates Pages: there
+# is a single site, and it shows the last release of any kind. In the repository settings,
+# Pages must have "GitHub Actions" as its source.
 #
 # At times GitHub has no macOS machine free and gives up after 15 minutes. The release then
 # goes on without that package and says so in its summary. The other packages are required,
@@ -18,7 +18,7 @@ on:
         default: patch
         required: true
       prerelease:
-        description: Pre-release (does not update the website)
+        description: Pre-release (also updates the website)
         type: boolean
         default: false
 
@@ -71,7 +71,7 @@ jobs:
 
   pages:
     needs: release
-    if: ${{ !cancelled() && needs.release.result == 'success' && !inputs.prerelease }}
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write

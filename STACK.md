@@ -81,7 +81,7 @@ make up               # to try it, at http://localhost:8000
 - If the macOS build does not finish, the release goes on without it and says so in the
   summary of the run, which GitHub marks as failed. Everything else is required.
 - Its pre-release option publishes `v1.2.3-rc.1`, `-rc.2`... of the chosen version, marked as
-  a pre-release, and does not touch GitHub Pages.
+  a pre-release. It also updates GitHub Pages, which shows the last release of any kind.
 - Git tags (`v1.2.3`) are the only record of the version; the crates stay at `0.0.0`.
 - The Rust version is fixed in `rust-toolchain.toml`.
 
