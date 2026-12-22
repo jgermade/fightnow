@@ -5,4 +5,5 @@ pub mod html;
 pub mod image;
 pub mod load;
 pub mod random;
+pub mod steps;
 pub mod trace;

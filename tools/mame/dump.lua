@@ -152,6 +152,10 @@ if os.getenv("FN_RNG") == "1" then
   end))
 end
 
+local function game_mode()
+  return string.format("%02x%02x%02x", mem:read_u8(0xFF8001), mem:read_u8(0xFF8005), mem:read_u8(0xFF8009))
+end
+
 local steps
 local function player_header(row)
   for p = 1, 2 do
@@ -167,18 +171,32 @@ local function player_values(row)
 end
 if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
-  steps:write(table.concat(player_header({ "step", "frame", "slowmo", "rng", "in1", "in2" }), ","), "\n")
+  local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
+    "camera_left", "camera_right", "camera_bottom", "camera_top" })
+  for p = 1, 2 do
+    for _, name in ipairs({ "character", "state", "still" }) do header[#header + 1] = "p" .. p .. "_" .. name end
+  end
+  steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
   FN_STEPS_TAP = mem:install_read_tap(0xFF8596, 0xFF8597, "fn_steps", guarded(function()
     if pc.value ~= 0x283FA then return end
     step = step + 1
-    local row = { step, frame + 1, mem:read_u8(0xFF82E6) }
+    local row = { step, frame + 1, game_mode(), mem:read_u8(0xFF8AD2), mem:read_u8(0xFF82E6) }
     for _, address in ipairs({ 0xFF82C4, 0xFF8658, 0xFF8958 }) do
       row[#row + 1] = string.format("%04x", mem:read_u16(address))
     end
-    steps:write(table.concat(player_values(row), ","), "\n")
+    for _, address in ipairs({ 0xFF8BD8, 0xFF8BDC, 0xFF89D0, 0xFF89D2, 0xFF89D4, 0xFF89D6 }) do
+      row[#row + 1] = mem:read_i16(address)
+    end
+    player_values(row)
+    for _, player in ipairs(PLAYERS) do
+      row[#row + 1] = mem:read_u8(player + 0x291)
+      row[#row + 1] = string.format("%04x", mem:read_u8(player + 3) * 256 + mem:read_u8(player + 4))
+      row[#row + 1] = mem:read_u8(player + 0x193)
+    end
+    steps:write(table.concat(row, ","), "\n")
   end))
 end
 
@@ -198,7 +216,7 @@ local function on_frame()
   if frame >= from then
     local row = {
       frame, mem:read_u8(0xFF801C),
-      string.format("%02x%02x%02x", mem:read_u8(0xFF8001), mem:read_u8(0xFF8005), mem:read_u8(0xFF8009)),
+      game_mode(),
       mem:read_u8(0xFF82E6), mem:read_u8(0xFF8303),
       string.format("%04x", machine.ioport.ports[":IN1"]:read()),
       string.format("%04x", machine.ioport.ports[":IN2"]:read()),

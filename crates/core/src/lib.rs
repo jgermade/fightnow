@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod animation;
 pub mod boxes;
 pub mod checksum;
+pub mod fight;
 pub mod inflate;
 pub mod palette;
 pub mod rng;

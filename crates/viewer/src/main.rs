@@ -1,7 +1,7 @@
 //! Command line of the viewer. Everything it writes is derived from the user's ROM set:
 //! keep it out of the repository.
 
-use fightnow_viewer::{compare::compare, html, load::load_rom, random, trace};
+use fightnow_viewer::{compare::compare, html, load::load_rom, random, steps, trace};
 use std::{env, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "\
@@ -11,6 +11,8 @@ usage: fightnow-viewer html ROM OUT.html
   Checks the sprites, boxes and pictures of a trace made with tools/mame/dump.sh.
        fightnow-viewer random LIST
   Checks the random numbers of a list made with FN_RNG=1 and tools/mame/dump.sh.
+       fightnow-viewer steps ROM STEPS
+  Plays a fight made with FN_STEPS=1 and tools/mame/dump.sh, and compares every step.
 ROM is a zip file or a folder.";
 
 fn run(arguments: &[&str]) -> Result<bool, String> {
@@ -33,6 +35,13 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let list = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
             let uses = random::check(&list).map_err(|e| format!("{path}: {e}"))?;
             println!("OK: {uses} random numbers");
+            Ok(true)
+        }
+        ["steps", rom, path] => {
+            let rom = load_rom(Path::new(rom))?;
+            let dump = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            let summary = steps::check(&rom.program, &dump).map_err(|e| format!("{path}: {e}"))?;
+            println!("OK: {summary}");
             Ok(true)
         }
         _ => Err(USAGE.into()),

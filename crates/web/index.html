@@ -16,19 +16,21 @@
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: for now you can only move Ryu. To play you need your own ROM set of
+<p>An early prototype: for now Ryu and Ken can only move. To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
   browser.</p>
 <label>ROM set: <input type="file" id="file" accept=".zip"></label>
 <canvas id="canvas" width="384" height="224"></canvas>
-<p>Arrows or gamepad to move, Z or the first button for a hadouken.</p>
+<p>Ryu moves with the arrows or the first gamepad, and Ken with W, A, S and D or the second one.</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
 const FRAME_MS = 167680 / 1e4;
-const LEFT = 1, RIGHT = 2, DOWN = 4, PUNCH = 8;
-const KEYS = { ArrowLeft: LEFT, ArrowRight: RIGHT, ArrowDown: DOWN, KeyZ: PUNCH };
+const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 4;
+const KEYS = { ArrowLeft: LEFT, ArrowRight: RIGHT, ArrowDown: DOWN, ArrowUp: UP,
+  KeyA: LEFT << SECOND_PLAYER, KeyD: RIGHT << SECOND_PLAYER, KeyS: DOWN << SECOND_PLAYER,
+  KeyW: UP << SECOND_PLAYER };
 
 const context = document.getElementById("canvas").getContext("2d");
 const status = document.getElementById("status");
@@ -47,13 +49,14 @@ addEventListener("blur", () => { keys = 0; });
 
 function inputs() {
   let held = keys;
-  for (const pad of navigator.getGamepads()) {
-    if (!pad) continue;
+  const pads = [...navigator.getGamepads()].filter(pad => pad).slice(0, 2);
+  for (const [player, pad] of pads.entries()) {
+    const hold = direction => { held |= direction << player * SECOND_PLAYER; };
     const [x = 0, y = 0] = pad.axes, on = i => pad.buttons[i]?.pressed;
-    if (x < -.5 || on(14)) held |= LEFT;
-    if (x > .5 || on(15)) held |= RIGHT;
-    if (y > .5 || on(13)) held |= DOWN;
-    if (on(0)) held |= PUNCH;
+    if (x < -.5 || on(14)) hold(LEFT);
+    if (x > .5 || on(15)) hold(RIGHT);
+    if (y > .5 || on(13)) hold(DOWN);
+    if (y < -.5 || on(12)) hold(UP);
   }
   return held;
 }

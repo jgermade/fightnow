@@ -1,7 +1,7 @@
 //! Runs the web build natively with the user's ROM set. Ignored when the set is not there.
 
-use fightnow_core::rom::RomSet;
-use fightnow_web::demo::{Demo, RIGHT, SCREEN};
+use fightnow_core::{fight::input, rom::RomSet};
+use fightnow_web::demo::{Demo, SCREEN};
 
 #[test]
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
@@ -17,6 +17,6 @@ fn ryu_moves_to_the_right() {
         used.map(|(i, _)| i % SCREEN.0).min().expect("Ryu is on the screen")
     };
     let start = leftmost(0, 1);
-    let end = leftmost(RIGHT, 40);
-    assert!((60..100).contains(&(end - start)), "from {start} to {end}");
+    let end = leftmost(input::RIGHT.into(), 20);
+    assert!((30..70).contains(&(end - start)), "from {start} to {end}");
 }

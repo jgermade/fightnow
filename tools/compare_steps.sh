@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Replays input scripts in MAME and checks how the game advances: which frames have a step,
-# and in the scripts that only walk, jump or throw a hadouken, the movement of player 1.
+# and in the scripts with movement, that the simulation goes through the same states.
 #
 # Usage: tools/compare_steps.sh [INPUTS...]    (default: every script in tools/mame/inputs)
 set -euo pipefail
@@ -8,6 +8,9 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 rom=$(realpath "${ROM_DIR:-$root/roms}/sf2.zip")
 [[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/*.txt
+
+cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
+viewer=$root/target/release/fightnow-viewer
 
 compare() {
   local inputs=$1 name frames out
@@ -18,14 +21,15 @@ compare() {
   FN_STEPS=1 "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out"
   "$root/tools/check_steps.py" "$out"
   case $name in
-    ryu-walk | ryu-jump-hadouken) "$root/tools/check_motion.py" "$rom" "$out.steps" ;;
+    ryu-walk | move-*) "$viewer" steps "$rom" "$out.steps" ;;
+    ryu-jump-hadouken) "$root/tools/check_motion.py" "$rom" "$out.steps" ;;
   esac
 }
 
 # One MAME per processor, so that each has one for itself.
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-export root rom logs
+export root rom logs viewer
 export -f compare
 status=0
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c \

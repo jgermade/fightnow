@@ -80,12 +80,13 @@ build prototype that the risk table placed in this phase was also done.)*
 
 ### 2. Simulation
 
-- [ ] Walking, crouching, jumping and pushing.
+- [x] Walking, crouching, jumping and pushing. (See the
+      [record](../../RECORD/2026-12-22.phase-2-movement.completed.md).)
 - [ ] Attacks, hitboxes, hitstun, blocking and dizziness.
 - [ ] Specials with their input windows; projectiles.
 - [ ] RNG and the quirks that affect combos. (Generator done; each use comes with the move or
       effect that makes it, see the [record](../../RECORD/2026-12-22.rng.completed.md).)
-- [ ] Automatic comparator against the MAME dumps.
+- [x] Automatic comparator against the MAME dumps. (`tools/compare_steps.sh`.)
 
 **Done when:** Ryu vs. Ken matches step by step in several recorded matches. *(Changed
 from Ryu vs. Ryu: the `sf2` set does not let both players pick the same character. Ken is
@@ -149,4 +150,4 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** Phase 2, starting with walking, crouching and jumping compared step by step.
+**Next:** the attacks of Phase 2: normal moves, boxes, hits and blocking.
