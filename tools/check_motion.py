@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Predicts player 1's movement and animation from the ROM tables and compares the
-prediction with a MAME dump, frame by frame.
+prediction with a MAME dump, step by step.
 
-Usage: tools/check_motion.py ROM.zip DUMP.csv
+Usage: tools/check_motion.py ROM.zip DUMP.csv.steps    (made with FN_STEPS=1)
 
 This validates our reading of the ROM (see RECORD/2026-12-22.phase-0-research). It covers
 player 1 jumps, constant-speed walking and pose sequencing. Exits with 1 on any mismatch.
@@ -44,25 +44,8 @@ def load_dump(path):
         fixed = lambda axis: (int(r[f"p1_{axis}"]) << 16) + int(r[f"p1_{axis}_sub"])
         frames.append({"n": int(r["frame"]), "x": fixed("x"), "y": fixed("y"),
                        "facing": int(r["p1_facing"]), "pose": int(r["p1_pose"], 16),
-                       "timer": int(r["p1_pose_timer"]), "slowmo": int(r["slowmo"])})
+                       "timer": int(r["p1_pose_timer"])})
     return frames
-
-
-def drop_frozen(frames):
-    """Slow motion after a hit is a countdown: the game freezes on its odd values.
-
-    Returns the frames in which the game advanced, how many were frozen, and errors.
-    """
-    kept, frozen, errors = frames[:1], 0, []
-    state = lambda f: (f["x"], f["y"], f["pose"], f["timer"])
-    for f in frames[1:]:
-        if f["slowmo"] % 2 == 0:
-            kept.append(f)
-            continue
-        frozen += 1
-        if state(f) != state(kept[-1]):
-            errors.append(f"frame {f['n']}: moved during a slow-motion freeze")
-    return kept, frozen, errors
 
 
 def check_jump(rom, frames, start):
@@ -138,8 +121,7 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     rom, frames = load_program(sys.argv[1]), load_dump(sys.argv[2])
-    frames, frozen, errors = drop_frozen(frames)
-    print("slow-motion freezes:", frozen)
+    errors = []
     for i in range(len(frames) - 1):
         if frames[i]["y"] >> 16 == GROUND and frames[i + 1]["y"] >> 16 > GROUND:
             name, ok, error = check_jump(rom, frames, i)

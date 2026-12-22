@@ -17,6 +17,8 @@
 --   FN_RNG     set to 1 to write every use of the random number generator to `FN_OUT.rng`,
 --              as CSV: frame being computed, address that called it, state before the call.
 --              Any other write to the state is listed with its address and the new state
+--   FN_STEPS   set to 1 to write the state in which every step of the fight starts to
+--              `FN_OUT.steps`, as CSV. Not every frame has a step: see tools/check_steps.py
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
@@ -86,6 +88,16 @@ local READ = {
 
 local frame = 0
 
+-- MAME swallows errors raised in callbacks, so report them and stop.
+local function guarded(callback)
+  return function(...)
+    local ok, result = pcall(callback, ...)
+    if ok then return result end
+    print("dump.lua: " .. tostring(result))
+    machine:exit()
+  end
+end
+
 -- One record per frame: frame number (u32), CPS-A object and palette base registers (u16),
 -- work RAM 0xFF8000-0xFFBFFF, both object lists, sprite palettes (all big-endian), and the
 -- picture (384 x 224 x 32-bit little-endian xRGB).
@@ -128,16 +140,46 @@ if os.getenv("FN_RNG") == "1" then
   -- The game runs its tasks in user mode, whose stack is not the one MAME calls SP.
   local pc, sp = state["CURPC"], state["USP"]
   -- The routine starts at 0xDF8 reading its state, with the return address on the stack.
-  FN_RNG_READ = mem:install_read_tap(0xFF82C4, 0xFF82C5, "fn_rng_read", function(_, data)
+  FN_RNG_READ = mem:install_read_tap(0xFF82C4, 0xFF82C5, "fn_rng_read", guarded(function(_, data)
     if pc.value == 0xDF8 then
       rng:write(string.format("%d,call,%06x,%04x\n", frame + 1, mem:read_u32(sp.value) - 4, data))
     end
-  end)
-  FN_RNG_WRITE = mem:install_write_tap(0xFF82C4, 0xFF82C5, "fn_rng_write", function(_, data)
+  end))
+  FN_RNG_WRITE = mem:install_write_tap(0xFF82C4, 0xFF82C5, "fn_rng_write", guarded(function(_, data)
     if pc.value < 0xDF8 or pc.value > 0xE0C then
       rng:write(string.format("%d,write,%06x,%04x\n", frame + 1, pc.value, data))
     end
-  end)
+  end))
+end
+
+local steps
+local function player_header(row)
+  for p = 1, 2 do
+    for _, f in ipairs(FIELDS) do row[#row + 1] = "p" .. p .. "_" .. f[1] end
+  end
+  return row
+end
+local function player_values(row)
+  for p = 1, 2 do
+    for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
+  end
+  return row
+end
+if os.getenv("FN_STEPS") == "1" then
+  steps = assert(io.open(out_path .. ".steps", "w"))
+  steps:write(table.concat(player_header({ "step", "frame", "slowmo", "rng", "in1", "in2" }), ","), "\n")
+  local pc = machine.devices[":maincpu"].state["CURPC"]
+  local step = 0
+  -- The routine of the step is at 0x283F2, and this is the first thing it reads.
+  FN_STEPS_TAP = mem:install_read_tap(0xFF8596, 0xFF8597, "fn_steps", guarded(function()
+    if pc.value ~= 0x283FA then return end
+    step = step + 1
+    local row = { step, frame + 1, mem:read_u8(0xFF82E6) }
+    for _, address in ipairs({ 0xFF82C4, 0xFF8658, 0xFF8958 }) do
+      row[#row + 1] = string.format("%04x", mem:read_u16(address))
+    end
+    steps:write(table.concat(player_values(row), ","), "\n")
+  end))
 end
 
 local function write_trace()
@@ -148,10 +190,7 @@ local function write_trace()
     mem:read_range(0x918000, 0x9187FF, 8), mem:read_range(0x900000, 0x9003FF, 8), pixels)
 end
 
-local header = { "frame", "tick", "mode", "slowmo", "in1", "in2" }
-for p = 1, 2 do
-  for _, f in ipairs(FIELDS) do header[#header + 1] = "p" .. p .. "_" .. f[1] end
-end
+local header = player_header({ "frame", "tick", "mode", "slowmo", "slowmo_wait", "in1", "in2" })
 out:write(table.concat(header, ","), "\n")
 
 local function on_frame()
@@ -160,14 +199,11 @@ local function on_frame()
     local row = {
       frame, mem:read_u8(0xFF801C),
       string.format("%02x%02x%02x", mem:read_u8(0xFF8001), mem:read_u8(0xFF8005), mem:read_u8(0xFF8009)),
-      mem:read_u8(0xFF82E6),
+      mem:read_u8(0xFF82E6), mem:read_u8(0xFF8303),
       string.format("%04x", machine.ioport.ports[":IN1"]:read()),
       string.format("%04x", machine.ioport.ports[":IN2"]:read()),
     }
-    for p = 1, 2 do
-      for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
-    end
-    out:write(table.concat(row, ","), "\n")
+    out:write(table.concat(player_values(row), ","), "\n")
   end
   if snaps[frame] then screen:snapshot(string.format("%06d.png", frame)) end
   if wrams[frame] then
@@ -184,16 +220,10 @@ local function on_frame()
     out:close()
     if trace then trace:close() end
     if rng then rng:close() end
+    if steps then steps:close() end
     machine:exit()
   end
 end
 
--- MAME swallows errors raised in callbacks, so report them and stop. The subscription
--- must stay referenced or it is garbage collected.
-FN_SUBSCRIPTION = emu.add_machine_frame_notifier(function()
-  local ok, err = pcall(on_frame)
-  if not ok then
-    print("dump.lua: " .. tostring(err))
-    machine:exit()
-  end
-end)
+-- The subscription must stay referenced or it is garbage collected.
+FN_SUBSCRIPTION = emu.add_machine_frame_notifier(guarded(on_frame))

@@ -41,16 +41,16 @@ These need MAME (0.264 was used so far; Ubuntu package `mame`) and the user's se
 `roms/sf2.zip`. Neither is available in hosted CI.
 
 ```bash
-FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-jump-hadouken.txt 2300 dumps/ryu-jump-hadouken.csv
-FN_FROM=1811 tools/mame/dump.sh tools/mame/inputs/ryu-walk.txt 1960 dumps/ryu-walk.csv
-tools/check_motion.py roms/sf2.zip dumps/ryu-jump-hadouken.csv
-tools/check_motion.py roms/sf2.zip dumps/ryu-walk.csv
+tools/compare_steps.sh
 tools/compare_graphics.sh
 tools/compare_random.sh
 ```
 
 `compare_graphics.sh` replays every script in `tools/mame/inputs` and compares sprites,
 boxes and pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
+
+`compare_steps.sh` checks which frames advance the game, and the movement of player 1 in the
+scripts that only walk, jump or throw a hadouken. See `RECORD/2026-12-22.step-comparison`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
