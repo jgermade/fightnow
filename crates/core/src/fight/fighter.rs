@@ -11,6 +11,7 @@ use super::{
     numbered::Numbered,
     special::{Special, SpecialPhase},
     word,
+    zangief::Zangief,
 };
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders};
 
@@ -45,6 +46,7 @@ pub(super) enum Style {
     Blanka,
     Honda,
     ChunLi,
+    Zangief,
 }
 
 /// Ryu.
@@ -65,6 +67,9 @@ pub const HONDA: Character =
 /// Chun-Li.
 pub const CHUN_LI: Character =
     Character { index: 5, half_width: 36, actions: 0x5_60EC, style: Style::ChunLi };
+/// Zangief.
+pub const ZANGIEF: Character =
+    Character { index: 6, half_width: 46, actions: 0x4_EF34, style: Style::Zangief };
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
@@ -409,6 +414,7 @@ pub struct Fighter {
     pub(super) charges: [Charge; 2],
     pub(super) numbered: Numbered,
     pub(super) chun_li: ChunLi,
+    pub(super) zangief: Zangief,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -518,6 +524,7 @@ impl Fighter {
             charges: [Charge::default(); 2],
             numbered: Numbered::default(),
             chun_li: ChunLi::default(),
+            zangief: Zangief::default(),
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
@@ -638,6 +645,9 @@ impl Fighter {
             Followed::default()
         } else if self.character.style == Style::ChunLi {
             self.follow_chun_li(world)?;
+            Followed::default()
+        } else if self.character.style == Style::Zangief {
+            self.follow_zangief(world, opponent)?;
             Followed::default()
         } else if self.character.style.is_numbered() {
             self.follow_numbered(world)?;
@@ -795,9 +805,9 @@ impl Fighter {
     pub(super) fn act_crouching(
         &mut self,
         world: &mut World,
-        opponent: &Fighter,
+        opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.attack_crouching(world)? {
+        if self.attack_crouching(world, opponent)? {
             return Ok(true);
         }
         let guards = self.should_guard(world, opponent);
@@ -815,7 +825,7 @@ impl Fighter {
     pub(super) fn crouch(
         &mut self,
         world: &mut World,
-        opponent: &Fighter,
+        opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         if self.act_crouching(world, opponent)? {
             return Ok(());
@@ -978,7 +988,7 @@ impl Fighter {
             }
         }
         let attacks = if world.down() {
-            self.attack_crouching(world)?
+            self.attack_crouching(world, opponent)?
         } else {
             self.attack_standing(world, opponent)?
         };

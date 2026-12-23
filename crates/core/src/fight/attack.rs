@@ -54,6 +54,8 @@ impl Fighter {
             return self.guile_standing(world, opponent);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_standing(world, opponent);
+        } else if self.character.style == Style::Zangief {
+            return self.zangief_standing(world, opponent);
         } else if self.character.style.is_numbered() {
             return self.numbered_standing(world, opponent);
         }
@@ -71,11 +73,17 @@ impl Fighter {
         Ok(true)
     }
 
-    pub(super) fn attack_crouching(&mut self, world: &mut World) -> Result<bool, DataError> {
+    pub(super) fn attack_crouching(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_crouching(world);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_crouching(world);
+        } else if self.character.style == Style::Zangief {
+            return self.zangief_crouching(world, opponent);
         } else if self.character.style.is_numbered() {
             return self.numbered_crouching(world);
         }
@@ -97,6 +105,8 @@ impl Fighter {
             return self.guile_in_air(world, opponent);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_in_air(world, opponent);
+        } else if self.character.style == Style::Zangief {
+            return self.zangief_in_air(world);
         } else if self.character.style.is_numbered() {
             return self.numbered_in_air(world);
         }
@@ -152,6 +162,8 @@ impl Fighter {
             return self.advance_guile_attack(world, opponent, kind, started);
         } else if self.character.style == Style::ChunLi {
             return self.advance_chun_li_attack(world, opponent, kind, started);
+        } else if self.character.style == Style::Zangief {
+            return self.advance_zangief_attack(world, opponent, kind, started);
         } else if self.character.style.is_numbered() {
             return self.advance_numbered_attack(world, opponent, kind, started);
         }

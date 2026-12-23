@@ -258,7 +258,7 @@ impl Fighter {
     fn bite(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<bool, DataError> {
         world.effects.push(Effect::bite(self));
         // This spark is too low to be seen.
-        self.hurt_held(world, opponent, (0, (0, -0x100), BITE_SOUND))
+        self.hurt_held(world, opponent, (0, (0, -0x100), BITE_SOUND), KIT.hold_damage)
     }
 
     /// Goes where the opponent is, and not the other way round (`0x313A2`).

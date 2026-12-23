@@ -503,12 +503,14 @@ impl Fighter {
     }
 
     /// Hurts who is held (`0x2FD0`), with a spark at a distance. Returns true if it is the last
-    /// time, because the opponent loses.
+    /// time, because the opponent loses. The damage is an entry of the table, for the first time and
+    /// for the others.
     pub(super) fn hurt_held(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
         (spark, (x, y), sound): (u8, (i16, i16), u16),
+        damage: [u8; 2],
     ) -> Result<bool, DataError> {
         self.hitstop = HOLD_PAUSE;
         let at = (self.pixel_x() + x, self.pixel_y() + y);
@@ -516,7 +518,7 @@ impl Fighter {
         world.sounds.push(sound);
         let again = core::mem::replace(&mut self.numbered.has_hurt, true);
         if world.outcome.is_none() {
-            let entry = self.kit().hold_damage[usize::from(again)];
+            let entry = damage[usize::from(again)];
             let (damage, points) = self.throw_damage(world.program, opponent, entry)?;
             // With little health left, the original reduces it twice.
             let damage = hit::spare(world.program, damage, opponent.health)?;

@@ -20,12 +20,13 @@ mod push;
 pub(crate) mod score;
 mod special;
 mod victory;
+mod zangief;
 
 pub use crates::Crate;
 pub use effects::{Effect, Layer};
 pub use fighter::{
     AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DefeatPhase, Fighter, GUILE, HONDA,
-    HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, VictoryPhase, Wall,
+    HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, VictoryPhase, Wall, ZANGIEF,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -124,6 +125,8 @@ struct World<'a> {
     time_over: bool,
     /// Left edge of the screen.
     camera_x: i16,
+    /// See [`Fight::clock`].
+    clock: u8,
     /// The slow motion before this step.
     slow_motion: SlowMotion,
     /// See [`Fight::wins`].
@@ -666,6 +669,7 @@ impl Fight {
             outcome: self.outcome,
             time_over: self.time.ended,
             camera_x: self.camera.x,
+            clock: self.clock,
             slow_motion: self.slow_motion,
             wins: self.wins[index],
         };
@@ -1007,6 +1011,30 @@ mod tests {
         assert!(does(61, 1) && does(61, 4));
         // Too short, and too late.
         assert!(!does(60, 1) && !does(61, 5));
+    }
+
+    #[test]
+    fn zangief_turns_the_stick_to_hold_the_opponent() {
+        let mut data = test_data();
+        // The steps between two directions.
+        data[0x2_EBEA..][..32].fill(8);
+        let program = Program::new(data);
+        let mut zangief = fighter::TEST;
+        zangief.style = fighter::Style::Zangief;
+        let does = |distance: i32, inputs: &[u16]| {
+            let mut fight = Fight::new([zangief, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
+            fight.fighters[1].x = fight.fighters[0].x + (distance << 16);
+            fight.step(&program, [0, 0]).unwrap();
+            for &input in inputs {
+                fight.step(&program, [input, 0]).unwrap();
+            }
+            matches!(fight.fighters[0].state, State::Special { kind: Special::Piledriver, .. })
+        };
+        use input::{DOWN, HIGH_PUNCH, LEFT, RIGHT, UP};
+        assert!(does(50, &[DOWN, LEFT, UP, RIGHT | HIGH_PUNCH]));
+        // Not from far, nor without a part of the turn.
+        assert!(!does(200, &[DOWN, LEFT, UP, RIGHT | HIGH_PUNCH]));
+        assert!(!does(50, &[DOWN, LEFT, RIGHT | HIGH_PUNCH]));
     }
 
     #[test]

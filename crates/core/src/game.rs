@@ -4,7 +4,7 @@
 use crate::{
     DataError,
     checksum::crc32,
-    fight::{BLANKA, CHUN_LI, Character, Fight, GUILE, HONDA, KEN, RYU, input},
+    fight::{BLANKA, CHUN_LI, Character, Fight, GUILE, HONDA, KEN, RYU, ZANGIEF, input},
     hud::{Hud, Record},
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -40,7 +40,7 @@ const FULL_LIGHT: u32 = 15;
 const FADE_STEP: u32 = 2;
 
 /// The characters that can be chosen, by their numbers in the original.
-pub const CHARACTERS: [Character; 6] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI];
+pub const CHARACTERS: [Character; 7] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF];
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
 pub const STAGES: [u32; 2] = [stage::BLANKA, stage::GUILE];

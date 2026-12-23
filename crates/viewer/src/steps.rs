@@ -4,7 +4,7 @@
 use fightnow_core::{
     fight::{
         Attack, BLANKA, CHUN_LI, Camera, DefeatPhase, Fight, Fighter, GUILE, HONDA, JumpPhase, KEN,
-        Outcome, RYU, SpecialPhase, State, VictoryPhase,
+        Outcome, RYU, SpecialPhase, State, VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -61,6 +61,7 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
             0 => RYU,
             1 => HONDA,
             5 => CHUN_LI,
+            6 => ZANGIEF,
             2 => BLANKA,
             3 => GUILE,
             4 => KEN,
@@ -176,7 +177,7 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
         // The parts of the attacks of some have other numbers.
-        let own = [BLANKA, CHUN_LI, HONDA].contains(&fighter.character)
+        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF].contains(&fighter.character)
             && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
         let mask = if whole && !own { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {

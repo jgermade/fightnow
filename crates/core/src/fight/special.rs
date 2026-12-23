@@ -16,7 +16,7 @@ const DRAG: i32 = 0x8000;
 /// Steps without throwing after a hurricane kick.
 const THROW_WAITS: u32 = 0x3_2FAA;
 
-/// The special moves: those of Ryu and Ken, and then those of Guile.
+/// The special moves: those of Ryu and Ken, and then those of the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Special {
     /// Hadouken.
@@ -33,6 +33,8 @@ pub enum Special {
     SpinningKick,
     /// Chun-Li's many kicks.
     LightningKick,
+    /// Zangief's throw from the air.
+    Piledriver,
 }
 
 /// Parts of a special move. None of them has all.
@@ -82,6 +84,7 @@ impl Fighter {
             Special::FlashKick => self.advance_flash_kick(world, opponent, phase),
             Special::SpinningKick => self.advance_spinning_kick(world, opponent),
             Special::LightningKick => self.advance_lightning_kick(world, opponent),
+            Special::Piledriver => self.advance_piledriver(world, opponent),
         }
     }
 

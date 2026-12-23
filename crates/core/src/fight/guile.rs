@@ -382,7 +382,7 @@ impl Fighter {
         if phase == ThrowPhase::Hold && self.pose_mark() != 0 {
             self.state = state(ThrowPhase::End);
             if slams {
-                let place = (-0x80, 0);
+                let place = (HIT_STRONG, (-0x80, 0));
                 return self.slam(world, opponent, THROW_DAMAGE, Toss::Slam, place);
             }
             return self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal);
@@ -484,7 +484,7 @@ impl Fighter {
             }
             AirThrowPhase::Crash => {
                 self.state = state(AirThrowPhase::End);
-                let place = (-0x10, 0x3C);
+                let place = (HIT_STRONG, (-0x10, 0x3C));
                 self.slam(world, opponent, AIR_THROW_DAMAGE, Toss::Back, place)?;
             }
             _ => {
@@ -499,19 +499,19 @@ impl Fighter {
     }
 
     /// Throws the opponent against the floor (`0x326E`), which takes the health at once.
-    fn slam(
+    pub(super) fn slam(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
         damage: u8,
         toss: Toss,
-        (x, y): (i16, i16),
+        (spark, (x, y)): (u8, (i16, i16)),
     ) -> Result<(), DataError> {
         (self.hitstop, opponent.hitstop) = (THROW_PAUSE, THROW_PAUSE);
         opponent.hit_to_right = self.faces_right;
         let at = (self.pixel_x() + self.mirrored(x), self.pixel_y() + y);
         let owner = self.player.into();
-        world.effects.push(Effect::spark(HIT_STRONG, owner, at, opponent.faces_right));
+        world.effects.push(Effect::spark(spark, owner, at, opponent.faces_right));
         world.sounds.push(orders::FALL);
         if world.outcome.is_none() {
             let (damage, points) = self.throw_damage(world.program, opponent, damage)?;

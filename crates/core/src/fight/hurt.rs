@@ -67,6 +67,10 @@ pub(super) enum Toss {
     Back,
     /// Almost straight, and farther.
     Far,
+    /// Lower than the usual one.
+    Low,
+    /// Like a slam, but farther.
+    High,
 }
 
 impl Toss {
@@ -79,18 +83,23 @@ impl Toss {
         const FAR: Flight = Flight { speed: (0x700, 0x100), gravity: 0x58 };
         const FAR_BOUNCE: Flight = Flight { speed: (0x580, 0x180), gravity: 0x48 };
         const BACK_BOUNCE: Flight = Flight { speed: (-0x280, 0x280), gravity: 0x48 };
+        const LOW: Flight = Flight { speed: (0x400, 0x400), gravity: 0x58 };
+        const LOW_BOUNCE: Flight = Flight { speed: (0x180, 0x180), gravity: 0x48 };
+        const HIGH: Flight = Flight { speed: (0x300, 0x600), gravity: 0x58 };
         match self {
             Self::Normal => (&THROWN, &BOUNCE),
             Self::Slam => (&SLAM, &BOUNCE),
             Self::Down => (&DOWN, &DOWN_BOUNCE),
             Self::Back => (&BACK, &BACK_BOUNCE),
             Self::Far => (&FAR, &FAR_BOUNCE),
+            Self::Low => (&LOW, &LOW_BOUNCE),
+            Self::High => (&HIGH, &BOUNCE),
         }
     }
 
     /// The opponent stops too when it starts.
     fn waits(self) -> bool {
-        matches!(self, Self::Slam | Self::Back | Self::Far)
+        !matches!(self, Self::Normal | Self::Down)
     }
 }
 
@@ -498,7 +507,7 @@ impl Fighter {
         let program = world.program;
         let thrown = fall == Fall::Throw;
         let action = match fall {
-            Fall::Throw if self.toss == Toss::Slam => Action::Slammed,
+            Fall::Throw if matches!(self.toss, Toss::Slam | Toss::High) => Action::Slammed,
             Fall::Throw => Action::Thrown,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
             _ => Action::Tumble,

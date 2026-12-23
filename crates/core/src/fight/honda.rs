@@ -231,7 +231,7 @@ impl Fighter {
         } else {
             let (x, y) = if self.pose_mark() == 2 { HUG_SPARK } else { KNEE_SPARK };
             let spark = (2, (self.mirrored(x), y), SLAP_SOUND);
-            if self.pose_mark() == 0 || !self.hurt_held(world, opponent, spark)? {
+            if self.pose_mark() == 0 || !self.hurt_held(world, opponent, spark, KIT.hold_damage)? {
                 return self.advance_pose(world.program);
             }
         }
