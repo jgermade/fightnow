@@ -1,7 +1,12 @@
 //! Hits: which boxes touch, the damage and what they cause (`0x7D29A`).
 
 use super::{
-    Effect, Fighter, Projectile, State, effects, effects::Hit, fighter::Impact, score, word,
+    BISON, Effect, Fighter, Projectile, State,
+    bosses::Stomp,
+    effects,
+    effects::Hit,
+    fighter::{Impact, Style},
+    score, word,
 };
 use crate::{
     DataError,
@@ -35,6 +40,9 @@ pub(super) fn throw_damage(
     };
     spare(program, damage, health)
 }
+
+/// Mark of the pose of M. Bison that pulls the opponent.
+const PULLS: u8 = 0x17;
 
 /// Steps after an electric shock, or a hit like it, without another one.
 const SHOCK_WAIT: u8 = 18;
@@ -70,6 +78,12 @@ pub(super) mod reaction {
     /// Falls after a flash kick.
     pub const LAUNCHED: u8 = 0x1C;
     pub const HURRICANE: u8 = 0x20;
+    /// Falls in blue flames, by the psycho crusher.
+    pub const CRUSHED: u8 = 0x22;
+    /// They only say what the attack was. By the stomp of M. Bison.
+    pub const STOMPED: u8 = 0x24;
+    /// By a kick that slides.
+    pub const SWEPT: u8 = 0x26;
 }
 
 fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
@@ -157,6 +171,14 @@ pub(super) fn test(
     let away = pushes_away(attacker.character.index, effect.reaction);
     victim.hit_to_right =
         if away { attacker.pixel_x() < victim.pixel_x() } else { attacker.faces_right };
+    // One of the kicks of M. Bison pulls.
+    if attacker.character.index == BISON.index && attacker.pose_mark() == PULLS {
+        victim.hit_to_right = !victim.hit_to_right;
+    }
+    if effect.reaction == reaction::STOMPED {
+        let clean = !victim.airborne && !victim.blocked && victim.health >= 0;
+        attacker.boss.stomp = if clean { Stomp::Clean } else { Stomp::Other };
+    }
     victim.hit_from_far = false;
     if victim.health < 0 {
         (victim.slows_down, victim.grip_ended) = (true, false);
@@ -167,8 +189,12 @@ pub(super) fn test(
         effect.strength
     };
     let spark = Effect::spark(kind, attacker.player.into(), strike.at, attacker.faces_right);
+    let scratched = attacker.character.style == Style::Vega && effect.claw && !victim.blocked;
+    let scratch =
+        scratched.then(|| Effect::scratch(strike.at, attacker.player.into(), attacker.faces_right));
     Ok(Some(Hit {
         spark,
+        scratch,
         sound: strike.sound,
         victim: victim.player.into(),
         slows_down: victim.health < 0,
@@ -206,6 +232,7 @@ pub(super) fn test_projectile(
     let spark = Effect::spark(projectile.spark(), owner, strike.at, to_right);
     Ok(Some(Hit {
         spark,
+        scratch: None,
         sound: strike.sound,
         victim: victim.player.into(),
         slows_down: victim.slows_down,
@@ -313,7 +340,7 @@ fn place(depths: [Option<i16>; 3]) -> Option<u8> {
 }
 
 /// How much of a hit gets through.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Guard {
     Open,
     /// Blocked, but it takes some health.
@@ -338,9 +365,16 @@ fn guard(
     if ready && lucky(program, rng)? {
         return Ok(if effect.height == 3 { Guard::Chip } else { Guard::Closed });
     }
+    let height = match (effect.height, effect.reaction) {
+        // It has to be blocked standing.
+        (3, reaction::SWEPT) if victim.pose.guard == 1 => return Ok(Guard::Chip),
+        (3, reaction::SWEPT) => return Ok(Guard::Open),
+        (4, reaction::STOMPED) => 2,
+        (height, _) => height,
+    };
     let row = GUARDS + 2 * u32::from(victim.pose.guard);
     let row = GUARDS + u32::from(word(program, row)?);
-    let entry = row + 4 * u32::from(effect.height & 3) + u32::from(place);
+    let entry = row + 4 * u32::from(height & 3) + u32::from(place);
     Ok(match byte(program, entry)? as i8 {
         0 => Guard::Open,
         1.. => Guard::Closed,
@@ -421,7 +455,9 @@ pub(super) fn spare(program: &Program, damage: i16, health: i16) -> Result<i16, 
 
 /// Attacks above the third height carry their own reaction.
 fn is_special(effect: &AttackEffect, victim: &Fighter) -> bool {
-    effect.height == 3 && !(victim.airborne && matches!(effect.reaction, 0x14 | 0x16 | 0x20))
+    effect.height == 3
+        && effect.reaction != reaction::SWEPT
+        && !(victim.airborne && matches!(effect.reaction, 0x14 | 0x16 | 0x20))
 }
 
 /// Chooses the reaction (`0x7D990`).
@@ -432,6 +468,13 @@ fn reaction(effect: &AttackEffect, place: u8, victim: &Fighter) -> u8 {
         3 if victim.airborne && !is_special(effect, victim) => reaction::TUMBLE,
         0..=2 | 4 if victim.airborne => reaction::AIR,
         _ if victim.blocked => guard,
+        3 | 4 if matches!(effect.reaction, reaction::SWEPT | reaction::STOMPED) => {
+            if crouched {
+                reaction::CROUCHED
+            } else {
+                reaction::LOW
+            }
+        }
         3.. => effect.reaction,
         0 if !crouched => 2 * place,
         1 => reaction::KNOCKDOWN,
@@ -455,6 +498,38 @@ mod tests {
         assert_eq!(place([Some(5), Some(5), Some(5)]), Some(1));
         assert_eq!(place([Some(5), Some(4), Some(6)]), Some(2));
         assert_eq!(place([Some(6), Some(4), Some(6)]), Some(0));
+    }
+
+    #[test]
+    fn some_attacks_of_m_bison_are_blocked_in_their_own_way() {
+        const EFFECT: AttackEffect = AttackEffect {
+            claw: false,
+            damage: 0,
+            id: 1,
+            sound: 0,
+            height: 0,
+            strength: 0,
+            spread: 0,
+            spread_hurt: 0,
+            reaction: 0,
+        };
+        // Nobody blocks by the table but in its third row.
+        let mut data = alloc::vec![0; 0x8_0000];
+        data[GUARDS as usize..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
+        data[GUARDS as usize + 2..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
+        data[GUARDS as usize + 0x108..][..4].copy_from_slice(&[0xFF; 4]);
+        let program = Program::new(data);
+        let guards = |height, kind, guard| {
+            let mut victim = Fighter::ready(BISON, 600, true);
+            victim.cpu.plays = true;
+            victim.pose.guard = guard;
+            let effect = AttackEffect { height, reaction: kind, ..EFFECT };
+            super::guard(&program, &effect, 0, &victim, &mut Rng::POWER_ON.clone()).unwrap()
+        };
+        assert_eq!(guards(3, reaction::SWEPT, 1), Guard::Chip);
+        assert_eq!(guards(3, reaction::SWEPT, 0), Guard::Open);
+        assert_eq!(guards(4, reaction::STOMPED, 1), guards(2, reaction::SLAPPED, 1));
+        assert_ne!(guards(4, reaction::STOMPED, 1), guards(4, reaction::SLAPPED, 1));
     }
 
     #[test]

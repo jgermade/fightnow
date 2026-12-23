@@ -40,6 +40,7 @@ impl Fighter {
             State::Guard { crouching, ending } => {
                 self.guard_cpu(world, opponent, crouching, ending)
             }
+            State::Flips => self.advance_flips(world, opponent),
             _ => Ok(()),
         }
     }
@@ -295,6 +296,9 @@ impl Fighter {
     /// (`0x2A9E2`)
     fn start_guard(&mut self, world: &World) -> Result<(), DataError> {
         // Starting a low one, the original takes the state in which another one ends.
+        if self.cpu.plan.flips {
+            return self.start_flips(world);
+        }
         let low = self.cpu.plan.guards_low;
         self.state = State::Guard { crouching: false, ending: low };
         self.show(world.program, if low { Action::GuardLow } else { Action::Guard }, 0)
@@ -429,7 +433,10 @@ impl Fighter {
             self.cpu.plan.jumps = false;
             world.sounds.push(orders::LAND);
             return self.show(world.program, Action::Land, 0);
-        } else if falls && self.cpu.plan.jumps_on_wall && self.character.style == Style::ChunLi {
+        } else if falls
+            && self.cpu.plan.jumps_on_wall
+            && matches!(self.character.style, Style::ChunLi | Style::Vega)
+        {
             self.jump_on_wall(world)?;
             if matches!(self.state, State::Jump(JumpPhase::Wall(_))) {
                 return Ok(());

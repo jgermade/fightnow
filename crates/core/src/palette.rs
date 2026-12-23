@@ -22,6 +22,10 @@ const STAGE_SPRITE_PALETTES: u32 = 0x8_AEBA;
 const SHADOW_COLORS: u32 = 0x2066;
 const SHADOW_PALETTE: usize = 10;
 
+/// See [`blue_flames`].
+pub const BLUE_FLAMES: usize = 17;
+const BLUE_FLAMES_COLORS: u32 = 0x2_089C;
+
 /// Converts a hardware color: four bits each of brightness, red, green and blue.
 ///
 /// Brightness 0 still shows the color at a third of its strength. The formula is the one
@@ -61,6 +65,26 @@ pub fn stage_layer(
 ) -> Result<Vec<[Rgb; 16]>, DataError> {
     let first = LAYER_PALETTES[layer] + 0x400 * stage;
     (first..).step_by(32).take(32).map(|address| read(program, address)).collect()
+}
+
+/// The colors of the blue flames, and the palette of the sprites where they go (`0x207EE`).
+pub fn blue_flames(program: &Program) -> Result<[Rgb; 16], DataError> {
+    // Unlike the others, they are stored with their brightness.
+    let mut colors = [[0; 3]; 16];
+    for (color, at) in colors.iter_mut().zip((BLUE_FLAMES_COLORS..).step_by(2)) {
+        *color = decode_color(program.u16(at).ok_or(DataError { address: at })?);
+    }
+    Ok(colors)
+}
+
+/// Only one of them.
+pub(crate) fn stage_layer_one(
+    program: &Program,
+    stage: u32,
+    layer: usize,
+    index: u8,
+) -> Result<[Rgb; 16], DataError> {
+    read(program, LAYER_PALETTES[layer] + 0x400 * stage + 32 * u32::from(index))
 }
 
 /// All the palettes of the sprites in a stage.

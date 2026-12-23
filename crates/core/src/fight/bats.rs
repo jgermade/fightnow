@@ -38,6 +38,7 @@ mod tests {
     use crate::{
         fight::{Fight, effects::Surroundings, fighter},
         rom::Program,
+        sound::orders::Asked,
         stage,
     };
     use alloc::{vec, vec::Vec};
@@ -73,7 +74,7 @@ mod tests {
         let mut heights = Vec::new();
         let mut most = 0;
         for _ in 0..3000 {
-            effects.step(0..u8::MAX, &around, &mut rng).unwrap();
+            effects.step(0..u8::MAX, &around, (&mut rng, &mut Asked::default())).unwrap();
             bats.step(&mut rng, &mut effects);
             most = most.max(effects.bats());
             if heights.last() != Some(&0) {

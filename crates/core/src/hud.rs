@@ -291,6 +291,8 @@ struct Banner {
     pose: Option<Pose>,
     /// How open it is, from [`CLOSED`] to zero.
     spread: i16,
+    /// The number of the round has gone.
+    announced: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -359,6 +361,7 @@ impl Banner {
             BannerPhase::Closing => {
                 self.spread -= 1;
                 if self.spread == CLOSED {
+                    self.announced = true;
                     self.pose = Some(Pose::read(program, FIGHT)?);
                     BannerPhase::Opening { fight: true }
                 } else {
@@ -569,7 +572,12 @@ impl Hud {
             last_health: None,
             blink: Blink::default(),
             sign: None,
-            banner: Some(Banner { phase: BannerPhase::New, pose: None, spread: CLOSED }),
+            banner: Some(Banner {
+                phase: BannerPhase::New,
+                pose: None,
+                spread: CLOSED,
+                announced: false,
+            }),
             winner: None,
             tallies: Vec::new(),
             total: 0,
@@ -734,6 +742,8 @@ impl Hud {
             let Record { battle, round, .. } = self.record;
             if !banner.step(program, &mut self.board, battle, round, &mut fight.sounds)? {
                 self.banner = None;
+            } else if banner.announced {
+                fight.announce();
             }
         }
         if waiting && !self.is_waiting() {

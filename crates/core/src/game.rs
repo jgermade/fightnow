@@ -43,7 +43,7 @@ const FADE_STEP: u32 = 2;
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
-pub const STAGES: [u32; 8] = [
+pub const STAGES: [u32; 12] = [
     stage::RYU,
     stage::HONDA,
     stage::BLANKA,
@@ -52,6 +52,10 @@ pub const STAGES: [u32; 8] = [
     stage::CHUN_LI,
     stage::ZANGIEF,
     stage::DHALSIM,
+    stage::BISON,
+    stage::SAGAT,
+    stage::BALROG,
+    stage::VEGA,
 ];
 
 /// Who fights, and where.
@@ -191,6 +195,7 @@ impl Game {
         let clock = self.fight.clock;
         self.fight = if self.fight.wins.contains(&ROUNDS_TO_WIN) {
             record = record.next_fight();
+            self.palettes = palette::sprites(program, self.playing.stage)?;
             Fight::new(self.playing.players, self.playing.stage, self.fight.rng)
         } else {
             self.fight.next_round()
@@ -204,13 +209,17 @@ impl Game {
     }
 
     fn advance(&mut self, inputs: [u16; 2]) -> Result<(), DataError> {
-        let Self { rom, fight, stage, hud, .. } = self;
+        let Self { rom, palettes, fight, stage, hud, .. } = self;
         let program = &rom.program;
         fight.waiting = hud.is_waiting();
         let has_step = fight.starts_step();
         hud.frame(program, fight)?;
         if has_step {
+            let had_flames = fight.has_blue_flames();
             fight.step(program, inputs)?;
+            if fight.has_blue_flames() && !had_flames {
+                palettes[palette::BLUE_FLAMES] = palette::blue_flames(program)?;
+            }
             let camera = (fight.camera.x, fight.camera.y);
             stage.step(
                 program,

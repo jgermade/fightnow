@@ -164,7 +164,7 @@ impl Fighter {
         }
         if world.waiting {
             if self.pose != Default::default() {
-                return self.advance_pose(world.program);
+                return self.wait_as_boss(world);
             }
             self.cpu.sight.attention = sight::Attention::Slow;
             self.read_scripts(world)?;

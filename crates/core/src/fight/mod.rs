@@ -7,6 +7,8 @@ mod attack;
 mod bath;
 mod bats;
 mod blanka;
+mod bosses;
+mod casino;
 mod chun_li;
 mod cpu;
 mod crates;
@@ -31,13 +33,15 @@ mod victory;
 mod zangief;
 
 pub use bath::{Droplet, Water};
+pub use casino::Walker;
 pub use cpu::Skill;
 pub use crates::Crate;
 pub(crate) use effects::Seen;
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DHALSIM, DefeatPhase, Fighter, GUILE, HONDA,
-    HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, VictoryPhase, Wall, ZANGIEF,
+    AirThrowPhase, Attack, BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, DefeatPhase,
+    Fighter, GUILE, HONDA, HurtPhase, JumpPhase, KEN, RYU, SAGAT, State, ThrowPhase, VEGA,
+    VictoryPhase, Wall, ZANGIEF,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -137,6 +141,8 @@ struct World<'a> {
     sounds: &'a mut Asked,
     /// See [`Fight::waiting`].
     waiting: bool,
+    /// See [`Fight::entrance`].
+    entrance: Entrance,
     /// See [`Fight::outcome`].
     outcome: Option<Outcome>,
     /// See [`Fight::is_time_over`].
@@ -151,6 +157,19 @@ struct World<'a> {
     slow_motion: SlowMotion,
     /// See [`Fight::wins`].
     wins: u8,
+}
+
+/// What M. Bison does with his cape before the fight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entrance {
+    /// Nothing: it is not the first round.
+    None,
+    /// He has it on until this ends.
+    Waiting,
+    /// He throws it.
+    Ready,
+    /// It flies.
+    Thrown,
 }
 
 /// Who won a round.
@@ -314,6 +333,9 @@ pub struct Fight {
     pub wins: [u8; 2],
     /// The players cannot move yet. The stick movements that they start already count.
     pub waiting: bool,
+    entrance: Entrance,
+    /// See [`Fight::has_blue_flames`].
+    blue_flames: bool,
     time: Clock,
     outcome: Option<Outcome>,
     /// See [`has_ended`](Self::has_ended).
@@ -375,6 +397,8 @@ impl Fight {
             clock: 0,
             wins: [0; 2],
             waiting: false,
+            entrance: Entrance::Waiting,
+            blue_flames: false,
             time: Clock::START,
             outcome: None,
             ended: false,
@@ -408,6 +432,7 @@ impl Fight {
         let mut next = Self {
             wins: self.wins,
             clock: self.clock,
+            blue_flames: self.blue_flames,
             ..Self::new(characters, self.stage, self.rng)
         };
         next.camera.x = MIDDLE;
@@ -419,10 +444,24 @@ impl Fight {
         next
     }
 
+    /// The cape of M. Bison is gone, and its palette in the sprites is now that of the flames of his
+    /// psycho crusher ([`palette::BLUE_FLAMES`](crate::palette::BLUE_FLAMES)).
+    pub fn has_blue_flames(&self) -> bool {
+        self.blue_flames
+    }
+
+    /// `FIGHT` comes after the number of the round.
+    pub(crate) fn announce(&mut self) {
+        if self.entrance == Entrance::Waiting {
+            self.entrance = Entrance::Ready;
+        }
+    }
+
     /// In the rounds after the first one, the camera does not go to its place until some steps
     /// later.
     pub fn rest_camera(&mut self) {
         self.camera_rest = CAMERA_REST;
+        self.entrance = Entrance::None;
     }
 
     /// The crates of the stage, if it has any.
@@ -433,7 +472,8 @@ impl Fight {
     /// What the stage has that depends on the random numbers of the fight.
     pub fn shown(&self) -> Shown<'_> {
         let shown = self.scenery.as_ref().map(Scenery::shown).unwrap_or_default();
-        Shown { camera_y: self.stage_camera_y, ..shown }
+        let [broken, noticed] = self.effects.broken_lamps();
+        Shown { camera_y: self.stage_camera_y, broken, noticed, ..shown }
     }
 
     /// The projectiles in the air.
@@ -612,7 +652,7 @@ impl Fight {
         };
         for one in crates {
             let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
-            one.step(program, self.camera.x, &mut self.fighters, shown)?;
+            one.step(program, (self.stage, self.camera.x), &mut self.fighters, shown)?;
         }
         self.clock = self.clock.wrapping_add(1);
         for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
@@ -636,7 +676,7 @@ impl Fight {
         };
         // What the stage does goes between the others and the place that `ROUND` had.
         let quakes_first = self.effects.quakes_first();
-        self.effects.step(0..effects::STAGE_END, &around, &mut self.rng)?;
+        self.effects.step(0..effects::STAGE_END, &around, (&mut self.rng, &mut self.sounds))?;
         if quakes_first {
             self.shaken = shake(&mut self.quake, &mut self.camera);
         }
@@ -650,7 +690,15 @@ impl Fight {
         let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
         scenery.step(program, cheering, shown)?;
         self.sounds.end_stage();
-        self.effects.step(effects::STAGE_END..u8::MAX, &around, &mut self.rng)?;
+        let shown = (&mut self.rng, &mut self.sounds);
+        self.effects.step(effects::STAGE_END..u8::MAX, &around, shown)?;
+        match (self.entrance, self.effects.has_cape()) {
+            (Entrance::Ready, true) => self.entrance = Entrance::Thrown,
+            (Entrance::Thrown, false) => {
+                (self.entrance, self.blue_flames) = (Entrance::None, true);
+            }
+            _ => {}
+        }
         if !quakes_first {
             self.shaken = shake(&mut self.quake, &mut self.camera);
         }
@@ -749,6 +797,7 @@ impl Fight {
             projectiles: &mut self.projectiles,
             sounds: &mut self.sounds,
             waiting: self.waiting,
+            entrance: self.entrance,
             outcome: self.outcome,
             time_over: self.time.ended,
             time_left: self.time.seconds,
@@ -773,7 +822,7 @@ impl Fight {
     fn measure(&mut self) {
         let [one, two] = &self.fighters;
         let distance = (one.pixel_x() - two.pixel_x()).abs();
-        self.distance = [two, one].map(|other| (distance - other.character.half_width).max(0));
+        self.distance = [two, one].map(|other| (distance - other.half_width()).max(0));
         self.height = (one.pixel_y() - two.pixel_y()).abs();
     }
 
@@ -803,8 +852,8 @@ impl Camera {
     fn follow(&mut self, fighters: &[Fighter; 2], steady: bool) {
         let [one, two] = fighters;
         let (left, right) = if two.pixel_x() > one.pixel_x() { (one, two) } else { (two, one) };
-        let left = left.pixel_x() - left.character.half_width;
-        let right = right.pixel_x() + right.character.half_width;
+        let left = left.pixel_x() - left.half_width();
+        let right = right.pixel_x() + right.half_width();
         let center = SCREEN_WIDTH / 2;
         let wanted = match right - left {
             // Far apart: look at the point between them.

@@ -50,6 +50,8 @@ pub struct CollisionBox {
 /// The rest of an attack box, as the ROM has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttackEffect {
+    /// It is that of the claw of Vega.
+    pub claw: bool,
     /// Entry of the table of damage.
     pub damage: u8,
     /// Boxes in a row with the same number hit only once.
@@ -147,6 +149,7 @@ impl BoxTable {
         let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
         let [damage, id, sound, height, strength, spread, spread_hurt, reaction] = raw;
         Ok(Some(AttackEffect {
+            claw: damage & 0x80 != 0,
             damage: damage & 0x7F,
             id: if id & 0x80 == 0 { id } else { 1 },
             sound,

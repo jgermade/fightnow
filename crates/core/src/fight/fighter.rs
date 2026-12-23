@@ -2,6 +2,7 @@
 
 use super::{
     World,
+    bosses::Boss,
     chun_li::ChunLi,
     cpu::Cpu,
     dhalsim::Dhalsim,
@@ -50,6 +51,11 @@ pub(super) enum Style {
     ChunLi,
     Zangief,
     Dhalsim,
+    // The four bosses.
+    Balrog,
+    Bison,
+    Sagat,
+    Vega,
 }
 
 /// Ryu.
@@ -76,6 +82,18 @@ pub const ZANGIEF: Character =
 /// Dhalsim.
 pub const DHALSIM: Character =
     Character { index: 7, half_width: 40, actions: 0x4_9352, style: Style::Dhalsim };
+/// M. Bison. Only the computer plays with him and the next three.
+pub const BISON: Character =
+    Character { index: 8, half_width: 40, actions: 0x4_40D0, style: Style::Bison };
+/// Sagat.
+pub const SAGAT: Character =
+    Character { index: 9, half_width: 44, actions: 0x4_1012, style: Style::Sagat };
+/// Balrog.
+pub const BALROG: Character =
+    Character { index: 10, half_width: 40, actions: 0x3_CF8A, style: Style::Balrog };
+/// Vega.
+pub const VEGA: Character =
+    Character { index: 11, half_width: 40, actions: 0x3_82D6, style: Style::Vega };
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
@@ -182,6 +200,8 @@ pub enum State {
         /// No longer needed: going back to normal.
         ending: bool,
     },
+    /// Flipping away instead of guarding.
+    Flips,
     /// Attacking from the ground.
     Attack {
         /// Which attack.
@@ -430,6 +450,7 @@ pub struct Fighter {
     pub(super) chun_li: ChunLi,
     pub(super) zangief: Zangief,
     pub(super) dhalsim: Dhalsim,
+    pub(super) boss: Boss,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -548,6 +569,7 @@ impl Fighter {
             chun_li: ChunLi::default(),
             zangief: Zangief::default(),
             dhalsim: Dhalsim::default(),
+            boss: Boss::default(),
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
@@ -621,6 +643,11 @@ impl Fighter {
     /// Moves to the right.
     pub(super) fn move_pixels(&mut self, pixels: i16) {
         self.x += i32::from(pixels) << 16;
+    }
+
+    /// A speed or a distance forward.
+    pub(super) fn towards(&self, value: i16) -> i16 {
+        -self.mirrored(value)
     }
 
     /// The data of the characters is written for facing left.
@@ -715,6 +742,8 @@ impl Fighter {
             State::Crouch { rising } => self.stay_crouched(world, opponent, rising)?,
             State::Jump(phase) => self.advance_jump(world, opponent, phase)?,
             State::Turn { crouching } => self.advance_turn(world, opponent, crouching)?,
+            // Only the computer does it.
+            State::Flips => {}
             State::Guard { crouching, ending } => {
                 self.advance_guard(world, opponent, crouching, ending)?;
             }
@@ -751,7 +780,7 @@ impl Fighter {
     /// them. Only whole pixels change.
     pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
         self.wall = None;
-        let room = self.character.half_width;
+        let room = self.half_width();
         let (first, last) = (left + room, left + width - room);
         let x = self.pixel_x();
         let mut stop = |wall, edge: i16| {

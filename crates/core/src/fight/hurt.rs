@@ -1,7 +1,7 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World,
+    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, effects,
     fighter::{Action, Style, Wall},
     hit::reaction,
     input, word,
@@ -39,6 +39,7 @@ const THROWN_BACK: u16 = 0x52;
 const HIGH_BACK: Flight = Flight { speed: (-0x200, 0x760), gravity: 0x58 };
 /// What everybody looks like in flames.
 const FLAMES: u32 = 0x3642;
+const BLUE_FLAMES: u32 = 0x3766;
 /// From here on, the player gets dizzy.
 const STUN_LIMIT: u16 = 30;
 
@@ -162,6 +163,7 @@ impl Fighter {
         }
         self.state = State::Hurt(HurtPhase::Start);
         self.blocked = false;
+        self.risk_claw(world)?;
         self.untouchable = !self.stunned && matches!(self.impact.reaction, 0x16 | 0x20);
         Ok(())
     }
@@ -222,7 +224,7 @@ impl Fighter {
     /// The player falls, unless the reaction already is a fall, and will get up dizzy.
     fn make_stunned(&mut self) {
         (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
-        if !matches!(self.impact.reaction, 0x0E | 0x18 | 0x1A | 0x1C | 0x1E | 0x22) {
+        if !matches!(self.impact.reaction, 0x0E | 0x18 | 0x1A | 0x1C | 0x1E | reaction::CRUSHED) {
             self.impact.reaction = reaction::TUMBLE;
         }
     }
@@ -240,7 +242,7 @@ impl Fighter {
             (reaction::KNOCKDOWN | reaction::AIR, _) => {
                 self.advance_knocked(world, opponent, phase)
             }
-            (reaction::TUMBLE | reaction::BURNED | reaction::LAUNCHED, _) => {
+            (reaction::TUMBLE | reaction::BURNED | reaction::CRUSHED | reaction::LAUNCHED, _) => {
                 self.advance_tumble(world, opponent, phase)
             }
             (reaction::SHOCKED, _) => self.advance_shock(world, opponent, phase),
@@ -521,7 +523,13 @@ impl Fighter {
     pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
         let program = world.program;
         let thrown = fall == Fall::Throw;
-        let burns = !thrown && self.impact.reaction == reaction::BURNED;
+        // The flames, and the palette of the dust.
+        let burns = match self.impact.reaction {
+            _ if thrown => None,
+            reaction::BURNED => Some((FLAMES, effects::FIRE_PALETTE)),
+            reaction::CRUSHED => Some((BLUE_FLAMES, effects::BLUE_FIRE_PALETTE)),
+            _ => None,
+        };
         // Only Dhalsim falls his own way.
         let backwards = thrown && self.toss == Toss::Back && self.character.style == Style::Dhalsim;
         let action = match fall {
@@ -546,8 +554,8 @@ impl Fighter {
                 if !thrown {
                     self.set_pixel_y(self.pixel_y() + 16);
                 }
-                if burns {
-                    self.show_at(program, FLAMES)?;
+                if let Some((flames, _)) = burns {
+                    self.show_at(program, flames)?;
                 } else {
                     self.show_entry(program, action, 0)?;
                 }
@@ -582,7 +590,7 @@ impl Fighter {
                     if thrown {
                         self.take_throw_damage();
                     }
-                    world.effects.push(Effect::fall_dust(self, burns));
+                    world.effects.push(Effect::fall_dust(self, burns.map(|(_, palette)| palette)));
                     world.sounds.push(orders::FALL);
                     if thrown && self.toss == Toss::Down {
                         world.shake_ground();

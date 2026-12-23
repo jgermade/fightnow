@@ -196,8 +196,8 @@ local function player_header(row)
   return row
 end
 -- The kinds of objects of the stages that are people.
-local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x07] = true, [0x08] = true, [0x0A] = true,
-  [0x15] = true }
+local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x06] = true, [0x07] = true, [0x08] = true,
+  [0x0A] = true, [0x0C] = true, [0x0D] = true, [0x14] = true, [0x15] = true }
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
@@ -242,8 +242,10 @@ if os.getenv("FN_STEPS") == "1" then
     -- The first ones of the list are in the last places.
     for object = 0xFFD1CA, 0xFFC20A, -0xC0 do
       local kind, index = mem:read_u8(object + 0x20), mem:read_u8(object + 0x21)
-      -- That of the kind 7 without an index only tells the others what to do.
-      if mem:read_u8(object) ~= 0 and PEOPLE[kind] and (kind ~= 7 or index ~= 0) then
+      -- That of the kind 7 without an index only tells the others what to do, and those of the kind 0x14
+      -- with one are sprites.
+      local other = kind == 7 and index == 0 or kind == 0x14 and index ~= 0
+      if mem:read_u8(object) ~= 0 and PEOPLE[kind] and not other then
         people[#people + 1] =
           string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
       end

@@ -199,4 +199,5 @@ Added on 2026-12-22 from the first research pass
 ## Next step
 
 The wider field of view of phase 5 is done as a view of the same fight, and Guile,
-Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well. Next: the bosses, the other screens and the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well, and so are the four bosses, which only the computer plays with, and
+theirs. Next: playing alone against the computer, the other screens and the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.

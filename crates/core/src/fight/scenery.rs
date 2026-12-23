@@ -7,10 +7,11 @@
 use super::{
     bath::{Bath, Droplet, Water},
     bats::Bats,
+    casino::{Casino, Walker},
     effects::Effects,
     elephants::Elephants,
     ship::Ship,
-    street::Street,
+    street::{self, Street},
 };
 use crate::{
     DataError,
@@ -47,6 +48,12 @@ pub struct Shown<'a> {
     pub water: Option<&'a Water>,
     /// What falls.
     pub drops: &'a [Droplet],
+    /// Those who go from side to side.
+    pub walkers: &'a [Walker],
+    /// The lamps that are broken.
+    pub broken: [bool; 2],
+    /// Those that who waits for them has seen broken, which can be one step later.
+    pub noticed: [bool; 2],
     /// How high the camera was in the turn of the stage.
     pub camera_y: i16,
 }
@@ -60,6 +67,9 @@ pub(super) enum Scenery {
     Ship(Ship),
     Bats(Bats),
     Bath(Bath),
+    Casino(Casino),
+    /// Things that are not always in the same place, once it is known where.
+    Shifted(Option<[i16; 2]>),
 }
 
 impl Scenery {
@@ -69,6 +79,8 @@ impl Scenery {
             stage::RYU => Self::Bats(Bats::New),
             stage::HONDA => Self::Bath(Bath::new(program, number)?),
             stage::DHALSIM => Self::Elephants(Elephants::new(program)?),
+            stage::SAGAT => Self::Shifted(None),
+            stage::BALROG => Self::Casino(Casino::new()),
             stage::KEN => Self::Ship(Ship::default()),
             stage::CHUN_LI => Self::Street(Street::new()),
             _ => Self::Nothing,
@@ -91,13 +103,21 @@ impl Scenery {
                 Ok(())
             }
             Self::Bath(bath) => bath.step(program, rng, effects),
+            Self::Casino(casino) => casino.step(program, cheering, effects),
+            Self::Shifted(Some(_)) => Ok(()),
+            Self::Shifted(shifts) => {
+                *shifts = Some(street::draw_shifts(program, rng)?);
+                Ok(())
+            }
             Self::Ship(ship) => ship.step(program, rng),
         }
     }
 
     pub fn shown(&self) -> Shown<'_> {
         match self {
-            Self::Nothing | Self::Bats(_) => Shown::default(),
+            Self::Nothing | Self::Bats(_) | Self::Shifted(None) => Shown::default(),
+            Self::Shifted(Some(shifts)) => Shown { shifts, ..Shown::default() },
+            Self::Casino(casino) => Shown { walkers: &casino.walkers, ..Shown::default() },
             Self::Elephants(all) => Shown { performers: &all.performers, ..Shown::default() },
             Self::Street(street) => Shown { shifts: &street.shifts, ..Shown::default() },
             Self::Bath(bath) => {

@@ -14,7 +14,7 @@ pub(super) struct Contact {
     pub touching: bool,
     /// Pixels that each one moved in the last step.
     pub moved: [i16; 2],
-    /// The last time that both moved apart, the first one went to the right.
+    /// The last time that they moved apart, the first one went to the right.
     first_at_right: bool,
 }
 
@@ -102,19 +102,26 @@ fn separate(
         (one_wall, two_wall) => {
             let distance = overlap.max(-8);
             let away = |wall| if wall == Wall::Left { distance.abs() } else { -distance.abs() };
-            match (one_wall, two_wall) {
-                (None, None) => {
-                    two.move_pixels(distance >> 1);
-                    one.move_pixels(-(distance >> 1));
-                }
-                (Some(wall), None) => two.move_pixels(away(wall)),
-                (None, Some(wall)) => one.move_pixels(away(wall)),
+            // Which one goes, or both, and how far to the right the second one does, or to the left
+            // the first one.
+            let (goes, distance) = match (one_wall, two_wall) {
+                (None, None) => (None, distance >> 1),
+                (Some(wall), None) => (Some(1), away(wall)),
+                (None, Some(wall)) => (Some(0), -away(wall)),
                 // Both in the same corner: the one above leaves it.
                 (Some(a), Some(b)) if a == b => {
-                    if one.pixel_y() >= two.pixel_y() { one } else { two }.move_pixels(away(a));
+                    let first = one.pixel_y() >= two.pixel_y();
+                    if first { (Some(0), -away(a)) } else { (Some(1), away(a)) }
                 }
-                _ => {}
+                _ => return Ok(overlap != 0),
+            };
+            if goes != Some(0) {
+                two.move_pixels(distance);
             }
+            if goes != Some(1) {
+                one.move_pixels(-distance);
+            }
+            contact.first_at_right = distance < 0;
         }
     }
     Ok(overlap != 0)

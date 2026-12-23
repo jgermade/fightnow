@@ -7,7 +7,7 @@ use crate::{
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
     stage::{Depth, Stage},
-    video::{Object, SCREEN, WIDE_SCREEN},
+    video::{FLIP_X, FLIP_Y, Object, SCREEN, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -87,6 +87,18 @@ impl Scene {
                     Some((line, seen)) => stage.on_line(effect.pixel_x(), line, seen, wide),
                 };
                 let Some(x) = x else { return Ok(()) };
+                let (camera, near) = match effect.anchor() {
+                    1 => ((camera.x, camera.y), true),
+                    layer => {
+                        let from = stage.camera_of(layer);
+                        let near = (-0x40..=0x1C0).contains(&(x - from.0))
+                            && (-0x40..=0x140).contains(&(effect.pixel_y() - from.1));
+                        (from, near || wide)
+                    }
+                };
+                if !near {
+                    return Ok(());
+                }
                 let shake = if effect.is_steady() { fight.shake_height() } else { 0 };
                 draw_effect(program, effect, (x, effect.pixel_y() + shake), (camera, wide), list)
             })
@@ -132,11 +144,17 @@ impl Scene {
         }
         effects(&mut back, Layer::Back, 0..u8::MAX)?;
         for one in fight.crates().rev().filter(|one| one.is_visible(wide)) {
+            let (x, y) = one.position();
+            let x = match one.line() {
+                None => Some(x),
+                // Whether it is near is already known.
+                Some((line, seen)) => stage.on_line(x, line, seen, true),
+            };
             let sprite = Sprite::read(program, one.pose.sprite)?;
             let placement = Placement {
                 flip: one.faces_right().into(),
                 wide,
-                ..Placement::screen(one.position(), (camera.x, camera.y))
+                ..Placement::screen((x.unwrap_or_default(), y), (camera.x, camera.y))
             };
             back.push(sprite.draw(&one.pose, &placement));
         }
@@ -184,6 +202,13 @@ fn draw_fighter(
         wide,
         ..Placement::screen(at, (camera.x, camera.y))
     };
+    if let Some((claw, place)) = fighter.claw(program)? {
+        // It goes with the flips of the sprite of the fighter, and is placed from the feet.
+        let mut claw = Sprite::read(program, claw)?;
+        claw.offset = (-place.0, -place.1);
+        claw.attributes ^= sprite.attributes & (FLIP_X | FLIP_Y);
+        list.push(claw.draw(&fighter.pose, &placement));
+    }
     list.push(sprite.draw(&fighter.pose, &placement));
     Ok(())
 }
@@ -209,7 +234,7 @@ fn draw_effect(
     program: &Program,
     effect: &Effect,
     at: (i16, i16),
-    (camera, wide): (&Camera, bool),
+    (camera, wide): ((i16, i16), bool),
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
     let Some(pose) = effect.pose() else { return Ok(()) };
@@ -218,7 +243,7 @@ fn draw_effect(
         flip: effect.faces_right().into(),
         palette: effect.palette(),
         wide,
-        ..Placement::screen(at, (camera.x, camera.y))
+        ..Placement::screen(at, camera)
     };
     list.push(sprite.draw(pose, &placement));
     Ok(())

@@ -3,8 +3,10 @@
 //!
 //! None of it changes the fight, but some draw random numbers that the fight also uses.
 
+mod debris;
+
 use super::{Camera, Fighter, State, word};
-use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
+use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders::Asked};
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -29,6 +31,8 @@ const JITTER: u32 = 0x1_EC0A;
 const BITE: u8 = 8;
 const BITE_START: (i16, i16) = (-32, 0x45);
 const BLINK: u8 = 3;
+/// What comes out of a hit with the claw of Vega (`0x1EBB0`).
+const SCRATCH: u32 = 0x1_EEA6;
 /// Where each star starts and its velocity, in both directions.
 const STARS: u32 = 0x1_E986;
 const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
@@ -40,7 +44,9 @@ const DUST: u32 = 0x1_DE1A;
 /// In the baths of E. Honda it is water.
 const DUST_IN_BATH: u32 = 0x1_DE26;
 /// The palette of the dust of who falls in flames, and of the sparks of fire.
-const FIRE_PALETTE: u16 = 15;
+pub(super) const FIRE_PALETTE: u16 = 15;
+/// That of the blue flames.
+pub(super) const BLUE_FIRE_PALETTE: u16 = 17;
 /// Steps from a hit to the dust, by its strength.
 const SLIDE_TIMES: [u8; 3] = [0x10, 0x15, 0x18];
 
@@ -133,6 +139,8 @@ enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    /// See [`debris`].
+    Debris(debris::Debris),
     /// 0 to 2 for the strength of the hit, or one of the constants.
     Spark(u8),
     /// From the head (0) or from the body (2 and 3), with the steps left and where the player
@@ -293,6 +301,11 @@ impl Effect {
         Self::new(kind, fighter.player.into(), last, fighter.faces_right)
     }
 
+    pub(super) fn scratch(at: (i16, i16), owner: usize, faces_right: bool) -> Self {
+        // Unlike the other one, it already is where it goes.
+        Self { timer: 1, ..Self::new(Kind::Bite, owner, at, faces_right) }
+    }
+
     /// What comes out when a player bites.
     pub(super) fn bite(fighter: &Fighter) -> Self {
         let at = place(fighter);
@@ -307,10 +320,9 @@ impl Effect {
     }
 
     /// The dust of somebody who falls.
-    pub(super) fn fall_dust(fighter: &Fighter, burns: bool) -> Self {
+    pub(super) fn fall_dust(fighter: &Fighter, palette: Option<u16>) -> Self {
         let start = place(fighter);
         let kind = Kind::Dust { path: FALL_DUST, wait: None, start, to_right: fighter.faces_right };
-        let palette = burns.then_some(FIRE_PALETTE);
         Self { palette, ..Self::new(kind, fighter.player.into(), start, false) }
     }
 
@@ -385,6 +397,11 @@ impl Effect {
     }
 
     /// Like the original, it keeps the fractions.
+    /// The layer that it moves with.
+    pub(crate) fn anchor(&self) -> usize {
+        if let Kind::Debris(debris) = self.kind { debris.anchor() } else { 1 }
+    }
+
     fn place_at(&mut self, (x, y): (i16, i16)) {
         self.x = i32::from(x) << 16 | self.x & 0xFFFF;
         self.y = i32::from(y) << 16 | self.y & 0xFFFF;
@@ -457,7 +474,7 @@ impl Effect {
         &mut self,
         place_number: u8,
         around: &Surroundings,
-        rng: &mut Rng,
+        (rng, sounds): (&mut Rng, &mut Asked),
         blink: &mut u8,
     ) -> Result<bool, DataError> {
         let &Surroundings { program, fighters, camera, clock, shaking, in_bath } = around;
@@ -477,6 +494,9 @@ impl Effect {
             (_, Kind::SlowMotion) => return Ok(fighter.slows_down),
             (_, Kind::Quake) => return Ok(shaking),
             (_, Kind::Text) => return Ok(true),
+            (_, Kind::Debris(debris)) => {
+                return self.step_debris(debris, place_number, around, (rng, sounds));
+            }
             (Phase::New, Kind::Spark(kind)) => {
                 let start = SPARK_STARTS + u32::from(rng.next() & 0xC);
                 let start = [start, start + 2].map(|at| word(program, at));
@@ -515,6 +535,15 @@ impl Effect {
                 }
                 self.animate(program)?;
                 self.visible = pose & 2 != 0 || blinks();
+            }
+            (Phase::New, Kind::Bite) if self.timer != 0 => {
+                self.faces_right = !self.faces_right;
+                let jitter = jitter(program, rng)?;
+                self.move_pixels(jitter);
+                self.pose = Pose::read(program, SCRATCH)?;
+                self.timer = self.pose.duration;
+                *blink = BLINK;
+                self.phase = Phase::Moving;
             }
             (Phase::New, Kind::Bite) => {
                 self.faces_right = fighter.faces_right;
@@ -756,9 +785,13 @@ impl Effect {
                 }
             }
         }
+        self.hide_if_far(camera);
+        Ok(true)
+    }
+
+    fn hide_if_far(&mut self, camera: &Camera) {
         self.visible &= (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
             && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
-        Ok(true)
     }
 }
 
@@ -856,6 +889,9 @@ impl Effects {
             self.push(Effect::hidden(Kind::SlowMotion, hit.victim));
         }
         self.push(hit.spark);
+        if let Some(scratch) = hit.scratch {
+            self.push(scratch);
+        }
     }
 
     /// How many bicycles there are.
@@ -881,14 +917,22 @@ impl Effects {
         &mut self,
         places: Range<u8>,
         around: &Surroundings,
-        rng: &mut Rng,
+        (rng, sounds): (&mut Rng, &mut Asked),
     ) -> Result<(), DataError> {
         let mut next = self.placed.partition_point(|(place, _)| *place < places.start);
         while self.placed.get(next).is_some_and(|(place, _)| *place < places.end) {
             let (place, effect) = &mut self.placed[next];
             let place = *place;
             let moves = effect.phase == Phase::Moving;
-            let stays = effect.step(place, around, rng, &mut self.blinks[usize::from(place)])?;
+            let stays = {
+                let blink = &mut self.blinks[usize::from(place)];
+                effect.step(place, around, (rng, sounds), blink)?
+            };
+            if let Some(lamp) = effect.breaks_lamp() {
+                self.break_lamp(around.program, lamp, rng)?;
+                next = self.placed.partition_point(|(other, _)| *other <= place);
+                continue;
+            }
             if let Kind::Rider { body: Some(body), .. } = effect.kind {
                 let ahead = if effect.faces_right { RIDER_PLACE.0 } else { -RIDER_PLACE.0 };
                 let at = (effect.pixel_x() + ahead, effect.pixel_y() + RIDER_PLACE.1);
@@ -915,6 +959,8 @@ impl Effects {
 /// What a hit shows.
 pub(super) struct Hit {
     pub spark: Effect,
+    /// That of the claw of Vega, which has one more.
+    pub scratch: Option<Effect>,
     /// Order for the sound board.
     pub sound: u16,
     pub victim: usize,
@@ -968,7 +1014,9 @@ mod tests {
             shaking: false,
             in_bath: false,
         };
-        effects.step(0..u8::MAX, &around, &mut Rng::POWER_ON.clone()).unwrap();
+        effects
+            .step(0..u8::MAX, &around, (&mut Rng::POWER_ON.clone(), &mut Asked::default()))
+            .unwrap();
         let (_, one) = effects.iter().next()?;
         one.pose().map(|_| (one.pixel_x(), one.pixel_y(), one.palette()))
     }

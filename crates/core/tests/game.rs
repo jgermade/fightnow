@@ -54,37 +54,39 @@ fn a_wide_view_adds_the_sides() {
             .unwrap();
     let wide = View::Wide.size();
     // In the stage of Guile there is floor everywhere, so the view never has to stop.
-    let [ryu, honda, blanka, guile, ken, chun_li, inside @ ..] = STAGES.map(|stage| {
-        game.set_match(Match { stage, ..Match::default() }).unwrap();
-        let (mut picture, mut wide_picture) =
-            (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
-        let mut lefts = Vec::new();
-        for side in [input::LEFT, input::RIGHT] {
-            let both = u32::from(side) << 16 | u32::from(side);
-            for frame in 0..500 {
-                game.step(both).unwrap();
-                if frame % 5 != 0 {
-                    continue;
-                }
-                game.draw(View::Original, &mut picture).unwrap();
-                game.draw(View::Wide, &mut wide_picture).unwrap();
-                // Below the texts of the board, the original picture is inside, somewhere.
-                let row =
-                    |picture: &[u8], width, y| picture[y * width * 4..(y + 1) * width * 4].to_vec();
-                let rows: Vec<_> = (60..SCREEN.1)
-                    .map(|y| (row(&picture, SCREEN.0, y), row(&wide_picture, wide.0, y)))
-                    .collect();
-                let is_at = |x: &usize| {
-                    rows.iter().all(|(row, wide)| wide[x * 4..][..SCREEN.0 * 4] == row[..])
-                };
-                if frame > 100 || side == input::RIGHT {
-                    let found = (0..=wide.0 - SCREEN.0).find(is_at);
-                    lefts.push(found.unwrap_or_else(|| panic!("frame {frame}")));
+    let [ryu, honda, blanka, guile, ken, chun_li, zangief, dhalsim, bison, sagat, balrog, vega] =
+        STAGES.map(|stage| {
+            game.set_match(Match { stage, ..Match::default() }).unwrap();
+            let (mut picture, mut wide_picture) =
+                (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
+            let mut lefts = Vec::new();
+            for side in [input::LEFT, input::RIGHT] {
+                let both = u32::from(side) << 16 | u32::from(side);
+                for frame in 0..500 {
+                    game.step(both).unwrap();
+                    if frame % 5 != 0 {
+                        continue;
+                    }
+                    game.draw(View::Original, &mut picture).unwrap();
+                    game.draw(View::Wide, &mut wide_picture).unwrap();
+                    // Below the texts of the board, the original picture is inside, somewhere.
+                    let row = |picture: &[u8], width, y| {
+                        picture[y * width * 4..(y + 1) * width * 4].to_vec()
+                    };
+                    let rows: Vec<_> = (60..SCREEN.1)
+                        .map(|y| (row(&picture, SCREEN.0, y), row(&wide_picture, wide.0, y)))
+                        .collect();
+                    let is_at = |x: &usize| {
+                        rows.iter().all(|(row, wide)| wide[x * 4..][..SCREEN.0 * 4] == row[..])
+                    };
+                    if frame > 100 || side == input::RIGHT {
+                        let found = (0..=wide.0 - SCREEN.0).find(is_at);
+                        lefts.push(found.unwrap_or_else(|| panic!("frame {frame}")));
+                    }
                 }
             }
-        }
-        lefts
-    });
+            lefts
+        });
     assert!(guile.iter().all(|left| *left == 64));
     // In the middle there is as much at each side, and at the ends the stage is over.
     let (least, most) = (*blanka.iter().min().unwrap(), *blanka.iter().max().unwrap());
@@ -95,7 +97,10 @@ fn a_wide_view_adds_the_sides() {
     // The wall on the right goes on.
     let (least, most) = (*chun_li.iter().min().unwrap(), *chun_li.iter().max().unwrap());
     assert!(least < 30 && most == 64, "from {least} to {most}");
-    for lefts in inside.iter().chain([&ryu, &honda]) {
+    // The meadow goes on, and on the right the temple ends.
+    let (least, most) = (*sagat.iter().min().unwrap(), *sagat.iter().max().unwrap());
+    assert!(least == 64 && most > 90, "from {least} to {most}");
+    for lefts in [ryu, honda, zangief, dhalsim, bison, balrog, vega] {
         let (least, most) = (*lefts.iter().min().unwrap(), *lefts.iter().max().unwrap());
         assert!(lefts.contains(&64) && least < 64 && most > 90, "from {least} to {most}");
     }

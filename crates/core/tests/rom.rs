@@ -110,7 +110,7 @@ fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
     // The drawing itself lacks a pixel of the hut of Blanka, some between two roofs of Ryu, and
     // a corner of the floor of E. Honda, which the original shows too.
-    for (number, lacking) in STAGES.into_iter().zip([11, 7, 1, 0, 0, 0, 0, 0]) {
+    for (number, lacking) in STAGES.into_iter().zip([11, 7, 1, 0, 0, 0, 0, 0, 0, 0, 20, 0]) {
         let mut stage = Stage::new(&rom.program, number, true, 448).unwrap();
         for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
             stage.step(&rom.program, (x, y), false, false, Shown::default()).unwrap();

@@ -15,7 +15,7 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::{Droplet, Fight, Fighter, Performer, Shown, Water},
+    fight::{Droplet, Fight, Fighter, Performer, Shown, Walker, Water},
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -176,15 +176,25 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
         return Ok(report);
     }
     let number = frames.first().map_or(stage::BLANKA, |frame| frame.u16(STAGE).into());
-    let palettes = palette::sprites(&rom.program, number)?;
+    let mut palettes = palette::sprites(&rom.program, number)?;
     let stages = stages(rom, number, frames)?;
     for (i, frame) in frames.iter().enumerate() {
+        // The cape of M. Bison leaves its palette to the flames, and until then he has it. The screen shows
+        // that one frame earlier than the list.
+        let mut shown = palettes;
+        if number == stage::BISON {
+            for (delay, palettes) in [(LIST_DELAY, &mut palettes), (LIST_DELAY - 1, &mut shown)] {
+                if i >= delay && !has_cape(&frames[i - delay]) {
+                    palettes[palette::BLUE_FLAMES] = palette::blue_flames(&rom.program)?;
+                }
+            }
+        }
         if let Some(first) = i.checked_sub(PICTURE_DELAY) {
             let mut stage = stages[first].clone();
             stage.show_later(&stages[i - PEOPLE_DELAY], &stages[i - LINES_DELAY]);
             let source = &frames[i - LIST_DELAY];
             compare_palettes(source, &palettes, &mut report);
-            compare_picture(rom, (&stage, &palettes), source, frame, &mut report);
+            compare_picture(rom, (&stage, &shown), source, frame, &mut report);
         }
         compare_stage_objects(rom, &stages[i], frame, &mut report)?;
         for (name, address) in PLAYERS {
@@ -235,6 +245,21 @@ fn first_steps(frames: &[Frame]) -> usize {
     (STEPS_BEFORE_CLOCK + clock(runs)).saturating_sub(since.into())
 }
 
+/// How many objects the list of the effects and the stage has, and where each one is (`0x2172`).
+const STAGE_OBJECTS: u32 = 60;
+const fn stage_object(place: u32) -> u32 {
+    0xFF_A58A + 0xC0 * place
+}
+/// The two things of Sagat's stage with a place at random, and that place without it.
+const TREES: [(u32, i16); 2] = [(55, 781), (54, 463)];
+/// The dancers of Balrog's stage.
+const WALKERS: [u32; 2] = [stage_object(57), stage_object(56)];
+/// The kind of who breaks the lamps in that of M. Bison.
+const LAMP: u8 = 0x18;
+/// The kind of his cape, and whether he has it on.
+const CAPE: u8 = 0x3C;
+const WEARS_CAPE: u32 = 0xFF_8306;
+
 /// The people of the stage that depend on the random numbers of the fight, which are not in the trace.
 fn performers(rom: &RomSet, number: u32, frame: &Frame) -> Result<Vec<Performer>, DataError> {
     if number != stage::DHALSIM {
@@ -268,6 +293,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let mut stages = Vec::new();
     let mut last_step = None;
     let mut changed = false;
+    let mut broken_before = [false; 2];
     let mut last_poses = Vec::new();
     for frame in frames {
         let step = frame.u8(STEP);
@@ -279,8 +305,11 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
             last_step.map_or_else(|| first_steps(frames), |last| step.wrapping_sub(last).into())
         };
         let mut performers = performers(rom, number, frame)?;
-        let shifts =
-            SHIFTED.map(|(at, x)| if number == stage::CHUN_LI { frame.i16(at + 6) - x } else { 0 });
+        let shifts = match number {
+            stage::CHUN_LI => SHIFTED.map(|(at, x)| frame.i16(at + 6) - x),
+            stage::SAGAT => TREES.map(|(place, x)| frame.i16(stage_object(place) + 6) - x),
+            _ => [0; 2],
+        };
         // What they did before is not known, but if they did something they were drawn. A frame can have several
         // steps, and then only the pose tells that it is new.
         for (i, one) in performers.iter_mut().enumerate() {
@@ -306,6 +335,26 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
             let drawn = (changed && !waits).then(|| frame.u16(BATH_DRAWN.0));
             water = Some(Water::showing(pose(BATH)?, drawn));
         }
+        let mut walkers = Vec::new();
+        if number == stage::BALROG {
+            for at in WALKERS {
+                let faces_right = frame.u8(at + 0x12) != 0;
+                walkers.push(Walker::showing(frame.i16(at + 6), faces_right, pose(at)?));
+            }
+        }
+        // Who breaks a lamp takes any place, and stays in it.
+        let (mut broken, mut noticed) = ([false; 2], broken_before);
+        if number == stage::BISON {
+            for place in 0..STAGE_OBJECTS {
+                let at = stage_object(place);
+                if frame.u8(at) != 0 && frame.u8(at + KIND) == LAMP && frame.u8(at + 3) != 0 {
+                    let lamp = usize::from(frame.u8(at + KIND + 1) % 2);
+                    broken[lamp] = true;
+                    // In the last place, those who wait for it have already looked.
+                    noticed[lamp] |= place < STAGE_OBJECTS - 2;
+                }
+            }
+        }
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
@@ -321,10 +370,14 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                     camera_y: 2 * lift,
                     water: water.as_ref(),
                     drops: &drops,
+                    walkers: &walkers,
+                    broken,
+                    noticed,
                 },
             )?;
         }
         last_step = Some(step);
+        broken_before = broken;
         stages.push(stage.clone());
     }
     Ok(stages)
@@ -379,6 +432,13 @@ fn compare_stage_objects(
     Ok(())
 }
 
+/// M. Bison has his cape on, or it flies.
+fn has_cape(frame: &Frame) -> bool {
+    // In its last step it is not there any more.
+    let flies = |at| frame.u8(at) != 0 && frame.u8(at + KIND) == CAPE && frame.u8(at + 2) < 6;
+    frame.u8(WEARS_CAPE) != 0 || (0..STAGE_OBJECTS).map(stage_object).any(flies)
+}
+
 /// Compares our palettes of the sprites with those of the game. Pen 15 is never drawn.
 fn compare_palettes(frame: &Frame, palettes: &[[Rgb; 16]; SPRITE_PALETTES], report: &mut Report) {
     for (index, (ours, theirs)) in palettes.iter().zip(frame.palettes()).enumerate() {
@@ -426,6 +486,9 @@ fn compare_picture(
     }
 }
 
+/// A player or a shadow that the game leaves out.
+const WITHOUT_ROOM: &str = "players and shadows without room in the list";
+
 /// Looks for the composed sprite, and the boxes if the game draws them, in the list the
 /// game wrote. Returns how many objects are in front of the sprite.
 fn compare_composition(
@@ -447,6 +510,8 @@ fn compare_composition(
     if found.is_some() {
         report.compositions += 1;
         report.boxes += boxes;
+    } else if list.len() >= LONG_LIST {
+        *report.skipped.entry(WITHOUT_ROOM).or_default() += 1;
     } else {
         report.mismatches.push(format!(
             "frame {}: {name}, pose {:06x} is not in the object list",
@@ -475,6 +540,8 @@ fn compare_shadow(
     let objects = Sprite::read(&rom.program, shadow.sprite)?.compose(&shadow, &placement);
     if list.windows(objects.len().max(1)).any(|window| window == objects) {
         report.shadows += 1;
+    } else if list.len() >= LONG_LIST {
+        *report.skipped.entry(WITHOUT_ROOM).or_default() += 1;
     } else {
         report.mismatches.push(format!(
             "frame {}: the shadow of {name}, pose {:06x}, is not in the object list",

@@ -40,6 +40,7 @@ impl Fighter {
         let dhalsim = self.character.style == Style::Dhalsim;
         let chun_li = self.character.style == Style::ChunLi;
         let numbered = self.character.style.is_numbered();
+        let boss = self.character.style.is_boss() && self.character.style != Style::Sagat;
         let wins = usize::from(world.wins.clamp(1, 2) - 1);
         let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
@@ -96,6 +97,12 @@ impl Fighter {
                 let at_right = opponent.pixel_x() > self.pixel_x();
                 return self.show_numbered_victory(world, at_right, wins);
             }
+            VictoryPhase::Prepare if boss => {
+                self.scene_ended = self.character.style != Style::Vega;
+                self.state = State::Victory(VictoryPhase::Pose);
+                let at_right = opponent.pixel_x() > self.pixel_x();
+                return self.show_boss_victory(world, at_right, wins);
+            }
             VictoryPhase::Prepare => {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
@@ -104,6 +111,10 @@ impl Fighter {
                     return Ok(());
                 }
                 self.scene_ended = true;
+                if self.character.style == Style::Sagat {
+                    self.state = State::Victory(VictoryPhase::Pose);
+                    return self.show_boss_victory(world, false, wins);
+                }
                 self.faces_right = self.opponent_at_right;
                 let number = world.rng.next() % 16;
                 let second = SECOND_POSE[wins] >> number & 1;
@@ -126,7 +137,11 @@ impl Fighter {
             }
             VictoryPhase::Pose => {
                 self.scene_ended = true;
-                if (guile || zangief || numbered) && !regrets && self.pose_mark() != 0 {
+                if self.character.style == Style::Balrog && !regrets {
+                    self.throw_gloves(world);
+                }
+                let vega = self.character.style == Style::Vega;
+                if (guile || zangief || numbered || vega) && !regrets && self.pose_mark() != 0 {
                     world.sounds.push(self.pose_mark().into());
                 }
                 return self.advance_pose(world.program);

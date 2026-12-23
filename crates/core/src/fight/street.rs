@@ -33,6 +33,12 @@ fn draw(program: &Program, rng: &mut Rng, table: u32, last: u8) -> Result<u16, D
     program.u16(address).ok_or(DataError { address })
 }
 
+/// How far to the right those things are. The last one of the list goes first.
+pub(super) fn draw_shifts(program: &Program, rng: &mut Rng) -> Result<[i16; 2], DataError> {
+    let second = draw(program, rng, SHIFTS, 0x1E)? as i16;
+    Ok([draw(program, rng, SHIFTS, 0x1E)? as i16, second])
+}
+
 impl Street {
     pub fn new() -> Self {
         Self { phase: Phase::New, shifts: [0; 2] }
@@ -47,10 +53,7 @@ impl Street {
     ) -> Result<(), DataError> {
         self.phase = match self.phase {
             Phase::New => {
-                // The last one of the list goes first.
-                for shift in self.shifts.iter_mut().rev() {
-                    *shift = draw(program, rng, SHIFTS, 0x1E)? as i16;
-                }
+                self.shifts = draw_shifts(program, rng)?;
                 Phase::Idle
             }
             Phase::Idle => Phase::Waiting(draw(program, rng, WAITS, 0xE)?),
@@ -77,6 +80,7 @@ mod tests {
     use super::*;
     use crate::{
         fight::{Fight, effects::Surroundings, fighter},
+        sound::orders::Asked,
         stage,
     };
     use alloc::vec;
@@ -113,7 +117,7 @@ mod tests {
         };
         let (mut street, mut rng, mut effects) = (Street::new(), Rng::POWER_ON, Effects::new(11));
         let mut step = |clock: u8, effects: &mut Effects| {
-            effects.step(0..u8::MAX, &around(clock), &mut rng).unwrap();
+            effects.step(0..u8::MAX, &around(clock), (&mut rng, &mut Asked::default())).unwrap();
             street.step(&program, &mut rng, effects).unwrap();
             street.shifts
         };
@@ -141,7 +145,9 @@ mod tests {
         assert_eq!(most.max(), Some(RIDERS));
         let mut alone = effects;
         let left = (0..400).position(|clock: u16| {
-            alone.step(0..u8::MAX, &around(clock as u8), &mut rng.clone()).unwrap();
+            alone
+                .step(0..u8::MAX, &around(clock as u8), (&mut rng.clone(), &mut Asked::default()))
+                .unwrap();
             alone.iter().count() == 0
         });
         assert!(left.is_some());

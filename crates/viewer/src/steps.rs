@@ -3,8 +3,9 @@
 
 use fightnow_core::{
     fight::{
-        Attack, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter, GUILE, HONDA,
-        JumpPhase, KEN, Outcome, RYU, Skill, SpecialPhase, State, VictoryPhase, ZANGIEF,
+        Attack, BALROG, BISON, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter,
+        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, SAGAT, Skill, SpecialPhase, State, VEGA,
+        VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -63,6 +64,10 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
             5 => CHUN_LI,
             6 => ZANGIEF,
             7 => DHALSIM,
+            8 => BISON,
+            9 => SAGAT,
+            10 => BALROG,
+            11 => VEGA,
             2 => BLANKA,
             3 => GUILE,
             4 => KEN,
@@ -119,6 +124,7 @@ fn state_number(state: State) -> u32 {
         State::Jump(JumpPhase::Wall(_)) => 0x0408,
         State::Jump(JumpPhase::Landing(_)) => 0x0404,
         State::Turn { crouching } => 0x0600 + 2 * u32::from(crouching),
+        State::Flips => 0x0808,
         State::Guard { crouching, ending } => {
             0x0800 + 4 * u32::from(crouching) + 2 * u32::from(ending)
         }
@@ -185,7 +191,8 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
         // The parts of the attacks of some have other numbers.
-        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM].contains(&fighter.character)
+        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM, BISON, SAGAT, BALROG, VEGA]
+            .contains(&fighter.character)
             && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
         // The computer does its special moves as any other attack.
         let special =
@@ -333,7 +340,7 @@ fn doing(state: State) -> usize {
         State::Jump(JumpPhase::Attack) => 5,
         State::Jump(_) => 2,
         State::Turn { .. } => 3,
-        State::Guard { .. } => 4,
+        State::Guard { .. } | State::Flips => 4,
         State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. } => 6,
         State::Attack { .. } => 5,
         State::Special { .. } => 7,
@@ -502,8 +509,8 @@ mod tests {
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
         assert_eq!(check("1,020406,,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(
-            check("2,02040a,,0,9,0000"),
-            Err("frame 2: character 9 is not supported".into())
+            check("2,02040a,,0,12,0000"),
+            Err("frame 2: character 12 is not supported".into())
         );
         assert_eq!(
             check("3,02040a,,0,0,0400"),

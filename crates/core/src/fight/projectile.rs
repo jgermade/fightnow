@@ -18,6 +18,7 @@ use crate::{
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
 const VELOCITIES: u32 = 0x2_4362;
+const TIGER_VELOCITIES: u32 = 0x2_436E;
 
 /// What is not the same in all.
 struct Shape {
@@ -33,6 +34,9 @@ const SONIC_BOOM_SHAPE: Shape =
     Shape { animations: 0x2_45B8, boxes: 0x2_4A58, start: (0x40, 0x32) };
 
 const FIRE_SHAPE: Shape = Shape { animations: 0x2_2DEA, boxes: 0x2_410A, start: (0x38, 0x28) };
+const TIGER_SHAPE: Shape = Shape { animations: 0x2_4864, boxes: 0x2_4AE0, start: (0x68, 0x4E) };
+/// How much lower the low one is.
+const LOW_TIGER: i16 = -0x28;
 /// It appears somewhere else, but it is not seen until it goes to the mouth.
 const FLAME_SHAPE: Shape = Shape { animations: 0x2_3346, boxes: 0x2_416E, start: (-0x48, 0x1E) };
 /// Where the flame is, by the mark of the pose of its owner.
@@ -46,6 +50,10 @@ pub(super) enum Shot {
     Fireball,
     SonicBoom,
     Fire,
+    /// That of Sagat.
+    Tiger {
+        low: bool,
+    },
     /// It does not fly: it goes with the mouth of Dhalsim.
     Flame,
 }
@@ -144,12 +152,17 @@ impl Projectile {
             Shot::SonicBoom => &SONIC_BOOM_SHAPE,
             Shot::Fire => &FIRE_SHAPE,
             Shot::Flame => &FLAME_SHAPE,
+            Shot::Tiger { .. } => &TIGER_SHAPE,
         }
     }
 
     /// What is seen where it ends.
     pub(super) fn spark(&self) -> u8 {
-        if matches!(self.shot, Shot::Fire | Shot::Flame) { FIRE } else { FIREBALL }
+        if matches!(self.shot, Shot::Fire | Shot::Flame | Shot::Tiger { .. }) {
+            FIRE
+        } else {
+            FIREBALL
+        }
     }
 
     fn show(&mut self, program: &Program, variant: u8) -> Result<(), DataError> {
@@ -167,13 +180,18 @@ impl Projectile {
         let (x, y) = self.shape().start;
         self.x += i32::from(if self.faces_right { x } else { -x }) << 16;
         self.y += i32::from(y) << 16;
+        if self.shot == (Shot::Tiger { low: true }) {
+            self.y += i32::from(LOW_TIGER) << 16;
+        }
         self.show(program, self.strength)?;
         self.red = self.shot == Shot::Fireball && rng.next() == 0;
         Ok(())
     }
 
     fn fly(&mut self, program: &Program, camera: &Camera) -> Result<(), DataError> {
-        let address = VELOCITIES + 4 * u32::from(self.strength);
+        let tiger = matches!(self.shot, Shot::Tiger { .. });
+        let list = if tiger { TIGER_VELOCITIES } else { VELOCITIES };
+        let address = list + 4 * u32::from(self.strength);
         let list = program.u32(address).ok_or(DataError { address })?;
         let address = list + if self.faces_right { 0 } else { 4 };
         let speed = |address| program.i16(address).ok_or(DataError { address });

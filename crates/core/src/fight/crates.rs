@@ -3,7 +3,7 @@
 
 use super::{
     Fighter,
-    effects::{Effect, Effects, LARGE_SPLINTERS, PLANKS},
+    effects::{Effect, Effects, LARGE_SPLINTERS, PLANKS, Seen},
     hit::{self, Anchor},
     score,
 };
@@ -58,6 +58,17 @@ const BARRELS: Make = Make {
     sound: 0x33,
     last: 0x200,
 };
+const LAMP: Make = Make {
+    whole: 0x2_509C,
+    broken: 0x2_509C,
+    boxes: 0x2_50C0,
+    pieces: 0,
+    large: false,
+    planks: 0,
+    follow: false,
+    sound: 0x32,
+    last: 0x1C0,
+};
 const SIGN: Make = Make {
     whole: 0x2_4F64,
     broken: 0x2_4F80,
@@ -82,7 +93,12 @@ const POINTS: u32 = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crate {
     make: &'static Make,
+    /// It is a lamp, with its number.
+    lamp: Option<u8>,
     position: (i16, i16),
+    /// The line that it moves with, or zero, and where that left it in the last step.
+    line: u16,
+    seen: Seen,
     faces_right: bool,
     phase: Phase,
     /// What is shown.
@@ -114,7 +130,10 @@ impl Crate {
         let timer = pose.duration;
         Ok(Self {
             make,
+            lamp: None,
             position,
+            line: 0,
+            seen: Seen { x: position.0, camera: 0 },
             faces_right,
             phase: Phase::New,
             pose,
@@ -128,13 +147,15 @@ impl Crate {
     pub(super) fn all(program: &Program, number: u32) -> Result<Vec<Self>, DataError> {
         let crates = stage::crates(program, number)?.into_iter();
         crates
-            .map(|(kind, position, faces_right)| {
+            .map(|(kind, position, faces_right, line)| {
                 let make = match kind {
                     Breakable::Crate => &CRATE,
                     Breakable::Barrels => &BARRELS,
                     Breakable::Sign => &SIGN,
+                    Breakable::Lamp(_) => &LAMP,
                 };
-                Self::new(program, make, position, faces_right)
+                let lamp = if let Breakable::Lamp(number) = kind { Some(number) } else { None };
+                Ok(Self { lamp, line, ..Self::new(program, make, position, faces_right)? })
             })
             .collect()
     }
@@ -142,6 +163,11 @@ impl Crate {
     /// Where it is.
     pub fn position(&self) -> (i16, i16) {
         self.position
+    }
+
+    /// The line that it moves with, if there is one.
+    pub(crate) fn line(&self) -> Option<(u16, Seen)> {
+        (self.line != 0).then_some((self.line, self.seen))
     }
 
     /// Looking to the right.
@@ -158,23 +184,35 @@ impl Crate {
     pub(super) fn step(
         &mut self,
         program: &Program,
-        camera_x: i16,
+        (stage, camera_x): (u32, i16),
         fighters: &mut [Fighter; 2],
         (rng, effects, sounds): (&mut Rng, &mut Effects, &mut Asked),
     ) -> Result<(), DataError> {
-        self.near = (self.phase != Phase::New)
-            .then(|| (-0x40..=self.make.last).contains(&(self.position.0 - camera_x)));
+        let gone = self.phase == Phase::Broken && self.lamp.is_some();
+        let before = self.seen;
+        if self.line != 0 {
+            let x = self.position.0 - stage::line_of(program, stage, self.line, camera_x)?;
+            self.seen = Seen { x, camera: camera_x };
+        }
+        let x = self.seen.x;
+        self.near = (self.phase != Phase::New && !gone)
+            .then(|| (-0x40..=self.make.last).contains(&(x - camera_x)));
         match self.phase {
             Phase::New => self.phase = Phase::Whole,
             Phase::Whole => {
                 for fighter in fighters.iter_mut().filter(|fighter| fighter.is_thrown_away()) {
-                    if self.touches(program, fighter)? {
+                    if self.touches(program, fighter, before.x)? {
                         self.phase = Phase::Hit(PAUSE);
                         self.to_right = self.make.follow && fighter.hit_to_right;
                         fighter.wall_pause = PAUSE;
                         sounds.push(self.make.sound);
                         let points = score::points(program, POINTS)?;
                         fighters.iter_mut().for_each(|fighter| fighter.given_points += points);
+                        // It is not there any more, but what breaks is something else (`0x1A92C`).
+                        if let Some(number) = self.lamp {
+                            self.phase = Phase::Broken;
+                            effects.push(Effect::lamp(number));
+                        }
                         break;
                     }
                 }
@@ -202,6 +240,7 @@ impl Crate {
                 self.timer = self.pose.duration;
             }
             Phase::Hit(left) => self.phase = Phase::Hit(left - 1),
+            Phase::Broken if gone => {}
             Phase::Broken => {
                 self.timer -= 1;
                 if self.timer == 0 {
@@ -213,14 +252,13 @@ impl Crate {
         Ok(())
     }
 
-    fn touches(&self, program: &Program, fighter: &Fighter) -> Result<bool, DataError> {
+    fn touches(&self, program: &Program, fighter: &Fighter, x: i16) -> Result<bool, DataError> {
         let index = |pose: &Pose| pose.boxes[BoxKind::Push as usize];
         let own = BoxTable::at(self.make.boxes).get(program, BoxKind::Push, index(&self.pose))?;
         let theirs = BoxTable::for_character(program, fighter.character.index)?;
         let theirs = theirs.get(program, BoxKind::Push, index(&fighter.pose))?;
         let (Some(own), Some(theirs)) = (own, theirs) else { return Ok(false) };
-        let (x, y) = self.position;
-        let at = Anchor { x, y, faces_right: self.faces_right };
+        let at = Anchor { x, y: self.position.1, faces_right: self.faces_right };
         Ok(hit::overlap((fighter.anchor(), theirs), (at, own)).is_some())
     }
 }
@@ -265,7 +303,7 @@ mod tests {
         let mut sounds = Asked::default();
         let mut step = |one: &mut Crate, fighters: &mut _| {
             let shown = (&mut rng, &mut effects, &mut sounds);
-            one.step(&program, 448, fighters, shown).unwrap();
+            one.step(&program, (stage::GUILE, 448), fighters, shown).unwrap();
             effects.iter().count()
         };
         // Whoever walks or jumps goes through it.
@@ -297,7 +335,7 @@ mod tests {
         {
             let mut effects = Effects::new(6);
             let shown = (&mut { Rng::POWER_ON }, &mut effects, &mut Asked::default());
-            one.step(&program, camera_x, &mut fighters, shown).unwrap();
+            one.step(&program, (stage::GUILE, camera_x), &mut fighters, shown).unwrap();
             assert_eq!((one.is_visible(false), one.is_visible(true)), (seen, step > 0));
         }
     }

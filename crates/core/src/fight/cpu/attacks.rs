@@ -1,6 +1,8 @@
 //! What the attacks of the computer have in common. Each character has its own ones in the
 //! original too.
 
+mod balrog;
+mod bison;
 mod blanka;
 mod chun_li;
 mod dhalsim;
@@ -8,6 +10,8 @@ mod guile;
 mod honda;
 mod numbered;
 mod ryu;
+mod sagat;
+mod vega;
 mod zangief;
 
 use super::{Fighter, World, draw_luck};
@@ -28,12 +32,20 @@ impl Fighter {
         kind: Attack,
         started: bool,
     ) -> Result<(), DataError> {
-        if (started || !self.character.style.is_numbered()) && self.hitstop > 0 {
+        // Vega and M. Bison look at the pause of a hit on their own.
+        let style = self.character.style;
+        let waits = started && style.is_numbered()
+            || !matches!(style, Style::Blanka | Style::Honda | Style::Vega | Style::Bison);
+        if waits && self.hitstop > 0 {
             self.hitstop -= 1;
             self.feel_hit();
             return Ok(());
         }
-        match self.character.style {
+        match style {
+            Style::Balrog => self.balrog_cpu(world, opponent, kind, started),
+            Style::Bison => self.bison_cpu(world, opponent, kind, started),
+            Style::Sagat => self.sagat_cpu(world, opponent, kind, started),
+            Style::Vega => self.vega_cpu(world, opponent, kind, started),
             Style::Blanka => self.blanka_cpu(world, opponent, kind, started),
             Style::ChunLi => self.chun_li_cpu(world, opponent, kind, started),
             Style::Guile => self.guile_cpu(world, opponent, kind, started),
@@ -55,6 +67,10 @@ impl Fighter {
                 let button = self.asked_button();
                 self.start_button_in_air(world, button)
             }
+            Style::Balrog => self.balrog_in_air(world),
+            Style::Bison => self.bison_in_air(world),
+            Style::Sagat => self.sagat_in_air(world),
+            Style::Vega => self.vega_in_air(world, opponent),
             Style::Ryu => self.ryu_cpu_in_air(world),
             Style::Guile => self.guile_cpu_in_air(world, opponent),
             Style::ChunLi => self.chun_li_cpu_in_air(world, opponent),
@@ -81,6 +97,12 @@ impl Fighter {
         } else {
             self.stand_again(world, opponent)
         }
+    }
+
+    /// The same, always standing.
+    fn end_special(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        self.forget_attack();
+        self.stand_again(world, opponent)
     }
 
     /// The same, falling on its feet.

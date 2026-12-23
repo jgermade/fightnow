@@ -260,6 +260,8 @@ pub(super) struct Plan {
     pub guards_low: bool,
     /// Only while the attack goes on, and not for some steps.
     guards_long: bool,
+    /// Vega flips away instead.
+    pub flips: bool,
     guard_steps: u8,
     pub jumps: bool,
     /// Relative to where it looks: forward, back or straight up.
@@ -443,9 +445,6 @@ impl Fighter {
                 self.load(program, order, count)?;
                 return Ok(result);
             }
-            if self.cpu.script.is_reacting && is_only_for_scripts(read) {
-                return Ok(Read::End);
-            }
             let read = if read != control::JUMP_ON_WALL {
                 read
             } else {
@@ -455,10 +454,14 @@ impl Fighter {
                         self.load(program, Order::Jump, 4)?;
                         return Ok(result);
                     }
-                    other if other.wrapping_sub(8) > 0x7F => other,
+                    // An order there is taken for the control with the same number.
+                    other if other.wrapping_sub(8) > 0x7F => other | control::START,
                     _ => control::IF_DIZZY,
                 }
             };
+            if self.cpu.script.is_reacting && is_only_for_scripts(read) {
+                return Ok(Read::End);
+            }
             if self.follow_control(world, opponent, read)? {
                 result = Read::OtherMode;
             }
@@ -902,6 +905,8 @@ impl Fighter {
                 self.cpu.plan.guards = true;
                 self.cpu.plan.guards_long = value & 0x80 != 0;
                 self.cpu.plan.guards_low = value & 0x7F != LOW;
+                self.cpu.plan.flips = value & 0x7F == LOW
+                    && self.character.style == crate::fight::fighter::Style::Vega;
                 self.cpu.plan.guard_steps = draw(world.program, world.rng, GUARD_STEPS)?;
                 self.cpu.script.phase = 2;
                 if !self.keeps_guarding(world, opponent) {
@@ -913,7 +918,7 @@ impl Fighter {
             2 if self.keeps_guarding(world, opponent) => return Ok(Progress::Going),
             _ => {}
         }
-        self.cpu.plan.guards = false;
+        (self.cpu.plan.guards, self.cpu.plan.flips) = (false, false);
         Ok(Progress::Done)
     }
 
@@ -927,6 +932,9 @@ impl Fighter {
         }
         if !self.cpu.plan.guards || !self.cpu.sight.is_threatened {
             return false;
+        }
+        if self.cpu.plan.flips {
+            return true;
         }
         self.cpu.plan.guard_steps = self.cpu.plan.guard_steps.wrapping_sub(1);
         self.cpu.plan.guard_steps != 0
