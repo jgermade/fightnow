@@ -16,6 +16,8 @@ const BISON_SECOND: [u32; 2] = [0x1044, 0xEFBB];
 const SAGAT_SECOND: [u32; 2] = [0x2210, 0xF77B];
 const BALROG_SECOND: [u32; 2] = [0xEEEF, 0x1110];
 const VEGA_SECOND: [u32; 2] = [0x0007, 0xFFF8];
+/// The same in *Champion Edition*, out of 32.
+const CHAMPION_VEGA_SECOND: [u32; 2] = [0x1084, 0xDEFB];
 /// Sagat laughs.
 const LAUGH: u16 = 0x4A;
 
@@ -204,7 +206,11 @@ impl Fighter {
                 self.advance_pose(program)?;
             }
             _ => {
-                let second = second(VEGA_SECOND, 16);
+                let second = if program.is_champion() {
+                    second(CHAMPION_VEGA_SECOND, 32)
+                } else {
+                    second(VEGA_SECOND, 16)
+                };
                 self.show_entry(program, VICTORY, second.into())?;
                 self.faces_right = opponent_at_right;
             }
