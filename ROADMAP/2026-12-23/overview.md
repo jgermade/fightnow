@@ -12,7 +12,7 @@ read from them. The repository contains nothing from Capcom.
 | Order | Game | MAME set | Board |
 |---|---|---|---|
 | 1 | *Street Fighter II: The World Warrior* | `sf2` (World 910522) | CPS1 |
-| 2 | *Super Street Fighter II* | `ssf2` (World 931005) | CPS2 |
+| 2 | *Super Street Fighter II* | `ssf2r1` (World 930911), which is the one that the user has | CPS2 |
 | 3 | *Street Fighter Alpha 3* | `sfa3`, `sfa3u` | CPS2 |
 
 **One at a time:** decided by the user on 2026-12-23. Nothing is started of a game until the one
@@ -151,8 +151,8 @@ to close it is open decision 5.)
 - [ ] Separate what is common to the games from what is only of the first one.
 - [ ] What the game changes and adds, compared with MAME as in the first one.
 
-**Needs:** a complete set. The one that the user has lacks `ssf2.key` and three files of the
-revision that MAME calls `ssf2`.
+**Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
+although the file is called `ssf2.zip`.
 
 ### 8. *Street Fighter Alpha 3*
 
