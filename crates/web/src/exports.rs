@@ -123,7 +123,14 @@ pub extern "C" fn waits_for_start() -> u32 {
 pub extern "C" fn set_wide(wide: u32) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
-        state.view.size().0
+        let (width, height) = state.view.size();
+        state.picture.resize(width * height * 4, 0);
+        if let Some(game) = &state.game
+            && let Err(error) = game.draw(state.view, &mut state.picture)
+        {
+            state.error = error.to_string();
+        }
+        width
     })
 }
 

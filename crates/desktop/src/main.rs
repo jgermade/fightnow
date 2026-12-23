@@ -13,7 +13,7 @@ use fightnow_core::{
     game::{Game, Match, View},
     rom::RomSet,
 };
-use menu::{Menu, Press, Request};
+use menu::{Menu, Press, Request, Style};
 use sdl3::{
     EventPump,
     dialog::{DialogFileFilter, show_open_file_dialog},
@@ -47,9 +47,17 @@ const TRIGGER: i16 = 8_192;
 /// The arcade monitor shows its pixels as 4:3.
 const WINDOW: (u32, u32) = (1152, 864);
 
-const TEXT: Color = Color::RGB(200, 204, 214);
-const CHOSEN: Color = Color::RGB(255, 214, 80);
-const SHADE: Color = Color::RGBA(8, 9, 14, 215);
+const TEXT: Color = Color::RGB(245, 246, 255);
+const BRIGHT: Color = Color::RGB(255, 210, 31);
+const FAINT: Color = Color::RGB(160, 184, 245);
+const BAR: Color = Color::RGB(36, 86, 208);
+const SHADE: Color = Color::RGBA(8, 12, 40, 200);
+
+/// The opponents of the arcade, one after another.
+const OPPONENTS: usize = 11;
+/// Behind the menu, the picture has a point for each square of this many, and is darker.
+const BLUR: usize = 8;
+const DARK: u32 = 3;
 
 fn main() -> ExitCode {
     match run() {
@@ -82,6 +90,29 @@ fn usual_places(last: Option<PathBuf>) -> Vec<PathBuf> {
     last.into_iter().chain(usual).filter(|path| path.is_file()).collect()
 }
 
+/// The picture without its details, so that the letters over it can be read.
+fn blurred(picture: &[u8], columns: usize) -> Vec<u8> {
+    let stride = columns * 4;
+    let (width, height) = (columns / BLUR, picture.len() / stride / BLUR);
+    let mut small = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0; 3];
+            for (i, sum) in sum.iter_mut().enumerate() {
+                for row in 0..BLUR {
+                    let start = (y * BLUR + row) * stride + x * BLUR * 4 + i;
+                    let points = picture[start..].iter().step_by(4).take(BLUR);
+                    *sum += points.map(|point| u32::from(*point)).sum::<u32>();
+                }
+            }
+            let points = (BLUR * BLUR) as u32 * DARK;
+            small.extend(sum.map(|sum| (sum / points) as u8));
+            small.push(255);
+        }
+    }
+    small
+}
+
 struct App {
     settings: Settings,
     saved: Settings,
@@ -90,6 +121,8 @@ struct App {
     /// The menu is open, and the game waits.
     paused: bool,
     game: Option<Game>,
+    /// What the game was started with, and whether with two players.
+    started: (Match, bool),
     gamepads: Vec<Gamepad>,
     /// What was held when the menu was closed. It does nothing until it is released.
     stale: u32,
@@ -103,6 +136,7 @@ impl App {
         let settings = Settings::read(&text.unwrap_or_default());
         Self {
             saved: settings.clone(),
+            started: (settings.playing(), settings.controls.two),
             settings,
             settings_path,
             menu: Menu::default(),
@@ -129,6 +163,7 @@ impl App {
         match load_game(path, self.settings.playing()) {
             Ok(game) => {
                 self.game = Some(game);
+                self.started = self.chosen();
                 self.menu.message.clear();
                 self.paused = false;
                 // The working folder can be another one the next time.
@@ -140,6 +175,34 @@ impl App {
                 self.pause();
             }
         }
+    }
+
+    fn chosen(&self) -> (Match, bool) {
+        (self.settings.playing(), self.settings.controls.two)
+    }
+
+    /// Starts the game again, with what was chosen in the menu.
+    fn restart(&mut self) {
+        let Some(game) = &mut self.game else { return };
+        if let Err(error) = game.set_match(self.settings.playing()) {
+            self.menu.message = error.to_string();
+            self.game = None;
+            self.pause();
+            return;
+        }
+        self.started = self.chosen();
+        self.paused = false;
+    }
+
+    /// Tells the menu how the game is.
+    fn tell_menu(&mut self) {
+        self.menu.has_game = self.game.is_some();
+        self.menu.changed = self.started != self.chosen();
+        self.menu.opponent = self
+            .game
+            .as_ref()
+            .and_then(Game::ladder)
+            .map(|ladder| (ladder.beaten() + 1, OPPONENTS));
     }
 
     fn pause(&mut self) {
@@ -188,6 +251,11 @@ impl App {
 
     /// What an event does in the menu.
     fn use_menu(&mut self, event: &Event) -> Option<Request> {
+        match event {
+            Event::KeyDown { .. } => self.menu.pad = false,
+            Event::GamepadButtonDown { .. } => self.menu.pad = true,
+            _ => {}
+        }
         let press = match *event {
             Event::KeyDown { scancode: Some(key), repeat, .. } => {
                 if !repeat && self.menu.key(key, &mut self.settings) {
@@ -200,6 +268,7 @@ impl App {
                     Scancode::Right => Press::Right,
                     Scancode::Return | Scancode::KpEnter if !repeat => Press::Accept,
                     Scancode::Escape if !repeat => Press::Back,
+                    Scancode::C if !repeat => Press::Picture,
                     _ => return None,
                 }
             }
@@ -213,7 +282,9 @@ impl App {
                     Button::DPadLeft => Press::Left,
                     Button::DPadRight => Press::Right,
                     Button::South => Press::Accept,
-                    Button::East | Button::Start => Press::Back,
+                    Button::East => Press::Back,
+                    Button::Start => return Some(Request::Play),
+                    Button::West => Press::Picture,
                     _ => return None,
                 }
             }
@@ -242,6 +313,7 @@ impl App {
         &self,
         canvas: &mut WindowCanvas,
         texture: &mut Texture,
+        blur: &mut Texture,
         picture: &[u8],
     ) -> Result<(), Failure> {
         canvas.set_draw_color(Color::BLACK);
@@ -256,27 +328,44 @@ impl App {
             let h = height.min(width / ratio);
             let w = h * ratio;
             let place = FRect::new((width - w) / 2.0, (height - h) / 2.0, w, h);
-            canvas.copy(texture, None, place)?;
+            if self.paused && !self.menu.bar {
+                blur.update(None, &blurred(picture, columns), columns / BLUR * 4)?;
+                canvas.copy(blur, None, place)?;
+            } else {
+                canvas.copy(texture, None, place)?;
+            }
         }
         if self.paused {
-            canvas.set_blend_mode(BlendMode::Blend);
-            canvas.set_draw_color(SHADE);
-            canvas.fill_rect(None)?;
             // The letters of SDL have 8 by 8 pixels.
             let size = (8.0 * menu::SIZE.0 as f32, 8.0 * menu::SIZE.1 as f32);
             let scale = (width / size.0).min(height / size.1);
             let scale = if scale > 1.0 { scale.floor() } else { scale };
-            let start = (width / scale - size.0, height / scale - size.1);
+            let start =
+                [width / scale - size.0, height / scale - size.1].map(|rest| (rest / 2.0).floor());
             canvas.set_scale(scale, scale)?;
-            let has_rom = self.game.is_some();
-            for text in self.menu.texts(&self.settings, self.gamepads.len(), has_rom) {
-                canvas.set_draw_color(if text.chosen { CHOSEN } else { TEXT });
-                let x = (start.0 / 2.0).floor() + 8.0 * text.at.0 as f32;
-                let y = (start.1 / 2.0).floor() + 8.0 * text.at.1 as f32;
-                canvas.draw_debug_text(&text.text, (x, y))?;
-                if text.chosen {
-                    canvas.draw_debug_text(">", (x - 12.0, y))?;
+            if self.menu.bar {
+                canvas.set_blend_mode(BlendMode::Blend);
+                canvas.set_draw_color(SHADE);
+                let top = start[1] + 8.0 * 21.0;
+                canvas.fill_rect(FRect::new(0.0, top, width / scale, height / scale - top))?;
+            }
+            for text in self.menu.texts(&self.settings, self.gamepads.len()) {
+                let x = start[0] + 8.0 * text.at.0 as f32;
+                let y = start[1] + 8.0 * text.at.1 as f32;
+                if text.style == Style::Chosen {
+                    canvas.set_draw_color(BAR);
+                    let width = 8.0 * text.text.len() as f32 + 8.0;
+                    canvas.fill_rect(FRect::new(x - 4.0, y - 3.0, width, 13.0))?;
                 }
+                canvas.set_draw_color(match text.style {
+                    Style::Title | Style::Normal | Style::Chosen => TEXT,
+                    Style::Bright => BRIGHT,
+                    Style::Faint => FAINT,
+                });
+                let size = if text.style == Style::Title { 2.0 } else { 1.0 };
+                canvas.set_scale(scale * size, scale * size)?;
+                canvas.draw_debug_text(&text.text, (x / size, y / size))?;
+                canvas.set_scale(scale, scale)?;
             }
             canvas.set_scale(1.0, 1.0)?;
         }
@@ -304,7 +393,10 @@ fn run() -> Result<(), Failure> {
         let (columns, rows) = (width as u32, height as u32);
         let mut texture = creator.create_texture_streaming(PixelFormat::RGBA32, columns, rows)?;
         texture.set_scale_mode(ScaleMode::Nearest);
-        Ok((texture, vec![0; width * height * 4]))
+        let small = [columns, rows].map(|size| size / BLUR as u32);
+        let mut blur = creator.create_texture_streaming(PixelFormat::RGBA32, small[0], small[1])?;
+        blur.set_scale_mode(ScaleMode::Linear);
+        Ok((texture, blur, vec![0; width * height * 4]))
     };
 
     let mut app = App::new();
@@ -326,12 +418,13 @@ fn run() -> Result<(), Failure> {
     }
 
     let mut view = app.view();
-    let (mut texture, mut picture) = screen(view)?;
+    let (mut texture, mut blur, mut picture) = screen(view)?;
     let mut events = sdl.event_pump()?;
     let (send_path, chosen_path) = mpsc::channel();
     let mut fullscreen = false;
     let (mut before, mut pending) = (Instant::now(), Duration::ZERO);
     loop {
+        app.tell_menu();
         while let Some(event) = events.poll_event() {
             let was_paused = app.paused;
             let request = match &event {
@@ -369,14 +462,7 @@ fn run() -> Result<(), Failure> {
             };
             match request {
                 Some(Request::Play) if app.game.is_some() => app.paused = false,
-                Some(Request::Restart) => {
-                    let playing = app.settings.playing();
-                    match app.game.as_mut().map(|game| game.set_match(playing)) {
-                        Some(Ok(())) => app.paused = false,
-                        Some(Err(error)) => app.menu.message = error.to_string(),
-                        None => {}
-                    }
-                }
+                Some(Request::Restart) => app.restart(),
                 Some(Request::Play) | None => {}
                 Some(Request::ChooseRom) => {
                     let filters = [DialogFileFilter { name: "ROM set", pattern: "zip" }];
@@ -424,17 +510,10 @@ fn run() -> Result<(), Failure> {
         let mut changed = view != app.view();
         if changed {
             view = app.view();
-            (texture, picture) = screen(view)?;
+            (texture, blur, picture) = screen(view)?;
         }
-        let playing = app.settings.playing();
-        if !app.paused
-            && let Some(game) = &mut app.game
-            && game.playing() != playing
-            && let Err(error) = game.set_match(playing)
-        {
-            app.menu.message = error.to_string();
-            app.game = None;
-            app.pause();
+        if !app.paused && app.started != app.chosen() {
+            app.restart();
         }
         while pending >= frame {
             pending -= frame;
@@ -455,11 +534,27 @@ fn run() -> Result<(), Failure> {
         if let Some(game) = app.game.as_ref().filter(|_| changed) {
             game.draw(view, &mut picture)?;
         }
-        app.draw(&mut canvas, &mut texture, &picture)?;
+        app.tell_menu();
+        app.draw(&mut canvas, &mut texture, &mut blur, &picture)?;
         // Some systems do not wait for the monitor, for example with the window hidden.
         let spent = before.elapsed();
         if spent < Duration::from_millis(3) {
             std::thread::sleep(Duration::from_millis(4) - spent);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_behind_the_menu_is_small_and_dark() {
+        // Half red and half white.
+        let row = [[240, 0, 0, 255]; 16].into_iter().chain([[240; 4]; 16]);
+        let picture: Vec<u8> = (0..24).flat_map(|_| row.clone().flatten()).collect();
+        let small = blurred(&picture, 32);
+        assert_eq!(small.len(), 4 * 3 * 4);
+        assert_eq!(small[4..12], [80, 0, 0, 255, 80, 80, 80, 255]);
     }
 }

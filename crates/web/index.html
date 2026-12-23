@@ -8,7 +8,7 @@
 <title>fightnow</title>
 <style>
   :root { color-scheme: dark; --panel: #14206b; --deep: #0b1445; --light: #f5f6ff; --soft: #b9c2f5;
-    --mark: #ffd21f; --punch: #2f7bff; --kick: #e5304a; --ratio: calc(4 / 3);
+    --mark: #ffd21f; --note: #a9c8ff; --punch: #2f7bff; --kick: #e5304a; --ratio: calc(4 / 3);
     --top: env(safe-area-inset-top, 0px); --right: env(safe-area-inset-right, 0px);
     --bottom: env(safe-area-inset-bottom, 0px); --left: env(safe-area-inset-left, 0px); }
   /* The arcade monitor shows the 384x224 pixels as 4:3. The 512 of the wide view are 16:9. */
@@ -98,39 +98,61 @@
   #machine kbd.held { background: var(--mark) !important; color: #000; }
   .touch #machine, .touch .for-keys { display: none; }
 
-  /* The menu, over the game. */
-  #menu { position: fixed; inset: 0; background: #000a; }
-  #sheet { box-sizing: border-box; width: min(100%, 34rem); height: 100%; overflow: auto;
-    background: var(--panel); overscroll-behavior: contain; scroll-padding: 4rem 0;
-    padding: calc(var(--top) + 1.5rem) calc(1rem + var(--right)) calc(var(--bottom) + 1.5rem)
-      calc(1rem + var(--left)); }
-  #sheet h2 { font-size: 2.4rem; line-height: 1; font-weight: 900; font-style: italic;
-    padding: 0 .8rem .8rem; }
-  #sheet h3 { font-size: 1.05rem; color: var(--soft); padding: 1.2rem .8rem .2rem; }
-  #sheet p { padding: .4rem .8rem; }
-  .row { box-sizing: border-box; width: 100%; min-height: 2.9rem; display: flex; align-items: center;
-    justify-content: space-between; gap: 1rem; padding: .3rem .8rem; border: 0; border-radius: .3rem;
-    background: none; text-align: left; font-size: 1.2rem; }
-  .row select, .row input[type=range] { max-width: 62%; border: 0; border-radius: .3rem;
-    background: var(--deep); padding: .35rem .6rem; font-size: 1.05rem; }
-  .row input[type=range] { padding: 0; width: 45%; accent-color: var(--mark); }
-  .row input[type=checkbox] { width: 1.5rem; height: 1.5rem; accent-color: var(--mark); }
-  .row select:disabled { opacity: .6; }
-  /* What is chosen is a bar, as in the menus of the machines. */
-  .row:focus, .row:focus-within { background: var(--mark); color: #000; outline: 0; }
-  .row:focus-within select { color: var(--light); }
-  .row :focus-visible { outline: 0; }
-  @media (hover: hover) { .row:hover:not(:focus, :focus-within) { background: #ffffff1c; } }
+  /* The menu, over the game: the picture stays behind, without its details. */
+  canvas { transition: filter .2s; }
+  .paused canvas { filter: blur(7px) brightness(.38); }
+  .paused.bar canvas { filter: none; }
+  .paused .round, .paused #start, .paused #pad, .paused #attacks { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) { canvas { transition: none; } }
+  #menu { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; gap: .6rem;
+    justify-items: center; padding: calc(var(--top) + 3vh) calc(var(--right) + 1rem)
+      calc(var(--bottom) + 2.5vh) calc(var(--left) + 1rem);
+    font-size: clamp(1.1rem, 2.9vh, 1.7rem); }
+  #sheet { box-sizing: border-box; width: min(100%, 27em); overflow: auto; display: grid;
+    align-content: safe center; overscroll-behavior: contain; scroll-padding: 2.5em 0; }
+  #sheet p { padding: .3rem 0; }
+  #menu header { text-align: center; }
+  #menu h2 { font-size: 2.2em; line-height: 1; font-weight: 900; font-style: italic; }
+  #menu h3 { font-size: 1em; color: var(--soft); padding: .5rem 0 .2rem; }
+  #menu footer { display: grid; justify-items: center; gap: .5rem; min-height: 4.6em;
+    align-content: end; text-align: center; }
+  #note { color: var(--note); font-style: italic; font-weight: 500; }
+  #hints { display: flex; flex-wrap: wrap; justify-content: center; gap: .2rem 1.4rem; }
+  #hints button { min-height: 2.75rem; padding: 0 .3rem; border: 0; background: none; }
+  #hints b { color: var(--mark); margin-right: .15em; }
+  .touch #hints button { padding: 0 1.2rem; background: var(--panel); border-radius: 2rem; }
+  .row { width: 100%; min-height: 1.95em; padding: 0; border: 0; background: none; text-align: center; }
+  .row:focus { color: var(--mark); outline: 0; }
+  @media (hover: hover) { button.row:hover { color: var(--mark); } }
+  .option { display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; position: relative;
+    text-align: left; cursor: pointer; }
+  .option > span:first-child { justify-self: start; padding: 0 .4em; }
+  .option:focus-within > span:first-child { background: var(--punch); }
+  /* What it has now is drawn apart, between two arrows. */
+  .option select { position: absolute; right: 0; width: 50%; opacity: 0; pointer-events: none; }
+  .value { display: flex; justify-content: center; align-items: center; gap: .1em; }
+  .value i { font-style: normal; color: var(--mark); padding: .25em .5em; visibility: hidden; }
+  .option:focus-within:not(.fixed) i, .touch .option:not(.fixed) i { visibility: visible; }
+  @media (hover: hover) { .option:hover:not(.fixed) i { visibility: visible; } }
+  .value.changed b { color: var(--mark); }
+  .value b { font-weight: inherit; white-space: nowrap; }
   .arcade .fight { display: none; }
-  .keys { display: grid; gap: .5rem; padding: .3rem .8rem; }
+  /* Only the chosen option, at the bottom, to see what it does to the picture. */
+  .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
+    background: #0b1445d8; z-index: -1; }
+  .bar #menu header { visibility: hidden; }
+  .bar #sheet { align-content: end; overflow: hidden; }
+  .bar .option:not(:focus-within) { height: 0; min-height: 0; overflow: hidden; }
+  .keys { display: grid; gap: .5rem; }
   .keys span { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-  .keys b { width: 5.2rem; }
-  .keys button { min-width: 2.9rem; min-height: 2.6rem; border: 0; border-radius: .3rem;
-    background: var(--deep); }
+  .keys b { width: 5.2em; font-weight: inherit; }
+  .keys button { min-width: 2.75rem; min-height: 2.5rem; border: 0; border-radius: .3rem;
+    background: #14206bd0; }
   .keys button:focus { background: var(--mark); color: #000; outline: 0; }
-  .moves { padding: .5rem .8rem; border-radius: .3rem; }
-  .moves:focus { background: var(--deep); outline: 0; }
-  #sheet .moves h3 { padding: 0; color: var(--light); }
+  .moves { padding: .4rem .6rem; font-size: .85em; }
+  .moves:focus { outline: 0; background: #14206bd0; }
+  #menu .moves h3 { padding: 0; }
+  .moves:focus h3 { color: var(--mark); }
   .moves dl { margin: .2rem 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: .15rem 1rem; }
   .moves dt { font-weight: 400; } .moves dd { margin: 0; }
 </style>
@@ -167,23 +189,26 @@
   <input type="file" id="file" accept=".zip" hidden>
 </section>
 
-<section id="menu" role="dialog" aria-modal="true" aria-label="Menu" hidden>
+<section id="menu" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+<header>
+  <h2 id="title"></h2>
+  <p id="status"></p>
+</header>
 <div id="sheet">
-  <div class="page" id="main">
-    <h2>Pause</h2>
+  <div class="page" id="main" data-title="Pause">
     <button class="row" id="resume">Go on playing</button>
-    <button class="row" id="restart">Start again</button>
-    <h3>Who plays</h3>
-    <label class="row">Game <select id="game">
-      <option value="arcade" selected>Arcade</option>
-      <option value="fight">Single fight</option>
-    </select></label>
-    <label class="row">Players <select id="players">
-      <option value="1" selected>One</option>
-      <option value="2">Two</option>
-    </select></label>
+    <button class="row" id="restart" data-note="The game of now is lost.">Start again</button>
+    <button class="row" data-page="game-page">Game</button>
+    <button class="row" data-page="picture-page">Picture and sound</button>
+    <button class="row" data-page="controls-page">Controls</button>
+    <button class="row" data-page="moves-page">Moves</button>
+    <button class="row" data-page="rom-page">ROM set</button>
+  </div>
+  <div class="page" id="game-page" data-title="Game" hidden>
+    <label class="row option" data-note=""><span>Game</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
+    <label class="row option" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
     <!-- The values are the numbers of the original. -->
-    <label class="row fight">Player 1 <select id="player-1">
+    <label class="row option fight" data-note=""><span>Player 1</span> <select id="player-1">
   <option value="0" selected>Ryu</option>
   <option value="4">Ken</option>
   <option value="3">Guile</option>
@@ -193,9 +218,9 @@
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
 </select></label>
-    <label class="row fight"><span id="opponent">Computer</span> <select id="player-2">
+    <label class="row option fight" data-note=""><span><span id="opponent">Computer</span></span> <select id="player-2">
   <option value="0">Ryu</option>
-  <option value="12" selected>Everyone, as in the arcade</option>
+  <option value="12" selected>Everyone</option>
   <option value="4">Ken</option>
   <option value="3">Guile</option>
   <option value="5">Chun-Li</option>
@@ -208,17 +233,8 @@
   <option value="9">Sagat</option>
   <option value="8">M. Bison</option>
 </select></label>
-    <label class="row" id="level-label">Level <select id="level">
-  <option value="0">0, the easiest</option>
-  <option>1</option>
-  <option>2</option>
-  <option value="3" selected>3, as in the arcade</option>
-  <option>4</option>
-  <option>5</option>
-  <option>6</option>
-  <option value="7">7, the hardest</option>
-</select></label>
-    <label class="row fight">Stage <select id="place">
+    <label class="row option" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+    <label class="row option fight" data-note=""><span>Stage</span> <select id="place">
   <option value="0">Ryu's</option>
   <option value="1">E. Honda's</option>
   <option value="2" selected>Blanka's</option>
@@ -231,38 +247,32 @@
   <option value="11">Vega's</option>
   <option value="9">Sagat's</option>
   <option value="8">M. Bison's</option>
-  <option value="12" hidden>That of each opponent</option>
+  <option value="12" hidden>Of each one</option>
 </select></label>
-    <h3>Screen and sound</h3>
-    <label class="row">Volume <input type="range" id="volume" min="0" max="100" step="5" value="100"></label>
-    <label class="row">Wide view <input type="checkbox" id="wide"></label>
-    <button class="row" id="fullscreen-row" hidden>Full screen</button>
-    <h3>Help</h3>
-    <button class="row" data-page="controls-page">Controls</button>
-    <button class="row" data-page="moves-page">Moves</button>
-    <h3>ROM set</h3>
-    <button class="row" id="change-rom">Choose another file</button>
-    <button class="row" id="forget-rom">Remove it from this browser</button>
-    <p id="status" class="small"></p>
-    <p class="small">The music chip is emulated with a translation of ymfm, by Aaron Giles
-      (<a href="LICENSE-ymfm.txt">license</a>).</p>
   </div>
-  <div class="page" id="controls-page" hidden>
-    <h2>Controls</h2>
-    <button class="row" data-page="main">Back</button>
-    <p id="help" role="status"></p>
+  <div class="page" id="picture-page" data-title="Picture and sound" hidden>
+    <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Wide view</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
+    <label class="row option" id="fullscreen-row" data-note=""><span>Full screen</span> <select id="fullscreen-option"><option value="" selected>Off</option><option value="on">On</option></select></label>
+    <label class="row option" data-note=""><span>Volume</span> <select id="volume"><option>0</option><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option selected>100</option></select></label>
+  </div>
+  <div class="page" id="controls-page" data-title="Controls" hidden>
     <div id="controls"></div>
     <button class="row" id="reset">Default controls</button>
-    <p class="small">Enter or 1 starts for the first player, and 2 for the second one. On a gamepad, the start
-      button; during a fight it opens the menu. A gamepad is found when you press one of its buttons.</p>
   </div>
-  <div class="page" id="moves-page" hidden>
-    <h2>Moves</h2>
-    <button class="row" data-page="main">Back</button>
-    <p>Facing right. Facing left, the other way around.</p>
-    <div id="moves"></div>
+  <div class="page" id="moves-page" data-title="Moves" hidden></div>
+  <div class="page" id="rom-page" data-title="ROM set" hidden>
+    <button class="row" id="change-rom"
+      data-note="The zip file that MAME calls sf2 (World 910522).">Choose another file</button>
+    <button class="row" id="forget-rom"
+      data-note="You will have to choose it again to play.">Remove it from this browser</button>
+    <a class="row small" href="LICENSE-ymfm.txt"
+      data-note="The music chip is emulated with a translation of ymfm, by Aaron Giles.">License of ymfm</a>
   </div>
 </div>
+<footer>
+  <p id="note" role="status"></p>
+  <div id="hints"></div>
+</footer>
 </section>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
@@ -385,6 +395,7 @@ const chosenMatch = () => [game.value, players.value, ...(isArcade() ? choices.s
 let playing = chosenMatch();
 function showChanges() {
   byId("resume").textContent = playing === chosenMatch() ? "Go on playing" : "Play with the changes";
+  showValues();
 }
 setMatch();
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
@@ -448,11 +459,11 @@ function showControls() {
 }
 
 // Changing a key or a button: the game stops until it is pressed.
-const help = document.getElementById("help");
 function stopWaiting() {
-  if (waiting) waiting.button.textContent = waiting.text;
+  if (!waiting) return;
+  waiting.button.textContent = waiting.text;
   waiting = undefined;
-  help.textContent = "Press one of these to change it.";
+  showNote();
 }
 function startWaiting(button, kind, set, action) {
   const again = waiting?.button === button;
@@ -460,7 +471,7 @@ function startWaiting(button, kind, set, action) {
   if (again) return;
   waiting = { button, text: button.textContent, kind, set, action, held: heldButtons() };
   button.textContent = "?";
-  help.textContent = `Press the new ${kind === "pads" ? "button" : "key"} for ${NAMES[action]}, ` +
+  byId("note").textContent = `Press the new ${kind === "pads" ? "button" : "key"} for ${NAMES[action]}, ` +
     "or Escape to leave it.";
   if (kind === "pads") requestAnimationFrame(watchGamepads);
 }
@@ -617,7 +628,8 @@ function changeFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {}); // it is played the same without it
 }
-for (const id of ["fullscreen", "fullscreen-row"]) byId(id).addEventListener("click", changeFullscreen);
+byId("fullscreen").addEventListener("click", changeFullscreen);
+byId("fullscreen-option").addEventListener("change", changeFullscreen);
 byId("fullscreen-row").hidden = !document.fullscreenEnabled;
 
 // What was held when the menu was closed does nothing until it is released.
@@ -648,6 +660,7 @@ function heldNow() {
 // The browser only lets a page make noise after the user does something in it.
 const volume = byId("volume");
 volume.value = kept("volume", value => typeof value === "number", 100);
+volume.value ||= 100; // the page had other steps
 let speaker, gain;
 async function openSpeaker() {
   if (speaker || !window.AudioWorkletNode) return; // it needs https, or this same machine
@@ -668,41 +681,107 @@ function play() {
 }
 const wake = () => { if (speaker && speaker.state !== "running") speaker.resume(); };
 for (const kind of ["keydown", "pointerdown", "pointerup"]) addEventListener(kind, wake);
-volume.addEventListener("input", () => { if (gain) gain.gain.value = volume.value / 100; });
 volume.addEventListener("change", () => {
-  keep("volume", volume.valueAsNumber);
+  if (gain) gain.gain.value = volume.value / 100;
+  keep("volume", Number(volume.value));
 });
 
 const wide = document.getElementById("wide");
-wide.checked = kept("wide", value => typeof value === "boolean", false);
+wide.value = kept("wide", value => typeof value === "boolean", false) ? "on" : "";
+function drawPicture() {
+  context.putImageData(new ImageData(
+    bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
+}
 function useView() {
-  // This also erases the canvas, until the next frame.
-  canvas.width = core.set_wide(wide.checked ? 1 : 0);
-  document.documentElement.classList.toggle("wide", wide.checked);
+  canvas.width = core.set_wide(wide.value ? 1 : 0); // this also erases it
+  document.documentElement.classList.toggle("wide", !!wide.value);
+  drawPicture();
 }
 useView();
 wide.addEventListener("change", () => {
-  keep("wide", wide.checked);
+  keep("wide", !!wide.value);
   useView();
 });
 
 // The menu. It is used with a mouse or a finger, with the keyboard, and with a gamepad.
+// What each option has now, drawn between two arrows.
+for (const row of document.querySelectorAll(".option")) {
+  const value = document.createElement("span");
+  value.className = "value";
+  value.ariaHidden = "true";
+  value.innerHTML = "<i>‹</i><b></b><i>›</i>";
+  row.append(value);
+}
+function showValues() {
+  for (const row of document.querySelectorAll(".option")) {
+    const select = row.querySelector("select"), value = row.querySelector(".value");
+    const usual = [...select.options].find(option => option.defaultSelected);
+    value.querySelector("b").textContent = select.selectedOptions[0]?.text ?? "";
+    value.classList.toggle("changed", select.value !== usual?.value && !select.disabled);
+    row.classList.toggle("fixed", select.disabled);
+  }
+}
+const NOTES = {
+  game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
+  players: () => alone() ? "Against the computer." : "One against the other.",
+  "player-2": () => fighters[1].value === "12" ? "One after another, as in the arcade." : "",
+};
+function showNote() {
+  const now = document.activeElement;
+  byId("note").textContent = NOTES[now.id]?.() ?? now.closest("[data-note]")?.dataset.note
+    ?? { "controls-page": "Choose one to change it.",
+      "moves-page": "Facing right. Facing left, the other way around." }[openedPage()] ?? "";
+  showHints();
+}
+// The buttons that do something now. They can be pressed here too.
+let used = "keys";
+function showHints() {
+  const [accept_, back_, bar_] = { keys: ["Enter", "Esc", "C"], pad: ["A", "B", "X"], hand: [] }[used];
+  const id = openedPage(), bar = page.classList.contains("bar"), hints = [];
+  if (used !== "hand" && id !== "moves-page") {
+    hints.push([accept_, ["main", "rom-page"].includes(id) ? "choose" : "change", accept]);
+  }
+  hints.push([back_, id === "main" ? "play" : "back", back]);
+  if (id === "picture-page" && !bar) hints.push([bar_, "see the picture", changeBar]);
+  byId("hints").replaceChildren(...hints.map(([key, what, use]) => {
+    const button = document.createElement("button"), name = document.createElement("b");
+    name.textContent = key ?? "";
+    button.append(name, " ", what[0].toUpperCase() + what.slice(1));
+    button.tabIndex = -1;
+    button.addEventListener("click", use);
+    return button;
+  }));
+}
+function use(what) {
+  if (used === what) return;
+  used = what;
+  if (!menu.hidden) showHints();
+}
+function changeBar() {
+  if (openedPage() !== "picture-page") return;
+  page.classList.toggle("bar");
+  if (!document.activeElement.matches("select")) places()[0].focus();
+  showNote();
+}
+
 const menu = byId("menu"), sheet = byId("sheet"), welcome = byId("welcome");
 function openMenu() {
   if (!running || !menu.hidden) return;
   menu.hidden = false;
+  page.classList.add("paused");
   keys = startHeld = startFrames = 0;
   byFinger.clear();
   showFingers();
   const opponent = core.opponent();
-  status.textContent = opponent ? `Opponent ${opponent} of 11.` : "";
-  status.hidden = !opponent;
+  status.textContent = opponent ? `Opponent ${opponent} of 11` : "";
+  byId("fullscreen-option").value = document.fullscreenElement ? "on" : "";
   showChanges();
   openPage("main");
 }
 function closeMenu() {
   stopWaiting();
   menu.hidden = true;
+  page.classList.remove("paused", "bar");
   document.activeElement?.blur();
   stale = heldNow();
   if (playing === chosenMatch()) return;
@@ -713,34 +792,35 @@ function closeMenu() {
 function openPage(id, from) {
   stopWaiting();
   for (const one of document.querySelectorAll(".page")) one.hidden = one.id !== id;
+  byId("title").textContent = byId(id).dataset.title;
+  status.hidden = id !== "main" || !status.textContent;
   sheet.scrollTop = 0;
   (from ? byId(id).querySelector(`[data-page="${from}"]`) : null ?? places()[0]).focus();
+  showNote();
 }
 const openedPage = () => document.querySelector(".page:not([hidden])").id;
-const back = () => openedPage() === "main" ? closeMenu() : openPage("main", openedPage());
+function back() {
+  if (page.classList.contains("bar")) changeBar();
+  else if (openedPage() === "main") closeMenu();
+  else openPage("main", openedPage());
+}
 for (const button of document.querySelectorAll("[data-page]")) {
-  button.addEventListener("click", () =>
-    button.dataset.page === "main" ? back() : openPage(button.dataset.page));
+  button.addEventListener("click", () => openPage(button.dataset.page));
 }
 // Everything that can be chosen in the page.
 function places() {
   return [...byId(openedPage()).querySelectorAll("button, select, input, a, [tabindex]")]
-    .filter(one => !one.disabled && one.offsetParent);
+    .filter(one => one.getClientRects().length);
 }
 // The nearest one in this direction, or the next value of a list.
 function go(x, y) {
   const now = document.activeElement;
+  if (x && now.matches("select:disabled")) return;
   if (x && now.matches("select")) {
     const options = [...now.options].filter(option => !option.disabled && !option.hidden);
     const at = options.indexOf(now.selectedOptions[0]);
     now.value = options[(at + x + options.length) % options.length].value;
-    now.dispatchEvent(new Event("change"));
-    return;
-  }
-  if (x && now.matches("[type=range]")) {
-    x > 0 ? now.stepUp() : now.stepDown();
-    now.dispatchEvent(new Event("input"));
-    now.dispatchEvent(new Event("change"));
+    now.dispatchEvent(new Event("change", { bubbles: true }));
     return;
   }
   const all = places(), center = one => {
@@ -748,6 +828,10 @@ function go(x, y) {
     return [box.left + box.width / 2, box.top + box.height / 2];
   };
   if (!all.includes(now)) { all[0].focus(); return; }
+  if (page.classList.contains("bar")) { // there is only one to be seen
+    all[(all.indexOf(now) + y + all.length) % all.length].focus();
+    return;
+  }
   const [left, top] = center(now);
   const far = one => {
     const [dx, dy] = center(one).map((at, i) => at - [left, top][i]);
@@ -761,29 +845,48 @@ function go(x, y) {
 }
 function useMenu(event) {
   const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.code];
+  use("keys");
   if (way) go(...way);
+  else if (event.code === "KeyC") { if (!event.repeat) changeBar(); }
   else if (event.code === "Escape") { if (!event.repeat) back(); }
-  else if (event.code === "Enter" && document.activeElement.matches("select, input")) accept();
+  else if (event.code === "Enter" && document.activeElement.matches("select")) accept();
   else return;
   event.preventDefault();
 }
 function accept() {
   const now = document.activeElement;
   if (now.matches("select")) go(1, 0);
-  else if (!now.matches("[type=range]")) now.click();
+  else now.click();
 }
-menu.addEventListener("click", event => { if (event.target === menu) closeMenu(); });
+// An option goes to its next value, or to the previous one with its first arrow.
+menu.addEventListener("click", event => {
+  const row = event.target.closest?.(".option");
+  if (!row || event.target.matches("select")) return;
+  event.preventDefault();
+  row.querySelector("select").focus();
+  go(event.target.matches("i:first-child") ? -1 : 1, 0);
+});
+menu.addEventListener("focusin", showNote);
+menu.addEventListener("change", () => { showValues(); showNote(); });
+// What is chosen stays so while something else is pressed.
+menu.addEventListener("mousedown", event => {
+  if (!event.target.closest(".keys, a")) event.preventDefault();
+});
+addEventListener("pointerdown", event => use(event.pointerType === "touch" ? "hand" : "keys"), true);
 byId("resume").addEventListener("click", closeMenu);
 byId("restart").addEventListener("click", () => {
   playing = undefined;
   closeMenu();
 });
 byId("open-menu").addEventListener("click", openMenu);
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) openMenu(); });
+document.addEventListener("fullscreenchange", () => {
+  byId("fullscreen-option").value = document.fullscreenElement ? "on" : "";
+  showValues();
+  if (!document.fullscreenElement) openMenu(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) openMenu(); });
 
 // What a gamepad does out of the fights. Its directions repeat while they are held.
-const MENU_BUTTONS = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, start: 9 };
+const MENU_BUTTONS = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, start: 9 };
 const REPEAT_AFTER = 400, REPEAT_EACH = 120; // milliseconds
 let padHeld = {};
 function watchMenuPads(now) {
@@ -801,12 +904,14 @@ function watchMenuPads(now) {
   }
 }
 function usePad(name) {
+  use("pad");
   if (!welcome.hidden) {
     if (["accept", "start"].includes(name) && !byId("play").hidden) byId("play").click();
   } else if (menu.hidden) {
     if (name === "start" && !core.waits_for_start()) openMenu();
   } else if (name === "accept") accept();
   else if (name === "back") back();
+  else if (name === "bar") changeBar();
   else if (name === "start") closeMenu();
   else go(...{ up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[name]);
 }
@@ -840,7 +945,7 @@ const MOVES = {
   Dhalsim: { "Fire that flies": "↓ ↘ → punch", "Fire that stays": "← ↙ ↓ ↘ → punch",
     Drill: "strong button at the top of a jump", Slide: "↓ and kick" },
 };
-byId("moves").append(...Object.entries(MOVES).map(([who, list]) => {
+byId("moves-page").append(...Object.entries(MOVES).map(([who, list]) => {
   const all = document.createElement("div"), name = document.createElement("h3");
   const table = document.createElement("dl");
   all.className = "moves";
@@ -859,6 +964,7 @@ let before = 0, pending = 0, running = false;
 function fail(text = failure()) {
   running = false;
   menu.hidden = true;
+  page.classList.remove("paused", "bar");
   welcome.hidden = false;
   message.textContent = text;
 }
@@ -877,8 +983,7 @@ function tick(now) {
   }
   if (!drawn) return;
   showStart();
-  context.putImageData(new ImageData(
-    bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
+  drawPicture();
 }
 requestAnimationFrame(tick);
 
@@ -911,6 +1016,7 @@ function begin() {
   if (!core.load_rom(Date.now() & 0xFFFF)) { rom = undefined; showRom(); fail(); return false; }
   welcome.hidden = true;
   menu.hidden = true;
+  page.classList.remove("paused", "bar");
   byId("open-menu").hidden = false;
   byId("fullscreen").hidden = !document.fullscreenEnabled;
   document.activeElement?.blur();
@@ -949,6 +1055,7 @@ addEventListener("drop", event => {
 });
 try { rom = await storage("readonly", files => files.get("rom")); } catch {}
 showRom();
+showValues();
 if (rom) byId("play").focus();
 </script>
 </html>

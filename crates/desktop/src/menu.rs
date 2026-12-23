@@ -5,10 +5,7 @@ use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
     settings::Settings,
 };
-use fightnow_core::{
-    fight::Rank,
-    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES},
-};
+use fightnow_core::game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES};
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -24,6 +21,8 @@ pub enum Press {
     Right,
     Accept,
     Back,
+    /// Leaves only the chosen option, to see the picture.
+    Picture,
 }
 
 /// What the menu cannot do by itself.
@@ -36,19 +35,45 @@ pub enum Request {
     Quit,
 }
 
-/// A piece of text: where it goes, and whether it is the chosen one.
+/// What a text is, for its color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// With letters of twice the size.
+    Title,
+    Normal,
+    /// The name of the chosen option, over a bar.
+    Chosen,
+    /// What is chosen, a value that is not the usual one, or something to look at.
+    Bright,
+    /// What helps to read the rest.
+    Faint,
+}
+
+/// A piece of text, and where it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub struct Text {
     pub at: (usize, usize),
     pub text: String,
-    pub chosen: bool,
+    pub style: Style,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Main,
+    Game,
+    Picture,
+    Controls,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
     Play,
     Restart,
+    Open(Page),
+    Rom,
+    Quit,
     /// The game of the arcade, or a single fight.
     Game,
     Players,
@@ -57,31 +82,11 @@ enum Item {
     /// How well the computer plays.
     Level,
     Stage,
-    Controls,
     Volume,
     Fullscreen,
     Wide,
-    Rom,
-    Quit,
 }
 
-/// Each one with its row of the screen.
-const ITEMS: [(Item, usize); 14] = [
-    (Item::Play, 3),
-    (Item::Restart, 4),
-    (Item::Game, 5),
-    (Item::Players, 6),
-    (Item::Character(0), 7),
-    (Item::Character(1), 8),
-    (Item::Level, 9),
-    (Item::Stage, 10),
-    (Item::Controls, 12),
-    (Item::Volume, 13),
-    (Item::Fullscreen, 14),
-    (Item::Wide, 15),
-    (Item::Rom, 17),
-    (Item::Quit, 19),
-];
 /// Names of the characters, by their numbers. The stages have the numbers of their owners.
 const NAMES: [&str; 12] = [
     "Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim", "M. Bison",
@@ -93,17 +98,30 @@ const VOLUME_STEP: u32 = 10;
 const RESET: usize = ACTIONS.len();
 const BACK: usize = RESET + 1;
 
+/// The middle of the values of the options.
+const VALUES: usize = 33;
+
 /// The menu.
 #[derive(Debug, Clone, Default)]
 pub struct Menu {
-    /// The page of the controls, with its row and its column, if it is open.
-    controls: Option<(usize, usize)>,
-    /// Row of the main page.
+    page: Page,
+    /// What is chosen in the page: its row, and its column in the one of the controls.
     row: usize,
+    column: usize,
+    /// Only the chosen option is seen, over the picture.
+    pub bar: bool,
     /// The next thing that is pressed is for this action.
     waiting: Option<(Device, usize)>,
     /// Something that went wrong.
     pub message: String,
+    /// There is a game to play.
+    pub has_game: bool,
+    /// The game starts again with what was chosen.
+    pub changed: bool,
+    /// The opponent of now, of how many.
+    pub opponent: Option<(usize, usize)>,
+    /// It is being used with a gamepad.
+    pub pad: bool,
 }
 
 fn name(number: u32) -> &'static str {
@@ -120,7 +138,40 @@ fn next(numbers: &[u32], now: u32, back: bool) -> u32 {
 impl Menu {
     /// Opens it at the start.
     pub fn open(&mut self) {
-        *self = Self { message: core::mem::take(&mut self.message), ..Self::default() };
+        self.go(Page::Main);
+    }
+
+    fn go(&mut self, page: Page) {
+        (self.page, self.row, self.column, self.bar) = (page, 0, 0, false);
+    }
+
+    fn back(&mut self) {
+        let from = self.page;
+        self.go(Page::Main);
+        let items = self.items(&Settings::default());
+        self.row = items.iter().position(|item| *item == Item::Open(from)).unwrap_or(0);
+    }
+
+    /// What can be chosen in the page. That of the controls is another thing.
+    fn items(&self, settings: &Settings) -> Vec<Item> {
+        match self.page {
+            Page::Main => {
+                let pages = [Page::Game, Page::Picture, Page::Controls].map(Item::Open);
+                let play: &[_] =
+                    if self.has_game { &[Item::Play, Item::Restart] } else { &[Item::Rom] };
+                let rom = self.has_game.then_some(Item::Rom);
+                play.iter().copied().chain(pages).chain(rom).chain([Item::Quit]).collect()
+            }
+            // In the arcade the characters are chosen in the game.
+            Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
+            Page::Game => {
+                let level = (!settings.controls.two).then_some(Item::Level);
+                let first = [Item::Game, Item::Players, Item::Character(0), Item::Character(1)];
+                first.into_iter().chain(level).chain([Item::Stage]).collect()
+            }
+            Page::Picture => vec![Item::Wide, Item::Fullscreen, Item::Volume],
+            Page::Controls => Vec::new(),
+        }
     }
 
     /// A key, before it is used to go around the menu. Returns whether it was for an action.
@@ -155,14 +206,16 @@ impl Menu {
         if self.waiting.is_some() {
             return None;
         }
-        if let Some((row, column)) = &mut self.controls {
+        if self.page == Page::Controls {
+            let (row, column) = (&mut self.row, &mut self.column);
             match press {
                 Press::Up => *row = (*row + BACK) % (BACK + 1),
                 Press::Down => *row = (*row + 1) % (BACK + 1),
                 Press::Left | Press::Right => *column = 1 - *column,
-                Press::Back => self.controls = None,
+                Press::Back => self.back(),
+                Press::Picture => {}
                 Press::Accept if *row == RESET => settings.controls.reset(),
-                Press::Accept if *row == BACK => self.controls = None,
+                Press::Accept if *row == BACK => self.back(),
                 Press::Accept => {
                     let (_, device) = settings.controls.devices(pads)[*column];
                     if matches!(device, Device::Keys(_)) || *row >= FIRST_ATTACK {
@@ -172,15 +225,21 @@ impl Menu {
             }
             return None;
         }
-        let (item, _) = ITEMS[self.row];
-        match (press, item) {
-            (Press::Up, _) => self.row = (self.row + ITEMS.len() - 1) % ITEMS.len(),
-            (Press::Down, _) => self.row = (self.row + 1) % ITEMS.len(),
+        let items = self.items(settings);
+        let count = items.len();
+        match (press, items[self.row.min(count - 1)]) {
+            (Press::Up, _) => self.row = (self.row + count - 1) % count,
+            (Press::Down, _) => self.row = (self.row + 1) % count,
+            (Press::Picture, _) => self.bar = self.page == Page::Picture && !self.bar,
+            (Press::Back, _) if self.bar => self.bar = false,
+            (Press::Back, _) if self.page != Page::Main => self.back(),
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
+            (Press::Accept, Item::Restart) => return Some(Request::Restart),
+            (Press::Accept, Item::Open(page)) => self.go(page),
+            (Press::Accept, Item::Rom) => return Some(Request::ChooseRom),
+            (Press::Accept, Item::Quit) => return Some(Request::Quit),
             (_, Item::Game) => settings.arcade ^= true,
             (_, Item::Players) => settings.change_players(),
-            // They are chosen in the game.
-            (_, Item::Character(_) | Item::Stage) if settings.arcade => {}
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
                 let bosses = if plays { BOSSES.as_slice() } else { &[] };
@@ -209,111 +268,196 @@ impl Menu {
             (Press::Right, Item::Volume) => {
                 settings.volume = (settings.volume + VOLUME_STEP).min(100);
             }
-            (Press::Accept, Item::Restart) => return Some(Request::Restart),
-            (Press::Accept, Item::Controls) => self.controls = Some((0, 0)),
-            (Press::Accept, Item::Rom) => return Some(Request::ChooseRom),
-            (Press::Accept, Item::Quit) => return Some(Request::Quit),
             _ => {}
         }
         None
     }
 
     /// What it says.
-    pub fn texts(&self, settings: &Settings, pads: usize, has_rom: bool) -> Vec<Text> {
+    pub fn texts(&self, settings: &Settings, pads: usize) -> Vec<Text> {
         let mut texts = Vec::new();
-        let mut put = |x, y, text: String, chosen| texts.push(Text { at: (x, y), text, chosen });
-        if let Some((row, column)) = self.controls {
-            put(2, 2, "CONTROLS".into(), false);
-            for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
-                let x = 17 + 16 * i;
-                let who = if settings.arcade {
-                    format!("Player {}", player + 1)
-                } else {
-                    name(settings.characters[player]).into()
-                };
-                put(x, 4, who, false);
-                let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
-                put(x, 5, kind.into(), false);
-                for action in 0..ACTIONS.len() {
-                    let name = if self.waiting == Some((device, action)) {
-                        "Press..".into()
-                    } else {
-                        settings.controls.name(device, action)
+        let mut put = |x, y, text: &str, style| {
+            texts.push(Text { at: (x, y), text: text.into(), style });
+        };
+        let middle = |text: &str| SIZE.0.saturating_sub(text.len()) / 2;
+        let items = self.items(settings);
+        if !self.bar {
+            let title = match self.page {
+                Page::Main if self.has_game => "Pause",
+                Page::Main => "fightnow",
+                page => page_name(page),
+            };
+            put(SIZE.0 / 2 - title.len(), 2, title, Style::Title);
+        }
+        match self.page {
+            Page::Controls => self.controls(settings, pads, &mut put),
+            Page::Main => {
+                if let Some((now, all)) = self.opponent {
+                    let text = format!("Opponent {now} of {all}");
+                    put(middle(&text), 5, &text, Style::Faint);
+                }
+                for (i, item) in items.iter().enumerate() {
+                    let text = match item {
+                        Item::Play if self.changed => "Play with the changes",
+                        Item::Play => "Go on playing",
+                        Item::Restart => "Start again",
+                        Item::Open(page) => page_name(*page),
+                        Item::Rom if self.has_game => "Choose another ROM set",
+                        Item::Rom => "Choose the ROM set",
+                        _ => "Quit",
                     };
-                    let name = name.chars().take(15).collect();
-                    put(x, 7 + action, name, (row, column) == (action, i));
+                    let style = if i == self.row { Style::Bright } else { Style::Normal };
+                    put(middle(text), SIZE.1 / 2 - items.len() + 2 * i, text, style);
                 }
             }
-            for (i, (name, _)) in ACTIONS.iter().enumerate() {
-                put(2, 7 + i, (*name).into(), false);
+            _ => {
+                for (i, item) in items.iter().enumerate() {
+                    let chosen = i == self.row;
+                    if self.bar && !chosen {
+                        continue;
+                    }
+                    let y = if self.bar { 22 } else { 7 + 2 * i };
+                    let (name, value) = option(*item, settings);
+                    put(8, y, name, if chosen { Style::Chosen } else { Style::Normal });
+                    let usual = option(*item, &Settings::default()).1 == value;
+                    let x = VALUES - value.len() / 2;
+                    put(x, y, &value, if usual { Style::Normal } else { Style::Bright });
+                    if chosen {
+                        put(x - 2, y, "<", Style::Bright);
+                        put(x + value.len() + 1, y, ">", Style::Bright);
+                    }
+                }
             }
-            put(2, 18, "Default controls".into(), row == RESET);
-            put(2, 20, "Done".into(), row == BACK);
-            let help = match self.waiting {
-                Some((Device::Keys(_), _)) => "Press the new key. Escape: leave it",
-                Some(_) => "Press the new button. Escape: leave it",
-                None => "Arrows and Enter: change. Escape: go back",
-            };
-            put(2, 25, help.into(), false);
-            return texts;
         }
-        put(2, 2, "FIGHTNOW".into(), false);
-        for (i, (item, y)) in ITEMS.into_iter().enumerate() {
-            let text = match item {
-                Item::Play if has_rom => "Play".into(),
-                Item::Play => "Play (choose the ROM set first)".into(),
-                Item::Restart => "Start again".into(),
-                Item::Game if settings.arcade => "Game: the arcade, from the title".into(),
-                Item::Game => "Game: choose who fights here".into(),
-                Item::Character(player) if settings.arcade => {
-                    let who =
-                        if player == 1 && !settings.controls.two { "Computer" } else { "Player" };
-                    let number =
-                        if who == "Player" { format!(" {}", player + 1) } else { String::new() };
-                    format!("{who}{number}: chosen in the game")
-                }
-                Item::Stage if settings.arcade => "Stage: that of each opponent".into(),
-                Item::Players if settings.controls.two => "Players: two".into(),
-                Item::Players => "Players: one, against the computer".into(),
-                Item::Character(1) if settings.characters[1] == EVERYONE => {
-                    "Computer: everyone, as in the arcade".into()
-                }
-                Item::Character(1) if !settings.controls.two => {
-                    format!("Computer: {}", name(settings.characters[1]))
-                }
-                Item::Character(player) => {
-                    format!("Player {}: {}", player + 1, name(settings.characters[player]))
-                }
-                Item::Level if settings.controls.two && !settings.arcade => {
-                    "Level: only for the computer".into()
-                }
-                Item::Level if settings.level == Rank::USUAL => {
-                    format!("Level: {} (as in the arcade)", settings.level)
-                }
-                Item::Level => format!("Level: {} of {HARDEST}", settings.level),
-                Item::Stage if settings.characters[1] == EVERYONE => {
-                    "Stage: that of each opponent".into()
-                }
-                Item::Stage if settings.has_own_stage() => {
-                    format!("Stage: {}'s, as in the arcade", name(settings.characters[1]))
-                }
-                Item::Stage => format!("Stage: {}'s", name(settings.stage)),
-                Item::Controls => "Controls".into(),
-                Item::Volume => format!("Volume: {}", settings.volume),
-                Item::Fullscreen if settings.fullscreen => "Full screen: yes".into(),
-                Item::Fullscreen => "Full screen: no".into(),
-                Item::Wide if settings.wide => "Wide view: yes (16:9)".into(),
-                Item::Wide => "Wide view: no (as in the arcade)".into(),
-                Item::Rom => "Choose the ROM set".into(),
-                Item::Quit => "Quit".into(),
-            };
-            put(2, y, text, i == self.row);
+        if !self.bar && self.page != Page::Controls {
+            for (y, line) in (20..24).zip(wrap(&self.message, SIZE.0 - 4)) {
+                put(2, y, &line, Style::Bright);
+            }
         }
-        for (y, line) in (21..25).zip(wrap(&self.message, SIZE.0 - 4)) {
-            put(2, y, line, false);
+        if let Some(item) = items.get(self.row) {
+            let note = note(*item, settings);
+            put(middle(note), 24, note, Style::Faint);
         }
-        put(2, 25, "Arrows and Enter: change. Escape: play".into(), false);
+        if self.waiting.is_none() {
+            self.keys(&mut put);
+        }
         texts
+    }
+
+    /// The buttons that do something now.
+    fn keys(&self, put: &mut impl FnMut(usize, usize, &str, Style)) {
+        let [accept, back, picture] =
+            if self.pad { ["A", "B", "X"] } else { ["Enter", "Esc", "C"] };
+        let keys = match self.page {
+            Page::Main if self.has_game => vec![(accept, "choose"), (back, "play")],
+            Page::Main => vec![(accept, "choose")],
+            _ if self.bar => vec![(accept, "change"), (back, "back")],
+            Page::Picture => vec![(accept, "change"), (back, "back"), (picture, "see the picture")],
+            _ => vec![(accept, "change"), (back, "back")],
+        };
+        let length = |(key, what): &(&str, &str)| key.len() + 1 + what.len();
+        let all = keys.iter().map(length).sum::<usize>() + 3 * (keys.len() - 1);
+        let mut x = (SIZE.0 - all) / 2;
+        for one in keys {
+            put(x, 26, one.0, Style::Bright);
+            put(x + one.0.len() + 1, 26, one.1, Style::Normal);
+            x += length(&one) + 3;
+        }
+    }
+
+    fn controls(
+        &self,
+        settings: &Settings,
+        pads: usize,
+        put: &mut impl FnMut(usize, usize, &str, Style),
+    ) {
+        let style = |chosen| if chosen { Style::Bright } else { Style::Normal };
+        for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
+            let x = 18 + 15 * i;
+            let who = if settings.arcade {
+                format!("Player {}", player + 1)
+            } else {
+                name(settings.characters[player]).into()
+            };
+            put(x, 5, &who, Style::Faint);
+            let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
+            put(x, 6, kind, Style::Faint);
+            for action in 0..ACTIONS.len() {
+                let name = if self.waiting == Some((device, action)) {
+                    "Press..".into()
+                } else {
+                    settings.controls.name(device, action)
+                };
+                let name: String = name.chars().take(14).collect();
+                put(x, 8 + action, &name, style((self.row, self.column) == (action, i)));
+            }
+        }
+        for (i, (name, _)) in ACTIONS.iter().enumerate() {
+            put(3, 8 + i, name, style(i == self.row));
+        }
+        put(3, 19, "Default controls", style(self.row == RESET));
+        put(3, 21, "Done", style(self.row == BACK));
+        let help = match self.waiting {
+            Some((Device::Keys(_), _)) => "Press the new key. Esc: leave it",
+            Some(_) => "Press the new button. Esc: leave it",
+            None => return,
+        };
+        put((SIZE.0 - help.len()) / 2, 24, help, Style::Bright);
+    }
+}
+
+fn page_name(page: Page) -> &'static str {
+    match page {
+        Page::Main => "Pause",
+        Page::Game => "Game",
+        Page::Picture => "Picture and sound",
+        Page::Controls => "Controls",
+    }
+}
+
+/// The name of an option, and what it has now.
+fn option(item: Item, settings: &Settings) -> (&'static str, String) {
+    let two = settings.controls.two;
+    let is = |on| if on { "on" } else { "off" };
+    match item {
+        Item::Game => ("Game", if settings.arcade { "arcade" } else { "single fight" }.into()),
+        Item::Players => ("Players", if two { "two" } else { "one" }.into()),
+        Item::Character(player) => {
+            let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
+            let number = settings.characters[player];
+            (who, if number == EVERYONE { "everyone" } else { name(number) }.into())
+        }
+        Item::Level => ("Level", settings.level.to_string()),
+        Item::Stage if settings.characters[1] == EVERYONE => ("Stage", "of each one".into()),
+        Item::Stage if settings.has_own_stage() => {
+            ("Stage", format!("{}'s", name(settings.characters[1])))
+        }
+        Item::Stage => ("Stage", format!("{}'s", name(settings.stage))),
+        Item::Volume => ("Volume", settings.volume.to_string()),
+        Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
+        Item::Wide => ("Wide view", is(settings.wide).into()),
+        _ => ("", String::new()),
+    }
+}
+
+/// What something is for.
+fn note(item: Item, settings: &Settings) -> &'static str {
+    match item {
+        Item::Restart if settings.arcade => "From the title. The game of now is lost",
+        Item::Restart => "From the first round",
+        Item::Rom => "The zip file that MAME calls sf2 (World 910522)",
+        Item::Game if settings.arcade => "From the title to the last opponent",
+        Item::Game => "You choose here who fights, and where",
+        Item::Players if settings.controls.two => "One against the other",
+        Item::Players => "Against the computer",
+        Item::Character(1) if settings.characters[1] == EVERYONE => {
+            "One after another, as in the arcade"
+        }
+        Item::Level => "How well the computer plays, from 0 to 7",
+        Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
+        Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
+        Item::Wide => "16:9, with more of the stage at the sides",
+        _ => "",
     }
 }
 
@@ -342,121 +486,194 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn chosen(menu: &Menu, settings: &Settings) -> Vec<String> {
-        let texts = menu.texts(settings, 0, true).into_iter();
-        texts.filter(|text| text.chosen).map(|text| text.text).collect()
+    fn chosen(menu: &Menu, settings: &Settings) -> String {
+        let texts = menu.texts(settings, 0);
+        let is_hint = |text: &Text| text.at.1 >= 23 && !menu.bar || text.style == Style::Title;
+        let first = |style| texts.iter().find(|text| !is_hint(text) && text.style == style);
+        let row = first(Style::Chosen).or_else(|| first(Style::Bright));
+        let row = row.unwrap().at.1;
+        let words = texts.iter().filter(|text| text.at.1 == row).map(|text| text.text.as_str());
+        words.collect::<Vec<_>>().join(" ")
+    }
+
+    fn open(page: Page) -> Menu {
+        Menu { page, has_game: true, ..Menu::default() }
     }
 
     fn quick() -> Settings {
         Settings { arcade: false, ..Settings::default() }
     }
 
-    #[test]
-    fn in_the_arcade_the_characters_are_chosen_in_the_game() {
-        let (mut menu, mut settings) = (Menu { row: 4, ..Menu::default() }, Settings::default());
-        menu.press(Press::Right, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Player 1: chosen in the game"]);
-        assert_eq!(settings, Settings::default());
-        menu.row = 2;
-        menu.press(Press::Accept, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Game: choose who fights here"]);
-        assert!(!settings.playing().arcade);
+    fn times(menu: &mut Menu, settings: &mut Settings, count: usize, press: Press) {
+        (0..count).for_each(|_| assert_eq!(menu.press(press, settings, 0), None));
     }
 
     #[test]
-    fn goes_around_the_main_page() {
-        let (mut menu, mut settings) = (Menu::default(), Settings::default());
-        assert_eq!(chosen(&menu, &settings), ["Play"]);
-        let mut press = |menu: &mut Menu, press| menu.press(press, &mut settings, 0);
-        assert_eq!(press(&mut menu, Press::Accept), Some(Request::Play));
-        press(&mut menu, Press::Down);
-        assert_eq!(press(&mut menu, Press::Accept), Some(Request::Restart));
-        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Up), None));
-        assert_eq!(press(&mut menu, Press::Accept), Some(Request::Quit));
-        (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
-        press(&mut menu, Press::Right);
-        press(&mut menu, Press::Down);
-        press(&mut menu, Press::Right);
-        press(&mut menu, Press::Down);
-        (0..4).for_each(|_| assert_eq!(press(&mut menu, Press::Right), None));
-        press(&mut menu, Press::Down);
-        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
-        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
-        press(&mut menu, Press::Right);
-        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
-        (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
-        assert_eq!((settings.controls.two, settings.volume), (true, 70));
+    fn in_the_arcade_the_characters_are_chosen_in_the_game() {
+        let (mut menu, mut settings) = (open(Page::Game), Settings::default());
+        assert_eq!(menu.items(&settings), [Item::Game, Item::Players, Item::Level]);
+        assert_eq!(chosen(&menu, &settings), "Game arcade < >");
+        menu.press(Press::Accept, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), "Game single fight < >");
+        assert!(!settings.playing().arcade);
+        assert_eq!(menu.items(&settings).len(), 6);
+    }
+
+    #[test]
+    fn goes_around_the_pages() {
+        let (mut menu, mut settings) = (open(Page::Main), Settings::default());
+        assert_eq!(chosen(&menu, &settings), "Go on playing");
+        assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::Play));
+        assert_eq!(menu.press(Press::Back, &mut settings, 0), Some(Request::Play));
+        times(&mut menu, &mut settings, 1, Press::Down);
+        assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::Restart));
+        times(&mut menu, &mut settings, 2, Press::Up);
+        assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::Quit));
+        times(&mut menu, &mut settings, 1, Press::Up);
+        assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::ChooseRom));
+        times(&mut menu, &mut settings, 2, Press::Up);
+        // Goes back to where it was.
+        times(&mut menu, &mut settings, 1, Press::Accept);
+        assert_eq!((menu.page, menu.row), (Page::Picture, 0));
+        times(&mut menu, &mut settings, 1, Press::Back);
+        assert_eq!(chosen(&menu, &settings), "Picture and sound");
+        // Without a game, the first thing is to choose it.
+        let menu = Menu::default();
+        assert_eq!(chosen(&menu, &settings), "Choose the ROM set");
+        assert!(!menu.items(&settings).contains(&Item::Play));
+    }
+
+    #[test]
+    fn changes_the_picture_while_it_is_seen() {
+        let (mut menu, mut settings) = (open(Page::Picture), Settings::default());
+        times(&mut menu, &mut settings, 1, Press::Picture);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert!(menu.bar && settings.wide);
+        assert_eq!(chosen(&menu, &settings), "Wide view on < >");
+        times(&mut menu, &mut settings, 1, Press::Up);
+        times(&mut menu, &mut settings, 3, Press::Left);
+        assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
+        times(&mut menu, &mut settings, 1, Press::Back);
+        assert_eq!((menu.bar, menu.page), (false, Page::Picture));
+        // The other pages change nothing that is seen.
+        let mut menu = open(Page::Game);
+        times(&mut menu, &mut settings, 1, Press::Picture);
+        assert!(!menu.bar);
+    }
+
+    #[test]
+    fn two_players_cannot_be_the_same_one() {
+        let (mut menu, mut settings) = (open(Page::Game), quick());
+        menu.row = 1;
+        times(&mut menu, &mut settings, 1, Press::Right);
+        menu.row = 2;
+        times(&mut menu, &mut settings, 4, Press::Right);
+        menu.row = 3;
+        times(&mut menu, &mut settings, 2, Press::Left);
+        menu.row = 4;
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert!(settings.controls.two);
         // Player 1 takes Ken from player 2, who then goes from Guile to E. Honda.
         assert_eq!((settings.characters, settings.stage), ([4, 1], STAGES[1]));
-        assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
     }
 
     #[test]
     fn the_computer_has_a_level_and_the_bosses() {
-        let (mut menu, mut settings) = (Menu { row: 5, ..Menu::default() }, quick());
-        assert_eq!(chosen(&menu, &settings), ["Computer: everyone, as in the arcade"]);
-        menu.row = 7;
-        menu.press(Press::Right, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Stage: that of each opponent"]);
-        menu.row = 5;
-        // Nobody fights against themselves.
-        (0..8).for_each(|_| assert_eq!(menu.press(Press::Right, &mut settings, 0), None));
-        assert_eq!(chosen(&menu, &settings), ["Computer: M. Bison"]);
-        // A boss does not leave his stage.
-        menu.row = 7;
-        menu.press(Press::Right, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Stage: M. Bison's, as in the arcade"]);
-        assert_eq!((settings.stage, settings.playing().stage), (0, 8));
-        menu.row = 5;
-        menu.press(Press::Down, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Level: 3 (as in the arcade)"]);
-        (0..4).for_each(|_| assert_eq!(menu.press(Press::Left, &mut settings, 0), None));
-        assert_eq!(chosen(&menu, &settings), ["Level: 7 of 7"]);
+        let (mut menu, mut settings) = (open(Page::Game), quick());
         menu.row = 3;
-        menu.press(Press::Accept, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), "Computer everyone < >");
         menu.row = 5;
-        assert_eq!(chosen(&menu, &settings), ["Player 2: Ken"]);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert_eq!(chosen(&menu, &settings), "Stage of each one < >");
+        menu.row = 3;
+        // Nobody fights against themselves.
+        times(&mut menu, &mut settings, 8, Press::Right);
+        assert_eq!(chosen(&menu, &settings), "Computer M. Bison < >");
+        // A boss does not leave his stage.
+        menu.row = 5;
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert_eq!(chosen(&menu, &settings), "Stage M. Bison's < >");
+        assert_eq!((settings.stage, settings.playing().stage), (0, 8));
+        menu.row = 4;
+        assert_eq!(chosen(&menu, &settings), "Level 3 < >");
+        times(&mut menu, &mut settings, 4, Press::Left);
+        assert_eq!(chosen(&menu, &settings), "Level 7 < >");
+        menu.row = 1;
+        times(&mut menu, &mut settings, 1, Press::Accept);
+        menu.row = 3;
+        assert_eq!(chosen(&menu, &settings), "Player 2 Ken < >");
+    }
+
+    #[test]
+    fn what_is_not_usual_is_bright() {
+        let (menu, mut settings) = (open(Page::Picture), Settings::default());
+        let volume = |settings: &Settings| {
+            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 11 && text.at.0 > 8)
+        };
+        assert_eq!(volume(&settings).unwrap().style, Style::Normal);
+        settings.volume = 50;
+        assert_eq!(volume(&settings).unwrap().style, Style::Bright);
     }
 
     #[test]
     fn changes_a_key_and_a_button() {
-        let (mut menu, mut settings) = (Menu::default(), Settings::default());
-        menu.controls = Some((4, 0));
-        assert_eq!(chosen(&menu, &settings), ["A"]);
+        let (mut menu, mut settings) = (open(Page::Controls), Settings::default());
+        let now = |menu: &Menu, settings: &Settings| {
+            let texts = menu.texts(settings, 0).into_iter();
+            texts.filter(|text| text.style == Style::Bright).map(|text| text.text).next().unwrap()
+        };
+        menu.row = 4;
+        assert_eq!(now(&menu, &settings), "A");
         assert!(!menu.key(Scancode::T, &mut settings));
         menu.press(Press::Accept, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), ["Press.."]);
+        assert_eq!(now(&menu, &settings), "Press..");
         // A button is not a key.
         assert!(menu.button(PadButton::LeftTrigger, &mut settings));
         assert!(menu.key(Scancode::T, &mut settings));
-        assert_eq!(chosen(&menu, &settings), ["T"]);
+        assert_eq!(now(&menu, &settings), "T");
         menu.press(Press::Right, &mut settings, 0);
         menu.press(Press::Accept, &mut settings, 0);
         assert!(menu.key(Scancode::T, &mut settings));
         assert!(menu.button(PadButton::LeftTrigger, &mut settings));
-        assert_eq!(chosen(&menu, &settings), ["LT"]);
+        assert_eq!(now(&menu, &settings), "LT");
         // The directions of a gamepad cannot be changed.
-        menu.controls = Some((0, 1));
+        (menu.row, menu.column) = (0, 1);
         menu.press(Press::Accept, &mut settings, 0);
         assert_eq!(menu.waiting, None);
-        menu.controls = Some((RESET, 1));
+        menu.row = RESET;
         menu.press(Press::Accept, &mut settings, 0);
         assert_eq!(settings, Settings::default());
+        menu.row = BACK;
+        menu.press(Press::Accept, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), "Controls");
     }
 
     #[test]
     fn everything_fits() {
-        let mut settings = Settings::default();
-        let mut menu = Menu { message: "word ".repeat(200) + &"é".repeat(90), ..Menu::default() };
-        for two in [false, true] {
-            settings.controls.two = two;
-            for controls in [None, Some((3, 0))] {
-                menu.controls = controls;
-                for text in menu.texts(&settings, 0, false) {
-                    assert!(
-                        text.at.0 + text.text.len() <= SIZE.0 && text.at.1 < SIZE.1,
-                        "{text:?}"
-                    );
+        let message = "word ".repeat(200) + &"é".repeat(90);
+        for i in 0..64 {
+            let on = |bit: u32| i >> bit & 1 == 1;
+            let mut settings = Settings { arcade: on(0), ..Settings::default() };
+            settings.controls.two = on(1);
+            if on(1) || on(2) {
+                settings.characters = [0, 1];
+            }
+            for page in [Page::Main, Page::Game, Page::Picture, Page::Controls] {
+                let mut menu = Menu { message: message.clone(), page, ..Menu::default() };
+                (menu.pad, menu.has_game, menu.changed) = (on(3), on(4), on(4));
+                menu.bar = on(5) && page == Page::Picture;
+                menu.opponent = Some((11, 11));
+                for row in 0..menu.items(&settings).len().max(1) {
+                    menu.row = row;
+                    let mut used = std::collections::HashSet::new();
+                    for text in menu.texts(&settings, 0) {
+                        let size = if text.style == Style::Title { 2 } else { 1 };
+                        for x in 0..size * text.text.chars().count() {
+                            let place = (text.at.0 + x, text.at.1);
+                            assert!(place.0 < SIZE.0 && place.1 < SIZE.1, "{text:?}");
+                            assert!(used.insert(place), "{text:?} is over something");
+                        }
+                    }
                 }
             }
         }
