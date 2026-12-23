@@ -628,7 +628,7 @@ mod tests {
         };
         let one = game.barrels.list.iter_mut().find(|one| one.active).unwrap();
         (one.resistance, one.settled) = (1, 1);
-        let blow = Blow { part: 0, at: one.position() };
+        let blow = Blow { part: 0, at: one.position(), weak: false };
         let effect = AttackEffect {
             claw: false,
             damage: 0,

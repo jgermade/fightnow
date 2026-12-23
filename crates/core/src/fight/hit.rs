@@ -257,24 +257,36 @@ pub(super) struct Blow {
     pub part: u8,
     /// The point between both boxes.
     pub at: (i16, i16),
+    /// Whether it also touches the weak box.
+    pub weak: bool,
 }
 
-/// Tests an attack against something that is not a player (`0x7E23A`).
+/// Tests an attack against somebody or something (`0x7E23A`).
 pub(super) fn blow(
     program: &Program,
     attack: (Anchor, CollisionBox),
     (at, boxes, pose): (Anchor, BoxTable, &Pose),
 ) -> Result<Option<Blow>, DataError> {
     let own = |kind: BoxKind| boxes.get(program, kind, pose.boxes[kind as usize]);
-    let own = [own(BoxKind::Head)?, own(BoxKind::Body)?, own(BoxKind::Legs)?];
+    let places = [own(BoxKind::Head)?, own(BoxKind::Body)?, own(BoxKind::Legs)?];
     let touch = |own: Option<CollisionBox>| {
         own.and_then(|own| overlap(attack, (at, own))).map(|(_, y)| y.abs())
     };
-    let Some(part) = place(own.map(touch)) else { return Ok(None) };
-    let (one, two) = (center(attack), own[usize::from(part)].map(|own| center((at, own))));
-    let two = two.unwrap_or(one);
-    let at = (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1));
-    Ok(Some(Blow { part, at }))
+    let Some(part) = place(places.map(touch)) else { return Ok(None) };
+    let one = center(attack);
+    let middle = |own: CollisionBox| {
+        let two = center((at, own));
+        (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1))
+    };
+    let mut point = places[usize::from(part)].map_or(one, middle);
+    // Looking for the weak box changes the point, even if the attack does not touch it.
+    let weak_box = own(BoxKind::Weak)?;
+    if let Some(own) = weak_box {
+        let (x, y) = middle(own);
+        let beside = (one.0 - center((at, own)).0).abs() > attack.1.half_width + own.half_width;
+        point = (x, if beside { point.1 } else { y });
+    }
+    Ok(Some(Blow { part, at: point, weak: touch(weak_box).is_some() }))
 }
 
 /// The same, but only the first time that each attack touches it. `last` is its number.
@@ -348,32 +360,8 @@ fn strike(
     rng: &mut Rng,
 ) -> Result<Option<Strike>, DataError> {
     let other = BoxTable::for_character(program, victim.character.index)?;
-    let touch = |kind: BoxKind| -> Result<Option<i16>, DataError> {
-        let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
-        Ok(own.and_then(|own| overlap(attack, (victim.anchor(), own))).map(|(_, y)| y.abs()))
-    };
-    let depths = [touch(BoxKind::Head)?, touch(BoxKind::Body)?, touch(BoxKind::Legs)?];
-    let Some(place) = place(depths) else { return Ok(None) };
-    let weak = touch(BoxKind::Weak)?.is_some();
-    let kind = [BoxKind::Head, BoxKind::Body, BoxKind::Legs][usize::from(place)];
-    let middle = |kind: BoxKind| -> Result<Option<(i16, i16)>, DataError> {
-        let own = other.get(program, kind, victim.pose.boxes[kind as usize])?;
-        Ok(own.map(|own| {
-            let (one, two) = (center(attack), center((victim.anchor(), own)));
-            (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1))
-        }))
-    };
-    let mut at = middle(kind)?.unwrap_or_default();
-    // Looking for the weak box changes the point, even if the attack does not touch it.
-    if let Some((x, y)) = middle(BoxKind::Weak)? {
-        let beside = other
-            .get(program, BoxKind::Weak, victim.pose.boxes[BoxKind::Weak as usize])?
-            .is_some_and(|own| {
-                let (one, two) = (center(attack), center((victim.anchor(), own)));
-                (one.0 - two.0).abs() > attack.1.half_width + own.half_width
-            });
-        at = (x, if beside { at.1 } else { y });
-    }
+    let blow = blow(program, attack, (victim.anchor(), other, &victim.pose))?;
+    let Some(Blow { part: place, at, weak }) = blow else { return Ok(None) };
 
     victim.hitstop = HITSTOP;
     let base = base_damage(program, effect, striker, victim)?;
@@ -594,6 +582,37 @@ mod tests {
         assert_eq!(place([Some(5), Some(5), Some(5)]), Some(1));
         assert_eq!(place([Some(5), Some(4), Some(6)]), Some(2));
         assert_eq!(place([Some(6), Some(4), Some(6)]), Some(0));
+    }
+
+    #[test]
+    fn the_weak_box_moves_the_point_of_a_blow() {
+        const TABLE: u32 = 0x100;
+        let mut data = alloc::vec![0; 0x400];
+        let mut put = |kind: BoxKind, entries: u16, own: [u8; 4]| {
+            data[TABLE as usize + 2 * kind as usize..][..2].copy_from_slice(&entries.to_be_bytes());
+            // The first entry of each kind is the one of index 1.
+            data[(TABLE + u32::from(entries)) as usize + 4..][..4].copy_from_slice(&own);
+        };
+        put(BoxKind::Body, 0x40, [0, 40, 20, 20]);
+        put(BoxKind::Weak, 0x80, [0, 80, 10, 10]);
+        let program = Program::new(data);
+        let boxes = BoxTable::at(TABLE);
+        let at = |x| Anchor { x, y: 0, faces_right: false };
+        let area = |y| CollisionBox { x: 0, y, half_width: 10, half_height: 10 };
+        let mut pose = Pose::default();
+        pose.boxes[BoxKind::Body as usize] = 1;
+        let hit = |pose: &Pose, x, y| {
+            let blow = blow(&program, (at(x), area(y)), (at(0), boxes, pose)).unwrap();
+            blow.map(|blow| (blow.at, blow.weak))
+        };
+        assert_eq!(hit(&pose, 10, 50), Some(((5, 45), false)));
+        pose.boxes[BoxKind::Weak as usize] = 1;
+        // Not touched, but over or under the attack.
+        assert_eq!(hit(&pose, 10, 50), Some(((5, 65), false)));
+        // Beside it, the height is still the one of the body.
+        assert_eq!(hit(&pose, 26, 50), Some(((13, 45), false)));
+        // Without touching any other, there is no blow.
+        assert_eq!(hit(&pose, 0, 80), None);
     }
 
     #[test]

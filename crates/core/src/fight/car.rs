@@ -547,7 +547,7 @@ mod tests {
                     spread_hurt: 0,
                     reaction: 0,
                 };
-                let blow = Blow { part, at: car.position };
+                let blow = Blow { part, at: car.position, weak: false };
                 car.suffer(&mut fighters[0], blow, effect, (None, true), &mut around).unwrap();
             }
             car.step(fighters, &mut Projectiles::new(), around).unwrap()
