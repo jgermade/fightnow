@@ -1080,7 +1080,7 @@ impl Stage {
                         lift: 0,
                         near: true,
                         faces_right: false,
-                        timer: matches!(object.kind, Kind::Torch(_)).then_some(pose.duration + 1),
+                        timer: matches!(object.kind, Kind::Torch(_)).then(|| pose.duration + 1),
                     });
                 }
                 Kind::Breakable(_) | Kind::Fight => {}
