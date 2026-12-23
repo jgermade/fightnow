@@ -24,6 +24,7 @@ mod motion;
 mod numbered;
 mod projectile;
 mod push;
+mod rank;
 mod scenery;
 pub(crate) mod score;
 mod ship;
@@ -54,6 +55,7 @@ use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
 use push::Contact;
+pub use rank::Rank;
 
 use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked, stage};
 use alloc::vec::Vec;
@@ -336,6 +338,8 @@ pub struct Fight {
     entrance: Entrance,
     /// See [`Fight::has_blue_flames`].
     blue_flames: bool,
+    /// See [`rank`](Self::rank).
+    rank: Option<Rank>,
     time: Clock,
     outcome: Option<Outcome>,
     /// See [`has_ended`](Self::has_ended).
@@ -399,6 +403,7 @@ impl Fight {
             waiting: false,
             entrance: Entrance::Waiting,
             blue_flames: false,
+            rank: None,
             time: Clock::START,
             outcome: None,
             ended: false,
@@ -433,6 +438,7 @@ impl Fight {
             wins: self.wins,
             clock: self.clock,
             blue_flames: self.blue_flames,
+            rank: self.rank,
             ..Self::new(characters, self.stage, self.rng)
         };
         next.camera.x = MIDDLE;
@@ -484,6 +490,8 @@ impl Fight {
     /// Advances one frame. In slow motion, some of them do nothing but read the input: then it
     /// returns false.
     pub fn frame(&mut self, program: &Program, inputs: [u16; 2]) -> Result<bool, DataError> {
+        self.advance_rank(program)?;
+        self.count_presses(inputs);
         if self.starts_step() {
             return self.step(program, inputs).map(|()| true);
         }
@@ -624,9 +632,11 @@ impl Fight {
     pub fn step(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
         let inputs = [0, 1].map(|i| if self.fighters[i].cpu.plays { 0 } else { inputs[i] });
         let before = [self.fighters[0].x, self.fighters[1].x];
+        self.update_rank(program)?;
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.count_standing_still(program, input, &mut self.rng)?;
             fighter.throw_wait = fighter.throw_wait.saturating_sub(1);
+            fighter.boss.was_airborne = fighter.airborne;
             (fighter.last_y, fighter.first_y) = (fighter.first_y, fighter.y);
         }
         let buttons = [0, 1].map(|i| {
@@ -733,7 +743,7 @@ impl Fight {
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
         }
-        Ok(())
+        self.update_rank(program)
     }
 
     /// The part of a step that moves the players.
@@ -810,7 +820,7 @@ impl Fight {
         let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
         fighter.step(&mut world, opponent)?;
         fighter.keep_on_screen(opponent, self.camera.x, SCREEN_WIDTH);
-        Ok(())
+        self.update_rank(program)
     }
 
     /// Who is throwing the opponent.

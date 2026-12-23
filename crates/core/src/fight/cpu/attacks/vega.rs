@@ -373,6 +373,7 @@ impl Fighter {
             }
             4 => {
                 if self.has_stopped() {
+                    self.boss.on_wall = true;
                     self.boss.step = 6;
                 }
             }
@@ -425,6 +426,7 @@ impl Fighter {
             4 => {
                 if self.has_stopped() {
                     self.aim_dive(opponent);
+                    self.boss.on_wall = false;
                     self.boss.step = 0;
                     self.boss.number = if throws { DIVE } else { CLAW_DIVE };
                 }

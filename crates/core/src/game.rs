@@ -4,11 +4,14 @@
 use crate::{
     DataError,
     checksum::crc32,
-    fight::{BLANKA, CHUN_LI, Character, DHALSIM, Fight, GUILE, HONDA, KEN, RYU, ZANGIEF, input},
+    fight::{
+        BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, Fight, GUILE, HONDA, KEN, RYU, Rank,
+        SAGAT, VEGA, ZANGIEF, input,
+    },
     hud::{Hud, Record},
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
-    rom::RomSet,
+    rom::{Program, RomSet},
     scene::Scene,
     sound::{
         Board,
@@ -41,6 +44,12 @@ const FADE_STEP: u32 = 2;
 
 /// The characters that can be chosen, by their numbers in the original.
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
+/// Those that only the computer uses.
+pub const BOSSES: [Character; 4] = [BISON, SAGAT, BALROG, VEGA];
+/// The levels of the computer go from zero to this one.
+pub const HARDEST: u8 = 7;
+/// Sets of scripts that the computer has against each opponent.
+const SCRIPT_SETS: u8 = 8;
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
 pub const STAGES: [u32; 12] = [
@@ -61,25 +70,46 @@ pub const STAGES: [u32; 12] = [
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match {
-    /// Two of the [`CHARACTERS`]. In this version of the game they cannot be the same one.
+    /// Two of the [`CHARACTERS`]. In this version of the game they cannot be the same one. The second one
+    /// can be one of the [`BOSSES`] if the computer plays.
     pub players: [Character; 2],
-    /// One of the [`STAGES`].
+    /// One of the [`STAGES`]. The colors of a boss are among those of his stage, so he is always in it.
     pub stage: u32,
+    /// Its level, up to the [`HARDEST`] one, if the computer moves the second player.
+    pub computer: Option<u8>,
 }
 
 impl Match {
     /// By the numbers of both characters and of the stage. Nothing if one of them is not in
-    /// [`CHARACTERS`] or [`STAGES`], or if both characters are the same.
-    pub fn choose(players: [u32; 2], stage: u32) -> Option<Self> {
-        let find = |number| CHARACTERS.into_iter().find(|one| u32::from(one.index) == number);
-        let playing = Self { players: [find(players[0])?, find(players[1])?], stage };
-        (players[0] != players[1] && STAGES.contains(&stage)).then_some(playing)
+    /// [`CHARACTERS`] or [`STAGES`], if both characters are the same, or if a boss is not moved by the
+    /// computer.
+    pub fn choose(players: [u32; 2], stage: u32, computer: Option<u8>) -> Option<Self> {
+        let is = |number| move |one: &Character| u32::from(one.index) == number;
+        let find = |number| CHARACTERS.into_iter().find(is(number));
+        let boss = computer.and_then(|_| BOSSES.into_iter().find(is(players[1])));
+        let characters = [find(players[0])?, boss.or_else(|| find(players[1]))?];
+        let possible = players[0] != players[1]
+            && STAGES.contains(&stage)
+            && computer.is_none_or(|level| level <= HARDEST);
+        let stage = boss.map_or(stage, |boss| boss.index.into());
+        possible.then_some(Self { players: characters, stage, computer })
+    }
+
+    /// The first round. The computer goes on as it was in the `rank`, or as a new game starts.
+    fn start(self, program: &Program, rng: Rng, rank: Option<Rank>) -> Result<Fight, DataError> {
+        // It does not change the numbers that follow.
+        let set = rng.clone().next() % SCRIPT_SETS;
+        let mut fight = Fight::new(self.players, self.stage, rng);
+        if let Some(level) = self.computer {
+            fight.play_alone(rank.map_or_else(|| Rank::new(program, level), Ok)?, set);
+        }
+        Ok(fight)
     }
 }
 
 impl Default for Match {
     fn default() -> Self {
-        Self { players: [RYU, KEN], stage: STAGES[0] }
+        Self { players: [RYU, KEN], stage: STAGES[0], computer: None }
     }
 }
 
@@ -121,9 +151,9 @@ pub struct Game {
 impl Game {
     /// Starts a fight.
     pub fn new(rom: RomSet, playing: Match) -> Result<Self, DataError> {
-        let Match { players, stage: number } = playing;
+        let number = playing.stage;
         let palettes = palette::sprites(&rom.program, number)?;
-        let fight = Fight::new(players, number, Rng::POWER_ON);
+        let fight = playing.start(&rom.program, Rng::POWER_ON, None)?;
         let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
         let board = Board::new(&rom.sound_program, &rom.samples);
@@ -137,7 +167,7 @@ impl Game {
     /// Leaves the fight and starts another one.
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         let program = &self.rom.program;
-        let mut fight = Fight::new(playing.players, playing.stage, self.fight.rng);
+        let mut fight = playing.start(program, self.fight.rng, None)?;
         fight.clock = self.fight.clock;
         self.hud = Hud::new(program, Record::new(program)?, &fight)?;
         self.palettes = palette::sprites(program, playing.stage)?;
@@ -193,12 +223,17 @@ impl Game {
         self.orders.push(orders::music(program, self.playing.stage)?);
         let mut record = self.hud.record().next_round();
         let clock = self.fight.clock;
+        let rank = self.fight.next_rank(program, self.fight.wins[0] == ROUNDS_TO_WIN)?;
         self.fight = if self.fight.wins.contains(&ROUNDS_TO_WIN) {
             record = record.next_fight();
             self.palettes = palette::sprites(program, self.playing.stage)?;
-            Fight::new(self.playing.players, self.playing.stage, self.fight.rng)
+            self.playing.start(program, self.fight.rng, rank)?
         } else {
-            self.fight.next_round()
+            let mut next = self.fight.next_round();
+            if let (Some(now), Some(rank)) = (next.rank_mut(), rank) {
+                *now = rank;
+            }
+            next
         };
         self.fight.clock = clock;
         self.stage =
@@ -212,6 +247,8 @@ impl Game {
         let Self { rom, palettes, fight, stage, hud, .. } = self;
         let program = &rom.program;
         fight.waiting = hud.is_waiting();
+        fight.advance_rank(program)?;
+        fight.count_presses(inputs);
         let has_step = fight.starts_step();
         hud.frame(program, fight)?;
         if has_step {

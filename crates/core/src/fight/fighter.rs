@@ -12,6 +12,7 @@ use super::{
     input, mirror,
     motion::{self, Followed, Motion},
     numbered::Numbered,
+    rank::Tally,
     special::{Special, SpecialPhase},
     word,
     zangief::Zangief,
@@ -510,6 +511,8 @@ pub struct Fighter {
     pub(super) first_y: i32,
     pub(super) last_y: i32,
     pub(super) cpu: Cpu,
+    /// What they have done that the [rank](super::Rank) counts.
+    pub(super) tally: Tally,
     /// Input of the last step. Buttons are pressed or released since then.
     pub last_input: u16,
 }
@@ -604,6 +607,7 @@ impl Fighter {
             first_y: 0,
             last_y: 0,
             cpu: Cpu::default(),
+            tally: Tally::default(),
             last_input: 0,
         }
     }
@@ -619,6 +623,17 @@ impl Fighter {
         self.pose = Pose::read(program, pose)?;
         (self.timer, self.still_timer) = (timer, still_timer);
         Ok(())
+    }
+
+    /// Whether the claw of Vega is drawn as something in the air.
+    pub(crate) fn has_claw_in_air(&self) -> bool {
+        self.boss.was_airborne
+    }
+
+    /// From the wall and until he dives, Vega is drawn with it, which is in the first layer
+    /// (`0x37AA0`).
+    pub(crate) fn is_on_wall(&self) -> bool {
+        self.boss.on_wall
     }
 
     /// Where it is drawn. It is not always where the hits look for it.

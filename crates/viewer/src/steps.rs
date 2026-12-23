@@ -4,7 +4,7 @@
 use fightnow_core::{
     fight::{
         Attack, BALROG, BISON, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter,
-        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, SAGAT, Skill, SpecialPhase, State, VEGA,
+        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, Rank, SAGAT, Skill, SpecialPhase, State, VEGA,
         VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
@@ -268,6 +268,7 @@ fn hud_differences(
     board: &str,
 ) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
+    let alone = fight.fighters[1].computer().is_some();
     let raw = |object: &Object| {
         let Object { x, y, code, attributes } = object;
         format!("{x:04x}{y:04x}{code:04x}{attributes:04x}")
@@ -278,7 +279,9 @@ fn hud_differences(
     let nothing = |object: &str| object[8..12] == *"0000";
     for (place, (ours, theirs)) in hud.board().iter().map(raw).zip(theirs(board)).enumerate() {
         let late = hud.is_counting() && place < SCORE_PLACES;
-        if ours != theirs && !late && !(nothing(&ours) && nothing(&theirs)) {
+        // Where it asks for another player, we have nothing.
+        let asks = alone && INVITATION.contains(&place);
+        if ours != theirs && !late && !asks && !(nothing(&ours) && nothing(&theirs)) {
             found.push(format!("place {place} is {ours}, expected {theirs}"));
         }
     }
@@ -351,6 +354,28 @@ fn doing(state: State) -> usize {
     }
 }
 
+/// The part of the board of the second player, when the computer plays.
+const INVITATION: core::ops::Range<usize> = 7..14;
+
+/// The points, the steps and the presses of the rank of the computer, if the dump has them.
+fn read_rank(row: &Row) -> Result<Option<(u16, u8, u16)>, String> {
+    let Ok(text) = row.text("rank") else { return Ok(None) };
+    let mut numbers = text.split(':');
+    let mut next = || numbers.next()?.parse::<u16>().ok();
+    let read = next().zip(next().and_then(|steps| steps.try_into().ok())).zip(next());
+    let ((points, steps), presses) = read.ok_or_else(|| format!("bad rank: {text}"))?;
+    Ok(Some((points, steps, presses)))
+}
+
+/// What the difficulty of the computer comes from.
+fn rank_difference(rank: Option<Rank>, row: &Row) -> Result<Option<String>, String> {
+    let (Some(rank), Some((points, steps, _))) = (rank, read_rank(row)?) else {
+        return Ok(None);
+    };
+    let (ours, expected) = ((rank.points(), rank.steps()), (points, steps));
+    Ok((ours != expected).then(|| format!("rank is {ours:?}, expected {expected:?}")))
+}
+
 /// Plays the rounds of a dump, each one until the winner has celebrated. Returns a summary, or
 /// the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
@@ -363,6 +388,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     // What the last step drew.
     let mut scene: Option<Scene> = None;
     let mut record = None;
+    let mut rank = None;
     let mut scores = [Fighter::FIRST_SCORE; 2];
     let mut board = String::new();
     let mut steps = 0;
@@ -377,13 +403,14 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         }
         if ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
             // Between rounds.
-            if let Some(fight) = fight.take() {
+            if let Some(mut fight) = fight.take() {
                 wins = fight.wins;
                 scores = [0, 1].map(|i: usize| fight.fighters[i].score);
                 if let Some(hud) = &hud {
                     record = Some(hud.record().next_round());
                 }
                 late += u32::from(ended_by_time(&fight));
+                rank = fight.next_rank(program, false).map_err(|e| at(e.to_string()))?;
             }
             // The next fight is against the computer.
             if wins.contains(&ROUNDS_TO_WIN) {
@@ -395,6 +422,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         let fight = match &mut fight {
             Some(ours) => {
                 loop {
+                    ours.advance_rank(program).map_err(|e| at(e.to_string()))?;
                     let has_step = ours.starts_step();
                     if let Some(hud) = &mut hud {
                         hud.frame(program, ours).map_err(|e| at(e.to_string()))?;
@@ -404,6 +432,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                     }
                 }
                 let mut found = differences(ours, &row).map_err(at)?;
+                found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
                 let sounds: Vec<_> =
                     ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
                 let expected = row.text("sounds").map_err(at)?;
@@ -413,10 +442,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 if let Some(stage) = &stage {
                     found.extend(stage_differences(stage, &row).map_err(at)?);
                 }
-                let alone = ours.fighters.iter().any(|fighter| fighter.computer().is_some());
-                if let (Some(hud), Some(scene)) = (&hud, &scene)
-                    && !alone
-                {
+                if let (Some(hud), Some(scene)) = (&hud, &scene) {
                     let drawn = (hud, scene);
                     found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
                 }
@@ -431,8 +457,21 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 scene = None;
                 let fight = fight.insert(start(program, &row).map_err(at)?);
                 fight.wins = wins;
+                if let (Some(skill), Some((points, steps, _))) =
+                    (fight.fighters[1].computer(), read_rank(&row).map_err(at)?)
+                {
+                    let new = Rank::resume(program, Rank::USUAL, points, steps);
+                    let new = rank.map_or(new, Ok).map_err(|e| at(e.to_string()))?;
+                    fight.play_alone(new, skill.set);
+                }
+                if let Some(found) = rank_difference(fight.rank(), &row).map_err(at)? {
+                    return Err(at(found));
+                }
                 if rounds > 1 {
                     fight.rest_camera();
+                }
+                if rounds == 1 && fight.fighters[1].computer().is_some() {
+                    scores = [0; 2];
                 }
                 (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                 let record = record.map_or_else(|| Record::new(program), Ok);
@@ -455,9 +494,15 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         for (fighter, name) in fight.fighters.iter_mut().zip(["last1", "last2"]) {
             fighter.last_input = row.hex(name).map_err(at)? as u16;
         }
+        if let (Some(rank), Some((.., presses))) = (fight.rank_mut(), read_rank(&row).map_err(at)?)
+        {
+            rank.set_presses(presses);
+        }
+        let has_rank = fight.rank().is_some();
         for (i, fighter) in fight.fighters.iter_mut().enumerate() {
             if let (Some(skill), Ok(text)) =
                 (fighter.computer(), row.text(&format!("p{}_computer", i + 1)))
+                && !has_rank
                 && let Some((difficulty, _)) = text.split_once(':')
             {
                 fighter.set_difficulty(difficulty.parse().unwrap_or(skill.difficulty));

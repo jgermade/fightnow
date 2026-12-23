@@ -164,6 +164,9 @@ pub(super) fn test(
         return Ok(None);
     };
     victim.hit_by = effect.id;
+    if victim.cpu.plays {
+        victim.tally.hit();
+    }
     if shocks {
         victim.shock_wait = SHOCK_WAIT;
     }
@@ -298,6 +301,9 @@ fn strike(
     let guard = guard(program, effect, place, victim, rng)?;
     victim.blocked = guard != Guard::Open;
     if guard != Guard::Closed {
+        if weak {
+            victim.tally.weak_hit();
+        }
         let base = if weak { weaken(base, victim.pose.weakness) } else { base };
         let mut damage = final_damage(program, base, effect, striker, victim, rng)?;
         if guard == Guard::Chip {
@@ -352,7 +358,7 @@ fn guard(
     program: &Program,
     effect: &AttackEffect,
     place: u8,
-    victim: &Fighter,
+    victim: &mut Fighter,
     rng: &mut Rng,
 ) -> Result<Guard, DataError> {
     let ready = !victim.cpu.plays
@@ -377,7 +383,10 @@ fn guard(
     let entry = row + 4 * u32::from(height & 3) + u32::from(place);
     Ok(match byte(program, entry)? as i8 {
         0 => Guard::Open,
-        1.. => Guard::Closed,
+        1.. => {
+            victim.tally.block();
+            Guard::Closed
+        }
         _ => Guard::Chip,
     })
 }
@@ -524,7 +533,7 @@ mod tests {
             victim.cpu.plays = true;
             victim.pose.guard = guard;
             let effect = AttackEffect { height, reaction: kind, ..EFFECT };
-            super::guard(&program, &effect, 0, &victim, &mut Rng::POWER_ON.clone()).unwrap()
+            super::guard(&program, &effect, 0, &mut victim, &mut Rng::POWER_ON.clone()).unwrap()
         };
         assert_eq!(guards(3, reaction::SWEPT, 1), Guard::Chip);
         assert_eq!(guards(3, reaction::SWEPT, 0), Guard::Open);

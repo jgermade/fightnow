@@ -117,6 +117,7 @@ impl Fighter {
             0 => {
                 if self.pose.flags >> 8 == 0x80 {
                     self.numbered.phase = 2;
+                    self.count_special();
                     self.numbered.timer = RAPID_STEPS;
                     self.numbered.sound_timer = ELECTRICITY_SOUND_STEPS;
                 }
@@ -161,6 +162,7 @@ impl Fighter {
         let phase = self.numbered.phase;
         if phase == 0 {
             self.numbered.charge_again(CHARGE);
+            self.count_special();
             self.airborne = true;
         }
         if phase < 8 && self.numbered.has_hit {

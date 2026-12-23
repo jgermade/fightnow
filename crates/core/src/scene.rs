@@ -7,7 +7,7 @@ use crate::{
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
     stage::{Depth, Stage},
-    video::{FLIP_X, FLIP_Y, Object, SCREEN, WIDE_SCREEN},
+    video::{Object, SCREEN, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -135,9 +135,12 @@ impl Scene {
             effects(&mut back, Layer::Player(player), 0..u8::MAX)?;
             let fighter = &fight.fighters[player];
             // When the ground shakes, those in the air do not.
-            let shake = if fighter.airborne { fight.shake_height() } else { 0 };
-            let camera = Camera { y: camera.y - shake, ..*camera };
-            draw_fighter(program, fighter, (&camera, wide), &mut back)?;
+            let shake = |airborne| if airborne { fight.shake_height() } else { 0 };
+            let (x, y) =
+                if fighter.is_on_wall() { stage.camera_of(0) } else { (camera.x, camera.y) };
+            let from = |airborne| (x, y - shake(airborne));
+            draw_claw(program, fighter, (from(fighter.has_claw_in_air()), wide), &mut back)?;
+            draw_fighter(program, fighter, (from(fighter.airborne), wide), &mut back)?;
         }
         for fighter in &fight.fighters {
             draw_shadow(program, fighter, (camera, wide), &mut back)?;
@@ -189,27 +192,38 @@ impl Scene {
     }
 }
 
+type View = ((i16, i16), bool);
+
+fn placement(fighter: &Fighter, (camera, wide): View) -> Placement {
+    let at = (fighter.drawn_x(), fighter.pixel_y());
+    Placement { flip: fighter.faces_right.into(), wide, ..Placement::screen(at, camera) }
+}
+
 fn draw_fighter(
     program: &Program,
     fighter: &Fighter,
-    (camera, wide): (&Camera, bool),
+    view: View,
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
     let sprite = Sprite::read(program, fighter.pose.sprite)?;
-    let at = (fighter.drawn_x(), fighter.pixel_y());
-    let placement = Placement {
-        flip: fighter.faces_right.into(),
-        wide,
-        ..Placement::screen(at, (camera.x, camera.y))
-    };
+    list.push(sprite.draw(&fighter.pose, &placement(fighter, view)));
+    Ok(())
+}
+
+fn draw_claw(
+    program: &Program,
+    fighter: &Fighter,
+    view: View,
+    list: &mut Vec<Drawn>,
+) -> Result<(), DataError> {
     if let Some((claw, place)) = fighter.claw(program)? {
-        // It goes with the flips of the sprite of the fighter, and is placed from the feet.
+        // It is placed from the feet. The original flips it with these bits of the attributes of the
+        // sprite of the fighter, which are not those of its flips.
         let mut claw = Sprite::read(program, claw)?;
         claw.offset = (-place.0, -place.1);
-        claw.attributes ^= sprite.attributes & (FLIP_X | FLIP_Y);
-        list.push(claw.draw(&fighter.pose, &placement));
+        claw.attributes ^= (Sprite::read(program, fighter.pose.sprite)?.attributes & 3) << 5;
+        list.push(claw.draw(&fighter.pose, &placement(fighter, view)));
     }
-    list.push(sprite.draw(&fighter.pose, &placement));
     Ok(())
 }
 

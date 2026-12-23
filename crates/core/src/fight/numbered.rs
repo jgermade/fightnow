@@ -282,6 +282,7 @@ impl Fighter {
             return Ok(false);
         }
         self.start_rush(world.program, strength.into())?;
+        self.count_attack();
         Ok(true)
     }
 
@@ -307,7 +308,9 @@ impl Fighter {
             return Ok(false);
         }
         (self.numbered.phase, self.numbered.sound_timer) = (0, 1);
-        self.start_move(world.program, kit.rapid[usize::from(strength)])?;
+        let rapid = kit.rapid[usize::from(strength)];
+        self.count_attack();
+        self.start_move(world.program, rapid)?;
         Ok(true)
     }
 
@@ -352,6 +355,7 @@ impl Fighter {
         list: u32,
         button: u32,
     ) -> Result<(), DataError> {
+        self.count_attack();
         let attacks = self.kit().attacks;
         let program = world.program;
         let list = attacks + 4 * list;
@@ -380,6 +384,7 @@ impl Fighter {
                 self.start_blanka_near(world, opponent, button)?
             };
             if let Some(near) = near {
+                self.count_attack();
                 kind = near;
             } else if !self.use_button(world, 0)? {
                 return Ok(false);

@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use fightnow_core::{
-    game::{Game, Match, View},
+    game::{Game, HARDEST, Match, View},
     rom::RomSet,
     sound::SAMPLE_RATE,
 };
@@ -72,12 +72,13 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Chooses who fights and where, as [`Match::choose`]. If it is something else, the game starts
-/// again.
+/// Chooses who fights and where, as [`Match::choose`]. The computer moves the second one with this
+/// level, or nobody does if there is no such level. If it is something else, the game starts again.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_match(one: u32, two: u32, stage: u32) -> u32 {
+pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
-        let Some(playing) = Match::choose([one, two], stage) else {
+        let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
+        let Some(playing) = Match::choose([one, two], stage, computer) else {
             return finish(state, Err("no such fight".into()));
         };
         state.playing = playing;
@@ -145,6 +146,16 @@ pub extern "C" fn self_check() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bosses_need_the_computer() {
+        // In his stage, whatever is asked for.
+        assert_eq!(set_match(0, 8, 2, 3), 1);
+        assert_eq!(STATE.with_borrow(|s| (s.playing.computer, s.playing.stage)), (Some(3), 8));
+        assert_eq!(set_match(0, 8, 8, u32::MAX), 0);
+        assert_eq!(set_match(0, 4, 8, u32::MAX), 1);
+        assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
+    }
 
     #[test]
     fn errors_reach_the_page() {

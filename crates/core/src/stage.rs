@@ -1161,6 +1161,13 @@ impl Stage {
             if self.props[i].rises {
                 self.props[i].lift = camera_y / 2;
             }
+            if let Some(Other::Walker(number)) = self.props[i].other
+                && let Some(walker) = walkers.get(number)
+            {
+                self.props[i].pose = walker.pose;
+                self.props[i].position.0 = walker.pixel_x();
+                self.props[i].faces_right = walker.faces_right;
+            }
             let ((x, _), camera) = self.place(&self.props[i]);
             let near = (-0x40..=0x1C0).contains(&(x - camera.0));
             // The ship and the water, if they are there, are always drawn.
@@ -1170,13 +1177,6 @@ impl Stage {
                     let pose = Pose::read(program, self.props[i].pose.next(program)?)?;
                     (self.props[i].timer, self.props[i].pose) = (Some(pose.duration), pose);
                 }
-            }
-            if let Some(Other::Walker(number)) = self.props[i].other
-                && let Some(walker) = walkers.get(number)
-            {
-                self.props[i].pose = walker.pose;
-                self.props[i].position.0 = walker.pixel_x();
-                self.props[i].faces_right = walker.faces_right;
             }
             let pose = match self.props[i].other {
                 None | Some(Other::Walker(_)) => None,

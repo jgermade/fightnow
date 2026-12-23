@@ -241,6 +241,7 @@ impl Fighter {
         if !self.read_zangief_button(world, false) {
             return Ok(false);
         }
+        self.count_attack();
         let program = world.program;
         let strength = usize::from(self.strength);
         let distance = world.distance as u16;
@@ -416,6 +417,7 @@ impl Fighter {
             return Ok(());
         }
         self.swing_as(world, self.kick.into());
+        self.count_attack();
         opponent.hit_by = 0;
         self.variant = u8::from(!self.zangief.crouching && world.distance as u16 >= CLOSE_PUNCH);
         self.show(world.program, action, self.variant)
@@ -455,6 +457,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if !started {
             self.zangief.timer = LARIAT_STEPS;
+            self.count_special();
             return self.show(world.program, Action::Punch, self.variant);
         }
         self.zangief.timer -= 1;
@@ -679,6 +682,8 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
+                self.count_attack();
+                self.count_special();
                 world.sounds.push(SHOUT);
                 self.show_entry(program, action, 0)?;
             }

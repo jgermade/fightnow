@@ -49,6 +49,10 @@ pub(super) struct Boss {
     pub leap: Leap,
     /// Speed of a tiger uppercut, with 16 fractional bits.
     pub speed: (i32, i32),
+    /// Vega has reached his wall, and has not dived yet.
+    pub on_wall: bool,
+    /// Whether he was in the air in the step before: his claw is drawn as it was then (`0x7EB00`).
+    pub was_airborne: bool,
     /// Hits that Vega has taken with his claw on, up to a number, and whether he has lost it.
     pub claw_hits: u8,
     pub claw_lost: bool,

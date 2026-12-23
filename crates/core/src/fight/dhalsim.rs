@@ -171,6 +171,8 @@ impl Fighter {
     pub(super) fn start_dhalsim_special(&mut self, kind: Special) {
         self.state = State::Special { kind, phase: SpecialPhase::Start };
         self.dhalsim.window = 1;
+        self.count_attack();
+        self.count_special();
     }
 
     /// Reads the button of an attack (`0x2D54E`). Returns false if there is none.
@@ -181,6 +183,7 @@ impl Fighter {
             return false;
         }
         self.read_button(pressed);
+        self.count_attack();
         true
     }
 

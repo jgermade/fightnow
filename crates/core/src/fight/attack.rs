@@ -36,6 +36,7 @@ impl Fighter {
         let pressed = buttons.pressed & input::ATTACKS;
         if pressed != 0 {
             self.read_button(pressed);
+            self.count_attack();
         }
         pressed != 0
     }
@@ -197,6 +198,7 @@ impl Fighter {
             && !self.leave_attack(world, opponent, kind)?
         {
             // The same button again starts the same attack before it ends.
+            self.count_attack();
             self.start_attack(kind);
             self.close = self.is_close(world)?;
         }
@@ -290,6 +292,7 @@ impl Fighter {
             return Ok(false);
         }
         (self.grip, opponent.grip) = (Grip::Holding, Grip::Held);
+        self.tally.throw();
         opponent.attacking = false;
         // The original keeps the dizziness for later, only to add no more to it.
         opponent.held_dizzy = core::mem::take(&mut opponent.dizzy);

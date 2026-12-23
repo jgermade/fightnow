@@ -67,6 +67,8 @@ impl Fighter {
         self.state = Doing { kind, phase: SpecialPhase::Start };
         self.attacking = true;
         self.cancel_timer = 5;
+        self.count_attack();
+        self.count_special();
     }
 
     pub(super) fn advance_special(

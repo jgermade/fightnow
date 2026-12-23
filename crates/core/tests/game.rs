@@ -2,7 +2,7 @@
 
 use fightnow_core::{
     fight::{BLANKA, GUILE, input},
-    game::{Game, Match, SCREEN, STAGES, View},
+    game::{Game, HARDEST, Match, SCREEN, STAGES, View},
     rom::RomSet,
 };
 
@@ -155,7 +155,7 @@ fn another_match_starts_the_game_again() {
     for _ in 0..200 {
         game.step(0).unwrap();
     }
-    let playing = Match { players: [BLANKA, GUILE], stage: STAGES[1] };
+    let playing = Match { players: [BLANKA, GUILE], stage: STAGES[1], ..Match::default() };
     game.set_match(playing).unwrap();
     let characters = |game: &Game| [0, 1].map(|i| game.fight().fighters[i].character);
     assert_eq!(characters(&game), playing.players);
@@ -168,4 +168,29 @@ fn another_match_starts_the_game_again() {
         }
     }
     assert_eq!((characters(&game), game.fight().stage), (playing.players, playing.stage));
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_computer_beats_who_does_nothing() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    // Against M. Bison, in his stage.
+    let playing = Match::choose([0, 8], 8, Some(HARDEST)).unwrap();
+    let mut game = Game::new(rom, playing).unwrap();
+    let (mut wins, mut points) = (Vec::new(), Vec::new());
+    for _ in 0..12_000 {
+        game.step(0).unwrap();
+        if wins.last() != Some(&game.fight().wins) {
+            wins.push(game.fight().wins);
+            points.push(game.fight().rank().unwrap().points());
+        }
+    }
+    assert!(wins.starts_with(&[[0, 0], [0, 1], [0, 2], [0, 0]]), "{wins:?}");
+    // It started with the points of that level, which are not those of the usual one.
+    game.set_match(Match { computer: Some(3), ..playing }).unwrap();
+    let usual = game.fight().rank().unwrap().points();
+    assert!(usual < points[0], "{usual} {points:?}");
+    game.set_match(Match::default()).unwrap();
+    assert_eq!(game.fight().rank(), None);
 }

@@ -86,7 +86,7 @@ impl Cpu {
     }
 }
 
-fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
+pub(super) fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
     program.u8(address).ok_or(DataError { address })
 }
 

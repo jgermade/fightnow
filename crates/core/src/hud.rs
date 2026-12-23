@@ -136,7 +136,7 @@ impl Board {
         self.places[place] = Object { x: x + 0x40, y: down(y), code, attributes };
     }
 
-    /// Writes a number, without the zeros on the left unless `zeros`.
+    /// Writes a number, without the zeros on the left unless `zeros`. The last digit is always there.
     fn number(
         &mut self,
         mut place: usize,
@@ -148,7 +148,7 @@ impl Board {
     ) {
         for digit in (0..digits).rev() {
             let rest = number / 10_u32.pow(digit);
-            if rest > 0 || zeros {
+            if rest > 0 || zeros || digit == 0 {
                 self.put(place, (x, y), font + (rest % 10) as u16, TEXT);
                 place += 1;
             }
@@ -245,7 +245,13 @@ impl Board {
     }
 
     fn name(&mut self, program: &Program, player: usize, character: u8) -> Result<(), DataError> {
-        let character = u32::from(character);
+        // Outside of Japan, three of the bosses have the names of each other.
+        let character = match character {
+            8 => 10,
+            10 => 11,
+            11 => 8,
+            other => other.into(),
+        };
         let x = [0x20, word(program, SECOND_NAME_X + 2 * character)?][player];
         let at = entry(program, NAME_TEXTS, character)?;
         let mut place = NAMES[player];
@@ -586,7 +592,10 @@ impl Hud {
             ending: Ending::None,
         };
         for player in 0..2 {
-            hud.board.medium_text(program, PLAYERS[player])?;
+            // The computer has no score.
+            if fight.fighters[player].computer().is_none() {
+                hud.board.medium_text(program, PLAYERS[player])?;
+            }
             hud.board.name(program, player, fight.fighters[player].character.index)?;
             let flip = if player == 0 { FLIPPED } else { 0 };
             let end = (BAR_ENDS_X[player], BARS_Y);
@@ -622,7 +631,9 @@ impl Hud {
         for (player, fighter) in fight.fighters.iter().enumerate() {
             let position = (SCORES_X[player], SCORES_Y);
             let font = (SCORE_DIGITS, 12);
-            self.board.number(SCORES[player], position, fighter.score, 7, font, false);
+            if fighter.computer().is_none() {
+                self.board.number(SCORES[player], position, fighter.score, 7, font, false);
+            }
             self.board.bar(program, player, self.health[player])?;
             self.record.best = self.record.best.max(fighter.score);
             leads |= fighter.score == self.record.best;

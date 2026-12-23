@@ -82,7 +82,8 @@
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: Ryu, Ken, Guile, Chun-Li, Blanka, E. Honda, Zangief and Dhalsim, with all their moves and their eight stages.
+<p>An early prototype: Ryu, Ken, Guile, Chun-Li, Blanka, E. Honda, Zangief and Dhalsim, with all their
+  moves and their stages, and the four bosses as opponents that the computer plays.
   To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
@@ -103,7 +104,7 @@
 </div>
 <fieldset id="mode">
   <legend>Players</legend>
-  <label><input type="radio" name="players" value="1" checked> One</label>
+  <label><input type="radio" name="players" value="1" checked> One, against the computer</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
 <!-- The values are the numbers of the original. -->
@@ -117,7 +118,7 @@
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
 </select></label>
-<label>Player 2 <select id="player-2">
+<label><span id="opponent">Computer</span> <select id="player-2">
   <option value="0">Ryu</option>
   <option value="4" selected>Ken</option>
   <option value="3">Guile</option>
@@ -126,6 +127,20 @@
   <option value="7">Dhalsim</option>
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
+  <option value="10">Balrog</option>
+  <option value="11">Vega</option>
+  <option value="9">Sagat</option>
+  <option value="8">M. Bison</option>
+</select></label>
+<label id="level-label">Level of the computer <select id="level">
+  <option value="0">0, the easiest</option>
+  <option>1</option>
+  <option>2</option>
+  <option value="3" selected>3, as in the arcade</option>
+  <option>4</option>
+  <option>5</option>
+  <option>6</option>
+  <option value="7">7, the hardest</option>
 </select></label>
 <label>Stage <select id="place">
   <option value="0">Ryu's</option>
@@ -136,6 +151,10 @@
   <option value="5">Chun-Li's</option>
   <option value="6">Zangief's</option>
   <option value="7">Dhalsim's</option>
+  <option value="10">Balrog's</option>
+  <option value="11">Vega's</option>
+  <option value="9">Sagat's</option>
+  <option value="8">M. Bison's</option>
 </select></label>
 <label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
   the same</label>
@@ -168,6 +187,8 @@
   strong buttons at the highest part of a jump turn him into a drill. ↓ and kick slides.</p>
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
+<p>The computer plays better or worse depending on its level and on how the fights go, as in the
+  arcade.</p>
 <p>On a phone or a tablet, the controls are on the screen, and they are for the first player.</p>
 <p>A gamepad is found when you press one of its buttons.</p>
 <p>The music chip is emulated with a translation of ymfm, by Aaron Giles
@@ -225,7 +246,7 @@ const SETUPS = {
   "keyboard-pad": [[0, "keys", 0], [1, "pads", 1]],
   pads: [[0, "pads", 0], [1, "pads", 1]],
 };
-const choices = ["player-1", "player-2", "place"].map(id => document.getElementById(id));
+const choices = ["player-1", "player-2", "place", "level"].map(id => document.getElementById(id));
 const fighters = choices.slice(0, 2);
 for (const choice of choices) {
   choice.value = kept(choice.id,
@@ -234,6 +255,29 @@ for (const choice of choices) {
 if (fighters[0].value === fighters[1].value) {
   for (const choice of fighters) choice.value = [...choice.options].find(o => o.defaultSelected).value;
 }
+const mode = document.getElementById("mode");
+const alone = () => mode.querySelector(":checked").value === "1";
+// Only the computer has the bosses, which are not among the options of player 1.
+const isBoss = option => ![...fighters[0].options].some(({ value }) => value === option.value);
+const freeFor = player => [...fighters[0].options].find(
+  option => option.value !== fighters[1 - player].value).value;
+function choosePlayers() {
+  const [, second] = fighters;
+  for (const option of [...second.options].filter(isBoss)) option.hidden = option.disabled = !alone();
+  if (!alone() && isBoss(second.selectedOptions[0] ?? { value: "" })) second.value = freeFor(1);
+  document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
+  document.getElementById("level-label").hidden = !alone();
+}
+// A boss does not leave his stage, which has his number.
+const place = choices[2];
+function showPlace() {
+  const boss = isBoss(fighters[1].selectedOptions[0]);
+  place.disabled = boss;
+  place.value = boss ? fighters[1].value : kept("place", isPlace, "2");
+}
+const isPlace = value => [...place.options].some(option => option.value === value);
+choosePlayers();
+showPlace();
 let chosen = fighters.map(choice => choice.value);
 for (const choice of choices) {
   choice.addEventListener("change", () => {
@@ -241,22 +285,31 @@ for (const choice of choices) {
     const player = fighters.indexOf(choice);
     if (player >= 0 && choice.value === fighters[1 - player].value) {
       fighters[1 - player].value = chosen[player];
+      if (fighters[0].value === "") fighters[0].value = freeFor(0); // it was a boss
     }
     chosen = fighters.map(choice => choice.value);
-    for (const one of choices) keep(one.id, one.value);
+    keep(choice.id, choice.value);
+    for (const one of fighters) keep(one.id, one.value);
+    showPlace();
     choice.blur(); // the arrows are for playing
-    if (!setMatch()) { status.textContent = failure(); running = false; }
+    changeMatch();
     showControls();
   });
 }
-const setMatch = () => core.set_match(...choices.map(choice => Number(choice.value)));
+const NOBODY = 0xFF; // it is not a level of the computer
+const setMatch = () => {
+  const [one, two, place, level] = choices.map(choice => Number(choice.value));
+  return core.set_match(one, two, place, alone() ? level : NOBODY);
+};
+function changeMatch() {
+  if (!setMatch()) { status.textContent = failure(); running = false; }
+}
 setMatch();
-const mode = document.getElementById("mode");
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
 let keys = 0, bindings, setup;
 let waiting; // the button of the page whose key is being changed
 function choose() {
-  const next = mode.querySelector(":checked").value === "1" ? "one"
+  const next = alone() ? "one"
     : ["keyboard", "keyboard-pad"][gamepads().length] ?? "pads";
   if (next !== setup) { setup = next; showControls(); }
 }
@@ -343,7 +396,13 @@ document.getElementById("reset").addEventListener("click", event => {
   showControls();
 });
 
-mode.addEventListener("change", choose);
+mode.addEventListener("change", () => {
+  choosePlayers();
+  showPlace();
+  chosen = fighters.map(choice => choice.value);
+  changeMatch();
+  choose();
+});
 // Even if it was already chosen: with the focus there, the arrows would change it.
 mode.addEventListener("click", event => { event.target.blur(); });
 addEventListener("gamepadconnected", choose);

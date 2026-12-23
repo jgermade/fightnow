@@ -248,6 +248,7 @@ impl Fighter {
         } else if let Some(special) = self.try_luck(world)? {
             return Ok(special);
         }
+        self.count_attack();
         let strength = usize::from(self.strength);
         let distance = world.distance as u16;
         let mut kind = Attack::Standing;
@@ -280,6 +281,7 @@ impl Fighter {
         } else if let Some(special) = self.try_luck(world)? {
             return Ok(special);
         }
+        self.count_attack();
         self.variant = self.strength;
         self.swing_by_strength(world);
         self.start_attack(Attack::Crouching);
@@ -541,6 +543,7 @@ impl Fighter {
             0 => {
                 if self.pose.flags >> 8 != 0 {
                     self.chun_li.phase = 2;
+                    self.tally.special();
                     self.chun_li.turn = 0;
                     self.chun_li.turn_steps = slowest;
                     self.chun_li.fastest_left = fastest_steps;
@@ -648,7 +651,10 @@ impl Fighter {
         let ends = self.pose.flags >> 8 != 0;
         match self.chun_li.phase {
             0 if !ends => return self.advance_pose(program),
-            0 => (self.chun_li.phase, self.chun_li.timer) = (2, LIGHTNING_STEPS as i8),
+            0 => {
+                (self.chun_li.phase, self.chun_li.timer) = (2, LIGHTNING_STEPS as i8);
+                self.count_special();
+            }
             2 => {}
             _ if ends => return self.start_standing(world, opponent),
             _ => return self.advance_pose(program),

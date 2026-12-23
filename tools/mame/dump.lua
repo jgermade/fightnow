@@ -213,6 +213,7 @@ if os.getenv("FN_STEPS") == "1" then
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer", "score", "computer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
+  header[#header + 1] = "rank"
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
@@ -294,6 +295,8 @@ if os.getenv("FN_STEPS") == "1" then
       row[#row + 1] = human and "" or
         string.format("%d:%d", mem:read_u16(0xFF89CE), mem:read_u8(player + 0x2A2) % 8)
     end
+    -- What the difficulty of the computer comes from.
+    row[#row + 1] = string.format("%d:%d:%d", mem:read_u16(0xFF8A04), mem:read_u16(0xFF8A0A), mem:read_u16(0xFF8AD6))
     steps:write(table.concat(row, ","), "\n")
   end))
 end

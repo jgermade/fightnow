@@ -5,7 +5,10 @@ use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
     settings::Settings,
 };
-use fightnow_core::game::{CHARACTERS, STAGES};
+use fightnow_core::{
+    fight::Rank,
+    game::{BOSSES, CHARACTERS, HARDEST, STAGES},
+};
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -47,6 +50,8 @@ enum Item {
     Players,
     /// The character of a player.
     Character(usize),
+    /// How well the computer plays.
+    Level,
     Stage,
     Controls,
     Volume,
@@ -57,22 +62,25 @@ enum Item {
 }
 
 /// Each one with its row of the screen.
-const ITEMS: [(Item, usize); 11] = [
+const ITEMS: [(Item, usize); 12] = [
     (Item::Play, 4),
     (Item::Players, 6),
     (Item::Character(0), 7),
     (Item::Character(1), 8),
-    (Item::Stage, 9),
-    (Item::Controls, 11),
-    (Item::Volume, 12),
-    (Item::Fullscreen, 13),
-    (Item::Wide, 14),
-    (Item::Rom, 16),
-    (Item::Quit, 18),
+    (Item::Level, 9),
+    (Item::Stage, 10),
+    (Item::Controls, 12),
+    (Item::Volume, 13),
+    (Item::Fullscreen, 14),
+    (Item::Wide, 15),
+    (Item::Rom, 17),
+    (Item::Quit, 19),
 ];
 /// Names of the characters, by their numbers. The stages have the numbers of their owners.
-const NAMES: [&str; 8] =
-    ["Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim"];
+const NAMES: [&str; 12] = [
+    "Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim", "M. Bison",
+    "Sagat", "Balrog", "Vega",
+];
 const VOLUME_STEP: u32 = 10;
 
 /// Rows of the page of the controls after the [`ACTIONS`].
@@ -163,12 +171,21 @@ impl Menu {
             (Press::Up, _) => self.row = (self.row + ITEMS.len() - 1) % ITEMS.len(),
             (Press::Down, _) => self.row = (self.row + 1) % ITEMS.len(),
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
-            (_, Item::Players) => settings.controls.two ^= true,
+            (_, Item::Players) => settings.change_players(),
             (_, Item::Character(player)) => {
-                let numbers = CHARACTERS.map(|character| character.index.into());
+                let plays = player == 1 && !settings.controls.two;
+                let bosses = if plays { BOSSES.as_slice() } else { &[] };
+                let numbers: Vec<_> =
+                    CHARACTERS.iter().chain(bosses).map(|one| one.index.into()).collect();
                 let chosen = next(&numbers, settings.characters[player], press == Press::Left);
                 settings.set_character(player, chosen);
             }
+            (_, Item::Level) => {
+                let levels: Vec<_> = (0..=HARDEST.into()).collect();
+                let level = next(&levels, settings.level.into(), press == Press::Left);
+                settings.level = level as u8;
+            }
+            (_, Item::Stage) if settings.has_boss() => {}
             (_, Item::Stage) => {
                 settings.stage = next(&STAGES, settings.stage, press == Press::Left);
             }
@@ -228,9 +245,20 @@ impl Menu {
                 Item::Play if has_rom => "Play".into(),
                 Item::Play => "Play (choose the ROM set first)".into(),
                 Item::Players if settings.controls.two => "Players: two".into(),
-                Item::Players => "Players: one".into(),
+                Item::Players => "Players: one, against the computer".into(),
+                Item::Character(1) if !settings.controls.two => {
+                    format!("Computer: {}", name(settings.characters[1]))
+                }
                 Item::Character(player) => {
                     format!("Player {}: {}", player + 1, name(settings.characters[player]))
+                }
+                Item::Level if settings.controls.two => "Level: only for the computer".into(),
+                Item::Level if settings.level == Rank::USUAL => {
+                    format!("Level: {} (as in the arcade)", settings.level)
+                }
+                Item::Level => format!("Level: {} of {HARDEST}", settings.level),
+                Item::Stage if settings.has_boss() => {
+                    format!("Stage: {}'s, as in the arcade", name(settings.characters[1]))
                 }
                 Item::Stage => format!("Stage: {}'s", name(settings.stage)),
                 Item::Controls => "Controls".into(),
@@ -244,7 +272,7 @@ impl Menu {
             };
             put(2, y, text, i == self.row);
         }
-        for (y, line) in (21..24).zip(wrap(&self.message, SIZE.0 - 4)) {
+        for (y, line) in (21..25).zip(wrap(&self.message, SIZE.0 - 4)) {
             put(2, y, line, false);
         }
         put(2, 25, "Arrows and Enter: change. Escape: play".into(), false);
@@ -296,7 +324,7 @@ mod tests {
         (0..4).for_each(|_| assert_eq!(press(&mut menu, Press::Right), None));
         press(&mut menu, Press::Down);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
-        press(&mut menu, Press::Down);
+        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         press(&mut menu, Press::Right);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
@@ -304,6 +332,28 @@ mod tests {
         // Player 1 takes Ken from player 2, who then goes from Guile to E. Honda.
         assert_eq!((settings.characters, settings.stage), ([4, 1], STAGES[1]));
         assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
+    }
+
+    #[test]
+    fn the_computer_has_a_level_and_the_bosses() {
+        let (mut menu, mut settings) = (Menu { row: 3, ..Menu::default() }, Settings::default());
+        assert_eq!(chosen(&menu, &settings), ["Computer: Ken"]);
+        (0..4).for_each(|_| assert_eq!(menu.press(Press::Right, &mut settings, 0), None));
+        assert_eq!(chosen(&menu, &settings), ["Computer: M. Bison"]);
+        // A boss does not leave his stage.
+        menu.row = 5;
+        menu.press(Press::Right, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), ["Stage: M. Bison's, as in the arcade"]);
+        assert_eq!((settings.stage, settings.playing().stage), (0, 8));
+        menu.row = 3;
+        menu.press(Press::Down, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), ["Level: 3 (as in the arcade)"]);
+        (0..4).for_each(|_| assert_eq!(menu.press(Press::Left, &mut settings, 0), None));
+        assert_eq!(chosen(&menu, &settings), ["Level: 7 of 7"]);
+        menu.row = 1;
+        menu.press(Press::Accept, &mut settings, 0);
+        menu.row = 3;
+        assert_eq!(chosen(&menu, &settings), ["Player 2: E. Honda"]);
     }
 
     #[test]

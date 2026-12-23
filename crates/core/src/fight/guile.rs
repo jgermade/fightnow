@@ -176,6 +176,8 @@ impl Fighter {
         self.state = State::Special { kind, phase: SpecialPhase::Start };
         self.charges[usize::from(kind == Special::FlashKick)].phase = ChargePhase::Idle;
         self.special_strength = self.strength;
+        self.count_attack();
+        self.count_special();
         // The opponent guards against a sonic boom only when it is in the air.
         self.attacking |= kind == Special::FlashKick;
     }
@@ -225,6 +227,7 @@ impl Fighter {
         } else if matches!(self.state, State::Special { .. }) {
             return Ok(true);
         }
+        self.count_attack();
         let strength = usize::from(self.strength);
         let distance = world.distance as u16;
         let near = |limits: [u16; 3]| distance < limits[strength];
@@ -256,6 +259,7 @@ impl Fighter {
         } else if matches!(self.state, State::Special { .. }) {
             return Ok(true);
         }
+        self.count_attack();
         self.variant = self.strength;
         // The strongest kick sounds later.
         if !self.kick || self.strength < 2 {
@@ -274,6 +278,7 @@ impl Fighter {
         if !self.choose_attack(world)? {
             return Ok(false);
         }
+        self.count_attack();
         let aims = world.sideways() || world.down();
         self.start_guile_in_air(world, opponent, aims)?;
         Ok(true)
@@ -363,6 +368,7 @@ impl Fighter {
             return Ok(());
         }
         // It can hit again.
+        self.count_attack();
         opponent.hit_by = 0;
         if action as u8 == Action::Punch as u8 {
             self.variant = u8::from(world.distance as u16 >= CLOSE_PUNCH[0]);

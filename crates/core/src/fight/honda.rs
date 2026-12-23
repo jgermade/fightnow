@@ -128,6 +128,7 @@ impl Fighter {
         } else if phase == 0 {
             if ends {
                 (self.numbered.phase, self.numbered.timer) = (2, RAPID_STEPS);
+                self.count_special();
             }
             return self.advance_pose(program);
         }
@@ -162,6 +163,7 @@ impl Fighter {
                 if self.pose_mark() == 1 {
                     (self.numbered.phase, self.numbered.timer) = (2, HEADBUTT_STEPS[0]);
                     self.numbered.charge_again(CHARGE);
+                    self.count_special();
                     self.velocity.1 = 0;
                     self.airborne = true;
                     world.sounds.push(HEADBUTT_SOUND);

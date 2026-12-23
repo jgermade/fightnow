@@ -51,6 +51,7 @@ impl Fighter {
                 self.zangief.timer = LARIAT_STEPS;
                 self.variant = LARIAT;
                 world.sounds.push(SHOUT);
+                self.tally.special();
                 return self.show(world.program, Action::Punch, LARIAT);
             } else if !self.grab(opponent, world.program, AREA, false)? {
                 return self.end_zangief_attack(world, opponent);
