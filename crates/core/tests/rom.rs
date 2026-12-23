@@ -6,6 +6,7 @@ use fightnow_core::{
     boxes::{self, BoxKind, BoxTable},
     checksum::crc32,
     fight::{Fight, KEN, RYU as RYU_FIGHTER},
+    game::STAGES,
     hud::{Hud, Record},
     rng::Rng,
     rom::RomSet,
@@ -105,17 +106,22 @@ fn the_scene_goes_from_front_to_back() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
-    let mut stage = Stage::new(&rom.program, BLANKA, true, 448).unwrap();
-    for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
-        stage.step(&rom.program, (x, y), false, false).unwrap();
-        let left = stage.wide_left();
-        // The view always has the original screen inside.
-        assert!((-128..=0).contains(&left), "{left}");
-        for column in (left..left + 512).step_by(3).chain([left + 511]) {
-            let empty = |&row: &usize| stage.pixel(&rom.graphics, column, row).is_none();
-            // The drawing itself lacks a pixel of the hut.
-            let found = (0..224).filter(empty).count();
-            assert!(found <= 1, "camera {x}, {y}, column {column}: {found}");
+    // The drawing itself lacks a pixel of the hut of Blanka.
+    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0]) {
+        let mut stage = Stage::new(&rom.program, number, true, 448).unwrap();
+        for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
+            stage.step(&rom.program, (x, y), false, false).unwrap();
+            let left = stage.wide_left();
+            // The view always has the original screen inside.
+            assert!((-128..=0).contains(&left), "{left}");
+            for column in (left..left + 512).step_by(3).chain([left + 511]) {
+                let empty = |&row: &usize| {
+                    stage.pixel_in_front(&rom.graphics, column, row).is_none()
+                        && stage.pixel(&rom.graphics, column, row).is_none()
+                };
+                let found = (0..224).filter(empty).count();
+                assert!(found <= lacking, "{number}: camera {x}, {y}, column {column}: {found}");
+            }
         }
     }
 }

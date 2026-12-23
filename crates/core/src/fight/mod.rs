@@ -370,7 +370,7 @@ impl Fight {
         next
     }
 
-    /// Gets the charged moves of Blanka and E. Honda ready. In the first round nothing does it.
+    /// Gets the charged move of E. Honda ready. In the first round nothing does it.
     pub fn rest_charges(&mut self) {
         for fighter in &mut self.fighters {
             fighter.rest_charge();

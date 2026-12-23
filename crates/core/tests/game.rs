@@ -54,7 +54,7 @@ fn a_wide_view_adds_the_sides() {
             .unwrap();
     let wide = View::Wide.size();
     // In the stage of Guile there is floor everywhere, so the view never has to stop.
-    let [blanka, guile] = STAGES.map(|stage| {
+    let [blanka, guile, zangief] = STAGES.map(|stage| {
         game.set_match(Match { stage, ..Match::default() }).unwrap();
         let (mut picture, mut wide_picture) =
             (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
@@ -89,6 +89,8 @@ fn a_wide_view_adds_the_sides() {
     // In the middle there is as much at each side, and at the ends the stage is over.
     let (least, most) = (*blanka.iter().min().unwrap(), *blanka.iter().max().unwrap());
     assert!(blanka.contains(&64) && least < 30 && most > 90, "from {least} to {most}");
+    let (least, most) = (*zangief.iter().min().unwrap(), *zangief.iter().max().unwrap());
+    assert!(zangief.contains(&64) && least < 64 && most > 90, "from {least} to {most}");
 }
 
 #[test]

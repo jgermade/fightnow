@@ -195,6 +195,8 @@ local function player_header(row)
   end
   return row
 end
+-- The kinds of objects of the stages that are people.
+local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x08] = true, [0x15] = true }
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
@@ -236,9 +238,10 @@ if os.getenv("FN_STEPS") == "1" then
     end
     -- The animations of the people of the stage: address and time left.
     local people = {}
-    for object = 0xFFC20A, 0xFFD1CA, 0xC0 do
-      if mem:read_u8(object) ~= 0 and (mem:read_u8(object + 0x20) == 8 or mem:read_u8(object + 0x20) == 0) then
-        people[mem:read_u8(object + 0x21) + 1] =
+    -- The first ones of the list are in the last places.
+    for object = 0xFFD1CA, 0xFFC20A, -0xC0 do
+      if mem:read_u8(object) ~= 0 and PEOPLE[mem:read_u8(object + 0x20)] then
+        people[#people + 1] =
           string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
       end
     end

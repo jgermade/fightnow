@@ -43,7 +43,7 @@ const FADE_STEP: u32 = 2;
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
-pub const STAGES: [u32; 2] = [stage::BLANKA, stage::GUILE];
+pub const STAGES: [u32; 3] = [stage::BLANKA, stage::GUILE, stage::ZANGIEF];
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,10 +250,13 @@ impl Game {
         let width = view.size().0;
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % width, i / width);
-            let color = match layer.get(x + origin, y + SCREEN_ORIGIN.1) {
-                Some((palette, pen)) => Some(self.palettes[usize::from(palette)][usize::from(pen)]),
-                None => stage.pixel(&rom.graphics, left + x as i32, y),
-            };
+            let column = left + x as i32;
+            let sprite =
+                |(palette, pen): (u8, u8)| self.palettes[usize::from(palette)][usize::from(pen)];
+            let color = stage
+                .pixel_in_front(&rom.graphics, column, y)
+                .or_else(|| layer.get(x + origin, y + SCREEN_ORIGIN.1).map(sprite))
+                .or_else(|| stage.pixel(&rom.graphics, column, y));
             let [red, green, blue] = color.unwrap_or_default().map(faded);
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }

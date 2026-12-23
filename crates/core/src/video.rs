@@ -154,7 +154,7 @@ impl ObjectLayer {
 }
 
 /// Graphics of the scroll layers on the `sf2` board.
-const LAYER_GRAPHICS: usize = 0x40_0000;
+pub(crate) const LAYER_GRAPHICS: usize = 0x40_0000;
 
 /// One tile of a [`TileLayer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

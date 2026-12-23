@@ -192,7 +192,7 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
                 let shown = &frames[i + PICTURE_DELAY - LIST_DELAY];
                 let list = shown.objects(shown.shown_list());
                 let layer = ObjectLayer::new(&rom.graphics, &list[..in_front.min(list.len())]);
-                compare_image(rom, &palettes, &player, &layer, picture, &mut report)?;
+                compare_image(rom, (&stages[i], &palettes), &player, &layer, picture, &mut report)?;
             }
         }
     }
@@ -320,10 +320,13 @@ fn compare_picture(
     for y in 0..SCREEN.1 {
         for x in 0..SCREEN.0 {
             let drawn = layer.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1);
-            let color = match drawn {
-                Some((palette, pen)) => palettes[palette as usize][pen as usize],
-                None => stage.pixel(&rom.graphics, x as i32, y).unwrap_or_default(),
+            let covered = stage.pixel_in_front(&rom.graphics, x as i32, y);
+            let color = match (covered, drawn) {
+                (Some(color), _) => color,
+                (_, Some((palette, pen))) => palettes[palette as usize][pen as usize],
+                _ => stage.pixel(&rom.graphics, x as i32, y).unwrap_or_default(),
             };
+            let drawn = drawn.filter(|_| covered.is_none());
             report.stage_pixels += usize::from(drawn.is_none());
             report.sprite_pixels += usize::from(drawn.is_some());
             different += usize::from(color != picture.pixel(x, y));
@@ -421,7 +424,7 @@ fn expected_boxes(rom: &RomSet, player: &Player) -> Result<(Vec<Object>, usize),
 /// Compares the image that the viewer shows, made only from ROM data, with the picture.
 fn compare_image(
     rom: &RomSet,
-    palettes: &[[Rgb; 16]; SPRITE_PALETTES],
+    (stage, palettes): (&Stage, &[[Rgb; 16]; SPRITE_PALETTES]),
     player: &Player,
     in_front: &ObjectLayer,
     picture: &Frame,
@@ -441,7 +444,9 @@ fn compare_image(
         if !(0..SCREEN.0 as i32).contains(&screen_x) || !(0..SCREEN.1 as i32).contains(&screen_y) {
             continue;
         }
-        if in_front.get(x as usize, y as usize).is_some() {
+        if in_front.get(x as usize, y as usize).is_some()
+            || stage.pixel_in_front(&rom.graphics, screen_x, screen_y as usize).is_some()
+        {
             report.hidden_pixels += 1;
         } else if picture.pixel(screen_x as usize, screen_y as usize)
             == palettes[usize::from(palette)][usize::from(pen)]

@@ -528,7 +528,7 @@ impl Fighter {
             attack_steps: 0,
             special_strength: 0,
             charges: [Charge::default(); 2],
-            numbered: Numbered::default(),
+            numbered: Numbered::new(character.style),
             chun_li: ChunLi::default(),
             zangief: Zangief::default(),
             dhalsim: Dhalsim::default(),

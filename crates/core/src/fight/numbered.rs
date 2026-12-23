@@ -109,7 +109,6 @@ impl Default for Numbered {
             number: 0,
             phase: 0,
             charge: ChargePhase::Holding,
-            // Whoever already holds away when the fight starts has to wait much longer.
             wait: 0,
             reach: 0,
             presses: [(1, 0); 3],
@@ -128,6 +127,13 @@ impl Default for Numbered {
 }
 
 impl Numbered {
+    /// At the start of the fight. The original forgets to get the charge of E. Honda ready
+    /// (`0x31F56`), so if he already holds away then, he has to wait much longer.
+    pub fn new(style: Style) -> Self {
+        let wait = if style == Style::Honda { 0 } else { CHARGE };
+        Self { wait, ..Self::default() }
+    }
+
     fn end_charge(&mut self) {
         self.charge_again(CHARGE);
     }
@@ -588,14 +594,17 @@ mod tests {
         const KIT: Kit = Kit { release_waits: 0x100, ..blanka::KIT };
         let program = Program::new(alloc::vec![8; 0x200]);
         let mut rng = Rng::POWER_ON;
-        let mut numbered = Numbered::default();
+        let mut numbered = Numbered::new(Style::Honda);
         let mut hold = |numbered: &mut Numbered, direction, steps| {
             for _ in 0..steps {
                 numbered.follow_charge(&program, &KIT, &mut rng, direction).unwrap();
             }
             numbered.reach
         };
-        // It does not work from the first step of a fight.
+        let mut blanka = Numbered::new(Style::Blanka);
+        hold(&mut blanka, input::RIGHT, 60);
+        assert_eq!(hold(&mut blanka, input::LEFT, 2), 6);
+        // That of Honda does not work from the first step of a fight.
         assert_eq!(hold(&mut numbered, input::RIGHT, 100), 0);
         assert_eq!(hold(&mut numbered, input::LEFT, 9), 0);
         assert_eq!(hold(&mut numbered, input::RIGHT, 59), 0);
