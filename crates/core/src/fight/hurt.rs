@@ -2,7 +2,7 @@
 
 use super::{
     DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World,
-    fighter::{Action, Wall},
+    fighter::{Action, Style, Wall},
     hit::reaction,
     input, word,
 };
@@ -34,6 +34,11 @@ const SPECIAL_STUN: u32 = 0x2_CC2E;
 /// Random changes of the dizziness by hits and by throws.
 const STUN_SPREAD: u32 = 0x2_CCCE;
 const THROW_STUN_SPREAD: u32 = 0x3358;
+/// Animations of Dhalsim when he is thrown up and to the other side, and how he flies.
+const THROWN_BACK: u16 = 0x52;
+const HIGH_BACK: Flight = Flight { speed: (-0x200, 0x760), gravity: 0x58 };
+/// What everybody looks like in flames.
+const FLAMES: u32 = 0x3642;
 /// From here on, the player gets dizzy.
 const STUN_LIMIT: u16 = 30;
 
@@ -235,7 +240,7 @@ impl Fighter {
             (reaction::KNOCKDOWN | reaction::AIR, _) => {
                 self.advance_knocked(world, opponent, phase)
             }
-            (reaction::TUMBLE | reaction::LAUNCHED, _) => {
+            (reaction::TUMBLE | reaction::BURNED | reaction::LAUNCHED, _) => {
                 self.advance_tumble(world, opponent, phase)
             }
             (reaction::SHOCKED, _) => self.advance_shock(world, opponent, phase),
@@ -506,15 +511,20 @@ impl Fighter {
     pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
         let program = world.program;
         let thrown = fall == Fall::Throw;
+        let burns = !thrown && self.impact.reaction == reaction::BURNED;
+        // Only Dhalsim falls his own way.
+        let backwards = thrown && self.toss == Toss::Back && self.character.style == Style::Dhalsim;
         let action = match fall {
             Fall::Throw if matches!(self.toss, Toss::Slam | Toss::High) => Action::Slammed,
             Fall::Throw => Action::Thrown,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
             _ => Action::Tumble,
         };
+        let action = if backwards { THROWN_BACK } else { 2 * action as u16 };
         let (flight, bounce) = match fall {
             Fall::Hit => (&TUMBLE, &BOUNCE),
             Fall::Launch => (&LAUNCHED, &BOUNCE),
+            Fall::Throw if backwards => (&HIGH_BACK, Toss::Back.flights().1),
             Fall::Throw => self.toss.flights(),
             Fall::LastHit => (&DEFEAT, &DEFEAT_BOUNCE),
         };
@@ -526,7 +536,11 @@ impl Fighter {
                 if !thrown {
                     self.set_pixel_y(self.pixel_y() + 16);
                 }
-                self.show(program, action, 0)?;
+                if burns {
+                    self.show_at(program, FLAMES)?;
+                } else {
+                    self.show_entry(program, action, 0)?;
+                }
             }
             1 => {
                 self.hitstop = self.hitstop.saturating_sub(1);
@@ -558,7 +572,7 @@ impl Fighter {
                     if thrown {
                         self.take_throw_damage();
                     }
-                    world.effects.push(Effect::fall_dust(self));
+                    world.effects.push(Effect::fall_dust(self, burns));
                     world.sounds.push(orders::FALL);
                     if thrown && self.toss == Toss::Down {
                         world.shake_ground();
@@ -566,7 +580,7 @@ impl Fighter {
                     self.tumble_phase = 3;
                     self.down_timer = 4;
                     self.airborne = false;
-                    self.show(program, action, 1)?;
+                    self.show_entry(program, action, 1)?;
                 } else {
                     self.advance_pose(program)?;
                 }
@@ -578,7 +592,7 @@ impl Fighter {
                 } else {
                     self.tumble_phase = 4;
                     self.start_flight(bounce, self.hit_to_right);
-                    self.show(program, action, 2)?;
+                    self.show_entry(program, action, 2)?;
                 }
             }
             4 => {
@@ -595,7 +609,7 @@ impl Fighter {
                     self.velocity = (speed * direction, 0);
                     self.deceleration = (SLIDE.1 * direction, 0);
                     self.airborne = false;
-                    self.show(program, action, 3)?;
+                    self.show_entry(program, action, 3)?;
                 } else {
                     self.advance_pose(program)?;
                 }

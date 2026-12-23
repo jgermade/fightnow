@@ -13,6 +13,7 @@ const SPARK_STARTS: u32 = 0x1_F7B2;
 /// Kinds of spark that are not the strength of a hit.
 pub(super) const BLOCKED: u8 = 3;
 pub(super) const FIREBALL: u8 = 4;
+pub(super) const FIRE: u8 = 5;
 /// The spark of the strongest hits.
 pub(super) const HIT_STRONG: u8 = 2;
 /// Palettes of the sparks of each player.
@@ -35,6 +36,8 @@ const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
 const FALL_DUST: u32 = 0x1_DD8A;
 const SLIDE_DUST: u32 = 0x1_DDEE;
 const DUST: u32 = 0x1_DE1A;
+/// The palette of the dust of who falls in flames, and of the sparks of fire.
+const FIRE_PALETTE: u16 = 15;
 /// Steps from a hit to the dust, by its strength.
 const SLIDE_TIMES: [u8; 3] = [0x10, 0x15, 0x18];
 
@@ -199,10 +202,11 @@ impl Effect {
     }
 
     /// The dust of somebody who falls.
-    pub(super) fn fall_dust(fighter: &Fighter) -> Self {
+    pub(super) fn fall_dust(fighter: &Fighter, burns: bool) -> Self {
         let start = place(fighter);
         let kind = Kind::Dust { path: FALL_DUST, wait: None, start, to_right: fighter.faces_right };
-        Self::new(kind, fighter.player.into(), start, false)
+        let palette = burns.then_some(FIRE_PALETTE);
+        Self { palette, ..Self::new(kind, fighter.player.into(), start, false) }
     }
 
     /// The dust of somebody pushed back by a hit.
@@ -326,7 +330,10 @@ impl Effect {
                     self.phase = Phase::Ending;
                 } else {
                     let changes = kind < BLOCKED && self.pose.flags & 0xFF != 0;
-                    self.palette = changes.then_some(SPARK_PALETTES[self.owner]);
+                    self.palette = match kind {
+                        FIRE => Some(FIRE_PALETTE),
+                        _ => changes.then_some(SPARK_PALETTES[self.owner]),
+                    };
                     self.visible = true;
                 }
             }

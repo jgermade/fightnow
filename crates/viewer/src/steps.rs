@@ -3,8 +3,8 @@
 
 use fightnow_core::{
     fight::{
-        Attack, BLANKA, CHUN_LI, Camera, DefeatPhase, Fight, Fighter, GUILE, HONDA, JumpPhase, KEN,
-        Outcome, RYU, SpecialPhase, State, VictoryPhase, ZANGIEF,
+        Attack, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter, GUILE, HONDA,
+        JumpPhase, KEN, Outcome, RYU, SpecialPhase, State, VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -62,6 +62,7 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
             1 => HONDA,
             5 => CHUN_LI,
             6 => ZANGIEF,
+            7 => DHALSIM,
             2 => BLANKA,
             3 => GUILE,
             4 => KEN,
@@ -177,7 +178,7 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
         // The parts of the attacks of some have other numbers.
-        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF].contains(&fighter.character)
+        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM].contains(&fighter.character)
             && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
         let mask = if whole && !own { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {
@@ -188,6 +189,8 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             state @ 0x0606..=0x0608 if matches!(fighter.state, State::Defeated(_)) => {
                 (state & 0xF) - 4
             }
+            // In flames.
+            state @ 0x0400..=0x0404 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             // Knocked out by a flash kick.
             state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             state => state & mask,

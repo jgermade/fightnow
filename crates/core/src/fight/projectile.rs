@@ -1,9 +1,9 @@
-//! The fireballs and sonic booms that are in the air (`0x24252`).
+//! The fireballs, sonic booms and fires that are in the air (`0x24252`, `0x22BFE` and `0x22CE0`).
 
 use super::{
-    Camera, Effect, Fighter,
-    effects::{Effects, FIREBALL, Hit},
-    fighter::Style,
+    Camera, Effect, Fighter, State,
+    effects::{Effects, FIRE, FIREBALL, Hit},
+    fighter::{Grip, Style},
     hit,
     hit::Anchor,
 };
@@ -19,7 +19,7 @@ use crate::{
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
 const VELOCITIES: u32 = 0x2_4362;
 
-/// What is not the same in both.
+/// What is not the same in all.
 struct Shape {
     /// Animation of each strength.
     animations: u32,
@@ -31,6 +31,24 @@ struct Shape {
 const FIREBALL_SHAPE: Shape = Shape { animations: 0x2_4402, boxes: 0x2_49C0, start: (0x50, 0x38) };
 const SONIC_BOOM_SHAPE: Shape =
     Shape { animations: 0x2_45B8, boxes: 0x2_4A58, start: (0x40, 0x32) };
+
+const FIRE_SHAPE: Shape = Shape { animations: 0x2_2DEA, boxes: 0x2_410A, start: (0x38, 0x28) };
+/// It appears somewhere else, but it is not seen until it goes to the mouth.
+const FLAME_SHAPE: Shape = Shape { animations: 0x2_3346, boxes: 0x2_416E, start: (-0x48, 0x1E) };
+/// Where the flame is, by the mark of the pose of its owner.
+const MOUTH: [(i16, i16); 4] = [(0, 0), (-0x26, 0x3B), (-0x3C, 0x2A), (-0x49, 0x1D)];
+/// Animation of a flame that has hit.
+const SPENT: u8 = 3;
+
+/// What a projectile is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shot {
+    Fireball,
+    SonicBoom,
+    Fire,
+    /// It does not fly: it goes with the mouth of Dhalsim.
+    Flame,
+}
 
 /// Parts of the life of a projectile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,13 +70,12 @@ enum Stop {
     Clash,
 }
 
-/// A fireball or a sonic boom.
+/// A fireball, a sonic boom or a fire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projectile {
     /// The player who threw it, 0 or 1.
     pub owner: u8,
-    /// Who throws ones like this.
-    style: Style,
+    shot: Shot,
     /// 0 to 2.
     pub strength: u8,
     /// Horizontal position in the stage, with 16 fractional bits.
@@ -117,25 +134,36 @@ impl Projectile {
     }
 
     fn shape(&self) -> &'static Shape {
-        match self.style {
-            Style::Ryu | Style::Blanka | Style::Honda | Style::ChunLi | Style::Zangief => {
-                &FIREBALL_SHAPE
-            }
-            Style::Guile => &SONIC_BOOM_SHAPE,
+        match self.shot {
+            Shot::Fireball => &FIREBALL_SHAPE,
+            Shot::SonicBoom => &SONIC_BOOM_SHAPE,
+            Shot::Fire => &FIRE_SHAPE,
+            Shot::Flame => &FLAME_SHAPE,
         }
+    }
+
+    /// What is seen where it ends.
+    pub(super) fn spark(&self) -> u8 {
+        if matches!(self.shot, Shot::Fire | Shot::Flame) { FIRE } else { FIREBALL }
+    }
+
+    fn show(&mut self, program: &Program, variant: u8) -> Result<(), DataError> {
+        let animations = self.shape().animations;
+        let address = animations + 2 * u32::from(variant);
+        let first = program.u16(address).ok_or(DataError { address })?;
+        self.pose = Pose::read(program, animations + u32::from(first))?;
+        self.timer = self.pose.duration;
+        Ok(())
     }
 
     fn appear(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
         self.phase = Phase::Flying;
         self.on_screen = true;
-        let &Shape { animations, start: (x, y), .. } = self.shape();
+        let (x, y) = self.shape().start;
         self.x += i32::from(if self.faces_right { x } else { -x }) << 16;
         self.y += i32::from(y) << 16;
-        let address = animations + 2 * u32::from(self.strength);
-        let first = program.u16(address).ok_or(DataError { address })?;
-        self.pose = Pose::read(program, animations + u32::from(first))?;
-        self.timer = self.pose.duration;
-        self.red = self.style == Style::Ryu && rng.next() == 0;
+        self.show(program, self.strength)?;
+        self.red = self.shot == Shot::Fireball && rng.next() == 0;
         Ok(())
     }
 
@@ -146,14 +174,54 @@ impl Projectile {
         let speed = |address| program.i16(address).ok_or(DataError { address });
         self.x += i32::from(speed(address)?) << 8;
         self.y += i32::from(speed(address + 2)?) << 8;
+        self.animate(program)?;
+        self.look(camera);
+        Ok(())
+    }
+
+    fn animate(&mut self, program: &Program) -> Result<(), DataError> {
         self.timer -= 1;
         if self.timer == 0 {
             self.pose = Pose::read(program, self.pose.next(program)?)?;
             self.timer = self.pose.duration;
         }
+        Ok(())
+    }
+
+    fn look(&mut self, camera: &Camera) {
         self.on_screen = (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
             && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
         self.visible = self.on_screen;
+    }
+
+    /// Advances a flame (`0x22D5A`).
+    fn burn(
+        &mut self,
+        program: &Program,
+        owner: &Fighter,
+        camera: &Camera,
+    ) -> Result<(), DataError> {
+        let (x, y) = MOUTH[usize::from(owner.pose_mark() & 3)];
+        let place = |from: i32, to: i16| i32::from(to) << 16 | from & 0xFFFF;
+        self.x = place(self.x, owner.pixel_x() + if self.faces_right { -x } else { x });
+        self.y = place(self.y, owner.pixel_y() + y);
+        if owner.health < 0
+            || owner.grip != Grip::None
+            || matches!(owner.state, State::Defeated(_) | State::Hurt(_))
+        {
+            let clashes = self.stop == Some(Stop::Clash);
+            self.phase = if clashes { Phase::Gone } else { Phase::Ending };
+            return Ok(());
+        }
+        if self.stop.take().is_some() {
+            self.show(program, SPENT)?;
+        }
+        if self.pose.flags & 0x8000 != 0 {
+            self.phase = Phase::Ending;
+            return Ok(());
+        }
+        self.animate(program)?;
+        self.look(camera);
         Ok(())
     }
 
@@ -193,11 +261,16 @@ impl Projectiles {
     }
 
     pub fn throw(&mut self, owner: &Fighter) {
+        let guile = owner.character.style == Style::Guile;
+        self.shoot(owner, if guile { Shot::SonicBoom } else { Shot::Fireball });
+    }
+
+    pub fn shoot(&mut self, owner: &Fighter, shot: Shot) {
         let Some(&place) = self.order.get(self.used) else { return };
         self.used += 1;
         self.places[place] = Some(Projectile {
             owner: owner.player,
-            style: owner.character.style,
+            shot,
             strength: owner.strength,
             x: owner.x,
             y: owner.y,
@@ -247,10 +320,12 @@ impl Projectiles {
                         sounds.push(hit.sound);
                         effects.push_hit(hit);
                     }
-                    if one.stop == Some(Stop::Clash) {
+                    if one.shot == Shot::Flame {
+                        one.burn(program, &fighters[usize::from(one.owner)], camera)?;
+                    } else if one.stop == Some(Stop::Clash) {
                         one.phase = Phase::Gone;
                         let (owner, at) = (one.owner.into(), (one.pixel_x(), one.pixel_y()));
-                        effects.push(Effect::spark(FIREBALL, owner, at, one.faces_right));
+                        effects.push(Effect::spark(one.spark(), owner, at, one.faces_right));
                     } else if one.stop.is_some() || !one.on_screen {
                         one.phase = Phase::Ending;
                     } else {

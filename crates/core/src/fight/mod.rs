@@ -7,6 +7,7 @@ mod attack;
 mod blanka;
 mod chun_li;
 mod crates;
+mod dhalsim;
 pub(crate) mod effects;
 mod fighter;
 mod guile;
@@ -25,7 +26,7 @@ mod zangief;
 pub use crates::Crate;
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DefeatPhase, Fighter, GUILE, HONDA,
+    AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DHALSIM, DefeatPhase, Fighter, GUILE, HONDA,
     HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, VictoryPhase, Wall, ZANGIEF,
 };
 pub use motion::Motion;
@@ -767,8 +768,10 @@ impl Camera {
         if steady {
             return;
         }
-        let highest = one.pixel_y().max(two.pixel_y()).min(0xA8);
-        let wanted = match (highest - Fighter::GROUND) / 8 - self.y {
+        let highest = one.height().max(two.height()).min(0xA8);
+        // The original forgets the sign: if both are under the floor, it goes up.
+        let height = (highest - Fighter::GROUND) as u16 / 8;
+        let wanted = match height as i16 - self.y {
             3.. => 2,
             ..=-3 => -2,
             near => near,
@@ -814,6 +817,21 @@ mod tests {
         fight.camera.x = 258;
         fight.camera.follow(&fight.fighters, false);
         assert_eq!(fight.camera.x, 256);
+    }
+
+    #[test]
+    fn the_camera_goes_up_if_both_are_under_the_floor() {
+        let mut fight = fight(552, 728);
+        let mut look = |one, two| {
+            fight.fighters[0].y = one << 16;
+            fight.fighters[1].y = two << 16;
+            fight.camera.follow(&fight.fighters, false);
+            fight.camera.y
+        };
+        assert_eq!(look(40, 104), 2);
+        assert_eq!(look(40, 20), 0);
+        assert_eq!(look(33, 20), 2);
+        assert_eq!(look(40, 20), 0);
     }
 
     #[test]

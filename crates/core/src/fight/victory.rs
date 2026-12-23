@@ -37,6 +37,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let guile = self.character.style == Style::Guile;
         let zangief = self.character.style == Style::Zangief;
+        let dhalsim = self.character.style == Style::Dhalsim;
         let chun_li = self.character.style == Style::ChunLi;
         let numbered = self.character.style.is_numbered();
         let wins = usize::from(world.wins.clamp(1, 2) - 1);
@@ -79,6 +80,13 @@ impl Fighter {
                 self.state = State::Victory(VictoryPhase::Pose);
                 return self.show_zangief_victory(world, wins);
             }
+            VictoryPhase::Prepare if dhalsim => {
+                if !self.show_dhalsim_victory(world, wins)? {
+                    return Ok(());
+                }
+                self.scene_ended = true;
+                VictoryPhase::Pose
+            }
             VictoryPhase::Prepare if chun_li => {
                 self.state = State::Victory(VictoryPhase::Pose);
                 return self.show_chun_li_victory(world, wins);
@@ -112,6 +120,9 @@ impl Fighter {
                 self.advance_pose(world.program)?;
                 self.scene_ended |= self.pose_mark() != 0;
                 return Ok(());
+            }
+            VictoryPhase::Pose if dhalsim && !regrets => {
+                return self.advance_dhalsim_pose(world.program);
             }
             VictoryPhase::Pose => {
                 self.scene_ended = true;

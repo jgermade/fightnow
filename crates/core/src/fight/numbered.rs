@@ -88,7 +88,7 @@ pub(super) struct Numbered {
     pub timer: u8,
     pub sound_timer: u8,
     /// See [`EFFORTS`]. The last one is where their own starts again.
-    efforts: (i16, i16),
+    pub efforts: (i16, i16),
     own_effort: i16,
     has_hurt: bool,
 }

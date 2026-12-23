@@ -56,6 +56,8 @@ impl Fighter {
             return self.chun_li_standing(world, opponent);
         } else if self.character.style == Style::Zangief {
             return self.zangief_standing(world, opponent);
+        } else if self.character.style == Style::Dhalsim {
+            return self.dhalsim_standing(world, opponent);
         } else if self.character.style.is_numbered() {
             return self.numbered_standing(world, opponent);
         }
@@ -84,6 +86,8 @@ impl Fighter {
             return self.chun_li_crouching(world);
         } else if self.character.style == Style::Zangief {
             return self.zangief_crouching(world, opponent);
+        } else if self.character.style == Style::Dhalsim {
+            return self.dhalsim_crouching(world);
         } else if self.character.style.is_numbered() {
             return self.numbered_crouching(world);
         }
@@ -107,6 +111,8 @@ impl Fighter {
             return self.chun_li_in_air(world, opponent);
         } else if self.character.style == Style::Zangief {
             return self.zangief_in_air(world);
+        } else if self.character.style == Style::Dhalsim {
+            return self.dhalsim_in_air(world);
         } else if self.character.style.is_numbered() {
             return self.numbered_in_air(world);
         }
@@ -164,6 +170,8 @@ impl Fighter {
             return self.advance_chun_li_attack(world, opponent, kind, started);
         } else if self.character.style == Style::Zangief {
             return self.advance_zangief_attack(world, opponent, kind, started);
+        } else if self.character.style == Style::Dhalsim {
+            return self.advance_dhalsim_attack(world, opponent, kind, started);
         } else if self.character.style.is_numbered() {
             return self.advance_numbered_attack(world, opponent, kind, started);
         }

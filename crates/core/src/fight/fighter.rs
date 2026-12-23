@@ -3,6 +3,7 @@
 use super::{
     World,
     chun_li::ChunLi,
+    dhalsim::Dhalsim,
     guile::Charge,
     hit::Anchor,
     hurt::Toss,
@@ -47,6 +48,7 @@ pub(super) enum Style {
     Honda,
     ChunLi,
     Zangief,
+    Dhalsim,
 }
 
 /// Ryu.
@@ -70,6 +72,9 @@ pub const CHUN_LI: Character =
 /// Zangief.
 pub const ZANGIEF: Character =
     Character { index: 6, half_width: 46, actions: 0x4_EF34, style: Style::Zangief };
+/// Dhalsim.
+pub const DHALSIM: Character =
+    Character { index: 7, half_width: 40, actions: 0x4_9352, style: Style::Dhalsim };
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
@@ -415,6 +420,7 @@ pub struct Fighter {
     pub(super) numbered: Numbered,
     pub(super) chun_li: ChunLi,
     pub(super) zangief: Zangief,
+    pub(super) dhalsim: Dhalsim,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -525,6 +531,7 @@ impl Fighter {
             numbered: Numbered::default(),
             chun_li: ChunLi::default(),
             zangief: Zangief::default(),
+            dhalsim: Dhalsim::default(),
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
@@ -648,6 +655,9 @@ impl Fighter {
             Followed::default()
         } else if self.character.style == Style::Zangief {
             self.follow_zangief(world, opponent)?;
+            Followed::default()
+        } else if self.character.style == Style::Dhalsim {
+            self.follow_dhalsim(world)?;
             Followed::default()
         } else if self.character.style.is_numbered() {
             self.follow_numbered(world)?;

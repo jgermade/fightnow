@@ -35,6 +35,10 @@ pub enum Special {
     LightningKick,
     /// Zangief's throw from the air.
     Piledriver,
+    /// Dhalsim's projectile.
+    YogaFire,
+    /// Dhalsim's fire that stays at his mouth.
+    YogaFlame,
 }
 
 /// Parts of a special move. None of them has all.
@@ -72,7 +76,8 @@ impl Fighter {
         kind: Special,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
-        if self.hitstop > 0 {
+        // Dhalsim does not stop.
+        if self.hitstop > 0 && !matches!(kind, Special::YogaFire | Special::YogaFlame) {
             self.hitstop -= 1;
             return Ok(());
         }
@@ -85,6 +90,9 @@ impl Fighter {
             Special::SpinningKick => self.advance_spinning_kick(world, opponent),
             Special::LightningKick => self.advance_lightning_kick(world, opponent),
             Special::Piledriver => self.advance_piledriver(world, opponent),
+            Special::YogaFire | Special::YogaFlame => {
+                self.advance_fire(world, opponent, kind, phase)
+            }
         }
     }
 

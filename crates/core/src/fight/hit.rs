@@ -63,6 +63,8 @@ pub(super) mod reaction {
     pub const LARIAT: u8 = 0x14;
     /// By one of many slaps.
     pub const SLAPPED: u8 = 0x16;
+    /// Falls in flames.
+    pub const BURNED: u8 = 0x18;
     /// Electrocuted.
     pub const SHOCKED: u8 = 0x1A;
     /// Falls after a flash kick.
@@ -200,7 +202,7 @@ pub(super) fn test_projectile(
     victim.hit_to_right = projectile.faces_right;
     victim.hit_from_far = true;
     let (owner, to_right) = (projectile.owner.into(), projectile.faces_right);
-    let spark = Effect::spark(effects::FIREBALL, owner, strike.at, to_right);
+    let spark = Effect::spark(projectile.spark(), owner, strike.at, to_right);
     Ok(Some(Hit {
         spark,
         sound: strike.sound,
