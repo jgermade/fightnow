@@ -198,7 +198,8 @@ impl Fighter {
             return Ok(());
         }
         let program = world.program;
-        let (amount, time) = if (0x20..0x80).contains(&self.hit_by) {
+        let moves = if program.is_champion() { 0x10..0x20 } else { 0x20..0x80 };
+        let (amount, time) = if moves.contains(&self.hit_by) {
             let list = program.at(SPECIAL_STUN) + 4 * u32::from(self.hit_by & 0xF);
             let list = if program.is_champion() {
                 list
@@ -278,7 +279,10 @@ impl Fighter {
     /// The player falls, unless the reaction already is a fall, and will get up dizzy.
     fn make_stunned(&mut self) {
         (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
-        if !matches!(self.impact.reaction, 0x0E | 0x18 | 0x1A | 0x1C | 0x1E | reaction::CRUSHED) {
+        if !matches!(
+            self.impact.reaction,
+            0x0E | 0x18 | 0x1A | 0x1C | reaction::DRAWN | reaction::CRUSHED
+        ) {
             self.impact.reaction = reaction::TUMBLE;
         }
     }
@@ -297,6 +301,9 @@ impl Fighter {
                 self.advance_knocked(world, opponent, phase)
             }
             (reaction::TUMBLE | reaction::BURNED | reaction::CRUSHED | reaction::LAUNCHED, _) => {
+                self.advance_tumble(world, opponent, phase)
+            }
+            (reaction::DRAWN, _) if world.program.is_champion() => {
                 self.advance_tumble(world, opponent, phase)
             }
             (reaction::SHOCKED, _) => self.advance_shock(world, opponent, phase),
@@ -563,15 +570,15 @@ impl Fighter {
         opponent: &mut Fighter,
         phase: HurtPhase,
     ) -> Result<(), DataError> {
+        let launched = matches!(self.impact.reaction, reaction::LAUNCHED | reaction::DRAWN);
         if phase == HurtPhase::Start {
             self.state = State::Hurt(HurtPhase::Recoil);
             self.tumble_phase = 0;
             self.recoil = world.program.at(AIR_RECOIL);
-            if self.impact.reaction == reaction::LAUNCHED {
+            if launched {
                 self.velocity.0 = 0;
             }
         }
-        let launched = self.impact.reaction == reaction::LAUNCHED;
         if self.tumble(world, if launched { Fall::Launch } else { Fall::Hit })? {
             self.state = State::Hurt(HurtPhase::Down);
             self.down_timer = 10;
@@ -585,6 +592,8 @@ impl Fighter {
     pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
         let program = world.program;
         let thrown = fall == Fall::Throw;
+        let drawn = fall == Fall::Launch && self.impact.reaction == reaction::DRAWN;
+        let to_right = self.hit_to_right != drawn;
         // The flames, and the palette of the dust.
         let burns = match self.impact.reaction {
             _ if thrown => None,
@@ -599,6 +608,7 @@ impl Fighter {
                 Action::Slammed
             }
             Fall::Throw => Action::Thrown,
+            Fall::Launch if drawn => Action::Drawn,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
             _ => Action::Tumble,
         };
@@ -628,7 +638,7 @@ impl Fighter {
                 self.hitstop = self.hitstop.saturating_sub(1);
                 if self.hitstop == 0 {
                     self.tumble_phase = 2;
-                    self.start_flight(flight, self.hit_to_right);
+                    self.start_flight(flight, to_right);
                 }
                 self.thrown_left = self.velocity.0 < 0;
             }
@@ -681,7 +691,7 @@ impl Fighter {
                     self.advance_pose(program)?;
                 } else {
                     self.tumble_phase = 4;
-                    self.start_flight(bounce, self.hit_to_right);
+                    self.start_flight(bounce, to_right);
                     self.show_entry(program, action, 2)?;
                 }
             }
@@ -693,7 +703,7 @@ impl Fighter {
                 if self.touches_ground() {
                     self.tumble_phase = 5;
                     let back = thrown && self.toss == Toss::Back;
-                    let direction = if self.hit_to_right != back { 1 } else { -1 };
+                    let direction = if to_right != back { 1 } else { -1 };
                     let far = thrown && self.toss == Toss::Far;
                     let speed = if far { FAR_SLIDE } else { SLIDE.0 };
                     self.velocity = (speed * direction, 0);
@@ -866,6 +876,7 @@ impl Fighter {
             }
         }
         self.dizzy = false;
+        self.recovers = true;
         self.start_standing(world, opponent)
     }
 }

@@ -553,7 +553,7 @@ impl Effect {
             (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
             (_, Kind::TrailDust { to_right }) => {
                 let odd = !(clock ^ place_number).is_multiple_of(2);
-                self.step_trail_dust(program, to_right, odd || in_bath)?;
+                self.step_trail_dust(program, to_right, odd)?;
             }
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),

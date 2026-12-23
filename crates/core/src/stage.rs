@@ -195,7 +195,7 @@ fn long(program: &Program, address: u32) -> Result<u32, DataError> {
 }
 
 /// Entry of a table of offsets from its own start.
-fn entry(program: &Program, table: u32, index: u8) -> Result<u32, DataError> {
+pub(crate) fn entry(program: &Program, table: u32, index: u8) -> Result<u32, DataError> {
     Ok(table + u32::from(word(program, table + 2 * u32::from(index))?))
 }
 

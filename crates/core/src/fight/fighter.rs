@@ -141,6 +141,8 @@ pub(super) enum Action {
     Thrown = 24,
     /// Hit by a flash kick.
     Launched = 25,
+    /// Hit towards the opponent.
+    Drawn = 26,
     /// Thrown against the floor.
     Slammed = 27,
     /// The time ended.

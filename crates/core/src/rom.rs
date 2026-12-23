@@ -340,6 +340,12 @@ impl Program {
         Self { data, variant: Variant::WorldWarrior }
     }
 
+    /// The same as if it were *Champion Edition*.
+    #[cfg(test)]
+    pub(crate) fn champion(data: Vec<u8>) -> Self {
+        Self { data, variant: Variant::ChampionEdition }
+    }
+
     /// All of it, to change it.
     pub(crate) fn all_mut(&mut self) -> &mut [u8] {
         &mut self.data

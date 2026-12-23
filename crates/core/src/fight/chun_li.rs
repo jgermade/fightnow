@@ -404,11 +404,10 @@ impl Fighter {
         if self.kick {
             let near = distance < CLOSE_KICK[strength];
             self.variant = [[1, 0], [4, 2], [7, 5]][strength][usize::from(near)];
-            if new && near && strength > 0 && (world.sideways() || world.up()) {
-                self.variant += 1;
-            }
+            let aims = new && near && strength > 0 && (world.sideways() || world.up());
+            self.variant += u8::from(aims);
             // The strong ones do not sound from near.
-            if !near || strength == 0 {
+            if !near || strength == 0 || new && !aims {
                 self.swing_by_strength(world);
             }
         } else if strength > 0

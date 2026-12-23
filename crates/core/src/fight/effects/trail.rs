@@ -55,7 +55,8 @@ impl Effect {
         trail.ahead = Some(ahead);
         trail.steps = if trail.steps == 0 { STEPS - 1 } else { trail.steps - 1 };
         self.kind = Kind::Trail(trail);
-        if fighter.hitstop == 0 {
+        // Raising a cloud, the original forgets whose pause it was looking at.
+        if fighter.hitstop == 0 || trail.steps == 0 {
             self.animate(program)?;
         }
         Ok(())

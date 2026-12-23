@@ -46,6 +46,8 @@ pub(super) fn throw_damage(
 
 /// Mark of the pose of M. Bison that pulls the opponent.
 const PULLS: u8 = 0x17;
+/// Mark of the poses of the hurricane kick of Ryu that send away, in *Champion Edition*.
+const HURRICANE_RISES: u8 = 0x4F;
 
 /// Steps after an electric shock, or a hit like it, without another one.
 const SHOCK_WAIT: u8 = 18;
@@ -80,6 +82,8 @@ pub(super) mod reaction {
     pub const SHOCKED: u8 = 0x1A;
     /// Falls after a flash kick.
     pub const LAUNCHED: u8 = 0x1C;
+    /// The same, but towards who hits. Only in *Champion Edition*.
+    pub const DRAWN: u8 = 0x1E;
     pub const HURRICANE: u8 = 0x20;
     /// Falls in blue flames, by the psycho crusher.
     pub const CRUSHED: u8 = 0x22;
@@ -131,9 +135,13 @@ pub(super) fn overlap(
     Some((depth(dx, width), depth(dy, height)))
 }
 
-/// Some attacks push away from who does them, wherever they look (`0x7D3E0`).
-fn pushes_away(character: u8, reaction: u8) -> bool {
-    match character {
+/// Some attacks push away from who does them, wherever they look (`0x7D3E0`). In *Champion
+/// Edition* (`0x9506E`), only one part of the hurricane kick of Ryu does.
+fn pushes_away(program: &Program, attacker: &Fighter, reaction: u8) -> bool {
+    match attacker.character.index {
+        0 if program.is_champion() => {
+            attacker.pose_mark() == HURRICANE_RISES && reaction == reaction::LAUNCHED
+        }
         0 | 4 => reaction == reaction::HURRICANE,
         1 => reaction == reaction::SLAPPED,
         2 => reaction == reaction::SHOCKED,
@@ -177,9 +185,12 @@ pub(super) fn test(
         victim.shock_wait = SHOCK_WAIT;
     }
     attacker.hitstop = HITSTOP;
-    let away = pushes_away(attacker.character.index, effect.reaction);
+    let away = pushes_away(program, attacker, effect.reaction);
     victim.hit_to_right =
         if away { attacker.pixel_x() < victim.pixel_x() } else { attacker.faces_right };
+    if program.is_champion() && attacker.character.style == Style::Vega {
+        victim.hit_to_right = attacker.opponent_at_right;
+    }
     // One of the kicks of M. Bison pulls.
     if attacker.character.index == BISON.index && attacker.pose_mark() == PULLS {
         victim.hit_to_right = !victim.hit_to_right;
@@ -393,7 +404,11 @@ fn strike(
     victim.next_impact = Impact {
         reaction: reaction(effect, place, victim),
         strength: effect.strength,
-        special: is_special(effect, victim),
+        // In *Champion Edition* this one is like the rest (`0x95758` there).
+        special: is_special(effect, victim)
+            || program.is_champion()
+                && (effect.height, effect.reaction) == (3, reaction::SWEPT)
+                && !victim.airborne,
     };
     let sound = if victim.blocked { orders::BLOCKED } else { effect.sound.into() };
     Ok(Some(Strike { guard, sound, at }))
@@ -578,6 +593,8 @@ fn reaction(effect: &AttackEffect, place: u8, victim: &Fighter) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fight::fighter::TEST;
+    use alloc::vec;
 
     #[test]
     fn hits_where_the_boxes_overlap_the_most() {
@@ -658,9 +675,28 @@ mod tests {
 
     #[test]
     fn only_some_attacks_push_to_the_side_of_the_victim() {
-        assert!(pushes_away(5, reaction::HURRICANE) && pushes_away(5, reaction::SLAPPED));
-        assert!(pushes_away(2, reaction::SHOCKED) && !pushes_away(2, reaction::SLAPPED));
-        assert!(!pushes_away(3, reaction::HURRICANE));
+        let world_warrior = Program::new(vec![0; 16]);
+        let away = |index, reaction| {
+            let mut attacker = Fighter::ready(TEST, 0, true);
+            attacker.character.index = index;
+            pushes_away(&world_warrior, &attacker, reaction)
+        };
+        assert!(away(5, reaction::HURRICANE) && away(5, reaction::SLAPPED));
+        assert!(away(2, reaction::SHOCKED) && !away(2, reaction::SLAPPED));
+        assert!(!away(3, reaction::HURRICANE));
+        // In *Champion Edition*, that of Ryu depends on its pose, and Ken goes on as before.
+        let champion = Program::champion(vec![0; 16]);
+        let mut attacker = Fighter::ready(TEST, 0, true);
+        for (index, mark, reaction, sends) in [
+            (0, HURRICANE_RISES, reaction::LAUNCHED, true),
+            (0, 0, reaction::LAUNCHED, false),
+            (0, HURRICANE_RISES, reaction::HURRICANE, false),
+            (4, 0, reaction::HURRICANE, true),
+        ] {
+            attacker.character.index = index;
+            attacker.pose.flags = mark.into();
+            assert_eq!(pushes_away(&champion, &attacker, reaction), sends);
+        }
     }
 
     #[test]

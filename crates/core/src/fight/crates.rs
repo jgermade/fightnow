@@ -25,9 +25,9 @@ struct Make {
     whole: Table,
     broken: Table,
     boxes: Table,
-    /// The pieces that jump, and whether there are also some [large ones](LARGE_SPLINTERS).
+    /// The pieces that jump, and how many of the [large ones](LARGE_SPLINTERS).
     pieces: usize,
-    large: bool,
+    large: usize,
     planks: u8,
     /// They fly like who breaks it, and not always to the left.
     follow: bool,
@@ -41,7 +41,7 @@ const CRATE: Make = Make {
     broken: Table(0x2_78CC),
     boxes: Table(0x2_798C),
     pieces: 20,
-    large: false,
+    large: 0,
     planks: 0,
     follow: false,
     sound: 0x32,
@@ -52,18 +52,22 @@ const BARRELS: Make = Make {
     broken: Table(0x2_4EBA),
     boxes: Table(0x2_5004),
     pieces: 18,
-    large: true,
+    large: LARGE_SPLINTERS.len(),
     planks: 0,
     follow: true,
     sound: 0x33,
     last: 0x200,
 };
+/// In *Champion Edition* nothing stays of them, and they break only in two pieces.
+const CHAMPION_BARRELS: Make = Make { pieces: 0, large: 2, ..BARRELS };
+/// Which pose they have there, by a random number, and the list of poses.
+const BARRELS_LOOKS: (Table, Table) = (Table::champion(0x3_3A26), Table::champion(0x3_3B96));
 const LAMP: Make = Make {
     whole: Table(0x2_509C),
     broken: Table(0x2_509C),
     boxes: Table(0x2_50C0),
     pieces: 0,
-    large: false,
+    large: 0,
     planks: 0,
     follow: false,
     sound: 0x32,
@@ -74,7 +78,7 @@ const SIGN: Make = Make {
     broken: Table(0x2_4F80),
     boxes: Table(0x2_5024),
     pieces: 0,
-    large: false,
+    large: 0,
     planks: PLANKS,
     follow: false,
     sound: 0x32,
@@ -150,6 +154,7 @@ impl Crate {
             .map(|(kind, position, faces_right, line)| {
                 let make = match kind {
                     Breakable::Crate => &CRATE,
+                    Breakable::Barrels if program.is_champion() => &CHAMPION_BARRELS,
                     Breakable::Barrels => &BARRELS,
                     Breakable::Sign => &SIGN,
                     Breakable::Lamp(_) => &LAMP,
@@ -188,7 +193,8 @@ impl Crate {
         fighters: &mut [Fighter; 2],
         (rng, effects, sounds): (&mut Rng, &mut Effects, &mut Asked),
     ) -> Result<(), DataError> {
-        let gone = self.phase == Phase::Broken && self.lamp.is_some();
+        let vanishes = self.lamp.is_some() || *self.make == CHAMPION_BARRELS;
+        let gone = self.phase == Phase::Broken && vanishes;
         let before = self.seen;
         if self.line != 0 {
             let x = self.position.0 - stage::line_of(program, stage, self.line, camera_x)?;
@@ -198,7 +204,15 @@ impl Crate {
         self.near = (self.phase != Phase::New && !gone)
             .then(|| (-0x40..=self.make.last).contains(&(x - camera_x)));
         match self.phase {
-            Phase::New => self.phase = Phase::Whole,
+            Phase::New => {
+                self.phase = Phase::Whole;
+                if *self.make == CHAMPION_BARRELS {
+                    let address = program.at(BARRELS_LOOKS.0) + u32::from(rng.next() % 16);
+                    let look = program.u8(address).ok_or(DataError { address })?;
+                    let list = program.at(BARRELS_LOOKS.1);
+                    self.pose = Pose::read(program, stage::entry(program, list, look)?)?;
+                }
+            }
             Phase::Whole => {
                 for fighter in fighters.iter_mut().filter(|fighter| fighter.is_thrown_away()) {
                     if self.touches(program, fighter, before.x)? {
@@ -227,7 +241,7 @@ impl Crate {
                     let at = (self.position.0, self.position.1 + PIECES_HEIGHT);
                     effects.put(place, Effect::splinter(kind, at, self.to_right));
                 }
-                for number in 0..if self.make.large { LARGE_SPLINTERS.len() } else { 0 } {
+                for number in 0..self.make.large {
                     let Some(place) = effects.take_place() else { break };
                     effects
                         .put(place, Effect::large_splinter(number, self.position, self.to_right));
@@ -327,6 +341,27 @@ mod tests {
         assert_eq!(step(&mut one, &mut fighters), CRATE.pieces);
         assert_eq!((one.phase, one.pose.address), (Phase::Broken, CRATE.whole.0));
         assert_eq!(fighters[0].given_points, 1000);
+    }
+
+    #[test]
+    fn the_new_barrels_choose_how_they_look() {
+        // Three poses, and which one for each random number.
+        let mut data = vec![0; 0x8_0000];
+        for look in 0..3u8 {
+            let list = 0x3_3B96 + 2 * usize::from(look);
+            data[list + 1] = 0x40 + 24 * look;
+            data[0x3_3B96 + 0x40 + 24 * usize::from(look) + 1] = 1 + look;
+        }
+        (0..16).for_each(|i| data[0x3_3A26 + i] = i as u8 % 3);
+        let program = Program::champion(data);
+        let mut fighters = [400, 440].map(|x| Fighter::ready(fighter::TEST, x, true));
+        let mut rng = Rng::POWER_ON;
+        let look = u16::from(rng.clone().next() % 16 % 3);
+        let mut one = Crate::new(&program, &CHAMPION_BARRELS, (500, 40), false).unwrap();
+        let mut effects = Effects::new(6, true);
+        let shown = (&mut rng, &mut effects, &mut Asked::default());
+        one.step(&program, (stage::KEN, 448), &mut fighters, shown).unwrap();
+        assert_eq!((one.pose.duration, one.phase), (1 + look, Phase::Whole));
     }
 
     #[test]
