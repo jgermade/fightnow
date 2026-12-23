@@ -420,7 +420,7 @@ impl Fighter {
         } else {
             self.move_pixels(push);
             // Hit just when they touched the ground, and lifted by it.
-            if self.pixel_y() > Self::GROUND {
+            if self.loses_floor() {
                 return self.drop_down(world);
             }
         }

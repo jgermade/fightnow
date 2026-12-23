@@ -878,15 +878,8 @@ impl Fighter {
         } else if self.act_standing(world, opponent)? {
             return Ok(());
         }
-        if self.held_before && self.held {
-            // Something of a bonus stage still holds them.
-        } else {
-            self.held_before = false;
-            if self.pixel_y() > Self::GROUND {
-                // They walked out of it (`0x2AA62`).
-                return self.drop_down(world);
-            }
-            self.set_pixel_y(Self::GROUND);
+        if self.loses_floor() {
+            return self.drop_down(world);
         }
         if self.direction != self.shown_direction {
             self.shown_direction = self.direction;
@@ -980,7 +973,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         self.advance_pose(program)?;
-        if self.celebrate(world)? {
+        if self.loses_floor() {
+            return self.drop_down(world);
+        } else if self.celebrate(world)? {
             return Ok(());
         } else if self.opponent_at_right != self.faces_right {
             return self.turn(world, opponent);
@@ -1136,6 +1131,20 @@ impl Fighter {
         self.velocity = (self.mirrored(value(0)?), value(4)?);
         self.deceleration = (self.mirrored(value(2)?), value(6)?);
         self.show(world.program, Action::Jump, variant)
+    }
+
+    /// Whether there is no floor under them: something of a bonus stage held them, and does not do it
+    /// any more (`0x2CD74`).
+    pub(super) fn loses_floor(&mut self) -> bool {
+        self.held_before &= self.held;
+        if self.held_before {
+            return false;
+        }
+        let falls = self.pixel_y() > Self::GROUND;
+        if !falls {
+            self.set_pixel_y(Self::GROUND);
+        }
+        falls
     }
 
     /// Falls from where they are (`0x2CF2E`).

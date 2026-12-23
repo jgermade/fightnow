@@ -136,7 +136,7 @@ impl Fighter {
             world.sounds.push(SLAP_SOUND);
         }
         if world.outcome.is_none() {
-            if self.pixel_y() > Self::GROUND {
+            if self.loses_floor() {
                 return self.drop_down(world);
             }
             match self.go_on_repeating(world, self.pose.flags & 0xFF)? {

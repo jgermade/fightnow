@@ -1,0 +1,15 @@
+# Guile lands crouching on the edge of the car, and falls. Run at least 3200 frames.
+bonus 12
+700 705 coin1
+1000 1005 start1
+1132 1135 p1_right
+1144 1147 p1_right
+1156 1159 p1_right
+1190 1193 p1_lp
+1701 1717 p1_down
+1722 1799 p1_right
+1803 1870 p1_down
+1803 1870 p1_left
+1872 1874 p1_up
+1878 1881 p1_hk
+1897 1986 p1_down

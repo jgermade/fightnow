@@ -1049,6 +1049,30 @@ mod tests {
     }
 
     #[test]
+    fn without_floor_they_fall() {
+        // From the poses standing and crouching, and before celebrating.
+        let states = [
+            State::Stand,
+            State::Crouch { rising: false },
+            State::Crouch { rising: true },
+            State::Regret(VictoryPhase::Stand),
+        ];
+        for state in states {
+            for held in [true, false] {
+                let mut fight = fight(600, 700);
+                let one = &mut fight.fighters[0];
+                one.set_pixel_y(94);
+                one.down_timer = 9;
+                (one.state, one.held_before, one.held) = (state, true, held);
+                fight.step(&test_program(), [0; 2]).unwrap();
+                let one = &fight.fighters[0];
+                assert_eq!(one.state == State::Jump(JumpPhase::Air), !held, "{state:?}");
+                assert_eq!(one.held_before, held);
+            }
+        }
+    }
+
+    #[test]
     fn holding_a_direction_walks_and_holding_up_jumps() {
         let program = test_program();
         let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);

@@ -30,7 +30,26 @@ impl Fighter {
         Ok(true)
     }
 
+    /// Until they celebrate, players can still fall from where they are (`0x2BD42`).
     pub(super) fn advance_victory(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+        phase: VictoryPhase,
+    ) -> Result<(), DataError> {
+        self.go_on_celebrating(world, opponent, phase)?;
+        let waits = match phase {
+            // Without a winner, not in the first step (`0x2BDC4`).
+            VictoryPhase::Start => {
+                world.outcome != Some(Outcome::Draw) && world.perfect != Some(false)
+            }
+            VictoryPhase::Prepare | VictoryPhase::Pose => false,
+            _ => !matches!(self.state, State::Regret(VictoryPhase::Pose)),
+        };
+        if waits && !self.cpu.plays && self.loses_floor() { self.drop_down(world) } else { Ok(()) }
+    }
+
+    fn go_on_celebrating(
         &mut self,
         world: &mut World,
         opponent: &Fighter,

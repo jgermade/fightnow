@@ -125,11 +125,11 @@ impl Fighter {
             // After a knockout it goes on for one step more.
             2 if world.time_over => return self.end_numbered_attack(world, opponent, kind),
             2 if world.outcome.is_some() => (self.numbered.phase, self.numbered.timer) = (4, 1),
-            2 if self.pixel_y() > Self::GROUND => {
-                world.sounds.push(ELECTRICITY_SOUND);
-                return self.drop_down(world);
-            }
             2 => {
+                if self.loses_floor() {
+                    world.sounds.push(ELECTRICITY_SOUND);
+                    return self.drop_down(world);
+                }
                 self.faces_right = self.opponent_at_right;
                 match self.go_on_repeating(world, self.pose.flags & 0x1FF)? {
                     Repeat::Same => {}

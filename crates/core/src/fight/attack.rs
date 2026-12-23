@@ -232,6 +232,8 @@ impl Fighter {
         kind: Attack,
     ) -> Result<bool, DataError> {
         if self.celebrate(world)? {
+        } else if self.loses_floor() {
+            self.drop_down(world)?;
         } else if self.opponent_at_right != self.faces_right {
             self.turn(world, opponent)?;
         } else if kind == Attack::Standing && world.down() {

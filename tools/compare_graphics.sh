@@ -18,7 +18,7 @@ compare() {
   # Each script says in its header how many frames it needs.
   frames=$(sed -n 's/.*un at least \([0-9]*\) frames.*/\1/p' "$inputs")
   # After a bonus stage the picture fades.
-  [[ $inputs != */bonus-* ]] || frames=3300
+  [[ $inputs != */bonus-* || $frames -lt 3300 ]] || frames=3300
   out=$root/dumps/graphics-$(basename "$inputs" .txt).csv
   FN_FROM=1811 FN_TRACE=1811-$frames FN_BOXES=1 \
     "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out" &&

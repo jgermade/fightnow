@@ -666,7 +666,7 @@ impl Fighter {
         }
         if world.time_over || world.outcome.is_some() {
             return self.end_lightning(world);
-        } else if self.pixel_y() > Self::GROUND {
+        } else if self.loses_floor() {
             return self.drop_down(world);
         }
         let kicks = world.buttons.pressed & input::KICKS;
