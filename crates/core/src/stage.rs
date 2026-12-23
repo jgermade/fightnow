@@ -1052,7 +1052,7 @@ impl Stage {
         } else {
             0
         };
-        let empty = [near(program, number)?, far(program, number)?];
+        let empty = [near(program, number)?, far(program, number, 1)?];
         let [near, far] = empty.clone();
         let mut stage = Self {
             layout,
@@ -1812,10 +1812,11 @@ fn near(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     })
 }
 
-/// The third layer (`0x83F10`). Only its second row of pages can be seen.
-fn far(program: &Program, number: u32) -> Result<TileLayer, DataError> {
+/// The third layer (`0x83F10`), of which only one of the two rows of pages is seen: the second one in the
+/// stages.
+pub(crate) fn far(program: &Program, number: u32, pages: usize) -> Result<TileLayer, DataError> {
     TileLayer::new(32, (32, 8), 0x700, |column, row| {
-        let page = page(program, number, 2, 4 + column / 8)?;
+        let page = page(program, number, 2, 4 * pages + column / 8)?;
         let tile = (column % 8 * 8 + row) as u32;
         let address = FAR_PAGES + 0x100 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })

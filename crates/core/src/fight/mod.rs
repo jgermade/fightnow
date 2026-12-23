@@ -89,6 +89,8 @@ pub mod input {
     pub const MIDDLE_KICK: u16 = 0x200;
     /// Roundhouse.
     pub const HIGH_KICK: u16 = 0x400;
+    /// The button to play. The fights do not use it.
+    pub const START: u16 = 0x1000;
 
     /// All the directions.
     pub const DIRECTIONS: u16 = 0xF;

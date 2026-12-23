@@ -16,6 +16,9 @@ pub const ACTIONS: [(&str, u16); 10] = [
     ("Medium kick", input::MIDDLE_KICK),
     ("Strong kick", input::HIGH_KICK),
 ];
+/// The keys to play of each player, which are always the same.
+const STARTS: [&[Scancode]; 2] =
+    [&[Scancode::_1, Scancode::Return, Scancode::KpEnter], &[Scancode::_2]];
 /// The first of [`ACTIONS`] that is an attack. Gamepads always move with the stick and the pad.
 pub const FIRST_ATTACK: usize = 4;
 
@@ -135,6 +138,11 @@ impl Controls {
         gamepads: &[(u16, &dyn Fn(PadButton) -> bool)],
     ) -> u32 {
         let mut held = [0; 2];
+        for (player, keys) in STARTS.iter().enumerate().take(if self.two { 2 } else { 1 }) {
+            if keys.iter().any(|one| key(*one)) {
+                held[player] |= input::START;
+            }
+        }
         for (player, device) in self.devices(gamepads.len()) {
             match device {
                 Device::Keys(set) => {
@@ -149,6 +157,9 @@ impl Controls {
                         gamepads.iter().enumerate().filter(|(i, _)| mine(*i))
                     {
                         held[player] |= directions;
+                        if button(PadButton::Button(Button::Start)) {
+                            held[player] |= input::START;
+                        }
                         for (chosen, (_, bit)) in
                             self.pads[pad].iter().zip(&ACTIONS[FIRST_ATTACK..])
                         {
@@ -263,6 +274,18 @@ mod tests {
         assert_eq!(controls.inputs(left, &[]), u32::from(input::LEFT) << SECOND_PLAYER);
         assert_eq!(controls.inputs(x, &[(0, &west)]), kick | punch << SECOND_PLAYER);
         assert_eq!(controls.inputs(x, &[(input::UP, &west), (0, NO_BUTTON)]), punch | 8);
+    }
+
+    #[test]
+    fn each_player_can_start() {
+        let mut controls = Controls::default();
+        let start = u32::from(input::START);
+        let (enter, two) = (|key| key == Scancode::Return, |key| key == Scancode::_2);
+        assert_eq!((controls.inputs(enter, &[]), controls.inputs(two, &[])), (start, 0));
+        controls.two = true;
+        assert_eq!(controls.inputs(two, &[]), start << SECOND_PLAYER);
+        let pad = |button| button == PadButton::Button(Button::Start);
+        assert_eq!(controls.inputs(|_| false, &[(0, &pad)]), start << SECOND_PLAYER);
     }
 
     #[test]

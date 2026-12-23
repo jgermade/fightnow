@@ -75,6 +75,7 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
 
 /// Chooses who fights and where, as [`Match::choose`]. The computer moves the second one with this
 /// level, or nobody does if there is no such level. It can also be [`EVERYONE`](fightnow_core::game::EVERYONE).
+/// With [`ARCADE`](fightnow_core::game::ARCADE) as the first one only the level counts.
 /// If it is something else, the game starts again.
 #[unsafe(no_mangle)]
 pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
@@ -99,6 +100,12 @@ pub extern "C" fn opponent() -> usize {
         let ladder = state.game.as_ref().and_then(Game::ladder);
         ladder.map_or(0, |ladder| ladder.beaten() + 1)
     })
+}
+
+/// Whether the game waits for somebody to press the button to play.
+#[unsafe(no_mangle)]
+pub extern "C" fn waits_for_start() -> u32 {
+    STATE.with_borrow(|state| state.game.as_ref().is_some_and(Game::waits_for_start).into())
 }
 
 /// Chooses the wide view, or the original one with a zero, and returns how many columns it has.
@@ -166,6 +173,8 @@ mod tests {
         assert_eq!(set_match(0, 8, 8, u32::MAX), 0);
         assert_eq!(set_match(0, 4, 8, u32::MAX), 1);
         assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
+        assert_eq!((set_match(13, 0, 0, 5), waits_for_start()), (1, 0));
+        assert_eq!(STATE.with_borrow(|s| (s.playing.arcade, s.playing.computer)), (true, Some(5)));
     }
 
     #[test]

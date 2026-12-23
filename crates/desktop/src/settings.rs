@@ -18,6 +18,8 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
+    /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
+    pub arcade: bool,
     /// The numbers of the characters of both players. They are never the same, and only the computer
     /// has the bosses, or is [`EVERYONE`], one after another.
     pub characters: [u32; 2],
@@ -37,6 +39,7 @@ impl Default for Settings {
             volume: 100,
             fullscreen: false,
             wide: false,
+            arcade: true,
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
@@ -55,6 +58,7 @@ impl Settings {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
                 "wide" => settings.wide = value == "1",
+                "arcade" => settings.arcade = value != "0",
                 "player 1" => settings.choose_character(0, value),
                 "player 2" => settings.choose_character(1, value),
                 "place" => {
@@ -122,6 +126,9 @@ impl Settings {
 
     /// The chosen fight.
     pub fn playing(&self) -> Match {
+        if self.arcade {
+            return Match::arcade(self.level);
+        }
         let computer = (!self.controls.two).then_some(self.level);
         Match::choose(self.characters, self.stage, computer).unwrap_or_default()
     }
@@ -132,6 +139,7 @@ impl Settings {
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
+        lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
         lines.push(("player 1".into(), self.characters[0].to_string()));
         lines.push(("player 2".into(), self.characters[1].to_string()));
         lines.push(("level".into(), self.level.to_string()));
@@ -158,6 +166,7 @@ mod tests {
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
         settings.wide = true;
+        settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], STAGES[1]);
         settings.rom = Some("/some place/a=b.zip".into());
@@ -168,13 +177,14 @@ mod tests {
     fn a_broken_file_is_not_a_problem() {
         assert_eq!(Settings::read("\0\n===\nvolume=loud\nfullscreen="), Settings::default());
         assert_eq!(Settings::read("volume=300").volume, 100);
+        assert!(Settings::read("level=5").playing().arcade);
         assert_eq!(Settings::read("player 1=4\nplayer 2=4").characters, [0, 4]);
         assert_eq!(Settings::read("player 1=9\nplayer 2=\nplace=0\nlevel=8"), Settings::default());
     }
 
     #[test]
     fn only_the_computer_has_the_bosses() {
-        let mut settings = Settings::read("player 1=4\nplayer 2=9");
+        let mut settings = Settings::read("arcade=0\nplayer 1=4\nplayer 2=9");
         assert_eq!((settings.characters, settings.playing().computer), ([4, 9], Some(3)));
         assert_eq!(settings.playing().players[1].index, 9);
         // Player 1 cannot take the boss that is left.
@@ -188,7 +198,7 @@ mod tests {
 
     #[test]
     fn everyone_is_the_usual_opponent() {
-        let mut settings = Settings::default();
+        let mut settings = Settings { arcade: false, ..Settings::default() };
         assert!(settings.playing().everyone && settings.has_own_stage());
         // Not for player 1, and not without the computer.
         assert_eq!(Settings::read("player 1=12").characters, [0, EVERYONE]);

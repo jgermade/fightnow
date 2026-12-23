@@ -26,7 +26,7 @@ const PRIZE_AT: (i16, i16) = (0xC0, 0x90);
 const PRIZE_TO: (i16, i16) = (0x4A, 0xE0);
 /// They end at this height.
 const PRIZE_END: i16 = 0xD0;
-const VELOCITIES: u32 = 0xC_FE74;
+pub(crate) const VELOCITIES: u32 = 0xC_FE74;
 /// Steps until they move.
 const PRIZE_WAIT: u8 = 0x29;
 
@@ -85,7 +85,7 @@ pub(super) struct Bonus {
 }
 
 /// Which way to go, in 256ths of a turn from upwards to the right (`0x2854`).
-fn direction(from: (i16, i16), to: (i16, i16)) -> u8 {
+pub(crate) fn direction(from: (i16, i16), to: (i16, i16)) -> u8 {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let (x, y) = (u32::from(dx.unsigned_abs()), u32::from(dy.unsigned_abs()));
     if x == 0 && y == 0 {

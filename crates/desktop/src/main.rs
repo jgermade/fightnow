@@ -352,6 +352,11 @@ fn run() -> Result<(), Failure> {
                     app.settings.fullscreen ^= true;
                     None
                 }
+                Event::GamepadButtonDown { button: Button::Start, .. }
+                    if !app.paused && app.game.as_ref().is_some_and(Game::waits_for_start) =>
+                {
+                    None
+                }
                 Event::KeyDown { scancode: Some(Scancode::Escape), repeat: false, .. }
                 | Event::GamepadButtonDown { button: Button::Start, .. }
                     if !app.paused =>

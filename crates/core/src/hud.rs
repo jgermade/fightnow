@@ -4,7 +4,7 @@
 //! It is all sprites. Most of them have a fixed place in the object list, where the original
 //! writes them only when they change.
 
-mod bonus;
+pub(crate) mod bonus;
 
 use self::bonus::Bonus;
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 use alloc::{vec, vec::Vec};
 
 /// Places of the object list, and the ones where each thing starts.
-const PLACES: usize = 72;
+const PLACES: usize = 88;
 const SCORES: [usize; 2] = [0, 7];
 const CLOCK: usize = 14;
 const RECORD_NAME: usize = 16;
@@ -134,14 +134,23 @@ fn down(y: u16) -> u16 {
 }
 
 /// The part with a fixed place in the object list.
-struct Board {
+pub(crate) struct Board {
     places: [Object; PLACES],
 }
 
 const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
 
 impl Board {
-    fn put(&mut self, place: usize, (x, y): (u16, u16), code: u16, attributes: u16) {
+    pub fn new() -> Self {
+        Self { places: [NOTHING; PLACES] }
+    }
+
+    /// What there is, from front to back.
+    pub fn objects(&self) -> impl Iterator<Item = Object> {
+        self.places.iter().copied().filter(|object| *object != NOTHING)
+    }
+
+    pub fn put(&mut self, place: usize, (x, y): (u16, u16), code: u16, attributes: u16) {
         self.places[place] = Object { x: x + 0x40, y: down(y), code, attributes };
     }
 
@@ -166,18 +175,29 @@ impl Board {
     }
 
     /// Writes a text of the small font (`0x4AF8`).
-    fn small_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
-        self.bytes(program, SMALL_TEXTS, text, SMALL_FONT, 8, |at| {
+    pub fn small_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
+        self.bytes(program, (SMALL_TEXTS, text, usize::MAX), SMALL_FONT, 8, |at| {
             let [x, y, palette] =
                 program.bytes::<3>(at).ok_or(DataError { address: at })?.map(u16::from);
             // Its lines are counted from the top.
             Ok((3, (8 * x, down(2 * y)), palette))
         })
+        .map(|_| ())
     }
 
     /// Writes a text of the medium font (`0x4BB6`).
-    fn medium_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
-        self.bytes(program, MEDIUM_TEXTS, text, MEDIUM_FONT, 12, |at| {
+    pub fn medium_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
+        self.medium_letters(program, text, usize::MAX).map(|_| ())
+    }
+
+    /// The same, but only the first letters, as if it was being written. Returns whether that is all.
+    pub fn medium_letters(
+        &mut self,
+        program: &Program,
+        text: u32,
+        most: usize,
+    ) -> Result<bool, DataError> {
+        self.bytes(program, (MEDIUM_TEXTS, text, most), MEDIUM_FONT, 12, |at| {
             let position = (word(program, at)?, word(program, at + 2)?);
             Ok((5, position, (byte(program, at + 4)? & 0x1F).into()))
         })
@@ -186,12 +206,11 @@ impl Board {
     fn bytes(
         &mut self,
         program: &Program,
-        table: u32,
-        text: u32,
+        (table, text, mut left): (u32, u32, usize),
         font: u16,
         width: u16,
         header: impl Fn(u32) -> Result<(u32, (u16, u16), u16), DataError>,
-    ) -> Result<(), DataError> {
+    ) -> Result<bool, DataError> {
         let mut at = entry(program, table, text)?;
         let mut place = usize::from(word(program, at)? / 8);
         at += 2;
@@ -202,21 +221,23 @@ impl Board {
                 let letter = byte(program, at)?;
                 at += 1;
                 match letter {
-                    0 => return Ok(()),
+                    0 => return Ok(true),
                     b'/' => break,
+                    _ if left == 0 => return Ok(false),
                     b' ' => {}
                     _ => {
                         self.put(place, (x, y), font + u16::from(letter), palette);
                         place += 1;
                     }
                 }
+                left -= 1;
                 x += width;
             }
         }
     }
 
     /// Writes a text of the large font (`0x4C82`).
-    fn large_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
+    pub fn large_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
         const NEW_LINE: u16 = 0xFFFF;
         let mut at = entry(program, LARGE_TEXTS, text)?;
         let mut place = usize::from(word(program, at)? / 8);
@@ -233,7 +254,7 @@ impl Board {
     }
 
     /// Writes large codes up to a mark. Returns what follows and the mark.
-    fn codes(
+    pub fn codes(
         &mut self,
         program: &Program,
         place: &mut usize,
@@ -641,7 +662,7 @@ impl Hud {
     /// The start of a round.
     pub fn new(program: &Program, record: Record, fight: &Fight) -> Result<Self, DataError> {
         let mut hud = Self {
-            board: Board { places: [NOTHING; PLACES] },
+            board: Board::new(),
             record,
             health: [Fighter::HEALTH; 2],
             last_health: None,
@@ -677,6 +698,11 @@ impl Hud {
         hud.board.marks(fight.wins);
         hud.update(program, fight)?;
         Ok(hud)
+    }
+
+    /// What goes on after a fight, for the next one.
+    pub(crate) fn set_record(&mut self, record: Record) {
+        self.record = record;
     }
 
     /// Starts a frame, which can have a step or not. It goes after that of the fight.
@@ -1088,7 +1114,7 @@ mod tests {
                 assert_eq!(hud.board()[64], object(0x10, 8, 0x8041));
                 assert_eq!(hud.board()[65], object(0x20, 8, 0x8042));
                 assert_eq!(hud.board()[66], object(0x10, 10, 0x8043));
-                assert_eq!(codes(&hud.board()[70..]), [SMALL_FONT, SMALL_FONT + 1]);
+                assert_eq!(codes(&hud.board()[70..72]), [SMALL_FONT, SMALL_FONT + 1]);
             }
             // The first one is the sign.
             widths.push(hud.messages(&program).unwrap().get(1).map(|sprite| sprite.objects[0].x));

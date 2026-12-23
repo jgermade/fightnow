@@ -78,7 +78,8 @@ make play                                                  # with roms/sf2.zip
 cargo run --release -p fightnow-desktop -- path/to/sf2.zip
 ```
 
-Escape or the start button open the menu. The settings are in `settings.txt`, in the folder that
+The game starts with the title of the arcade, which waits for `1` or Enter (`2` for the second player) or the
+start button. Escape or that button, when the game does not wait for it, open the menu. The settings are in `settings.txt`, in the folder that
 the system has for them: on Linux, `~/.local/share/fightnow/fightnow`. There are no automatic
 tests of the window; `RECORD/2026-12-23.desktop-and-controls` says how it was tried without one.
 

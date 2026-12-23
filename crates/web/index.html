@@ -37,6 +37,7 @@
     td button { min-width: 2.4rem; min-height: 2.2rem; }
   }
   #play { justify-self: start; padding: .5rem 1rem; }
+  .arcade .fight { display: none; }
   #stage { display: contents; }
   #touch { display: none; }
   /* With the controls on the screen, the game uses all of it. */
@@ -71,6 +72,8 @@
     border: 2px solid #ffffff59; background: #2f6fd070; font-weight: 600; pointer-events: none; }
   #attacks button:nth-child(n + 4) { background: #c7453870; }
   #attacks button.held { background: #ffffff8c; }
+  #start { position: absolute; left: 50%; translate: -50%; padding: .5rem 1.5rem; font-weight: 600;
+    bottom: calc(env(safe-area-inset-bottom) + 2vh); background: #2a2c32b0; }
   #screen-buttons { position: absolute; top: calc(env(safe-area-inset-top) + .3rem);
     right: calc(env(safe-area-inset-right) + .5rem); display: flex; gap: .5rem; }
   #screen-buttons button { min-width: 2.4rem; min-height: 2.4rem; background: #2a2c32b0; }
@@ -96,19 +99,24 @@
     <!-- In the order of ACTIONS. The last sign makes them letters and not emoji. -->
     <div id="pad"><i>▶&#xFE0E;</i><i>◀&#xFE0E;</i><i>▼&#xFE0E;</i><i>▲&#xFE0E;</i></div>
     <div id="attacks"></div>
+    <button id="start" hidden>START</button>
     <div id="screen-buttons">
       <button id="fullscreen" aria-label="Full screen" hidden>⛶</button>
       <button id="leave" aria-label="Pause and go to the settings">☰</button>
     </div>
   </div>
 </div>
+<label>Game <select id="game">
+  <option value="arcade" selected>The arcade, from the title</option>
+  <option value="fight">Choose who fights here</option>
+</select></label>
 <fieldset id="mode">
   <legend>Players</legend>
   <label><input type="radio" name="players" value="1" checked> One, against the computer</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
 <!-- The values are the numbers of the original. -->
-<label>Player 1 <select id="player-1">
+<label class="fight">Player 1 <select id="player-1">
   <option value="0" selected>Ryu</option>
   <option value="4">Ken</option>
   <option value="3">Guile</option>
@@ -118,7 +126,7 @@
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
 </select></label>
-<label><span id="opponent">Computer</span> <select id="player-2">
+<label class="fight"><span id="opponent">Computer</span> <select id="player-2">
   <option value="0">Ryu</option>
   <option value="12" selected>Everyone, as in the arcade</option>
   <option value="4">Ken</option>
@@ -143,7 +151,7 @@
   <option>6</option>
   <option value="7">7, the hardest</option>
 </select></label>
-<label>Stage <select id="place">
+<label class="fight">Stage <select id="place">
   <option value="0">Ryu's</option>
   <option value="1">E. Honda's</option>
   <option value="2" selected>Blanka's</option>
@@ -166,6 +174,8 @@
   <tbody id="controls"></tbody>
 </table>
 <p><span id="help" role="status"></span> <button id="reset">Default controls</button></p>
+<p>To start, <kbd>1</kbd> or <kbd>Enter</kbd> for the first player, and <kbd>2</kbd> for the second one
+  if there are two; or the start button of a gamepad. The same to go on playing after losing.</p>
 <p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
   button when close.</p>
 <p>Special moves, facing right: ↓ ↘ → and punch for a fireball, → ↓ ↘ and punch for a dragon
@@ -190,8 +200,8 @@
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
 <p>Alone, the opponents come one after another, as in the arcade: the other seven in one of four orders,
-  Balrog, Vega, Sagat and M. Bison. If you lose, you fight the same one again. You can also choose a
-  single opponent.</p>
+  Balrog, Vega, Sagat and M. Bison. If you lose, you fight the same one again, and you can change your
+  character. You can also choose here a single opponent.</p>
 <p>The computer plays better or worse depending on its level and on how the fights go, as in the
   arcade.</p>
 <p>On a phone or a tablet, the controls are on the screen, and they are for the first player.</p>
@@ -202,6 +212,7 @@
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
 const FRAME_MS = 167680 / 1e4;
+const START = 0x1000, ARCADE = 13;
 const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
 const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
 const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
@@ -251,6 +262,9 @@ const SETUPS = {
   "keyboard-pad": [[0, "keys", 0], [1, "pads", 1]],
   pads: [[0, "pads", 0], [1, "pads", 1]],
 };
+const game = document.getElementById("game");
+game.value = kept("game", value => value === "fight", "arcade");
+const isArcade = () => game.value === "arcade";
 const choices = ["player-1", "player-2", "place", "level"].map(id => document.getElementById(id));
 const fighters = choices.slice(0, 2);
 for (const choice of choices) {
@@ -272,7 +286,8 @@ function choosePlayers() {
   for (const option of [...second.options].filter(isBoss)) option.hidden = option.disabled = !alone();
   if (!alone() && isBoss(second.selectedOptions[0] ?? { value: "" })) second.value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
-  document.getElementById("level-label").hidden = !alone();
+  document.getElementById("level-label").hidden = !alone() && !isArcade();
+  document.documentElement.classList.toggle("arcade", isArcade());
 }
 // A boss does not leave his stage, which has his number.
 const place = choices[2];
@@ -305,6 +320,7 @@ for (const choice of choices) {
 const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
+  if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
 };
 function changeMatch() {
@@ -333,9 +349,12 @@ function showControls() {
   bindings = Object.fromEntries(SETUPS[setup].filter(([, kind]) => kind === "keys")
     .flatMap(([player, , set]) => controls.keys[set].map((code, i) =>
       [code, ACTIONS[i] << player * SECOND_PLAYER])));
+  // Unless they do something else.
+  bindings = { Digit1: START, Enter: START, NumpadEnter: START,
+    ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
   document.getElementById("controls").replaceChildren(...SETUPS[setup].map(([player, kind, set]) => {
     const row = document.createElement("tr"), name = document.createElement("th");
-    name.textContent = fighters[player].selectedOptions[0].text + (kind === "pads" ? ", gamepad" : "");
+    name.textContent = (isArcade() ? `Player ${player + 1}` : fighters[player].selectedOptions[0].text) + (kind === "pads" ? ", gamepad" : "");
     row.append(name, ...COLUMNS.map(actions => {
       const cell = document.createElement("td");
       if (kind === "pads" && actions[0] < FIRST_ATTACK) cell.textContent = "Stick or pad";
@@ -409,6 +428,13 @@ mode.addEventListener("change", () => {
   changeMatch();
   choose();
 });
+game.addEventListener("change", () => {
+  keep("game", game.value);
+  game.blur();
+  choosePlayers();
+  changeMatch();
+  showControls();
+});
 // Even if it was already chosen: with the focus there, the arrows would change it.
 mode.addEventListener("click", event => { event.target.blur(); });
 addEventListener("gamepadconnected", choose);
@@ -422,6 +448,7 @@ addEventListener("keydown", event => {
     return;
   }
   if (event.target.closest?.("input")) return; // choosing the players
+  if (event.key === "Enter" && event.target.closest?.("button, select")) return;
   if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) {
     if (!event.repeat) keys |= bindings[event.code];
     event.preventDefault();
@@ -499,6 +526,12 @@ document.getElementById("leave").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen();
   useTouch(false);
 });
+const start = document.getElementById("start");
+let startHeld = 0;
+start.addEventListener("pointerdown", event => { event.preventDefault(); startHeld = START; });
+for (const kind of ["pointerup", "pointercancel", "pointerleave"]) {
+  start.addEventListener(kind, () => { startHeld = 0; });
+}
 const fullscreen = document.getElementById("fullscreen");
 fullscreen.hidden = !document.fullscreenEnabled;
 fullscreen.addEventListener("click", () => {
@@ -507,7 +540,7 @@ fullscreen.addEventListener("click", () => {
 });
 
 function inputs() {
-  let held = keys | heldByFingers();
+  let held = keys | heldByFingers() | startHeld;
   const devices = SETUPS[setup].filter(([, kind]) => kind === "pads");
   for (const [i, pad] of gamepads().slice(0, 2).entries()) {
     const [player, , set] = devices[i] ?? devices[0] ?? [];
@@ -518,6 +551,7 @@ function inputs() {
     if (x > .5 || on(15)) hold(RIGHT);
     if (y > .5 || on(13)) hold(DOWN);
     if (y < -.5 || on(12)) hold(UP);
+    if (on(9)) hold(START);
     controls.pads[set].forEach((button, i) => { if (on(button)) hold(ACTIONS[FIRST_ATTACK + i]); });
   }
   return held;
@@ -574,15 +608,17 @@ function tick(now) {
   // After a pause, such as a hidden tab, go on from where it was.
   pending = Math.min(pending + now - before, 4 * FRAME_MS);
   before = now;
-  const start = performance.now();
+  const began = performance.now();
   let drawn = false;
   for (; pending >= FRAME_MS; pending -= FRAME_MS, frames++, drawn = true) {
     if (!core.frame(inputs())) { status.textContent = failure(); running = false; return; }
     play();
   }
+  start.hidden = !core.waits_for_start();
+  if (start.hidden) startHeld = 0;
   if (drawn) context.putImageData(new ImageData(
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
-  busy += performance.now() - start;
+  busy += performance.now() - began;
   if (now - since >= 1000) {
     const opponent = core.opponent();
     status.textContent = (opponent ? `Opponent ${opponent} of 11. ` : "") + `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +

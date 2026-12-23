@@ -2,7 +2,7 @@
 
 use fightnow_core::{
     fight::{BLANKA, GUILE, input},
-    game::{Game, HARDEST, Match, SCREEN, STAGES, View},
+    game::{Game, HARDEST, Match, SCREEN, SECOND_PLAYER, STAGES, View},
     rom::RomSet,
 };
 
@@ -193,4 +193,71 @@ fn the_computer_beats_who_does_nothing() {
     assert!(usual < points[0], "{usual} {points:?}");
     game.set_match(Match::default()).unwrap();
     assert_eq!(game.fight().rank(), None);
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_arcade_goes_from_the_title_to_the_end_of_the_game() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    let mut game = Game::new(rom, Match::arcade(HARDEST)).unwrap();
+    let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+    let mut run = |game: &mut Game, input: u16, until: &dyn Fn(&Game) -> bool| {
+        for frame in 0..12_000 {
+            // A button counts when it is pressed, not while it is held.
+            game.step(if frame % 2 == 0 { 0 } else { input.into() }).unwrap();
+            if frame % 50 == 0 {
+                game.draw(View::Original, &mut picture).unwrap();
+            }
+            if until(game) {
+                return;
+            }
+        }
+        panic!("it does not end");
+    };
+    let characters = |game: &Game| [0, 1].map(|i| game.fight().fighters[i].character.index);
+    let waits = |game: &Game| game.waits_for_start();
+    let does_not_wait = |game: &Game| !game.waits_for_start();
+    // E. Honda, who is next to Ryu.
+    (0..90).for_each(|_| game.step(0).unwrap());
+    assert!(game.waits_for_start() && game.ladder().is_none());
+    run(&mut game, input::START, &does_not_wait);
+    (0..90).for_each(|_| game.step(0).unwrap());
+    game.step(input::RIGHT.into()).unwrap();
+    run(&mut game, input::LOW_PUNCH, &Game::is_fighting);
+    let [own, opponent] = characters(&game);
+    assert_eq!((own, Some(opponent)), (1, game.ladder().map(|ladder| ladder.opponent())));
+    // They lose, and go on with Ryu against the same one.
+    run(&mut game, 0, &waits);
+    run(&mut game, input::START, &does_not_wait);
+    (0..150).for_each(|_| game.step(0).unwrap());
+    game.step(input::LEFT.into()).unwrap();
+    run(&mut game, input::LOW_PUNCH, &Game::is_fighting);
+    let expected = if opponent == 0 { [0, 1] } else { [0, opponent] };
+    assert_eq!((characters(&game), game.fight().fighters[0].score), (expected, 1));
+    // They lose again, and there is nobody to go on: back to the title.
+    run(&mut game, 0, &waits);
+    run(&mut game, 0, &does_not_wait);
+    run(&mut game, 0, &waits);
+    assert!(!game.is_fighting());
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn two_players_choose_in_the_arcade() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    let mut game = Game::new(rom, Match::arcade(3)).unwrap();
+    let second = |input: u16| u32::from(input) << SECOND_PLAYER;
+    game.step(0).unwrap();
+    game.step(second(input::START)).unwrap();
+    (0..100).for_each(|_| game.step(0).unwrap());
+    // From Ken to Chun-Li.
+    game.step(second(input::RIGHT)).unwrap();
+    game.step(second(input::LOW_PUNCH) | u32::from(input::LOW_PUNCH)).unwrap();
+    for _ in 0..1000 {
+        game.step(0).unwrap();
+    }
+    assert!(game.is_fighting() && game.fight().rank().is_none() && game.ladder().is_none());
+    assert_eq!([0, 1].map(|i| game.fight().fighters[i].character.index), [0, 5]);
 }
