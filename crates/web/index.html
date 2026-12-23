@@ -36,6 +36,7 @@
     #controls th { width: 100%; }
     td button { min-width: 2.4rem; min-height: 2.2rem; }
   }
+  #restart { justify-self: start; }
   #play { justify-self: start; padding: .5rem 1rem; }
   .arcade .fight { display: none; }
   #stage { display: contents; }
@@ -110,6 +111,7 @@
   <option value="arcade" selected>The arcade, from the title</option>
   <option value="fight">Choose who fights here</option>
 </select></label>
+<button id="restart">Start again</button>
 <fieldset id="mode">
   <legend>Players</legend>
   <label><input type="radio" name="players" value="1" checked> One, against the computer</label>
@@ -427,6 +429,10 @@ mode.addEventListener("change", () => {
   chosen = fighters.map(choice => choice.value);
   changeMatch();
   choose();
+});
+document.getElementById("restart").addEventListener("click", event => {
+  event.target.blur();
+  if (!core.restart()) { status.textContent = failure(); running = false; }
 });
 game.addEventListener("change", () => {
   keep("game", game.value);

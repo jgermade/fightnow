@@ -31,6 +31,7 @@ pub enum Press {
 #[allow(missing_docs)]
 pub enum Request {
     Play,
+    Restart,
     ChooseRom,
     Quit,
 }
@@ -47,6 +48,7 @@ pub struct Text {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
     Play,
+    Restart,
     /// The game of the arcade, or a single fight.
     Game,
     Players,
@@ -64,8 +66,9 @@ enum Item {
 }
 
 /// Each one with its row of the screen.
-const ITEMS: [(Item, usize); 13] = [
+const ITEMS: [(Item, usize); 14] = [
     (Item::Play, 3),
+    (Item::Restart, 4),
     (Item::Game, 5),
     (Item::Players, 6),
     (Item::Character(0), 7),
@@ -206,6 +209,7 @@ impl Menu {
             (Press::Right, Item::Volume) => {
                 settings.volume = (settings.volume + VOLUME_STEP).min(100);
             }
+            (Press::Accept, Item::Restart) => return Some(Request::Restart),
             (Press::Accept, Item::Controls) => self.controls = Some((0, 0)),
             (Press::Accept, Item::Rom) => return Some(Request::ChooseRom),
             (Press::Accept, Item::Quit) => return Some(Request::Quit),
@@ -258,6 +262,7 @@ impl Menu {
             let text = match item {
                 Item::Play if has_rom => "Play".into(),
                 Item::Play => "Play (choose the ROM set first)".into(),
+                Item::Restart => "Start again".into(),
                 Item::Game if settings.arcade => "Game: the arcade, from the title".into(),
                 Item::Game => "Game: choose who fights here".into(),
                 Item::Character(player) if settings.arcade => {
@@ -348,11 +353,11 @@ mod tests {
 
     #[test]
     fn in_the_arcade_the_characters_are_chosen_in_the_game() {
-        let (mut menu, mut settings) = (Menu { row: 3, ..Menu::default() }, Settings::default());
+        let (mut menu, mut settings) = (Menu { row: 4, ..Menu::default() }, Settings::default());
         menu.press(Press::Right, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), ["Player 1: chosen in the game"]);
         assert_eq!(settings, Settings::default());
-        menu.row = 1;
+        menu.row = 2;
         menu.press(Press::Accept, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), ["Game: choose who fights here"]);
         assert!(!settings.playing().arcade);
@@ -364,9 +369,11 @@ mod tests {
         assert_eq!(chosen(&menu, &settings), ["Play"]);
         let mut press = |menu: &mut Menu, press| menu.press(press, &mut settings, 0);
         assert_eq!(press(&mut menu, Press::Accept), Some(Request::Play));
-        press(&mut menu, Press::Up);
+        press(&mut menu, Press::Down);
+        assert_eq!(press(&mut menu, Press::Accept), Some(Request::Restart));
+        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Up), None));
         assert_eq!(press(&mut menu, Press::Accept), Some(Request::Quit));
-        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
+        (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         press(&mut menu, Press::Right);
         press(&mut menu, Press::Down);
         press(&mut menu, Press::Right);
@@ -386,28 +393,28 @@ mod tests {
 
     #[test]
     fn the_computer_has_a_level_and_the_bosses() {
-        let (mut menu, mut settings) = (Menu { row: 4, ..Menu::default() }, quick());
+        let (mut menu, mut settings) = (Menu { row: 5, ..Menu::default() }, quick());
         assert_eq!(chosen(&menu, &settings), ["Computer: everyone, as in the arcade"]);
-        menu.row = 6;
+        menu.row = 7;
         menu.press(Press::Right, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), ["Stage: that of each opponent"]);
-        menu.row = 4;
+        menu.row = 5;
         // Nobody fights against themselves.
         (0..8).for_each(|_| assert_eq!(menu.press(Press::Right, &mut settings, 0), None));
         assert_eq!(chosen(&menu, &settings), ["Computer: M. Bison"]);
         // A boss does not leave his stage.
-        menu.row = 6;
+        menu.row = 7;
         menu.press(Press::Right, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), ["Stage: M. Bison's, as in the arcade"]);
         assert_eq!((settings.stage, settings.playing().stage), (0, 8));
-        menu.row = 4;
+        menu.row = 5;
         menu.press(Press::Down, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), ["Level: 3 (as in the arcade)"]);
         (0..4).for_each(|_| assert_eq!(menu.press(Press::Left, &mut settings, 0), None));
         assert_eq!(chosen(&menu, &settings), ["Level: 7 of 7"]);
-        menu.row = 2;
+        menu.row = 3;
         menu.press(Press::Accept, &mut settings, 0);
-        menu.row = 4;
+        menu.row = 5;
         assert_eq!(chosen(&menu, &settings), ["Player 2: Ken"]);
     }
 

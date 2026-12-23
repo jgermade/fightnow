@@ -369,6 +369,14 @@ fn run() -> Result<(), Failure> {
             };
             match request {
                 Some(Request::Play) if app.game.is_some() => app.paused = false,
+                Some(Request::Restart) => {
+                    let playing = app.settings.playing();
+                    match app.game.as_mut().map(|game| game.set_match(playing)) {
+                        Some(Ok(())) => app.paused = false,
+                        Some(Err(error)) => app.menu.message = error.to_string(),
+                        None => {}
+                    }
+                }
                 Some(Request::Play) | None => {}
                 Some(Request::ChooseRom) => {
                     let filters = [DialogFileFilter { name: "ROM set", pattern: "zip" }];

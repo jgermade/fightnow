@@ -93,6 +93,16 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
     })
 }
 
+/// Starts the game again: in the arcade, from its title.
+#[unsafe(no_mangle)]
+pub extern "C" fn restart() -> u32 {
+    STATE.with_borrow_mut(|state| {
+        let playing = state.playing;
+        let result = state.game.as_mut().map_or(Ok(()), |game| game.set_match(playing));
+        finish(state, result.map_err(|e| e.to_string()))
+    })
+}
+
 /// Which opponent of the list is playing, from one to 11, or zero if there is no list.
 #[unsafe(no_mangle)]
 pub extern "C" fn opponent() -> usize {
