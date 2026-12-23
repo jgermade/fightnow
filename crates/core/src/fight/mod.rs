@@ -718,7 +718,13 @@ impl Fight {
         }
         let buttons = [0, 1].map(|i| {
             let (held, last) = (inputs[i], self.fighters[i].last_input);
-            let mirrored = mirror(held, self.fighters[i].faces_right) & input::DIRECTIONS;
+            // In *Champion Edition* what counts is where the opponent is (`0x21F4` there).
+            let to_right = if program.is_champion() && self.bonus.is_none() {
+                before[i] >> 16 < before[1 - i] >> 16
+            } else {
+                self.fighters[i].faces_right
+            };
+            let mirrored = mirror(held, to_right) & input::DIRECTIONS;
             Buttons { held, pressed: held & !last, released: last & !held, mirrored }
         });
         // The slow motion is expected only from the hit on.

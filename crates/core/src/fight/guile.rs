@@ -9,6 +9,8 @@ use super::{
     hit,
     hurt::Toss,
     input,
+    motion::Readiness,
+    score,
 };
 use crate::rom::Table;
 use crate::{DataError, sound::orders};
@@ -21,6 +23,8 @@ const RELEASE_WAITS: [Table; 2] = [Table(0x2_FF34), Table(0x3_00A2)];
 /// Areas for throwing: center and half size.
 pub(super) const THROW_AREA: Area = [-24, 53, 24, 16];
 const AIR_THROW_AREA: Area = [-30, 56, 37, 36];
+/// In *Champion Edition*, with a punch and with a kick.
+const AIR_THROW_AREAS: [Area; 2] = [[-30, 72, 32, 16], [-30, 40, 32, 16]];
 /// Entries of the table of damage, for throws.
 const THROW_DAMAGE: u8 = 13;
 const AIR_THROW_DAMAGE: u8 = 15;
@@ -28,6 +32,11 @@ const AIR_THROW_DAMAGE: u8 = 15;
 const CRASH_DAMAGE: u8 = 0x20;
 /// Pause of both players in the throws that crash.
 const THROW_PAUSE: u8 = 12;
+/// With the damage of a throw: it has other points if it is the last hit.
+pub(super) const SCORES_MORE: u8 = 0x80;
+/// The kick that jumps forward, in *Champion Edition*, and the steps on the ground after it.
+const HOP_KICK: u8 = 5;
+const HOP_REST: u8 = 7;
 
 /// Steps from the start of an attack in which a special move can replace it.
 const CANCEL_STEPS: u8 = 5;
@@ -49,19 +58,19 @@ pub(super) const SECOND_POSE: [u16; 3] = [0x1110, 0xEEEF, 0xAAAA];
 /// How far a player is in a move that charges.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Charge {
-    phase: ChargePhase,
+    pub(super) phase: ChargePhase,
     /// Steps left to hold the direction.
-    hold: u8,
+    pub(super) hold: u8,
     /// Steps left for the opposite direction.
-    wait: u8,
+    pub(super) wait: u8,
     /// Steps left with this `reach`.
-    left: u8,
+    pub(super) left: u8,
     /// Less with time: how strong the button can still be.
-    reach: u8,
+    pub(super) reach: u8,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum ChargePhase {
+pub(super) enum ChargePhase {
     #[default]
     Idle,
     Holding,
@@ -75,7 +84,7 @@ enum ChargePhase {
 
 impl Charge {
     /// A step more without the move.
-    fn count(&mut self) {
+    pub(super) fn count(&mut self) {
         self.left = self.left.wrapping_sub(1);
         if self.left == 0 {
             self.reach = self.reach.wrapping_sub(2);
@@ -110,6 +119,8 @@ impl Fighter {
             pressed => pressed,
         };
         let mut charge = self.charges[usize::from(kick)];
+        let new = world.program.is_champion();
+        let mut strength = self.strength;
         let mut tries = false;
         match charge.phase {
             ChargePhase::Idle => {
@@ -133,20 +144,26 @@ impl Fighter {
                 charge.wait -= 1;
                 if charge.wait == 0 {
                     charge.phase = ChargePhase::Idle;
-                } else if opposite && button == 0 {
+                } else if opposite && (button == 0 || new) {
                     (charge.phase, charge.left, charge.reach) = (ChargePhase::Button, 8, 6);
+                    strength = input::strength(button);
+                    tries = button != 0;
                 } else if opposite {
                     // A sonic boom keeps the strength of the last attack here.
                     if kick {
                         self.read_button(button);
+                        strength = self.strength;
                     }
                     tries = true;
                 }
             }
             ChargePhase::Button if button == 0 => charge.count(),
             ChargePhase::Button => {
-                self.read_button(button);
-                tries = 2 * self.strength + 2 <= charge.reach;
+                strength = input::strength(button);
+                if !new {
+                    self.read_button(button);
+                }
+                tries = 2 * strength + 2 <= charge.reach;
                 if !tries {
                     charge.count();
                 }
@@ -155,8 +172,11 @@ impl Fighter {
         if tries {
             if self.can_do(world, special) {
                 charge.phase = ChargePhase::Idle;
-                self.start_charged(special);
+                self.start_charged(world, special, strength);
             } else {
+                if self.readiness(world) == Readiness::Hurt && self.has_way(world, special) {
+                    self.waiting_special = self.waiting_special.or(Some((special, button)));
+                }
                 charge.count();
             }
         }
@@ -166,6 +186,9 @@ impl Fighter {
 
     /// Whether a special move can start (`0x2FE4A` and `0x2FE6E`).
     fn can_do(&self, world: &World, special: Special) -> bool {
+        if world.program.is_champion() {
+            return self.readiness(world) == Readiness::Free && self.has_way(world, special);
+        }
         let mark = self.pose_mark();
         let ready = match special {
             Special::FlashKick => mark != NO_FLASH_KICK,
@@ -174,14 +197,19 @@ impl Fighter {
         ready && self.is_free(world) && mark != NO_SPECIAL && self.attack_steps <= CANCEL_STEPS
     }
 
-    fn start_charged(&mut self, kind: Special) {
+    /// There is only one sonic boom of each player at a time.
+    fn has_way(&self, world: &World, special: Special) -> bool {
+        special == Special::FlashKick || world.projectiles.of(self.player).is_none()
+    }
+
+    pub(super) fn start_charged(&mut self, world: &World, kind: Special, strength: u8) {
         self.state = State::Special { kind, phase: SpecialPhase::Start };
         self.charges[usize::from(kind == Special::FlashKick)].phase = ChargePhase::Idle;
-        self.special_strength = self.strength;
+        self.special_strength = strength;
         self.count_attack();
         self.count_special();
         // The opponent guards against a sonic boom only when it is in the air.
-        self.attacking |= kind == Special::FlashKick;
+        self.attacking |= kind == Special::FlashKick || world.program.is_champion();
     }
 
     /// Reads the button of an attack (`0x2FE0A`). Returns false if there is none.
@@ -194,7 +222,7 @@ impl Fighter {
         if hit::lucky(world.program, world.rng)? {
             let special = if self.kick { Special::FlashKick } else { Special::SonicBoom };
             if self.can_do(world, special) {
-                self.start_charged(special);
+                self.start_charged(world, special, self.strength);
             }
         }
         Ok(true)
@@ -238,6 +266,7 @@ impl Fighter {
         self.variant = if self.kick {
             match self.strength {
                 0 => 0,
+                1 if aims && world.program.is_champion() => HOP_KICK,
                 _ if aims && near(SIDE_KICK) => 4 + self.strength,
                 _ => 2 * self.strength - u8::from(near(CLOSE_KICK)),
             }
@@ -245,7 +274,9 @@ impl Fighter {
             kind = Attack::Throw(ThrowPhase::Hold);
             5 + self.strength
         } else {
-            2 * self.strength + u8::from(!near(CLOSE_PUNCH))
+            // In *Champion Edition* the weakest one is always the same.
+            let only = self.strength == 0 && world.program.is_champion();
+            2 * self.strength + u8::from(!only && !near(CLOSE_PUNCH))
         };
         if kind == Attack::Standing {
             self.swing(world);
@@ -294,11 +325,12 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let height = self.pixel_y() - Self::GROUND;
         let high = !(0..if self.velocity.1 < 0 { 0x30 } else { 0x20 }).contains(&height);
-        if self.strength > 0
-            && high
-            && aims
-            && self.grab(opponent, world.program, AIR_THROW_AREA, true)?
-        {
+        let area = if world.program.is_champion() {
+            AIR_THROW_AREAS[usize::from(self.kick)]
+        } else {
+            AIR_THROW_AREA
+        };
+        if self.strength > 0 && high && aims && self.grab(opponent, world.program, area, true)? {
             self.variant = self.kick.into();
             self.start_attack(Attack::AirThrow(AirThrowPhase::Hold));
             return Ok(());
@@ -344,9 +376,17 @@ impl Fighter {
             (true, false) => Action::CrouchPunch,
             (true, true) => Action::CrouchKick,
         };
+        let hops = program.is_champion() && !crouching && self.kick && self.variant == HOP_KICK;
         if !started {
             self.state = State::Attack { kind, started: true };
+            if hops {
+                self.velocity = (self.mirrored(-0x400), 0x600);
+                self.deceleration = (0, 0x80);
+                (self.airborne, self.hop) = (true, 0);
+            }
             return self.show(program, action, self.variant);
+        } else if hops {
+            return self.advance_hop(world, opponent);
         }
         let mark = self.pose_mark();
         if crouching && self.kick && self.variant > 0 && mark > 0 {
@@ -373,12 +413,28 @@ impl Fighter {
         self.count_attack();
         opponent.hit_by = 0;
         if action as u8 == Action::Punch as u8 {
-            self.variant = u8::from(world.distance as u16 >= CLOSE_PUNCH[0]);
+            let far = world.distance as u16 >= CLOSE_PUNCH[0];
+            self.variant = u8::from(far && !program.is_champion());
         }
         if crouching && self.kick {
             self.state = State::Attack { kind, started: false };
         }
         self.swing_with(world, 2 * action as u16, self.variant, 0)
+    }
+
+    /// The kick that jumps, in *Champion Edition* (`0x4013C` there).
+    fn advance_hop(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        if self.hop > 0 {
+            self.hop -= 1;
+            return if self.hop == 0 { self.start_standing(world, opponent) } else { Ok(()) };
+        }
+        self.move_in_air();
+        if self.velocity.1 < 0 && self.touches_ground() {
+            (self.airborne, self.attacking, self.hop) = (false, false, HOP_REST);
+            world.sounds.push(orders::LAND);
+            return self.show(world.program, Action::Land, 0);
+        }
+        self.advance_pose(world.program)
     }
 
     /// Throws on the ground (`0x3072A` and `0x3079E`): over the shoulder, or against the floor.
@@ -479,7 +535,9 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
                     let to_right = self.faces_right;
-                    self.release(world, opponent, to_right, CRASH_DAMAGE, Toss::Normal)?;
+                    let damage =
+                        if program.is_champion() { AIR_THROW_DAMAGE } else { CRASH_DAMAGE };
+                    self.release(world, opponent, to_right, damage, Toss::Normal)?;
                     return self.end_air_throw(world, opponent);
                 }
                 Ok(())
@@ -544,9 +602,13 @@ impl Fighter {
         world.effects.push(Effect::spark(spark, owner, at, opponent.faces_right));
         world.sounds.push(orders::FALL);
         if world.outcome.is_none() {
-            let (damage, points) = self.throw_damage(world.program, opponent, damage)?;
-            opponent.health -= damage;
-            opponent.settled_health -= damage;
+            let entry = damage & !SCORES_MORE;
+            let (taken, mut points) = self.throw_damage(world.program, opponent, entry)?;
+            if damage & SCORES_MORE != 0 && opponent.health < taken {
+                points = score::attack_points(world.program, entry, true)?;
+            }
+            opponent.health -= taken;
+            opponent.settled_health -= taken;
             opponent.given_points += points;
             if opponent.health < 0 {
                 opponent.lose_by_throw(world);
@@ -572,8 +634,15 @@ impl Fighter {
                     self.show_guile(world.program, GuileAction::SonicBoom, self.special_strength)?;
                     world.sounds.push(orders::SONIC_BOOM);
                 }
-                if self.pose.flags >> 8 == 1 {
-                    world.projectiles.throw(self);
+                let throws = if world.program.is_champion() {
+                    self.pose_mark() != 0
+                } else {
+                    self.pose.flags >> 8 == 1
+                };
+                if throws {
+                    let new = world.program.is_champion();
+                    let strength = if new { self.special_strength } else { self.strength };
+                    world.projectiles.throw(self, strength);
                     self.state = state(SpecialPhase::Prepare);
                 }
             }
@@ -606,12 +675,35 @@ impl Fighter {
         opponent: &mut Fighter,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
+        let new = world.program.is_champion() && !self.cpu.plays;
+        let state = |phase| State::Special { kind: Special::FlashKick, phase };
         if phase == SpecialPhase::Start {
-            let kind = Special::FlashKick;
-            self.state = State::Special { kind, phase: SpecialPhase::Rise };
+            self.state = state(if new { SpecialPhase::Aim } else { SpecialPhase::Rise });
             self.leave_ground_with_kick();
             let strength = self.special_strength;
             self.swing_with(world, 2 * GuileAction::FlashKick as u16, strength, 2)?;
+        } else if new && phase == SpecialPhase::Aim {
+            // He waits on the ground for his pose (`0x406D8` there).
+            if self.pose_mark() != 0 {
+                self.state = state(SpecialPhase::Rise);
+            }
+        } else if new && phase == SpecialPhase::Rise {
+            self.move_in_air();
+            if self.velocity.1 < 0 && self.touches_ground() {
+                self.state = state(SpecialPhase::Land);
+                self.airborne = false;
+                world.sounds.push(orders::LAND);
+            } else if self.pose_mark() != 0 {
+                // The pose for the ground waits until he gets there.
+                return Ok(());
+            }
+        } else if new && phase == SpecialPhase::Land {
+            if self.animation_ended() {
+                self.state = state(SpecialPhase::End);
+                return Ok(());
+            }
+        } else if new {
+            return self.finish_attack(world, opponent);
         } else if phase == SpecialPhase::Prepare {
             // Only the computer has this part.
             self.state = State::Special { kind: Special::FlashKick, phase: SpecialPhase::Rise };

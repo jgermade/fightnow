@@ -6,9 +6,11 @@ use super::{
     attack::Area,
     effects::HIT_STRONG,
     fighter::{Action, ThrowPhase},
+    guile::SCORES_MORE,
     hit,
     hurt::Toss,
     input,
+    motion::Readiness,
 };
 use crate::{
     DataError,
@@ -51,6 +53,9 @@ const CLAW_SPARKS: [(u8, (i16, i16), u16); 4] =
     [(1, (-85, 85), 0x46), (2, (-42, 82), 0x2C), (1, (-79, 72), 0x47), (2, (-79, 72), 0x47)];
 
 pub(super) const LARIAT_STEPS: u8 = 60;
+/// In *Champion Edition*: how much he moves while he turns, and steps between two clouds of dust.
+const LARIAT_SPEED: i32 = 0x1_4000;
+const LARIAT_DUST: u8 = 28;
 const LARIAT_SOUND: u16 = 0x3C;
 /// Steps with the opponent already thrown.
 const THROW_STEPS: u8 = 20;
@@ -61,6 +66,10 @@ const SUPLEX: (i16, i16) = (0x200, 0x600);
 const SUPLEX_REBOUND: (i16, i16) = (0x280, 0x280);
 const PILEDRIVER: (i16, i16) = (0x100, 0x800);
 const PILEDRIVER_REBOUND: (i16, i16) = (0x280, 0x300);
+/// The same in *Champion Edition*, with the gravities: while he goes up, down, and after it.
+const CHAMPION_PILEDRIVER: (i16, i16) = (0x100, 0x700);
+const CHAMPION_REBOUND: (i16, i16) = (0x300, 0x800);
+const CHAMPION_GRAVITIES: [i16; 3] = [0x28, 0x90, 0x60];
 const HIGHEST_SOUND: u16 = 0x27;
 
 /// His voice, for the throws from the side and from the front, and the rest.
@@ -96,6 +105,7 @@ pub(super) struct Zangief {
     pub(super) timer: u8,
     /// The pose of the suplex waits for the floor.
     waits: bool,
+    dust_wait: u8,
 }
 
 /// The turn of the stick for the piledriver. It does not need the diagonals.
@@ -181,14 +191,31 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let buttons = world.buttons;
+        let new = world.program.is_champion();
+        if new && buttons.pressed & input::PUNCHES == input::PUNCHES {
+            match self.readiness(world) {
+                Readiness::Free => {
+                    self.start_zangief_special(world, opponent, Special::Lariat)?;
+                }
+                Readiness::Hurt => {
+                    self.waiting_special = Some((Special::Lariat, input::PUNCHES));
+                }
+                Readiness::Busy => {}
+            }
+        }
         if !self.zangief.turn.follow(world.program, buttons.held, world.rng)? {
             return Ok(());
         }
         let pressed = buttons.pressed & input::PUNCHES;
         let punches = if pressed != 0 { pressed } else { buttons.released & input::PUNCHES };
         if punches != 0 {
-            self.start_piledriver(world, opponent, punches)?;
-            return Ok(());
+            let attempt = self.start_piledriver(world, opponent, punches)?;
+            if !new || attempt == Attempt::Repeats {
+                return Ok(());
+            } else if attempt == Attempt::Starts {
+                self.zangief.turn.phase = TurnPhase::None;
+                return Ok(());
+            }
         }
         self.zangief.turn.wait += 1;
         if self.zangief.turn.wait >= TURN_STEPS {
@@ -200,7 +227,7 @@ impl Fighter {
     /// Starts the piledriver, if he can (`0x2EA18`).
     fn start_piledriver(
         &mut self,
-        world: &World,
+        world: &mut World,
         opponent: &mut Fighter,
         punches: u16,
     ) -> Result<Attempt, DataError> {
@@ -211,18 +238,49 @@ impl Fighter {
         });
         let Some(strength) = strength else { return Ok(Attempt::Repeats) };
         self.zangief.strength = strength;
-        if !self.is_free(world) {
+        if world.program.is_champion() {
+            let ready = self.readiness(world);
+            if ready == Readiness::Free
+                && self.start_zangief_special(world, opponent, Special::Piledriver)?
+            {
+                return Ok(Attempt::Starts);
+            } else if ready == Readiness::Hurt {
+                let button = input::attack(false, strength);
+                self.waiting_special = self.waiting_special.or(Some((Special::Piledriver, button)));
+            }
+            return Ok(Attempt::Fails);
+        } else if !self.is_free(world) {
             return Ok(Attempt::Repeats);
         } else if self.zangief.window == 0
             || !self.grab(opponent, world.program, PILEDRIVER_AREA, false)?
         {
             return Ok(Attempt::Fails);
         }
-        self.zangief.to_right = world.buttons.held & input::RIGHT != 0;
-        self.zangief.phase = 0;
-        self.state = State::Special { kind: Special::Piledriver, phase: SpecialPhase::Start };
-        self.attacking = true;
+        self.start_turning(world, Special::Piledriver);
         Ok(Attempt::Starts)
+    }
+
+    fn start_turning(&mut self, world: &World, kind: Special) {
+        self.zangief.to_right = world.buttons.held & input::RIGHT != 0;
+        (self.zangief.phase, self.zangief.dust_wait) = (0, 0);
+        self.state = State::Special { kind, phase: SpecialPhase::Start };
+        self.attacking = true;
+    }
+
+    /// Starts a special move of *Champion Edition*. The piledriver needs the opponent near.
+    pub(super) fn start_zangief_special(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        kind: Special,
+    ) -> Result<bool, DataError> {
+        if kind == Special::Lariat {
+            world.sounds.push(SHOUT);
+        } else if !self.grab(opponent, world.program, PILEDRIVER_AREA, false)? {
+            return Ok(false);
+        }
+        self.start_turning(world, kind);
+        Ok(true)
     }
 
     /// Reads the button of an attack (`0x2DC60`). Returns false if there is none.
@@ -268,7 +326,7 @@ impl Fighter {
             return Ok(true);
         }
         let punches = world.buttons.pressed & input::PUNCHES;
-        let mut turns = punches == input::PUNCHES;
+        let mut turns = punches == input::PUNCHES && !program.is_champion();
         if hit::lucky(program, world.rng)? {
             turns = LUCKY_LARIAT >> (world.rng.next() % 32) & 1 == 0;
             if !turns {
@@ -329,7 +387,7 @@ impl Fighter {
             return Ok(true);
         }
         self.variant = self.strength;
-        self.zangief.repeats = self.strength == 0;
+        self.zangief.repeats = self.strength == 0 && !(self.kick && world.program.is_champion());
         self.swing_as(world, self.strength);
         self.start_attack(Attack::Crouching);
         Ok(true)
@@ -465,6 +523,37 @@ impl Fighter {
             self.count_special();
             return self.show(world.program, Action::Punch, self.variant);
         }
+        self.zangief.timer -= 1;
+        if self.zangief.timer == 0 {
+            return self.finish_attack(world, opponent);
+        }
+        if world.clock.is_multiple_of(16) {
+            world.sounds.push(LARIAT_SOUND);
+        }
+        self.advance_pose(world.program)
+    }
+
+    /// The same as a special move, in *Champion Edition* (`0x424EC` there). He can move meanwhile.
+    pub(super) fn advance_new_lariat(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.zangief.dust_wait == 0 {
+            self.zangief.dust_wait = LARIAT_DUST;
+            world.effects.push(Effect::turn_dust(world.program, self));
+        }
+        self.zangief.dust_wait -= 1;
+        if self.zangief.phase == 0 {
+            (self.zangief.phase, self.zangief.timer) = (1, LARIAT_STEPS);
+            self.variant = 8;
+            self.count_attack();
+            self.count_special();
+            return self.show(world.program, Action::Punch, self.variant);
+        }
+        let held = world.buttons.held;
+        self.x += LARIAT_SPEED
+            * (i32::from(held & input::RIGHT != 0) - i32::from(held & input::LEFT != 0));
         self.zangief.timer -= 1;
         if self.zangief.timer == 0 {
             return self.finish_attack(world, opponent);
@@ -684,6 +773,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         let action = 2 * ZangiefAction::Piledriver as u16;
+        let new = program.is_champion() && !self.cpu.plays;
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
@@ -698,6 +788,11 @@ impl Fighter {
                     self.zangief.phase = 2;
                     self.airborne = true;
                     self.leap(PILEDRIVER, self.zangief.to_right);
+                    if new {
+                        self.leap(CHAMPION_PILEDRIVER, self.zangief.to_right);
+                        self.deceleration.1 = CHAMPION_GRAVITIES[0];
+                        return self.advance_pose(program);
+                    }
                 }
                 if leaps && self.cpu.plays {
                     self.pose.flags = 0;
@@ -705,6 +800,13 @@ impl Fighter {
                 } else {
                     self.advance_pose(program)?;
                 }
+            }
+            2 if new && self.deceleration.1 != CHAMPION_GRAVITIES[1] => {
+                self.move_in_air();
+                if self.velocity.1 < 0 {
+                    (self.velocity.1, self.deceleration.1) = (0, CHAMPION_GRAVITIES[1]);
+                }
+                self.advance_pose(program)?;
             }
             2 => {
                 self.move_in_air();
@@ -727,6 +829,13 @@ impl Fighter {
             3 => {
                 self.zangief.phase = 4;
                 let spark = (self.zangief.strength, (0, 0));
+                if new {
+                    let damage = PILEDRIVER_DAMAGE | SCORES_MORE;
+                    self.slam(world, opponent, damage, Toss::Highest, spark)?;
+                    self.leap(CHAMPION_REBOUND, !self.faces_right);
+                    self.deceleration.1 = CHAMPION_GRAVITIES[2];
+                    return Ok(());
+                }
                 self.slam(world, opponent, PILEDRIVER_DAMAGE, Toss::Slam, spark)?;
                 self.leap(PILEDRIVER_REBOUND, !self.faces_right);
             }

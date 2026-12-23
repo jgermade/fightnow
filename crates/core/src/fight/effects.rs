@@ -363,6 +363,14 @@ impl Effect {
         Self::new(kind, fighter.player.into(), start, false)
     }
 
+    /// The dust of who turns, which follows them.
+    pub(super) fn turn_dust(program: &Program, fighter: &Fighter) -> Self {
+        let start = place(fighter);
+        let path = program.at(SLIDE_DUST);
+        let kind = Kind::Dust { path, wait: Some(0), start, to_right: fighter.faces_right };
+        Self::new(kind, fighter.player.into(), start, false)
+    }
+
     /// A piece of a crate that breaks, which flies to that side.
     pub(super) fn splinter(number: u8, at: (i16, i16), to_right: bool) -> Self {
         let kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: SPLINTER_STEPS };
@@ -552,7 +560,8 @@ impl Effect {
                 } else {
                     let changes = kind < BLOCKED && self.pose.flags & 0xFF != 0;
                     self.palette = match kind {
-                        FIRE => Some(FIRE_PALETTE),
+                        // In *Champion Edition* its poses already have it.
+                        FIRE => (!program.is_champion()).then_some(FIRE_PALETTE),
                         _ => changes.then_some(SPARK_PALETTES[self.owner]),
                     };
                     self.visible = true;

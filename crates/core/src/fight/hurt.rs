@@ -89,6 +89,8 @@ pub(super) enum Toss {
     Low,
     /// Like a slam, but farther.
     High,
+    /// Like a slam, but higher. By the piledriver of *Champion Edition*.
+    Highest,
 }
 
 impl Toss {
@@ -104,6 +106,7 @@ impl Toss {
         const LOW: Flight = Flight { speed: (0x400, 0x400), gravity: 0x58 };
         const LOW_BOUNCE: Flight = Flight { speed: (0x180, 0x180), gravity: 0x48 };
         const HIGH: Flight = Flight { speed: (0x300, 0x600), gravity: 0x58 };
+        const HIGHEST: Flight = Flight { speed: (0x280, 0x880), gravity: 0x58 };
         match self {
             Self::Normal => (&THROWN, &BOUNCE),
             Self::Slam => (&SLAM, &BOUNCE),
@@ -112,6 +115,7 @@ impl Toss {
             Self::Far => (&FAR, &FAR_BOUNCE),
             Self::Low => (&LOW, &LOW_BOUNCE),
             Self::High => (&HIGH, &BOUNCE),
+            Self::Highest => (&HIGHEST, &BOUNCE),
         }
     }
 
@@ -227,7 +231,7 @@ impl Fighter {
                 .map(|change| i16::from(change as i8))
         };
         let mut amount = amount as i16 + change(program.at(STUN_SPREAD))?;
-        if !self.hit_from_far {
+        if !self.bumped {
             for (table, who) in CHARACTER_STUN.iter().zip([opponent, self.character.index]) {
                 amount += change(program.at(*table) + 32 * u32::from(who))?;
                 if amount < 0 {
@@ -451,11 +455,12 @@ impl Fighter {
         if push < 0 {
             self.untouchable = false;
             self.shaking = 0;
+            self.recovers = true;
             return if self.pose.guard != 0 && self.cpu.plays {
                 self.resume_guard(world, opponent)
             } else if self.pose.guard != 0 {
                 self.state = State::Guard { crouching: self.pose.crouched, ending: false };
-                Ok(())
+                self.start_waited(world, opponent).map(drop)
             } else if self.pose.crouched {
                 self.stay_down(world, opponent)
             } else {
@@ -587,7 +592,9 @@ impl Fighter {
         // Only Dhalsim falls his own way.
         let backwards = thrown && self.toss == Toss::Back && self.character.style == Style::Dhalsim;
         let action = match fall {
-            Fall::Throw if matches!(self.toss, Toss::Slam | Toss::High) => Action::Slammed,
+            Fall::Throw if matches!(self.toss, Toss::Slam | Toss::High | Toss::Highest) => {
+                Action::Slammed
+            }
             Fall::Throw => Action::Thrown,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
             _ => Action::Tumble,
@@ -643,6 +650,10 @@ impl Fighter {
                 if self.velocity.1 < 0 && self.touches_ground() {
                     if thrown {
                         self.take_throw_damage();
+                    }
+                    if program.is_champion() {
+                        // It checks something of the machine from time to time (`0x2AA1A` there).
+                        world.rng.next();
                     }
                     world.effects.push(Effect::fall_dust(
                         program,
@@ -801,6 +812,7 @@ impl Fighter {
             self.unthrowable = 0;
             return Ok(());
         }
+        self.recovers = true;
         self.start_standing(world, opponent)
     }
 

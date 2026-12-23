@@ -310,18 +310,18 @@ impl Projectiles {
         self.places.iter_mut().flatten().find(|one| one.owner == player && one.is_flying())
     }
 
-    pub fn throw(&mut self, owner: &Fighter) {
+    pub fn throw(&mut self, owner: &Fighter, strength: u8) {
         let guile = owner.character.style == Style::Guile;
-        self.shoot(owner, if guile { Shot::SonicBoom } else { Shot::Fireball });
+        self.shoot(owner, if guile { Shot::SonicBoom } else { Shot::Fireball }, strength);
     }
 
-    pub fn shoot(&mut self, owner: &Fighter, shot: Shot) {
+    pub fn shoot(&mut self, owner: &Fighter, shot: Shot, strength: u8) {
         let Some(&place) = self.order.get(self.used) else { return };
         self.used += 1;
         self.places[place] = Some(Projectile {
             owner: owner.player,
             shot,
-            strength: owner.strength,
+            strength,
             x: owner.x,
             y: owner.y,
             faces_right: owner.faces_right,

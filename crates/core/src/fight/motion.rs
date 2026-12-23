@@ -72,15 +72,27 @@ pub(super) struct Followed {
     pub special: Option<Special>,
     /// The button that ended a movement, even if it was too late for the move.
     pub button: Option<u16>,
+    /// The move that starts if the player can move in this same step, and its button. Only in
+    /// *Champion Edition*.
+    pub later: Option<(Special, u16)>,
 }
 
-/// Follows the three movements. They end pressing or releasing a button while `free`, which
-/// means that the player can do a special move. Without `fireball`, that one does not start.
+/// Whether a player can do a special move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Readiness {
+    Free,
+    /// Not yet, but maybe at the end of the step: something hurts them.
+    Hurt,
+    Busy,
+}
+
+/// Follows the three movements. They end pressing or releasing a button while the player is free.
+/// Without `fireball`, that one does not start.
 pub(super) fn follow(
     program: &Program,
     motions: &mut [Motion; 3],
     buttons: Buttons,
-    free: bool,
+    ready: Readiness,
     fireball: bool,
     rng: &mut Rng,
 ) -> Result<Followed, DataError> {
@@ -111,12 +123,19 @@ pub(super) fn follow(
             if next.is_some() {
                 *motion = Motion { done: 3, wait: BUTTON_WAIT };
             }
-        } else if free {
-            followed.button = Some(used);
+        } else if ready == Readiness::Free || program.is_champion() {
             // Stronger buttons have to come sooner.
-            if input::strength(used) * 2 >= motion.wait {
+            let late = input::strength(used) * 2 >= motion.wait;
+            if !program.is_champion() {
+                followed.button = Some(used);
+            }
+            if late {
                 motion.done = 0;
-            } else if shape.special != Special::Fireball || fireball {
+            } else if shape.special == Special::Fireball && !fireball {
+            } else if ready == Readiness::Hurt {
+                followed.later = followed.later.or(Some((shape.special, used)));
+            } else if ready == Readiness::Free {
+                followed.button = Some(used);
                 followed.special = Some(shape.special);
                 break;
             }
@@ -138,7 +157,7 @@ mod tests {
         let mut hold = |held, steps| {
             let buttons = Buttons { held, mirrored: held, ..Buttons::default() };
             for _ in 0..steps {
-                follow(&program, &mut motions, buttons, true, true, &mut rng).unwrap();
+                follow(&program, &mut motions, buttons, Readiness::Free, true, &mut rng).unwrap();
             }
             motions.map(|m| (m.done, m.wait))
         };
@@ -159,6 +178,7 @@ mod tests {
             let mut motions = [Motion::default(), Motion::default(), Motion { done: 3, wait }];
             let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
             let mut rng = Rng::POWER_ON;
+            let free = if free { Readiness::Free } else { Readiness::Busy };
             let ends = follow(&program, &mut motions, buttons, free, fireball, &mut rng).unwrap();
             (ends.special, ends.button, motions[2].done)
         };

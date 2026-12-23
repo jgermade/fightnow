@@ -81,7 +81,7 @@ impl Fighter {
             if self.animation_ended() {
                 self.boss.phase = 2;
                 self.boss.timer = TIGER_STEPS;
-                world.projectiles.shoot(self, Shot::Tiger { low: self.kick });
+                world.projectiles.shoot(self, Shot::Tiger { low: self.kick }, self.strength);
                 world.sounds.push(SHOUT);
             }
         } else {

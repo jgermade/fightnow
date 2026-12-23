@@ -199,6 +199,8 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             fighter.computer().is_some() && matches!(fighter.state, State::Special { .. });
         let mask = if whole && !own && !special { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {
+            // On the ground after the kick of Guile that jumps.
+            0x0A04 if matches!(fighter.state, State::Attack { started: true, .. }) => 0x0A02 & mask,
             // On the floor after a throw.
             0x0202 if fighter.state == State::Defeated(DefeatPhase::Down) => 0x0004,
             // Electrocuted.

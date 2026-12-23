@@ -10,7 +10,7 @@ use super::{
     hit::Anchor,
     hurt::Toss,
     input, mirror,
-    motion::{self, Followed, Motion},
+    motion::{self, Followed, Motion, Readiness},
     numbered::Numbered,
     rank::Tally,
     special::{Special, SpecialPhase},
@@ -417,6 +417,8 @@ pub struct Fighter {
     pub(super) hit_to_right: bool,
     /// The last hit was from a projectile, so the recoil is never for the opponent.
     pub(super) hit_from_far: bool,
+    /// It was something that is not a player nor theirs.
+    pub(super) bumped: bool,
     /// Slow motion starts after the pause of the last hit.
     pub(super) slows_down: bool,
     /// That hit left no health. Somebody who has already won gets it back later.
@@ -457,6 +459,13 @@ pub struct Fighter {
     pub(super) strength: u8,
     /// Steps left in which a special move can replace the attack.
     pub(super) cancel_timer: u8,
+    /// A special move that starts if the player can move in this step, with its button. Only in
+    /// *Champion Edition*.
+    pub(super) waiting_special: Option<(Special, u16)>,
+    /// They have just got up, or recovered from a hit.
+    pub(super) recovers: bool,
+    /// Steps left on the ground after an attack that jumps. It is 0 in the air.
+    pub(super) hop: u8,
     /// The attack is the close version.
     pub(super) close: bool,
     pub(super) grip: Grip,
@@ -575,6 +584,7 @@ impl Fighter {
             next_impact: Impact::default(),
             hit_to_right: false,
             hit_from_far: false,
+            bumped: false,
             slows_down: false,
             lost_with_hit: false,
             grip_ended: false,
@@ -596,6 +606,9 @@ impl Fighter {
             kick: false,
             strength: 0,
             cancel_timer: 0,
+            waiting_special: None,
+            recovers: false,
+            hop: 0,
             close: false,
             grip: Grip::None,
             held_dizzy: false,
@@ -755,7 +768,8 @@ impl Fighter {
         if world.waiting && self.pose == Pose::default() {
             return self.show_standing(world);
         }
-        let free = self.is_free(world) && self.cancel_timer > 0;
+        let ready = self.readiness(world);
+        self.waiting_special = None;
         let buttons = world.buttons;
         let program = world.program;
         let fireball = world.projectiles.of(self.player).is_none();
@@ -777,7 +791,10 @@ impl Fighter {
         } else if self.scene_ended {
             Followed::default()
         } else {
-            motion::follow(program, &mut self.motions, buttons, free, fireball, world.rng)?
+            let followed =
+                motion::follow(program, &mut self.motions, buttons, ready, fireball, world.rng)?;
+            self.waiting_special = followed.later;
+            followed
         };
         self.shock_wait = self.shock_wait.saturating_sub(1);
         if world.waiting {
@@ -826,6 +843,71 @@ impl Fighter {
         self.settle(world, opponent.character.index)
     }
 
+    /// Whether a special move can start. In *Champion Edition* (`0x32D6` there) it can also wait until
+    /// the player gets up or recovers from a hit.
+    pub(super) fn readiness(&self, world: &World) -> Readiness {
+        if !world.program.is_champion() {
+            let free = self.is_free(world) && self.cancel_timer > 0;
+            return if free { Readiness::Free } else { Readiness::Busy };
+        }
+        let calm = !self.cpu.plays
+            && world.outcome.is_none()
+            && !world.waiting
+            && !self.airborne
+            && !world.throwing;
+        match self.state {
+            State::Hurt(_) | State::Thrown(_) if calm => Readiness::Hurt,
+            State::Attack { .. } if self.cancel_timer == 0 => Readiness::Busy,
+            _ if self.is_free(world) => Readiness::Free,
+            _ => Readiness::Busy,
+        }
+    }
+
+    /// Starts the special move that was waiting for the player to be able to move (`0x37FB6` of
+    /// *Champion Edition*).
+    pub(super) fn start_waited(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if !world.program.is_champion() {
+            return Ok(false);
+        }
+        self.cancel_timer = 0;
+        world.contact.face(self, opponent);
+        if !core::mem::take(&mut self.recovers) {
+            return Ok(false);
+        }
+        let Some((special, button)) = self.waiting_special else { return Ok(false) };
+        let throws = matches!(
+            special,
+            Special::Fireball | Special::SonicBoom | Special::YogaFire | Special::YogaFlame
+        );
+        if self.readiness(world) != Readiness::Free
+            || throws && world.projectiles.of(self.player).is_some()
+        {
+            return Ok(false);
+        }
+        if self.character.style == Style::Zangief {
+            if !self.start_zangief_special(world, opponent, special)? {
+                return Ok(false);
+            }
+        } else if self.character.style == Style::Dhalsim {
+            self.read_button(button);
+            self.start_dhalsim_special(special);
+        } else if self.character.style == Style::ChunLi {
+            self.start_kicks(world.program, special, input::strength(button))?;
+        } else if self.character.style == Style::Guile {
+            self.start_charged(world, special, input::strength(button));
+        } else {
+            self.read_button(button);
+            self.start_special(special);
+        }
+        self.faces_right = self.opponent_at_right;
+        self.advance_special(world, opponent, special, SpecialPhase::Start)?;
+        Ok(true)
+    }
+
     /// A special move could start (`0x2E4A`).
     pub(super) fn is_free(&self, world: &World) -> bool {
         !self.cpu.plays
@@ -871,6 +953,9 @@ impl Fighter {
         self.state = State::Stand;
         self.attacking = false;
         self.airborne = false;
+        if self.start_waited(world, opponent)? {
+            return Ok(());
+        }
         self.read_direction(world.buttons.held);
         self.direction |= 2;
         self.shown_direction = self.direction;
@@ -976,6 +1061,9 @@ impl Fighter {
         }
         self.attacking = false;
         self.state = State::Crouch { rising: false };
+        if self.start_waited(world, opponent)? {
+            return Ok(());
+        }
         self.show(world.program, Action::Crouch, 2)?;
         self.stay_crouched(world, opponent, false)
     }
@@ -1019,7 +1107,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        self.recovers = false;
         self.state = State::Crouch { rising: true };
+        self.start_waited(world, opponent)?;
         self.show(world.program, Action::Rise, 0)?;
         self.stay_crouched(world, opponent, true)
     }
@@ -1225,8 +1315,11 @@ impl Fighter {
         self.attacking = false;
         self.airborne = false;
         world.sounds.push(orders::LAND);
-        self.show(world.program, Action::Land, 0)?;
         self.state = State::Jump(JumpPhase::Landing(7));
+        if self.start_waited(world, opponent)? {
+            return Ok(());
+        }
+        self.show(world.program, Action::Land, 0)?;
         self.land(world, opponent, 7)
     }
 

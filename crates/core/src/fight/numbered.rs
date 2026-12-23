@@ -46,7 +46,7 @@ const CHARGE: u8 = 60;
 const RUSH_SPEEDS: [i16; 3] = [0x600, 0x800, 0xA00];
 
 /// Steps that can pass between two presses of each punch.
-const PRESS_WAITS: [u8; 3] = [15, 10, 5];
+pub(super) const PRESS_WAITS: [u8; 3] = [15, 10, 5];
 /// Steps that the move goes on without pressing, and with how many left the button of each
 /// strength makes it start again.
 pub(super) const RAPID_STEPS: u8 = 15;
@@ -198,14 +198,14 @@ impl Numbered {
     }
 
     /// Counts the presses of each punch (`0x31602`, `0x32106`).
-    pub(super) fn count_presses(&mut self, pressed: u16, kick: bool) {
+    pub(super) fn count_presses(&mut self, pressed: u16, kick: bool, waits: [u8; 3]) {
         for (strength, (left, count)) in self.presses.iter_mut().enumerate() {
             if pressed & input::attack(kick, strength as u8) != 0 {
-                (*left, *count) = (PRESS_WAITS[strength], count.wrapping_add(1));
+                (*left, *count) = (waits[strength], count.wrapping_add(1));
             } else {
                 *left = left.wrapping_sub(1);
                 if *left == 0 {
-                    (*left, *count) = (PRESS_WAITS[strength], 0);
+                    (*left, *count) = (waits[strength], 0);
                 }
             }
         }
@@ -246,7 +246,7 @@ impl Fighter {
         let buttons = world.buttons;
         let kit = self.kit();
         self.numbered.follow_charge(world.program, kit, world.rng, buttons.mirrored)?;
-        self.numbered.count_presses(buttons.pressed, false);
+        self.numbered.count_presses(buttons.pressed, false, PRESS_WAITS);
         // Honda draws when he does not press, probably by mistake.
         let presses = buttons.pressed & input::PUNCHES != 0;
         if presses != (self.character.style == Style::Honda) {
@@ -615,12 +615,12 @@ mod tests {
     fn presses_are_forgotten_and_the_weak_ones_wait_longer() {
         let mut numbered = Numbered::default();
         for _ in 0..9 {
-            numbered.count_presses(input::LOW_PUNCH | input::HIGH_PUNCH, false);
-            numbered.count_presses(0, false);
+            numbered.count_presses(input::LOW_PUNCH | input::HIGH_PUNCH, false, PRESS_WAITS);
+            numbered.count_presses(0, false, PRESS_WAITS);
         }
         assert_eq!(numbered.presses.map(|(_, count)| count), [9, 0, 9]);
         for _ in 0..4 {
-            numbered.count_presses(0, false);
+            numbered.count_presses(0, false, PRESS_WAITS);
         }
         assert_eq!(numbered.presses.map(|(_, count)| count), [9, 0, 0]);
     }

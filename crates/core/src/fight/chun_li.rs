@@ -4,11 +4,14 @@ use super::{
     Attack, Fighter, JumpPhase, Special, SpecialPhase, State, Wall, World,
     attack::Area,
     fighter::{Action, AirThrowPhase, ThrowPhase},
+    guile::{self, Charge},
     hit,
     hurt::Toss,
     input,
+    motion::Readiness,
+    numbered::PRESS_WAITS,
 };
-use crate::rom::Table;
+use crate::rom::{Program, Table};
 use crate::{DataError, sound::orders};
 
 /// Steps that down has to be held.
@@ -24,6 +27,8 @@ const PRESSES: u8 = 10;
 /// it start again.
 const LIGHTNING_STEPS: u8 = 15;
 const LIGHTNING_LEFT: [u8; 3] = [0, 5, 10];
+/// All that, in *Champion Edition*: the presses, how long each one counts, and the steps left.
+const CHAMPION_PRESSES: (u8, [u8; 3], [u8; 3]) = (5, [15, 12, 9], [0, 3, 6]);
 /// Which of 32 random numbers make a lightning kick out of any kick. The others, a spinning one.
 const LUCKY_LIGHTNING: u32 = 0x5BB1_654A;
 
@@ -34,6 +39,7 @@ pub(super) const THROW_DISTANCE: u16 = 0x23;
 pub(super) const THROW_AREA: Area = [-32, 53, 32, 16];
 /// By strength.
 pub(super) const AIR_THROW_AREAS: [Area; 2] = [[-30, 56, 53, 46], [-30, 56, 37, 36]];
+const CHAMPION_AIR_THROW_AREA: Area = [-30, 56, 34, 32];
 /// How far from the floor those can be.
 pub(super) const AIR_THROW_HEIGHT: u16 = 0x30;
 /// Entries of the table of damage.
@@ -102,6 +108,8 @@ pub(super) struct ChunLi {
     turn_steps: u16,
     fastest_left: u8,
     wall_wait: u8,
+    /// The weakest punch hits again when it is pressed. Only in *Champion Edition*.
+    repeats: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -118,11 +126,115 @@ enum ChargePhase {
 impl Fighter {
     /// Follows the stick and the kicks (`0x2EFCA`), and starts the moves that end.
     pub(super) fn follow_chun_li(&mut self, world: &mut World) -> Result<(), DataError> {
-        self.follow_spin(world)?;
-        // Many presses (`0x2F188`).
-        self.numbered.count_presses(world.buttons.pressed, true);
-        self.start_lightning(world, world.buttons.pressed, false)?;
+        let pressed = world.buttons.pressed;
+        if !world.program.is_champion() {
+            self.follow_spin(world)?;
+            // Many presses (`0x2F188`).
+            self.numbered.count_presses(pressed, true, PRESS_WAITS);
+            self.start_lightning(world, pressed, false)?;
+            return Ok(());
+        }
+        self.follow_champion_spin(world)?;
+        let (presses, waits, _) = CHAMPION_PRESSES;
+        self.numbered.count_presses(pressed, true, waits);
+        let kick = |strength| input::attack(true, strength);
+        let strength = (0..3).find(|&strength| {
+            pressed & kick(strength) != 0
+                && self.numbered.presses[usize::from(strength)].1 >= presses
+        });
+        if let Some(strength) = strength {
+            self.start_or_wait(world, Special::LightningKick, strength)?;
+        }
         Ok(())
+    }
+
+    /// Starts a special move, or remembers it until she recovers. Returns whether it starts. Only in
+    /// *Champion Edition*.
+    fn start_or_wait(
+        &mut self,
+        world: &World,
+        kind: Special,
+        strength: u8,
+    ) -> Result<bool, DataError> {
+        match self.readiness(world) {
+            Readiness::Free => {
+                self.start_kicks(world.program, kind, strength)?;
+                return Ok(true);
+            }
+            Readiness::Hurt => {
+                let button = input::attack(true, strength);
+                self.waiting_special = self.waiting_special.or(Some((kind, button)));
+            }
+            Readiness::Busy => {}
+        }
+        Ok(false)
+    }
+
+    /// Follows the spinning kick as Guile does with his charges (`0x409A0` of *Champion Edition*).
+    fn follow_champion_spin(&mut self, world: &mut World) -> Result<(), DataError> {
+        use guile::ChargePhase;
+        let buttons = world.buttons;
+        let (down, up) = (world.down(), buttons.held & input::UP != 0);
+        let mut charge = self.charges[0];
+        match charge.phase {
+            ChargePhase::Idle => {
+                charge = Charge { phase: ChargePhase::Holding, hold: CHARGE, ..Charge::default() };
+            }
+            ChargePhase::Holding if down => {
+                charge.hold -= 1;
+                if charge.hold == 0 {
+                    charge.phase = ChargePhase::Charged;
+                }
+            }
+            ChargePhase::Holding => charge.hold = CHARGE,
+            ChargePhase::Charged if down => {}
+            ChargePhase::Charged => {
+                let address = world.program.at(RELEASE_WAITS) + u32::from(world.rng.next() % 32);
+                charge.wait = world.program.u8(address).ok_or(DataError { address })?;
+                charge.phase = ChargePhase::Released;
+            }
+            ChargePhase::Released | ChargePhase::Button => {
+                let released = charge.phase == ChargePhase::Released;
+                if released {
+                    charge.wait -= 1;
+                    if charge.wait == 0 {
+                        charge.phase = ChargePhase::Idle;
+                    } else if up {
+                        (charge.phase, charge.left, charge.reach) = (ChargePhase::Button, 8, 6);
+                    }
+                }
+                let button = match buttons.pressed & input::KICKS {
+                    0 => buttons.released & input::KICKS,
+                    pressed => pressed,
+                };
+                if charge.phase == ChargePhase::Button {
+                    let strength = input::strength(button);
+                    let tries = button != 0 && 2 * strength + 2 <= charge.reach;
+                    if tries && self.start_or_wait(world, Special::SpinningKick, strength)? {
+                        charge.phase = ChargePhase::Idle;
+                    } else if button != 0 || !released {
+                        charge.count();
+                    }
+                }
+            }
+        }
+        self.charges[0] = charge;
+        Ok(())
+    }
+
+    /// Starts one of her special moves.
+    pub(super) fn start_kicks(
+        &mut self,
+        program: &Program,
+        kind: Special,
+        strength: u8,
+    ) -> Result<(), DataError> {
+        self.start_own_special(kind, strength);
+        let (action, variant) = match kind {
+            Special::SpinningKick => (ChunLiAction::SpinStart, 0),
+            _ => (ChunLiAction::Lightning, strength),
+        };
+        self.show_entry(program, 2 * action as u16, variant).map(drop)
     }
 
     fn follow_spin(&mut self, world: &mut World) -> Result<(), DataError> {
@@ -176,8 +288,7 @@ impl Fighter {
         if !self.can_do_special(world) {
             return Ok(false);
         }
-        self.start_own_special(Special::SpinningKick, strength);
-        self.show_entry(world.program, 2 * ChunLiAction::SpinStart as u16, 0)?;
+        self.start_kicks(world.program, Special::SpinningKick, strength)?;
         Ok(true)
     }
 
@@ -203,8 +314,7 @@ impl Fighter {
                 && (lucky || self.numbered.presses[usize::from(strength)].1 >= PRESSES)
         });
         let Some(strength) = strength else { return Ok(false) };
-        self.start_own_special(Special::LightningKick, strength);
-        self.show_entry(world.program, 2 * ChunLiAction::Lightning as u16, strength)?;
+        self.start_kicks(world.program, Special::LightningKick, strength)?;
         Ok(true)
     }
 
@@ -253,9 +363,14 @@ impl Fighter {
         let strength = usize::from(self.strength);
         let distance = world.distance as u16;
         let mut kind = Attack::Standing;
+        let new = world.program.is_champion();
+        self.chun_li.repeats = new && !self.kick && strength == 0;
         if self.kick {
             let near = distance < CLOSE_KICK[strength];
             self.variant = [[1, 0], [4, 2], [7, 5]][strength][usize::from(near)];
+            if new && near && strength > 0 && (world.sideways() || world.up()) {
+                self.variant += 1;
+            }
             // The strong ones do not sound from near.
             if !near || strength == 0 {
                 self.swing_by_strength(world);
@@ -284,6 +399,7 @@ impl Fighter {
         }
         self.count_attack();
         self.variant = self.strength;
+        self.chun_li.repeats &= self.strength > 0;
         self.swing_by_strength(world);
         self.start_attack(Attack::Crouching);
         Ok(true)
@@ -314,16 +430,16 @@ impl Fighter {
             self.show(program, Action::JumpKick, self.variant)?;
             return Ok(true);
         }
+        let area = if program.is_champion() {
+            CHAMPION_AIR_THROW_AREA
+        } else {
+            AIR_THROW_AREAS[usize::from(self.strength.max(1)) - 1]
+        };
         let high = (self.pixel_y() - Self::GROUND) as u16 >= AIR_THROW_HEIGHT;
         if self.strength > 0
             && high
             && (world.sideways() || world.down())
-            && self.grab(
-                opponent,
-                program,
-                AIR_THROW_AREAS[usize::from(self.strength) - 1],
-                true,
-            )?
+            && self.grab(opponent, program, area, true)?
         {
             self.variant = 5 + self.strength;
             self.start_attack(Attack::AirThrow(AirThrowPhase::Hold));
@@ -361,8 +477,19 @@ impl Fighter {
             self.state = State::Attack { kind, started: true };
             return self.show(world.program, action, self.variant);
         }
-        // The weak ones should start again with the same button, but the original compares the
-        // buttons with themselves.
+        let punch = world.buttons.pressed & input::LOW_PUNCH != 0;
+        if self.chun_li.repeats && punch && self.pose_mark() != 0 && !self.animation_ended() {
+            if self.leave_attack(world, opponent, kind)? {
+                return Ok(());
+            }
+            self.count_attack();
+            opponent.hit_by = 0;
+            self.variant = u8::from(world.distance as u16 >= CLOSE_PUNCH[0]);
+            self.swing_by_strength(world);
+            return self.show(world.program, action, self.variant);
+        }
+        // In *The World Warrior* the weak ones should start again with the same button, but it
+        // compares the buttons with themselves.
         if !self.animation_ended() {
             self.advance_pose(world.program)
         } else if self.pose.crouched {
@@ -471,7 +598,9 @@ impl Fighter {
         if self.numbered.has_hit {
             self.state = State::Jump(JumpPhase::Air);
             self.attacking = false;
-            self.timer = 1;
+            if !world.program.is_champion() {
+                self.timer = 1;
+            }
             let speed = self.velocity.0;
             (self.velocity, self.deceleration) = REBOUND;
             let place = self.pixel_x() - world.camera_x;
@@ -487,7 +616,7 @@ impl Fighter {
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
             return self.land_on_feet(world, opponent);
-        } else if self.animation_ended() {
+        } else if self.animation_ended() && !world.program.is_champion() {
             return Ok(());
         }
         self.advance_pose(world.program)
@@ -674,7 +803,8 @@ impl Fighter {
         if kicks != 0 {
             self.read_button(kicks);
             let strength = self.strength;
-            if LIGHTNING_LEFT[usize::from(strength)] < self.chun_li.timer as u8 {
+            let left = if program.is_champion() { CHAMPION_PRESSES.2 } else { LIGHTNING_LEFT };
+            if left[usize::from(strength)] < self.chun_li.timer as u8 {
                 self.chun_li.timer = LIGHTNING_STEPS as i8;
                 if strength == self.chun_li.strength {
                     return self.advance_pose(program);
@@ -695,7 +825,8 @@ impl Fighter {
 
     fn end_lightning(&mut self, world: &World) -> Result<(), DataError> {
         self.chun_li.phase = 4;
-        self.show_entry(world.program, 2 * ChunLiAction::Lightning as u16, 3).map(|_| ())
+        let own = if world.program.is_champion() { self.chun_li.strength } else { 0 };
+        self.show_entry(world.program, 2 * ChunLiAction::Lightning as u16, 3 + own).map(drop)
     }
 
     /// Celebrates (`0x2FD78`).

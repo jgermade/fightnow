@@ -159,6 +159,7 @@ impl Fighter {
     pub(super) fn start_attack(&mut self, kind: Attack) {
         self.state = State::Attack { kind, started: false };
         self.attacking = true;
+        self.cancel_timer = 5;
     }
 
     pub(super) fn advance_attack(
@@ -174,6 +175,9 @@ impl Fighter {
             self.feel_hit();
             return Ok(());
         }
+        if world.program.is_champion() || self.character.style == Style::Ryu {
+            self.cancel_timer = self.cancel_timer.saturating_sub(1);
+        }
         if self.character.style == Style::Guile {
             return self.advance_guile_attack(world, opponent, kind, started);
         } else if self.character.style == Style::ChunLi {
@@ -185,7 +189,6 @@ impl Fighter {
         } else if self.character.style.is_numbered() {
             return self.advance_numbered_attack(world, opponent, kind, started);
         }
-        self.cancel_timer = self.cancel_timer.saturating_sub(1);
         if let Attack::Throw(phase) = kind {
             return self.advance_throw(world, opponent, phase, started);
         }
@@ -204,7 +207,9 @@ impl Fighter {
         {
             // The same button again starts the same attack before it ends.
             self.count_attack();
+            let left = self.cancel_timer;
             self.start_attack(kind);
+            self.cancel_timer = left;
             self.close = self.is_close(world)?;
         }
         // It runs even if the attack ended, so the next animation starts one step ahead.

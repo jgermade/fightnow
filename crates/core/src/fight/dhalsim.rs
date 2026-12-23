@@ -8,7 +8,7 @@ use super::{
     hit,
     hurt::Toss,
     input,
-    motion::Motion,
+    motion::{Motion, Readiness},
     projectile::Shot,
 };
 use crate::{
@@ -44,10 +44,15 @@ pub(super) const CLOSE_LOW_KICK: [u16; 3] = [0x32, 0x3C, 0x33];
 /// Horizontal speed of a slide, by strength, and what it loses in each step.
 const SLIDE_SPEED: [i32; 3] = [0xA_0000, 0xC_0000, 0xE_0000];
 const SLIDE_BRAKE: i32 = 0x1_0000;
+/// How high he has to be for a drill, in *Champion Edition*. There it needs the stick down.
+const DRILL_HEIGHT: i16 = 0x48;
 /// The strong attacks in the air go down when the vertical speed is less than this one.
 pub(super) const DRILL_LIMIT: i16 = 0x100;
 /// Speed of the drill with a punch and with a kick, with 8 fractional bits.
 const DRILLS: [(i16, i16); 2] = [(0x49D, -0x1AB), (0x427, -0x26D)];
+const CHAMPION_DRILLS: [(i16, i16); 2] = [(0x5FF, -0x22B), (0x566, -0x327)];
+/// Steps on the ground after it, there.
+const DRILL_REST: u8 = 7;
 
 pub(super) const HOLD_AREA: Area = [-32, 53, 32, 16];
 const HOLD_STEPS: u8 = 180;
@@ -55,6 +60,7 @@ const HOLD_STEPS: u8 = 180;
 const HOLD_EFFORT: i16 = 2;
 /// Entries of the table of damage: for the first time and the others, and for the throw.
 const HOLD_DAMAGE: [u8; 2] = [9, 10];
+const CHAMPION_HOLD_DAMAGE: [u8; 2] = [7, 10];
 const THROW_DAMAGE: u8 = 12;
 /// Spark of each time, where, from his feet, and its sound.
 const HOLD_SPARK: (u8, (i16, i16), u16) = (2, (-0x20, 0x56), 0x29);
@@ -126,7 +132,16 @@ fn follow(
     }
     let last = usize::from(motion.done) + 1 >= shape.directions.len();
     if last && button != 0 {
-        if !free {
+        if program.is_champion() {
+            // There it only ends if it was in time, and it does not matter whether he can start.
+            if !free {
+                return Ok(None);
+            } else if input::strength(button) * 2 >= motion.wait {
+                motion.done = 0;
+                return Ok(None);
+            }
+            return Ok(Some(button));
+        } else if !free {
             return Ok(None);
         }
         // Stronger buttons have to come sooner.
@@ -154,14 +169,25 @@ impl Fighter {
             0 => buttons.released & input::PUNCHES,
             pressed => pressed,
         };
+        let new = world.program.is_champion();
+        let ready = self.readiness(world);
         let free = world.projectiles.of(self.player).is_none()
-            && self.is_free(world)
-            && self.dhalsim.window > 0;
+            && (new || self.is_free(world) && self.dhalsim.window > 0);
         for (index, shape) in SHAPES.iter().enumerate() {
             let input = (buttons.mirrored, button);
             let motion = &mut self.dhalsim.motions[index];
             if let Some(button) = follow(world.program, motion, shape, input, free, world.rng)? {
                 let in_time = motion.done > 0;
+                if new && ready != Readiness::Free {
+                    if ready == Readiness::Hurt {
+                        self.waiting_special =
+                            self.waiting_special.or(Some((shape.special, button)));
+                    }
+                    continue;
+                }
+                if new {
+                    motion.done = 0;
+                }
                 self.read_button(button);
                 if in_time {
                     self.start_dhalsim_special(shape.special);
@@ -247,7 +273,8 @@ impl Fighter {
             return Ok(true);
         }
         let limits = if self.kick { CLOSE_LOW_KICK } else { CLOSE_LOW_PUNCH };
-        let far = world.distance as u16 > limits[usize::from(self.strength)];
+        let far = world.distance as u16 > limits[usize::from(self.strength)]
+            || self.kick && self.strength == 0 && world.program.is_champion();
         self.variant = 2 * self.strength + u8::from(far);
         self.start_attack(Attack::Crouching);
         Ok(true)
@@ -260,13 +287,22 @@ impl Fighter {
             return Ok(false);
         }
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
-        let drills = self.strength == 2 && (-DRILL_LIMIT..DRILL_LIMIT).contains(&self.velocity.1);
+        let new = world.program.is_champion();
+        let drills = self.strength == 2
+            && if new {
+                self.pixel_y() >= DRILL_HEIGHT && world.buttons.held & input::DOWN != 0
+            } else {
+                (-DRILL_LIMIT..DRILL_LIMIT).contains(&self.velocity.1)
+            };
         self.variant = match self.strength {
+            2 if drills && new => 6,
+            strength if new => 2 * strength + u8::from(self.velocity.0 != 0),
             2 if drills => 5,
             2 => 4,
             strength => 2 * strength + 1,
         };
         if drills {
+            self.hop = 0;
             self.start_attack(Attack::Stomp);
         }
         self.show(world.program, action, self.variant)?;
@@ -374,12 +410,25 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        let (x, y) = DRILLS[usize::from(self.kick)];
+        if self.hop > 0 {
+            self.hop -= 1;
+            return if self.hop == 0 {
+                self.end_dhalsim_attack(world, opponent, Attack::Standing)
+            } else {
+                Ok(())
+            };
+        }
+        let new = world.program.is_champion();
+        let (x, y) = if new { CHAMPION_DRILLS } else { DRILLS }[usize::from(self.kick)];
         self.x += i32::from(if self.faces_right { x } else { -x }) << 8;
         self.y += i32::from(y) << 8;
         if self.touches_ground() {
-            // It sounds twice.
             world.sounds.push(orders::LAND);
+            if new && !self.cpu.plays {
+                (self.airborne, self.attacking, self.hop) = (false, false, DRILL_REST);
+                return self.show(world.program, Action::Land, 0);
+            }
+            // It sounds twice.
             self.cpu.stop_jumping();
             return self.finish_on_feet(world, opponent);
         }
@@ -404,10 +453,14 @@ impl Fighter {
             self.drop_held(world, opponent);
             return self.end_dhalsim_attack(world, opponent, Attack::Standing);
         }
-        if self.pose_mark() != 0 {
+        if self.pose_mark() == SHOUT as u8 {
+            world.sounds.push(SHOUT);
+        } else if self.pose_mark() != 0 {
             let (spark, (x, y), sound) = HOLD_SPARK;
             let spark = (spark, (self.mirrored(x), y), sound);
-            if self.hurt_held(world, opponent, spark, HOLD_DAMAGE)? {
+            let damage =
+                if world.program.is_champion() { CHAMPION_HOLD_DAMAGE } else { HOLD_DAMAGE };
+            if self.hurt_held(world, opponent, spark, damage)? {
                 return self.end_dhalsim_attack(world, opponent, Attack::Standing);
             }
         }
@@ -471,7 +524,8 @@ impl Fighter {
                 if self.pose_mark() == 1 {
                     self.state = state(SpecialPhase::End);
                     self.special_timer = RECOVERY;
-                    world.projectiles.shoot(self, if flame { Shot::Flame } else { Shot::Fire });
+                    let shot = if flame { Shot::Flame } else { Shot::Fire };
+                    world.projectiles.shoot(self, shot, self.strength);
                     if flame {
                         world.sounds.push(FLAME_SOUND);
                     }
@@ -522,6 +576,9 @@ impl Fighter {
         self.variant = u8::from(!first);
         self.dhalsim.floating = 0;
         self.dhalsim.celebrates = true;
+        if world.program.is_champion() {
+            self.faces_right = self.opponent_at_right;
+        }
         self.show_entry(world.program, 2 * DhalsimAction::Victory as u16, self.variant)?;
         Ok(true)
     }

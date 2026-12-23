@@ -1,7 +1,7 @@
 //! Special moves: the fireball, the hurricane kick and the dragon punch (`0x32CC0`).
 
 use super::{
-    Fighter, World,
+    Fighter, KEN, World,
     fighter::{Action, State::Special as Doing},
 };
 use crate::rom::Table;
@@ -36,6 +36,8 @@ pub enum Special {
     LightningKick,
     /// Zangief's throw from the air.
     Piledriver,
+    /// Zangief's turns with his arms open. In *The World Warrior* it is one more punch.
+    Lariat,
     /// Dhalsim's projectile.
     YogaFire,
     /// Dhalsim's fire that stays at his mouth.
@@ -94,6 +96,7 @@ impl Fighter {
             Special::SpinningKick => self.advance_spinning_kick(world, opponent),
             Special::LightningKick => self.advance_lightning_kick(world, opponent),
             Special::Piledriver => self.advance_piledriver(world, opponent),
+            Special::Lariat => self.advance_new_lariat(world, opponent),
             Special::YogaFire | Special::YogaFlame => {
                 self.advance_fire(world, opponent, kind, phase)
             }
@@ -116,7 +119,7 @@ impl Fighter {
                 if self.animation_ended() {
                     self.state = state(SpecialPhase::End);
                     self.special_timer = RECOVERY;
-                    world.projectiles.throw(self);
+                    world.projectiles.throw(self, self.strength);
                     world.sounds.push(orders::FIREBALL);
                 }
             }
@@ -142,7 +145,14 @@ impl Fighter {
                 self.state = state(SpecialPhase::Prepare);
                 world.sounds.push(orders::DRAGON_PUNCH);
                 let strength = i32::from(self.strength);
-                self.special_velocity = ((4 + 2 * strength) << 16, (5 + 2 * strength) << 16);
+                // In *Champion Edition* that of Ken goes farther.
+                let longer = world.program.is_champion() && self.character == KEN;
+                let speed = match self.strength {
+                    1 if longer => 8,
+                    2 if longer => 11,
+                    _ => 4 + 2 * strength,
+                };
+                self.special_velocity = (speed << 16, (5 + 2 * strength) << 16);
                 return self.show(world.program, Action::DragonPunch, self.strength);
             }
             SpecialPhase::Prepare => {
@@ -199,7 +209,8 @@ impl Fighter {
                 self.state = state(SpecialPhase::Rise);
                 world.sounds.push(orders::HURRICANE_KICK);
                 self.special_timer = self.strength + 2;
-                let speed = 0x2_8000 + 0x8000 * i32::from(self.strength);
+                let faster = if program.is_champion() { 0xA000 } else { 0x8000 };
+                let speed = 0x2_8000 + faster * i32::from(self.strength);
                 self.special_velocity = (if self.faces_right { speed } else { -speed }, 0x4_0000);
                 self.airborne = true;
                 return self.show(program, Action::HurricaneKick, RISE);

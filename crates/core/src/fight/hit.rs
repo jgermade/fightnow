@@ -23,7 +23,7 @@ const DAMAGE: Table = Table(0x9_9E2A);
 const RELATIVE_DAMAGE: Table = Table(0x9_A06C);
 /// First attack with it.
 const RELATIVE: u8 = 0x20;
-/// Defense of each player, 32 bytes per player: one per level.
+/// Defense of each player, or of each character, 32 bytes each: one per level.
 const DEFENSE: Table = Table(0x9_9CAA);
 /// Random changes of the damage, in groups of 32.
 const SPREAD: Table = Table(0x9_37EC);
@@ -188,7 +188,7 @@ pub(super) fn test(
         let clean = !victim.airborne && !victim.blocked && victim.health >= 0;
         attacker.boss.stomp = if clean { Stomp::Clean } else { Stomp::Other };
     }
-    victim.hit_from_far = false;
+    (victim.hit_from_far, victim.bumped) = (false, false);
     if victim.health < 0 {
         (victim.slows_down, victim.grip_ended) = (true, false);
     }
@@ -233,7 +233,7 @@ pub(super) fn test_projectile(
     victim.slows_down = strike.guard != Guard::Chip || victim.health < 0;
     victim.grip_ended = false;
     victim.hit_to_right = projectile.faces_right;
-    victim.hit_from_far = true;
+    (victim.hit_from_far, victim.bumped) = (true, false);
     let (owner, to_right) = (projectile.owner.into(), projectile.faces_right);
     let spark = Effect::spark(projectile.spark(), owner, strike.at, to_right);
     Ok(Some(Hit {
@@ -326,7 +326,7 @@ pub(super) fn bump(
     if let Some(Blow { part, .. }) = blow {
         victim.hitstop = HITSTOP;
         victim.hit_to_right = at.faces_right;
-        victim.hit_from_far = true;
+        (victim.hit_from_far, victim.bumped) = (true, true);
         victim.health -= 1;
         victim.blocked = false;
         victim.next_impact = Impact {
@@ -528,7 +528,9 @@ fn final_damage(
     let spread = if striker.health >= 60 { effect.spread } else { effect.spread_hurt };
     let entry = program.at(SPREAD) + 32 * u32::from(spread) + u32::from(rng.next() % 32);
     let damage = (base + i16::from(byte(program, entry)? as i8)).max(1);
-    let entry = program.at(DEFENSE) + 32 * u32::from(victim.player) + u32::from(victim.level);
+    // In *Champion Edition* it depends on the character (`0xC6202` there).
+    let who = if program.is_champion() { victim.character.index } else { victim.player };
+    let entry = program.at(DEFENSE) + 32 * u32::from(who) + u32::from(victim.level);
     let defense = i16::from(byte(program, entry)?);
     let damage = (damage - damage * defense / 32).max(1);
     spare(program, damage, victim.health)
