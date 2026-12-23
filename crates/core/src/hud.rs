@@ -708,11 +708,15 @@ impl Hud {
                 sign.step(program, fight.stage, fight.health_before_hits(), &mut fight.sounds)?;
             }
         }
+        let waiting = self.is_waiting();
         if let Some(banner) = &mut self.banner {
             let Record { battle, round, .. } = self.record;
             if !banner.step(program, &mut self.board, battle, round, &mut fight.sounds)? {
                 self.banner = None;
             }
+        }
+        if waiting && !self.is_waiting() {
+            fight.leave_first_place();
         }
         if let Some(winner) = &mut self.winner {
             if let 0 | 10 = winner.steps {
@@ -1044,7 +1048,7 @@ mod tests {
         assert_eq!((hurry, frames), (4 + 1 + 30 + 1 + 50 + 1 + 302 + 120, 63 + 509));
         // They go in the order of their places: the sum is the last one.
         let tallies = hud.tallies(&program).unwrap();
-        assert_eq!(tallies.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [40, 39, 38]);
+        assert_eq!(tallies.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [39, 38, 37]);
         let zero = LARGE_DIGITS;
         assert_eq!(codes(&tallies[0].1), [zero + 9, zero + 9, zero, zero]);
         assert_eq!(codes(&tallies[2].1), [zero + 3, zero + 9, zero + 9, zero, zero]);

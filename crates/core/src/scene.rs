@@ -82,7 +82,14 @@ impl Scene {
             let effects = fight.effects().rev();
             let mut effects =
                 effects.filter(|(place, effect)| effect.layer() == layer && places.contains(place));
-            effects.try_for_each(|(_, effect)| draw_effect(program, effect, (camera, wide), list))
+            effects.try_for_each(|(_, effect)| {
+                let x = match effect.line() {
+                    None => Some(effect.pixel_x()),
+                    Some((line, seen)) => stage.on_line(effect.pixel_x(), line, seen, wide),
+                };
+                let Some(x) = x else { return Ok(()) };
+                draw_effect(program, effect, x, (camera, wide), list)
+            })
         };
         if let Some((place, winner)) = hud.winner(program)? {
             effects(&mut front, Layer::Front, place..u8::MAX)?;
@@ -181,6 +188,7 @@ fn draw_shadow(
 fn draw_effect(
     program: &Program,
     effect: &Effect,
+    x: i16,
     (camera, wide): (&Camera, bool),
     list: &mut Vec<Object>,
 ) -> Result<(), DataError> {
@@ -190,7 +198,7 @@ fn draw_effect(
         flip: effect.faces_right().into(),
         palette: effect.palette(),
         wide,
-        ..Placement::screen((effect.pixel_x(), effect.pixel_y()), (camera.x, camera.y))
+        ..Placement::screen((x, effect.pixel_y()), (camera.x, camera.y))
     };
     list.extend(sprite.compose(pose, &placement));
     Ok(())

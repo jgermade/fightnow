@@ -15,7 +15,7 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::{Fight, Fighter, Performer},
+    fight::{Fight, Fighter, Performer, Shown},
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -48,6 +48,8 @@ const CHEERING: u32 = 0xFF_8AE1;
 const ELEPHANTS: [u32; 4] = [0xFF_CBCA, 0xFF_CC8A, 0xFF_CD4A, 0xFF_CE0A];
 const KIND: u32 = 0x20;
 const ELEPHANT: u8 = 7;
+/// The things of Chun-Li's stage with a place at random, and where they would be without it.
+const SHIFTED: [(u32, i16); 2] = [(0xFF_C98A, 448), (0xFF_C8CA, 895)];
 const PICTURE_DELAY: usize = 3;
 const LIST_DELAY: usize = 2;
 const LINES_DELAY: usize = 2;
@@ -266,6 +268,8 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
             last_step.map_or_else(|| first_steps(frames), |last| step.wrapping_sub(last).into())
         };
         let mut performers = performers(rom, number, frame)?;
+        let shifts =
+            SHIFTED.map(|(at, x)| if number == stage::CHUN_LI { frame.i16(at + 6) - x } else { 0 });
         // What they did before is not known, but if they did something they were drawn.
         if last_step.is_none() {
             performers.iter_mut().for_each(|one| one.animation.changed = one.animation.pose != 0);
@@ -278,7 +282,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                 camera,
                 frame.u8(QUAKE) != 0,
                 frame.u8(CHEERING) != 0,
-                &performers,
+                Shown { performers: &performers, shifts: &shifts },
             )?;
         }
         last_step = Some(step);

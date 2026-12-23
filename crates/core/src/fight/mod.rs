@@ -9,6 +9,7 @@ mod chun_li;
 mod crates;
 mod dhalsim;
 pub(crate) mod effects;
+mod elephants;
 mod fighter;
 mod guile;
 mod hit;
@@ -21,10 +22,12 @@ mod push;
 mod scenery;
 pub(crate) mod score;
 mod special;
+mod street;
 mod victory;
 mod zangief;
 
 pub use crates::Crate;
+pub(crate) use effects::Seen;
 pub use effects::{Effect, Layer};
 pub use fighter::{
     AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DHALSIM, DefeatPhase, Fighter, GUILE, HONDA,
@@ -32,7 +35,8 @@ pub use fighter::{
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
-pub use scenery::{Performer, Scenery};
+use scenery::Scenery;
+pub use scenery::{Performer, Shown};
 pub use special::{Special, SpecialPhase};
 
 use effects::{Effects, Kind, Surroundings};
@@ -305,7 +309,7 @@ pub struct Fight {
     pub stage: u32,
     /// Read in the first step.
     crates: Option<Vec<Crate>>,
-    /// See [`performers`](Self::performers). Read in the first step.
+    /// See [`shown`](Self::shown). Read in the first step.
     scenery: Option<Scenery>,
     /// See [`take_sounds`](Self::take_sounds).
     pub(crate) sounds: Asked,
@@ -393,9 +397,9 @@ impl Fight {
         self.crates.iter().flatten()
     }
 
-    /// Those of the stage that depend on the random numbers of the fight.
-    pub fn performers(&self) -> &[Performer] {
-        self.scenery.as_ref().map_or(&[], Scenery::performers)
+    /// What the stage has that depends on the random numbers of the fight.
+    pub fn shown(&self) -> Shown<'_> {
+        self.scenery.as_ref().map(Scenery::shown).unwrap_or_default()
     }
 
     /// The projectiles in the air.
@@ -505,6 +509,11 @@ impl Fight {
         Some(place)
     }
 
+    /// `ROUND` leaves the first place, which it took before the stage.
+    pub(crate) fn leave_first_place(&mut self) {
+        self.effects.leave_place(effects::STAGE_END);
+    }
+
     /// Leaves it, in the next step.
     pub(crate) fn leave_place(&mut self, place: u8) {
         self.effects.end(place);
@@ -586,15 +595,17 @@ impl Fight {
             clock: self.clock.wrapping_sub(1),
             shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
         };
-        self.effects.step(&around, &mut self.rng)?;
+        // What the stage does goes between the others and the place that `ROUND` had.
+        self.effects.step(0..effects::STAGE_END, &around, &mut self.rng)?;
         self.sounds.start_last();
         let cheering = self.has_celebration();
         let scenery = match &mut self.scenery {
             Some(scenery) => scenery,
-            none => none.insert(Scenery::all(program, self.stage)?),
+            none => none.insert(Scenery::new(program, self.stage)?),
         };
         let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
         scenery.step(program, cheering, shown)?;
+        self.effects.step(effects::STAGE_END..u8::MAX, &around, &mut self.rng)?;
         self.shaken = self.shake();
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
