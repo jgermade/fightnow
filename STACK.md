@@ -7,6 +7,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
+*Super Street Fighter II* and *Street Fighter Alpha 3* come later, one at a time.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fight between Ryu and Ken, with its sound, for the desktop and the web)
 
@@ -129,5 +130,7 @@ make up               # to try it, at http://localhost:8000
   clock and no I/O inside the simulation.
 - **MAME is the oracle**: behavior is not called faithful until compared with it.
 - **Mods can be turned off**, and with all of them off the game behaves like the original.
-- **Do not start other characters** until Phase 4 is closed with Ryu. Ken is the only
-  exception: the game does not allow Ryu vs. Ryu.
+- **One game at a time**: do not start another game until the one before is closed. The order is
+  in the plan.
+- **One character at a time**, each compared with MAME before the next. Phase 4 is closed with
+  Ryu and Ken.
