@@ -35,6 +35,8 @@ const EMPTY: u16 = 0x2800;
 /// The names of the players in large letters, 16 bytes each (`0x153EC`).
 const NAMES: u32 = 0x1_53EC;
 
+/// Fixed places of the object list. They are more than in the fights.
+const PLACES: usize = 88;
 /// The palette of the shadows of the portraits, their place in the list and their tiles.
 const SHADOW: u16 = 0x1F;
 const SHADOW_PLACES: [usize; 2] = [14, 16];
@@ -123,7 +125,7 @@ impl<'a> Canvas<'a> {
     fn new(colors: &'a Colors) -> Self {
         Self {
             colors,
-            board: Board::new(),
+            board: Board::new(PLACES),
             objects: Vec::new(),
             portraits: None,
             back: None,

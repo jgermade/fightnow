@@ -20,7 +20,7 @@ use crate::{
 use alloc::{vec, vec::Vec};
 
 /// Places of the object list, and the ones where each thing starts.
-const PLACES: usize = 88;
+const PLACES: usize = 72;
 const SCORES: [usize; 2] = [0, 7];
 const CLOCK: usize = 14;
 const RECORD_NAME: usize = 16;
@@ -135,14 +135,15 @@ fn down(y: u16) -> u16 {
 
 /// The part with a fixed place in the object list.
 pub(crate) struct Board {
-    places: [Object; PLACES],
+    places: Vec<Object>,
 }
 
 const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
 
 impl Board {
-    pub fn new() -> Self {
-        Self { places: [NOTHING; PLACES] }
+    /// The other sprites go after these places, and the list has an end.
+    pub fn new(places: usize) -> Self {
+        Self { places: vec![NOTHING; places] }
     }
 
     /// What there is, from front to back.
@@ -662,7 +663,7 @@ impl Hud {
     /// The start of a round.
     pub fn new(program: &Program, record: Record, fight: &Fight) -> Result<Self, DataError> {
         let mut hud = Self {
-            board: Board::new(),
+            board: Board::new(PLACES),
             record,
             health: [Fighter::HEALTH; 2],
             last_health: None,
@@ -1114,7 +1115,7 @@ mod tests {
                 assert_eq!(hud.board()[64], object(0x10, 8, 0x8041));
                 assert_eq!(hud.board()[65], object(0x20, 8, 0x8042));
                 assert_eq!(hud.board()[66], object(0x10, 10, 0x8043));
-                assert_eq!(codes(&hud.board()[70..72]), [SMALL_FONT, SMALL_FONT + 1]);
+                assert_eq!(codes(&hud.board()[70..]), [SMALL_FONT, SMALL_FONT + 1]);
             }
             // The first one is the sign.
             widths.push(hud.messages(&program).unwrap().get(1).map(|sprite| sprite.objects[0].x));
