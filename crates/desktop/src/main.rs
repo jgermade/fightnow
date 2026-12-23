@@ -4,13 +4,16 @@
 
 mod controls;
 mod menu;
+mod mods;
 mod settings;
 mod sound;
 
 use controls::PadButton;
 use fightnow_core::{
+    DataError,
     fight::input,
     game::{Game, Match, View},
+    mods::Mod,
     rom::RomSet,
 };
 use menu::{Menu, Press, Request, Style};
@@ -29,6 +32,7 @@ use settings::Settings;
 use sound::Speaker;
 use std::{
     env, fs,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
@@ -55,6 +59,7 @@ const SHADE: Color = Color::RGBA(8, 12, 40, 200);
 
 /// The opponents of the arcade, one after another.
 const OPPONENTS: usize = 11;
+const MODS_OFF: &str = "Some mod is wrong, and they are now off";
 /// Behind the menu, the picture has a point for each square of this many, and is darker.
 const BLUR: usize = 8;
 const DARK: u32 = 3;
@@ -72,14 +77,25 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_game(path: &Path, playing: Match) -> Result<Game, String> {
+/// `mods` changes the ROM set before the game starts.
+fn load_game(
+    (path, data): (&Path, &[u8]),
+    playing: Match,
+    mods: impl Fn(&mut RomSet) -> Result<(), String>,
+) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let data = fs::read(path).map_err(|e| context(&e))?;
-    let rom = RomSet::from_zip(&data).map_err(|e| context(&e))?;
+    let mut rom = RomSet::from_zip(data).map_err(|e| context(&e))?;
+    mods(&mut rom)?;
     // Not the same order of the opponents each time.
     let luck =
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u16);
-    Game::with_luck(rom, playing, luck).map_err(|e| context(&e))
+    guarded(|| Game::with_luck(rom, playing, luck)).map_err(|e| context(&e))
+}
+
+/// Does something of the game. The data of a mod can break its rules in ways that nobody expects.
+fn guarded<T>(what: impl FnOnce() -> Result<T, DataError>) -> Result<T, String> {
+    let result = catch_unwind(AssertUnwindSafe(what));
+    result.map_err(|_| "there is something wrong in it".to_owned())?.map_err(|e| e.to_string())
 }
 
 /// Where the ROM set can be when nobody says it.
@@ -113,16 +129,21 @@ fn blurred(picture: &[u8], columns: usize) -> Vec<u8> {
     small
 }
 
+/// The fight, whether there are two players, and the mods.
+type Choice = (Match, bool, Vec<String>);
+
 struct App {
     settings: Settings,
     saved: Settings,
     settings_path: Option<PathBuf>,
+    /// Where the mods are.
+    mods: Option<PathBuf>,
     menu: Menu,
     /// The menu is open, and the game waits.
     paused: bool,
     game: Option<Game>,
-    /// What the game was started with, and whether with two players.
-    started: (Match, bool),
+    /// What the game was started with.
+    started: Choice,
     gamepads: Vec<Gamepad>,
     /// What was held when the menu was closed. It does nothing until it is released.
     stale: u32,
@@ -130,21 +151,32 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let settings_path =
-            get_pref_path("fightnow", "fightnow").ok().map(|folder| folder.join("settings.txt"));
+        let folder = get_pref_path("fightnow", "fightnow").ok();
+        let settings_path = folder.as_ref().map(|folder| folder.join("settings.txt"));
+        let mods = folder.map(|folder| folder.join("mods"));
         let text = settings_path.as_ref().and_then(|path| fs::read_to_string(path).ok());
         let settings = Settings::read(&text.unwrap_or_default());
-        Self {
+        let mut app = Self {
             saved: settings.clone(),
-            started: (settings.playing(), settings.controls.two),
+            started: (settings.playing(), settings.controls.two, Vec::new()),
             settings,
             settings_path,
+            mods,
             menu: Menu::default(),
             paused: true,
             game: None,
             gamepads: Vec::new(),
             stale: 0,
-        }
+        };
+        app.list_mods();
+        app
+    }
+
+    /// Looks at the folder of the mods. Those that are not there any more, or are broken, are off.
+    fn list_mods(&mut self) {
+        self.menu.mods = self.mods.as_deref().map(mods::list).unwrap_or_default();
+        let works = |file: &String| self.menu.mods.iter().any(|one| one.works && one.file == *file);
+        self.settings.mods.retain(works);
     }
 
     fn save(&mut self) {
@@ -159,16 +191,92 @@ impl App {
         self.saved = self.settings.clone();
     }
 
-    fn open_rom(&mut self, path: &Path) {
-        match load_game(path, self.settings.playing()) {
+    /// Opens a ROM set, or adds a mod.
+    fn open(&mut self, path: &Path) {
+        match fs::read(path) {
+            Ok(data) if Mod::is_one(&data) => self.add_mod(path, &data),
+            Ok(data) => self.open_rom(path, &data),
+            Err(error) => {
+                self.menu.message = format!("{}: {error}", path.display());
+                self.pause();
+            }
+        }
+    }
+
+    fn add_mod(&mut self, path: &Path, data: &[u8]) {
+        let folder = self.mods.as_deref().ok_or_else(|| "There is no folder for it".to_owned());
+        match folder.and_then(|folder| mods::install(folder, path, data)) {
+            Ok(file) => {
+                // The same file can have other changes than before.
+                self.started.2.retain(|one| *one != file);
+                self.settings.mods.push(file.clone());
+                self.settings.mods.sort();
+                self.settings.mods.dedup();
+                self.list_mods();
+                self.save();
+                self.pause();
+                self.menu.message.clear();
+                self.menu.show_mod(&file);
+            }
+            Err(error) => {
+                self.pause();
+                self.menu.message = error;
+            }
+        }
+    }
+
+    /// Something went wrong in the game. If it had mods, it is because of them.
+    fn stop(&mut self, error: &str) {
+        self.game = None;
+        self.menu.message = format!("The game stopped: {error}");
+        if !self.started.2.is_empty() {
+            self.started.2.clear();
+            self.settings.mods.clear();
+            self.save();
+            if let Some(path) = self.settings.rom.clone() {
+                self.open(&path);
+            }
+            self.menu.message = format!("The game stopped: {error}. {MODS_OFF}");
+        }
+        self.pause();
+    }
+
+    fn load(&self, path: &Path, data: &[u8]) -> Result<Game, String> {
+        let change = |rom: &mut RomSet| match &self.mods {
+            Some(folder) => mods::apply(folder, &self.settings.mods, rom),
+            None => Ok(()),
+        };
+        load_game((path, data), self.settings.playing(), change)
+    }
+
+    fn open_rom(&mut self, path: &Path, data: &[u8]) {
+        let mut game = self.load(path, data);
+        let mut message = String::new();
+        if let Err(error) = &game
+            && !self.settings.mods.is_empty()
+        {
+            // If it works without the mods, it is because of them.
+            let mods = std::mem::take(&mut self.settings.mods);
+            let without = self.load(path, data);
+            if without.is_ok() {
+                message = format!("{error}. {MODS_OFF}");
+                game = without;
+            } else {
+                self.settings.mods = mods;
+            }
+        }
+        match game {
             Ok(game) => {
                 self.game = Some(game);
                 self.started = self.chosen();
-                self.menu.message.clear();
                 self.paused = false;
                 // The working folder can be another one the next time.
                 self.settings.rom = fs::canonicalize(path).ok();
                 self.save();
+                if !message.is_empty() {
+                    self.pause();
+                }
+                self.menu.message = message;
             }
             Err(error) => {
                 self.menu.message = error;
@@ -177,17 +285,22 @@ impl App {
         }
     }
 
-    fn chosen(&self) -> (Match, bool) {
-        (self.settings.playing(), self.settings.controls.two)
+    fn chosen(&self) -> Choice {
+        (self.settings.playing(), self.settings.controls.two, self.settings.mods.clone())
     }
 
     /// Starts the game again, with what was chosen in the menu.
     fn restart(&mut self) {
+        if self.game.is_some()
+            && self.started.2 != self.settings.mods
+            && let Some(path) = self.settings.rom.clone()
+        {
+            self.open(&path);
+            return;
+        }
         let Some(game) = &mut self.game else { return };
         if let Err(error) = game.set_match(self.settings.playing()) {
-            self.menu.message = error.to_string();
-            self.game = None;
-            self.pause();
+            self.stop(&error.to_string());
             return;
         }
         self.started = self.chosen();
@@ -407,10 +520,12 @@ fn run() -> Result<(), Failure> {
     }
     let mut speaker = speaker.ok();
     if let Some(path) = env::args_os().nth(1) {
-        app.open_rom(Path::new(&path));
-    } else {
+        app.open(Path::new(&path));
+    }
+    // It can be a mod.
+    if app.game.is_none() && app.menu.message.is_empty() {
         for path in usual_places(app.settings.rom.clone()) {
-            app.open_rom(&path);
+            app.open(&path);
             if app.game.is_some() {
                 break;
             }
@@ -430,7 +545,7 @@ fn run() -> Result<(), Failure> {
             let request = match &event {
                 Event::Quit { .. } => Some(Request::Quit),
                 Event::DropFile { filename, .. } => {
-                    app.open_rom(Path::new(filename));
+                    app.open(Path::new(filename));
                     None
                 }
                 Event::GamepadAdded { which, .. } => {
@@ -464,8 +579,9 @@ fn run() -> Result<(), Failure> {
                 Some(Request::Play) if app.game.is_some() => app.paused = false,
                 Some(Request::Restart) => app.restart(),
                 Some(Request::Play) | None => {}
-                Some(Request::ChooseRom) => {
-                    let filters = [DialogFileFilter { name: "ROM set", pattern: "zip" }];
+                Some(request @ (Request::ChooseRom | Request::AddMod)) => {
+                    let name = if request == Request::AddMod { "Mod" } else { "ROM set" };
+                    let filters = [DialogFileFilter { name, pattern: "zip" }];
                     let sender = send_path.clone();
                     let answer = Box::new(move |paths, _: Option<DialogFileFilter>| {
                         // Nobody listens if the game was closed first.
@@ -487,7 +603,7 @@ fn run() -> Result<(), Failure> {
             }
         }
         match chosen_path.try_recv() {
-            Ok(Ok(paths)) => paths.first().into_iter().for_each(|path| app.open_rom(path)),
+            Ok(Ok(paths)) => paths.first().into_iter().for_each(|path| app.open(path)),
             Ok(Err(sdl3::dialog::DialogError::Canceled)) | Err(_) => {}
             Ok(Err(error)) => {
                 let help = "Drop the file on the window instead.";
@@ -519,10 +635,8 @@ fn run() -> Result<(), Failure> {
             pending -= frame;
             let inputs = app.inputs(&events);
             let Some(game) = &mut app.game else { break };
-            if let Err(error) = game.step(inputs) {
-                app.menu.message = error.to_string();
-                app.game = None;
-                app.pause();
+            if let Err(error) = guarded(|| game.step(inputs)) {
+                app.stop(&error);
                 break;
             }
             changed = true;
@@ -531,8 +645,10 @@ fn run() -> Result<(), Failure> {
                 speaker.play(&samples, app.settings.volume);
             }
         }
-        if let Some(game) = app.game.as_ref().filter(|_| changed) {
-            game.draw(view, &mut picture)?;
+        if let Some(game) = app.game.as_ref().filter(|_| changed)
+            && let Err(error) = guarded(|| game.draw(view, &mut picture))
+        {
+            app.stop(&error);
         }
         app.tell_menu();
         app.draw(&mut canvas, &mut texture, &mut blur, &picture)?;

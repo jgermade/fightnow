@@ -57,6 +57,15 @@ pub(crate) fn read(program: &Program, address: u32) -> Result<[Rgb; 16], DataErr
     Ok(colors)
 }
 
+/// Where the palette of a character in the fights is. The bosses have theirs with those of their stage.
+pub(crate) fn character_address(character: u32) -> u32 {
+    if character < 8 {
+        COMMON_SPRITE_PALETTES + 32 * (character + 1)
+    } else {
+        STAGE_SPRITE_PALETTES + 0x200 * character
+    }
+}
+
 /// Where the palettes of a layer are.
 pub(crate) fn layer_address(stage: u32, layer: usize) -> u32 {
     LAYER_PALETTES[layer] + 0x400 * stage

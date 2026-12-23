@@ -4,6 +4,7 @@
 
 use fightnow_core::{
     game::{Game, HARDEST, Match, View},
+    mods::Mod,
     rom::RomSet,
     sound::SAMPLE_RATE,
 };
@@ -12,6 +13,9 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct State {
     upload: Vec<u8>,
+    /// The mods that are on, in their order.
+    mods: Vec<Mod>,
+    about: String,
     game: Option<Game>,
     playing: Match,
     view: View,
@@ -39,16 +43,56 @@ pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
     })
 }
 
-/// Reads the uploaded zip and starts the game. The random numbers depend on the `luck`, of which only the low
+/// Whether the uploaded zip is a mod. The file stays there.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_mod() -> u32 {
+    STATE.with_borrow(|state| Mod::is_one(&state.upload).into())
+}
+
+/// Reads the uploaded zip as a mod, and turns it on after the others. It counts from the next
+/// [`load_rom`] on.
+#[unsafe(no_mangle)]
+pub extern "C" fn add_mod() -> u32 {
+    STATE.with_borrow_mut(|state| {
+        let data = std::mem::take(&mut state.upload);
+        let result = Mod::from_zip(&data).map_err(|e| e.to_string()).map(|new| {
+            state.about = [new.name.as_str(), &new.author, &new.about].join("\n");
+            state.mods.push(new);
+        });
+        finish(state, result)
+    })
+}
+
+/// Turns all the mods off, from the next [`load_rom`] on.
+#[unsafe(no_mangle)]
+pub extern "C" fn clear_mods() {
+    STATE.with_borrow_mut(|state| state.mods.clear());
+}
+
+/// Where the text of the last mod is, in UTF-8: its name, its author and what it does, in three
+/// lines.
+#[unsafe(no_mangle)]
+pub extern "C" fn mod_text() -> *const u8 {
+    STATE.with_borrow(|state| state.about.as_ptr())
+}
+
+/// Length of [`mod_text`].
+#[unsafe(no_mangle)]
+pub extern "C" fn mod_length() -> usize {
+    STATE.with_borrow(|state| state.about.len())
+}
+
+/// Reads the uploaded zip, changes it with the mods and starts the game. The random numbers depend on the `luck`, of which only the low
 /// 16 bits count.
 #[unsafe(no_mangle)]
 pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
         let playing = state.playing;
-        let game = RomSet::from_zip(&data)
-            .map_err(|e| e.to_string())
-            .and_then(|rom| Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string()));
+        let game = RomSet::from_zip(&data).map_err(|e| e.to_string()).and_then(|mut rom| {
+            state.mods.iter().for_each(|one| one.apply(&mut rom));
+            Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string())
+        });
         let result = game.map(|game| state.game = Some(game));
         finish(state, result)
     })
@@ -192,6 +236,14 @@ mod tests {
         assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
         assert_eq!((set_match(13, 0, 0, 5), waits_for_start()), (1, 0));
         assert_eq!(STATE.with_borrow(|s| (s.playing.arcade, s.playing.computer)), (true, Some(5)));
+    }
+
+    #[test]
+    fn a_mod_is_not_a_rom_set() {
+        upload_buffer(10);
+        assert_eq!((is_mod(), add_mod()), (0, 0));
+        assert_eq!(STATE.with_borrow(|s| s.error.clone()), "not a zip file");
+        assert_eq!((STATE.with_borrow(|s| s.mods.len()), mod_length()), (0, 0));
     }
 
     #[test]

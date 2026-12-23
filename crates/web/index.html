@@ -122,6 +122,7 @@
   #hints b { color: var(--mark); margin-right: .15em; }
   .touch #hints button { padding: 0 1.2rem; background: var(--panel); border-radius: 2rem; }
   .row { width: 100%; min-height: 1.95em; padding: 0; border: 0; background: none; text-align: center; }
+  a.row { display: grid; place-items: center; }
   .row:focus { color: var(--mark); outline: 0; }
   @media (hover: hover) { button.row:hover { color: var(--mark); } }
   .option { display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; position: relative;
@@ -136,6 +137,8 @@
   @media (hover: hover) { .option:hover:not(.fixed) i { visibility: visible; } }
   .value.changed b { color: var(--mark); }
   .value b { font-weight: inherit; white-space: nowrap; }
+  #mods .option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 100%; box-sizing: border-box; }
   .arcade .fight { display: none; }
   /* Only the chosen option, at the bottom, to see what it does to the picture. */
   .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
@@ -187,6 +190,7 @@
   <p class="small">The file is never sent anywhere. It is kept in this browser for the next time, and you can
     remove it from the menu.</p>
   <input type="file" id="file" accept=".zip" hidden>
+  <input type="file" id="mod-file" accept=".zip" hidden>
 </section>
 
 <section id="menu" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
@@ -202,6 +206,7 @@
     <button class="row" data-page="picture-page">Picture and sound</button>
     <button class="row" data-page="controls-page">Controls</button>
     <button class="row" data-page="moves-page">Moves</button>
+    <button class="row" data-page="mods-page">Mods</button>
     <button class="row" data-page="rom-page">ROM set</button>
   </div>
   <div class="page" id="game-page" data-title="Game" hidden>
@@ -260,6 +265,14 @@
     <button class="row" id="reset">Default controls</button>
   </div>
   <div class="page" id="moves-page" data-title="Moves" hidden></div>
+  <div class="page" id="mods-page" data-title="Mods" hidden>
+    <div id="mods"></div>
+    <button class="row" id="add-mod" data-note="A zip file with changes to the game.">Add a mod</button>
+    <button class="row" id="forget-mods" data-note="From this browser. Your files stay where they are."
+      hidden>Remove those that are off</button>
+    <a class="row small" href="https://github.com/jgermade/fightnow/blob/main/MODS.md" target="_blank"
+      rel="noopener" data-note="It opens another page.">How to make one</a>
+  </div>
   <div class="page" id="rom-page" data-title="ROM set" hidden>
     <button class="row" id="change-rom"
       data-note="The zip file that MAME calls sf2 (World 910522).">Choose another file</button>
@@ -314,8 +327,8 @@ let controls = kept("controls", value => sameShape(value.keys, DEFAULTS.keys, "s
 const canvas = document.getElementById("canvas"), context = canvas.getContext("2d");
 const byId = id => document.getElementById(id);
 const status = byId("status"), message = byId("message");
-const { instance: { exports: core } } =
-  await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
+const program = await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
+let core = program.instance.exports;
 const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, length);
 const failure = () => new TextDecoder().decode(
   new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
@@ -389,9 +402,13 @@ const setMatch = () => {
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
 };
+// Changes to the game, in the order in which they were added. They stay in the browser with the ROM set.
+let mods = [], modsOn = kept("mods", Array.isArray, []);
+const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
 const chosenMatch = () => [game.value, players.value, ...(isArcade() ? choices.slice(3) : choices)
-  .map(choice => typeof choice === "string" ? choice : choice.value)].join();
+  .map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
+const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
   byId("resume").textContent = playing === chosenMatch() ? "Go on playing" : "Play with the changes";
@@ -705,13 +722,14 @@ wide.addEventListener("change", () => {
 
 // The menu. It is used with a mouse or a finger, with the keyboard, and with a gamepad.
 // What each option has now, drawn between two arrows.
-for (const row of document.querySelectorAll(".option")) {
+function addValue(row) {
   const value = document.createElement("span");
   value.className = "value";
   value.ariaHidden = "true";
   value.innerHTML = "<i>‹</i><b></b><i>›</i>";
   row.append(value);
 }
+document.querySelectorAll(".option").forEach(addValue);
 function showValues() {
   for (const row of document.querySelectorAll(".option")) {
     const select = row.querySelector("select"), value = row.querySelector(".value");
@@ -739,7 +757,7 @@ function showHints() {
   const [accept_, back_, bar_] = { keys: ["Enter", "Esc", "C"], pad: ["A", "B", "X"], hand: [] }[used];
   const id = openedPage(), bar = page.classList.contains("bar"), hints = [];
   if (used !== "hand" && id !== "moves-page") {
-    hints.push([accept_, ["main", "rom-page"].includes(id) ? "choose" : "change", accept]);
+    hints.push([accept_, ["main", "rom-page"].includes(id) || !document.activeElement.matches("select, .keys button") ? "choose" : "change", accept]);
   }
   hints.push([back_, id === "main" ? "play" : "back", back]);
   if (id === "picture-page" && !bar) hints.push([bar_, "see the picture", changeBar]);
@@ -785,6 +803,7 @@ function closeMenu() {
   document.activeElement?.blur();
   stale = heldNow();
   if (playing === chosenMatch()) return;
+  if (loadedMods !== chosenMods()) { setMatch(); begin(); return; }
   // In the arcade the number of players only counts from the title on.
   if (!setMatch() || !core.restart()) { fail(); return; }
   playing = chosenMatch();
@@ -960,6 +979,104 @@ byId("moves-page").append(...Object.entries(MOVES).map(([who, list]) => {
   return all;
 }));
 
+// The page of the mods.
+let loadedMods = "";
+function showMods() {
+  byId("mods").replaceChildren(...mods.map(one => {
+    const row = document.createElement("label"), name = document.createElement("span");
+    const select = document.createElement("select");
+    row.className = "row option";
+    row.dataset.note = [one.about, one.author && `By ${one.author}`].filter(Boolean).join(". ");
+    name.textContent = one.name;
+    select.add(new Option("Off", "", true));
+    select.add(new Option("On", "on"));
+    select.value = isOn(one) ? "on" : "";
+    select.addEventListener("change", () => turnMod(one.id, !!select.value));
+    row.append(name, select);
+    addValue(row);
+    return row;
+  }));
+  byId("forget-mods").hidden = mods.every(isOn);
+  showChanges();
+}
+function turnMod(id, on) {
+  modsOn = modsOn.filter(other => other !== id);
+  if (on) modsOn.push(id);
+  keep("mods", modsOn);
+  byId("forget-mods").hidden = mods.every(isOn);
+  showChanges();
+}
+const saveMods = () => storage("readwrite", files => files.put(mods, "mods")).catch(() => {});
+function upload(data) {
+  const at = core.upload_buffer(data.length);
+  bytes(at, data.length).set(data);
+}
+const text = (at, length) => new TextDecoder().decode(new Uint8Array(core.memory.buffer, at, length));
+// Adds a mod, or puts it in the place of the one that had its name, and turns it on.
+function addMod(data) {
+  upload(data);
+  if (!core.add_mod()) { say(failure()); return; }
+  const [name, author, about] = text(core.mod_text(), core.mod_length()).split("\n");
+  const old = mods.findIndex(one => one.name === name);
+  const one = { id: `${Date.now()}`, name, author, about, data };
+  mods.splice(old < 0 ? mods.length : old, old < 0 ? 0 : 1, one);
+  turnMod(one.id, true);
+  saveMods();
+  showMods();
+  if (!running) { say(`${name} is on.`); return; }
+  openMenu();
+  openPage("mods-page");
+  byId("mods").children[mods.indexOf(one)].querySelector("select").focus();
+}
+// Without a game there is no menu to say it in.
+function say(what) {
+  if (!running) { message.textContent = what; return; }
+  openMenu();
+  if (openedPage() !== "mods-page") openPage("mods-page");
+  byId("note").textContent = what;
+}
+byId("add-mod").addEventListener("click", () => byId("mod-file").click());
+byId("mod-file").addEventListener("change", async event => {
+  const [file] = event.target.files;
+  if (file) addMod(new Uint8Array(await file.arrayBuffer()));
+  event.target.value = "";
+});
+byId("forget-mods").addEventListener("click", () => {
+  mods = mods.filter(isOn);
+  saveMods();
+  showMods();
+  byId("add-mod").focus();
+});
+// Turns on in the game those that are on in the menu.
+function useMods() {
+  core.clear_mods();
+  for (const one of mods.filter(isOn)) {
+    upload(one.data);
+    if (!core.add_mod()) turnMod(one.id, false);
+  }
+  loadedMods = chosenMods();
+}
+// The data of a mod can break the rules of the game in ways that nobody expects. Then the program stops,
+// and it has to start again.
+const guarded = what => {
+  try { return what(); } catch (error) {
+    core = new WebAssembly.Instance(program.module).exports;
+    setMatch();
+    core.set_wide(wide.value ? 1 : 0);
+    return 0;
+  }
+};
+// What went wrong. If there are mods, it is because of them.
+function modsFailed() {
+  const error = failure() || "there is something wrong in the game";
+  if (!loadedMods) return error;
+  modsOn = [];
+  keep("mods", modsOn);
+  loadedMods = "";
+  showMods();
+  return `The game stopped: ${error}. Some mod is wrong, and they are now off.`;
+}
+
 let before = 0, pending = 0, running = false;
 function fail(text = failure()) {
   running = false;
@@ -977,7 +1094,7 @@ function tick(now) {
   if (!running || !menu.hidden) { pending = 0; return; }
   let drawn = false;
   for (; pending >= FRAME_MS; pending -= FRAME_MS, drawn = true) {
-    if (!core.frame(inputs())) { fail(); return; }
+    if (!guarded(() => core.frame(inputs()))) { fail(modsFailed()); return; }
     startFrames--;
     play();
   }
@@ -1011,9 +1128,22 @@ function showRom() {
 function begin() {
   openSpeaker();
   message.textContent = "";
-  const at = core.upload_buffer(rom.length);
-  bytes(at, rom.length).set(rom);
-  if (!core.load_rom(Date.now() & 0xFFFF)) { rom = undefined; showRom(); fail(); return false; }
+  const start = () => guarded(() => {
+    useMods();
+    upload(rom);
+    return core.load_rom(Date.now() & 0xFFFF);
+  });
+  if (!start()) {
+    // If it works without the mods, it is because of them.
+    const [error, on] = [failure() || "The game does not start.", modsOn];
+    modsOn = [];
+    if (!on.length || !start()) { modsOn = on; rom = undefined; showRom(); fail(error); return false; }
+    modsOn = on;
+    loadedMods = chosenMods();
+    fail(modsFailed());
+    return false;
+  }
+  playing = chosenMatch();
   welcome.hidden = true;
   menu.hidden = true;
   page.classList.remove("paused", "bar");
@@ -1028,7 +1158,10 @@ function begin() {
 async function openFile(file) {
   if (!file) return;
   openSpeaker();
-  rom = new Uint8Array(await file.arrayBuffer());
+  const data = new Uint8Array(await file.arrayBuffer());
+  upload(data);
+  if (core.is_mod()) { addMod(data); return; }
+  rom = data;
   // It can be played the same if the browser does not keep it.
   if (begin()) storage("readwrite", files => files.put(rom, "rom")).then(showRom, showRom);
 }
@@ -1053,7 +1186,11 @@ addEventListener("drop", event => {
   welcome.classList.remove("over");
   openFile(event.dataTransfer.files[0]);
 });
-try { rom = await storage("readonly", files => files.get("rom")); } catch {}
+try {
+  rom = await storage("readonly", files => files.get("rom"));
+  mods = await storage("readonly", files => files.get("mods")) ?? [];
+} catch {}
+showMods();
 showRom();
 showValues();
 if (rom) byId("play").focus();

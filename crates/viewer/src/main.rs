@@ -1,7 +1,9 @@
 //! Command line of the viewer. Everything it writes is derived from the user's ROM set:
 //! keep it out of the repository.
 
-use fightnow_viewer::{compare::compare, html, load::load_rom, random, sound, steps, trace};
+use fightnow_viewer::{
+    compare::compare, html, load::load_rom, picture, random, sound, steps, trace,
+};
 use std::{env, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "\
@@ -16,6 +18,8 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer sound ROM LIST [OUT.wav]
   Checks our sound board with a list made with FN_SOUND=1 and tools/mame/dump.sh, and writes
   what it plays.
+       fightnow-viewer tiles ROM KIND CODE COLUMNSxROWS OUT.png [COLORS]
+  Writes some of the graphics as a picture that a mod can bring, as MODS.md explains.
 ROM is a zip file or a folder.";
 
 fn run(arguments: &[&str]) -> Result<bool, String> {
@@ -56,6 +60,13 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 fs::write(out, sound::wav(&report.samples)).map_err(|e| format!("{out}: {e}"))?;
                 println!("{out}: contains sounds from the ROM, do not share or commit it");
             }
+            Ok(true)
+        }
+        ["tiles", rom, kind, code, size, out, colors @ ..] if colors.len() < 2 => {
+            let rom = load_rom(Path::new(rom))?;
+            let file = picture::tiles(&rom, [kind, code, size], colors.first().copied())?;
+            fs::write(out, file).map_err(|e| format!("{out}: {e}"))?;
+            println!("{out}: contains graphics from the ROM, do not share or commit it");
             Ok(true)
         }
         _ => Err(USAGE.into()),

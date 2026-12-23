@@ -3,6 +3,7 @@
 
 use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
+    mods::Listed,
     settings::Settings,
 };
 use fightnow_core::game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES};
@@ -32,6 +33,8 @@ pub enum Request {
     Play,
     Restart,
     ChooseRom,
+    /// To choose the file of another mod.
+    AddMod,
     Quit,
 }
 
@@ -65,6 +68,7 @@ enum Page {
     Game,
     Picture,
     Controls,
+    Mods,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +89,9 @@ enum Item {
     Volume,
     Fullscreen,
     Wide,
+    /// One of the mods, by its place.
+    Mod(usize),
+    AddMod,
 }
 
 /// Names of the characters, by their numbers. The stages have the numbers of their owners.
@@ -100,6 +107,9 @@ const BACK: usize = RESET + 1;
 
 /// The middle of the values of the options.
 const VALUES: usize = 33;
+/// Letters of the name of an option, and how many options are seen at once.
+const LONGEST_NAME: usize = 20;
+const SEEN: usize = 7;
 
 /// The menu.
 #[derive(Debug, Clone, Default)]
@@ -122,6 +132,8 @@ pub struct Menu {
     pub opponent: Option<(usize, usize)>,
     /// It is being used with a gamepad.
     pub pad: bool,
+    /// Those that there are.
+    pub mods: Vec<Listed>,
 }
 
 fn name(number: u32) -> &'static str {
@@ -141,6 +153,12 @@ impl Menu {
         self.go(Page::Main);
     }
 
+    /// Opens the page of the mods in one of them.
+    pub fn show_mod(&mut self, file: &str) {
+        self.go(Page::Mods);
+        self.row = self.mods.iter().position(|one| one.file == file).unwrap_or(0);
+    }
+
     fn go(&mut self, page: Page) {
         (self.page, self.row, self.column, self.bar) = (page, 0, 0, false);
     }
@@ -156,7 +174,7 @@ impl Menu {
     fn items(&self, settings: &Settings) -> Vec<Item> {
         match self.page {
             Page::Main => {
-                let pages = [Page::Game, Page::Picture, Page::Controls].map(Item::Open);
+                let pages = [Page::Game, Page::Picture, Page::Controls, Page::Mods].map(Item::Open);
                 let play: &[_] =
                     if self.has_game { &[Item::Play, Item::Restart] } else { &[Item::Rom] };
                 let rom = self.has_game.then_some(Item::Rom);
@@ -170,6 +188,7 @@ impl Menu {
                 first.into_iter().chain(level).chain([Item::Stage]).collect()
             }
             Page::Picture => vec![Item::Wide, Item::Fullscreen, Item::Volume],
+            Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
             Page::Controls => Vec::new(),
         }
     }
@@ -237,6 +256,8 @@ impl Menu {
             (Press::Accept, Item::Restart) => return Some(Request::Restart),
             (Press::Accept, Item::Open(page)) => self.go(page),
             (Press::Accept, Item::Rom) => return Some(Request::ChooseRom),
+            (Press::Accept, Item::AddMod) => return Some(Request::AddMod),
+            (_, Item::Mod(place)) => self.change_mod(place, settings),
             (Press::Accept, Item::Quit) => return Some(Request::Quit),
             (_, Item::Game) => settings.arcade ^= true,
             (_, Item::Players) => settings.change_players(),
@@ -271,6 +292,33 @@ impl Menu {
             _ => {}
         }
         None
+    }
+
+    /// Turns a mod on or off.
+    fn change_mod(&self, place: usize, settings: &mut Settings) {
+        let Some(Listed { file, works, .. }) = self.mods.get(place) else { return };
+        if settings.mods.contains(file) {
+            settings.mods.retain(|one| one != file);
+        } else if *works {
+            settings.mods.push(file.clone());
+            settings.mods.sort();
+        }
+    }
+
+    /// The name of an option, and what it has now.
+    fn option(&self, item: Item, settings: &Settings) -> (String, String) {
+        let (name, value) = option(item, settings);
+        let Item::Mod(place) = item else { return (name.into(), value) };
+        let Some(Listed { file, name, works, .. }) = self.mods.get(place) else {
+            return (name.into(), value);
+        };
+        let value = match settings.mods.contains(file) {
+            true => "on",
+            false if *works => "off",
+            false => "broken",
+        };
+        let name = name.chars().map(|letter| if letter.is_ascii() { letter } else { '?' });
+        (name.take(LONGEST_NAME).collect(), value.into())
     }
 
     /// What it says.
@@ -311,15 +359,24 @@ impl Menu {
                 }
             }
             _ => {
-                for (i, item) in items.iter().enumerate() {
+                // The chosen one is among those that are seen.
+                let first = (self.row + 1).max(SEEN).min(items.len().max(SEEN)) - SEEN;
+                let more = [(first > 0, 5, "^"), (first + SEEN < items.len(), 20, "v")];
+                for (_, y, sign) in more.into_iter().filter(|(is_there, ..)| *is_there) {
+                    put(8, y, sign, Style::Faint);
+                }
+                for (i, item) in items.iter().enumerate().skip(first).take(SEEN) {
                     let chosen = i == self.row;
                     if self.bar && !chosen {
                         continue;
                     }
-                    let y = if self.bar { 22 } else { 7 + 2 * i };
-                    let (name, value) = option(*item, settings);
-                    put(8, y, name, if chosen { Style::Chosen } else { Style::Normal });
-                    let usual = option(*item, &Settings::default()).1 == value;
+                    let y = if self.bar { 22 } else { 7 + 2 * (i - first) };
+                    let (name, value) = self.option(*item, settings);
+                    put(8, y, &name, if chosen { Style::Chosen } else { Style::Normal });
+                    if value.is_empty() {
+                        continue;
+                    }
+                    let usual = self.option(*item, &Settings::default()).1 == value;
                     let x = VALUES - value.len() / 2;
                     put(x, y, &value, if usual { Style::Normal } else { Style::Bright });
                     if chosen {
@@ -330,13 +387,23 @@ impl Menu {
             }
         }
         if !self.bar && self.page != Page::Controls {
-            for (y, line) in (20..24).zip(wrap(&self.message, SIZE.0 - 4)) {
+            // The notes of the mods can be longer.
+            let end = if self.page == Page::Mods { 23 } else { 24 };
+            for (y, line) in (21..end).zip(wrap(&self.message, SIZE.0 - 4)) {
                 put(2, y, &line, Style::Bright);
             }
         }
         if let Some(item) = items.get(self.row) {
-            let note = note(*item, settings);
-            put(middle(note), 24, note, Style::Faint);
+            let text = match item {
+                Item::Mod(place) => self.mods.get(*place).map_or("", |one| &one.note),
+                _ => note(*item, settings),
+            };
+            let mut lines = wrap(text, SIZE.0 - 1);
+            lines.truncate(2);
+            let first = 25 - lines.len();
+            for (y, line) in (first..).zip(lines) {
+                put(middle(&line), y, &line, Style::Faint);
+            }
         }
         if self.waiting.is_none() {
             self.keys(&mut put);
@@ -412,6 +479,7 @@ fn page_name(page: Page) -> &'static str {
         Page::Game => "Game",
         Page::Picture => "Picture and sound",
         Page::Controls => "Controls",
+        Page::Mods => "Mods",
     }
 }
 
@@ -436,6 +504,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
         Item::Wide => ("Wide view", is(settings.wide).into()),
+        Item::AddMod => ("Add a mod", String::new()),
         _ => ("", String::new()),
     }
 }
@@ -456,6 +525,7 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Level => "How well the computer plays, from 0 to 7",
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
+        Item::AddMod => "A zip file with changes to the game",
         Item::Wide => "16:9, with more of the stage at the sides",
         _ => "",
     }
@@ -531,7 +601,7 @@ mod tests {
         assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::Quit));
         times(&mut menu, &mut settings, 1, Press::Up);
         assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::ChooseRom));
-        times(&mut menu, &mut settings, 2, Press::Up);
+        times(&mut menu, &mut settings, 3, Press::Up);
         // Goes back to where it was.
         times(&mut menu, &mut settings, 1, Press::Accept);
         assert_eq!((menu.page, menu.row), (Page::Picture, 0));
@@ -648,6 +718,38 @@ mod tests {
         assert_eq!(chosen(&menu, &settings), "Controls");
     }
 
+    fn mods(count: usize) -> Vec<Listed> {
+        let one = |i| Listed {
+            file: format!("{i:02}.zip"),
+            name: format!("Mod {i} {}", "é".repeat(30)),
+            note: "word ".repeat(40),
+            works: i != 1,
+        };
+        (0..count).map(one).collect()
+    }
+
+    #[test]
+    fn mods_are_turned_on_and_off() {
+        let (mut menu, mut settings) = (open(Page::Mods), Settings::default());
+        assert_eq!(chosen(&menu, &settings), "Add a mod");
+        assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::AddMod));
+        assert_eq!(menu.press(Press::Right, &mut settings, 0), None);
+        menu.mods = mods(9);
+        assert_eq!(chosen(&menu, &settings), format!("Mod 0 {} off < >", "?".repeat(14)));
+        menu.row = 8;
+        times(&mut menu, &mut settings, 1, Press::Accept);
+        assert!(chosen(&menu, &settings).contains(" on "));
+        menu.row = 0;
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert_eq!(settings.mods, ["00.zip", "08.zip"]);
+        times(&mut menu, &mut settings, 1, Press::Left);
+        // One that is broken cannot be turned on.
+        times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Accept);
+        assert!(chosen(&menu, &settings).contains(" broken "));
+        assert_eq!(settings.mods, ["08.zip"]);
+    }
+
     #[test]
     fn everything_fits() {
         let message = "word ".repeat(200) + &"é".repeat(90);
@@ -658,11 +760,12 @@ mod tests {
             if on(1) || on(2) {
                 settings.characters = [0, 1];
             }
-            for page in [Page::Main, Page::Game, Page::Picture, Page::Controls] {
+            for page in [Page::Main, Page::Game, Page::Picture, Page::Controls, Page::Mods] {
                 let mut menu = Menu { message: message.clone(), page, ..Menu::default() };
                 (menu.pad, menu.has_game, menu.changed) = (on(3), on(4), on(4));
                 menu.bar = on(5) && page == Page::Picture;
                 menu.opponent = Some((11, 11));
+                menu.mods = mods(if on(2) { 12 } else { 2 });
                 for row in 0..menu.items(&settings).len().max(1) {
                     menu.row = row;
                     let mut used = std::collections::HashSet::new();

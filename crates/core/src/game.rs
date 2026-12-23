@@ -276,7 +276,8 @@ impl Game {
         let fight = current.start(&rom.program, rng, None)?;
         let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
-        let board = Board::new(&rom.sound_program, &rom.samples);
+        let mut board = Board::new(&rom.sound_program, &rom.samples);
+        board.set_tracks(rom.tracks.clone());
         let mut orders = Queue::default();
         // The board misses the first one, as it is still starting.
         orders::SILENCE.into_iter().for_each(|order| orders.push(order));
@@ -655,6 +656,41 @@ mod tests {
             }
         }
         panic!("the fight does not end");
+    }
+
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn a_mod_of_colors_and_music_does_not_change_the_fight() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let playing = Match::choose([0, 4], 0, Some(3)).unwrap();
+        let list = "fightnow-mod 1\ngame sf2\nname One\ncolors ryu - - - - - - - - 0f0\n\
+                    music ryu a.wav";
+        let sound = crate::sound::track::tests::wav(1, 16, 8000, &[0; 8000]);
+        let files = [("mod.txt", list.as_bytes()), ("a.wav", &sound)];
+        let one = crate::mods::Mod::from_zip(&crate::zip::tests::stored_zip(&files)).unwrap();
+        let mut changed = rom.clone();
+        one.apply(&mut changed);
+        let mut games = [rom, changed].map(|rom| Game::new(rom, playing).unwrap());
+        let mut loud = [0; 2];
+        for frame in 0..600 {
+            let states = games.each_mut().map(|game| {
+                game.step(if frame % 50 < 25 { input::RIGHT } else { 0 }.into()).unwrap();
+                game.fight.fighters.each_ref().map(|one| (one.pixel_x(), one.pixel_y(), one.health))
+            });
+            assert_eq!(states[0], states[1], "{frame}");
+            for (loud, game) in loud.iter_mut().zip(&mut games) {
+                *loud += game.take_samples().iter().map(|one| i64::from(one.abs())).sum::<i64>();
+            }
+        }
+        // Its music is silence.
+        assert!(loud[1] < loud[0] / 2, "{loud:?}");
+        let pictures = games.each_ref().map(|game| {
+            let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+            game.draw(View::Original, &mut picture).unwrap();
+            picture.as_chunks::<4>().0.iter().filter(|one| **one == [0, 255, 0, 255]).count()
+        });
+        assert!(pictures[0] == 0 && pictures[1] > 100, "{pictures:?}");
     }
 
     #[test]

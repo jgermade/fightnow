@@ -99,6 +99,13 @@ cargo run --release -p fightnow-viewer -- sound roms/sf2.zip dumps/ko.csv.sound 
 
 Plays on our sound board what the game asked for in MAME, compares it, and writes what is heard.
 
+```bash
+cargo run --release -p fightnow-viewer -- tiles roms/sf2.zip sprites 0x0 16x16 dumps/ryu.png ryu
+```
+
+Writes graphics as a picture that a mod can bring back with changes. [`MODS.md`](./MODS.md) explains the
+mods. The examples in `examples/mods/` must not have anything from the ROM.
+
 ### Web
 
 ```bash

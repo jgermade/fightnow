@@ -3,11 +3,13 @@
 
 pub mod oki;
 pub mod orders;
+pub mod track;
 pub mod ym2151;
 pub mod z80;
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use oki::Oki;
+use track::{Player, Track};
 use ym2151::{SAMPLE_CLOCKS, Ym2151};
 use z80::{Bus, Z80};
 
@@ -101,6 +103,8 @@ pub struct Board {
     oki_time: u64,
     /// The last two samples of the OKI.
     oki_samples: [i32; 2],
+    /// What plays the music that is not that of the board.
+    player: Player,
     samples: Vec<i16>,
 }
 
@@ -124,8 +128,14 @@ impl Board {
             ahead: 0,
             oki_time: 0,
             oki_samples: [0; 2],
+            player: Player::default(),
             samples: Vec::new(),
         }
+    }
+
+    /// Plays these tracks instead of the music of their orders.
+    pub fn set_tracks(&mut self, tracks: Vec<(u8, Arc<Track>)>) {
+        self.player = Player::new(tracks);
     }
 
     /// Keeps the writes to the chips from now on, for [`take_writes`](Self::take_writes).
@@ -141,11 +151,12 @@ impl Board {
     /// Leaves an order for the board, as the game does. It stays until the next one. The board
     /// follows it when it changes.
     pub fn send(&mut self, order: u8, fade: u8) {
-        self.machine.latches = [order, fade];
+        self.machine.latches = [self.player.follow(order, fade), fade];
     }
 
     /// Goes on for a frame of the game.
     pub fn frame(&mut self) {
+        self.player.frame();
         let start = 1000 * self.machine.time - self.ahead;
         let end = start + FRAME_CLOCKS;
         self.run_until(end.div_ceil(1000));
@@ -174,6 +185,7 @@ impl Board {
                 let [before, now] = self.oki_samples;
                 let oki = before + (((now - before) * part) >> 8);
                 let mix = ((left + right) * YM_VOLUME + oki * OKI_VOLUME) / 100;
+                let mix = mix + self.player.sample();
                 self.samples.push(mix.clamp(-32768, 32767) as i16);
             }
         }

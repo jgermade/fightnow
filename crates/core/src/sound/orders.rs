@@ -74,7 +74,9 @@ pub(crate) const HEAVY_FALL: u16 = 0x2A;
 /// Shout of a fireball.
 pub(crate) const FIREBALL: u16 = 0x74;
 /// What stops everything, before another round (`0x62CC`).
-pub const SILENCE: [u16; 2] = [0xF0, 0xF7];
+pub const SILENCE: [u16; 2] = [0xF0, NO_MUSIC];
+/// The music stops, and the rest goes on.
+pub(crate) const NO_MUSIC: u16 = 0xF7;
 /// The music fades. The first byte is how fast, and it is asked for in every frame.
 pub(crate) const FADE: u16 = 0x30F9;
 

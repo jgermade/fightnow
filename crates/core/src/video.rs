@@ -16,7 +16,7 @@ pub const TILE: usize = 16;
 pub const TRANSPARENT_PEN: u8 = 15;
 
 /// Sprite tile codes from this one on are not connected to any ROM on the `sf2` board.
-const SPRITE_TILE_COUNT: u16 = 0x9000;
+pub(crate) const SPRITE_TILE_COUNT: u16 = 0x9000;
 
 const TILE_BYTES: usize = 128;
 

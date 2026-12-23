@@ -140,7 +140,8 @@ with Ryu against Ken.)*
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
-- [ ] Define the mod format and, optionally, user-supplied audio tracks.
+- [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and
+      the [record](../../RECORD/2026-12-23.mods.completed.md).)
 
 ### 6. Content and extras
 
@@ -224,4 +225,4 @@ Added on 2026-12-22 from the first research pass
 
 The wider field of view of phase 5 is done as a view of the same fight, and Guile,
 Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well, and so are the four bosses, which only the computer plays with, and
-theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. The game starts with its title and has the screens around the fights and the endings. Next: the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. The game starts with its title and has the screens around the fights and the endings. Mods can change its colors, graphics, music and data. Next: *Champion Edition*. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.

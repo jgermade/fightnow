@@ -4,9 +4,10 @@
 
 use crate::{
     checksum::crc32,
+    sound::track::Track,
     zip::{Zip, ZipError},
 };
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::fmt;
 
 /// Where the contents of a ROM chip go.
@@ -134,6 +135,8 @@ pub struct RomSet {
     pub sound_program: Vec<u8>,
     /// OKI MSM6295 samples, 256 KiB.
     pub samples: Vec<u8>,
+    /// Music that a [mod](crate::mods) brings, and the orders whose place it takes.
+    pub tracks: Vec<(u8, Arc<Track>)>,
 }
 
 struct Candidate {
@@ -213,6 +216,7 @@ impl RomSet {
             graphics: region(Region::Graphics)?,
             sound_program: region(Region::SoundProgram)?,
             samples: region(Region::Samples)?,
+            tracks: Vec::new(),
         })
     }
 }
@@ -227,6 +231,11 @@ impl Program {
     /// Wraps an already combined program image.
     pub fn new(data: Vec<u8>) -> Self {
         Self(data)
+    }
+
+    /// All of it, to change it.
+    pub(crate) fn all_mut(&mut self) -> &mut [u8] {
+        &mut self.0
     }
 
     /// `N` consecutive bytes.

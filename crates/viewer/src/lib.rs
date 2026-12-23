@@ -4,6 +4,7 @@ pub mod compare;
 pub mod html;
 pub mod image;
 pub mod load;
+pub mod picture;
 pub mod random;
 pub mod sound;
 pub mod steps;

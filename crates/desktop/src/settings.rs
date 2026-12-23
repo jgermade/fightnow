@@ -27,6 +27,8 @@ pub struct Settings {
     pub stage: u32,
     /// How well the computer plays, if there is only one player.
     pub level: u8,
+    /// The files of the mods that are on.
+    pub mods: Vec<String>,
     /// The last ROM set that worked.
     pub rom: Option<PathBuf>,
 }
@@ -43,6 +45,7 @@ impl Default for Settings {
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
+            mods: Vec::new(),
             rom: None,
         }
     }
@@ -70,6 +73,7 @@ impl Settings {
                     settings.level = level.unwrap_or(settings.level);
                 }
                 "fullscreen" => settings.fullscreen = value == "1",
+                "mod" => settings.mods.push(value.into()),
                 "rom" => settings.rom = Some(value.into()),
                 _ => settings.controls.load(name, value),
             }
@@ -144,6 +148,7 @@ impl Settings {
         lines.push(("player 2".into(), self.characters[1].to_string()));
         lines.push(("level".into(), self.level.to_string()));
         lines.push(("place".into(), self.stage.to_string()));
+        lines.extend(self.mods.iter().map(|file| ("mod".into(), file.clone())));
         if let Some(rom) = self.rom.as_ref().and_then(|path| path.to_str()) {
             lines.push(("rom".into(), rom.into()));
         }
@@ -169,6 +174,7 @@ mod tests {
         settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], STAGES[1]);
+        settings.mods = vec!["a=b.zip".into(), "c d.zip".into()];
         settings.rom = Some("/some place/a=b.zip".into());
         assert_eq!(Settings::read(&settings.write()), settings);
     }
