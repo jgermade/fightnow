@@ -33,6 +33,9 @@ const STAGE: u32 = 0xFF_89CA;
 const CAMERA: (u32, u32) = (0xFF_8BD8, 0xFF_8BDC);
 /// The seconds left, in decimal digits, and the frames until the next one.
 const CLOCK: u32 = 0xFF_8ACE;
+/// Horizontal position of the sky, and how much the wind moves it in the stage of Blanka.
+const SKY: u32 = 0xFF_8B58;
+const WIND: usize = 0x4000;
 /// Counts the steps.
 const STEP: u32 = 0xFF_801D;
 /// Whether there is an earthquake, and whether people cheer.
@@ -223,9 +226,12 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let mut last_step = None;
     for frame in frames {
         let step = frame.u8(STEP);
-        let steps = match last_step {
-            None => first_steps(frames),
-            Some(last) => step.wrapping_sub(last).into(),
+        let steps = if number == stage::BLANKA {
+            // The wind moves the sky at the end of every step. A frame can be in the middle of one,
+            // when the counter has already changed.
+            (frame.u32(SKY) as i32 - stage.state().sky_x).max(0) as usize / WIND
+        } else {
+            last_step.map_or_else(|| first_steps(frames), |last| step.wrapping_sub(last).into())
         };
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
