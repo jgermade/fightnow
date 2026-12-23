@@ -121,10 +121,16 @@ fn separate(
             if goes != Some(1) {
                 one.move_pixels(-distance);
             }
-            contact.first_at_right = distance < 0;
+            contact.first_at_right = goes_to_right(goes, overlap, distance);
         }
     }
     Ok(overlap != 0)
+}
+
+/// Whether the first player ends at the right. If only that one goes, the original looks at the
+/// overlap, and the other way around (`0x7E712`).
+fn goes_to_right(goes: Option<usize>, overlap: i16, distance: i16) -> bool {
+    if goes == Some(0) { overlap as i8 >= 0 } else { distance < 0 }
 }
 
 impl Fighter {
@@ -209,5 +215,15 @@ mod tests {
         assert_eq!(result(5, [3, 0]), (97, 132));
         assert_eq!(result(5, [0, -3]), (98, 133));
         assert_eq!(result(-5, [3, 0]), (103, 128));
+    }
+
+    #[test]
+    fn the_side_is_the_other_way_around_if_only_the_first_one_goes() {
+        assert!(goes_to_right(Some(0), 20, 20));
+        assert!(!goes_to_right(Some(0), -8, 8));
+        for goes in [None, Some(1)] {
+            assert!(!goes_to_right(goes, 20, 20));
+            assert!(goes_to_right(goes, -8, -8));
+        }
     }
 }

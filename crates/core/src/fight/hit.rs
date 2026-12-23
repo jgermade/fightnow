@@ -186,13 +186,10 @@ pub(super) fn test(
     if victim.health < 0 {
         (victim.slows_down, victim.grip_ended) = (true, false);
     }
-    let kind = if victim.blocked && strike.guard != Guard::Chip {
-        effects::BLOCKED
-    } else {
-        effect.strength
-    };
+    let blocked = victim.blocked && strike.guard.is_seen();
+    let kind = if blocked { effects::BLOCKED } else { effect.strength };
     let spark = Effect::spark(kind, attacker.player.into(), strike.at, attacker.faces_right);
-    let scratched = attacker.character.style == Style::Vega && effect.claw && !victim.blocked;
+    let scratched = attacker.character.style == Style::Vega && effect.claw && !blocked;
     let scratch =
         scratched.then(|| Effect::scratch(strike.at, attacker.player.into(), attacker.faces_right));
     Ok(Some(Hit {
@@ -352,6 +349,14 @@ enum Guard {
     /// Blocked, but it takes some health.
     Chip,
     Closed,
+}
+
+impl Guard {
+    /// What takes some health shows the same as if it was not blocked, also the scratches
+    /// (`0x7DB2C`).
+    fn is_seen(self) -> bool {
+        self == Self::Closed
+    }
 }
 
 fn guard(
@@ -546,5 +551,11 @@ mod tests {
         assert!(pushes_away(5, reaction::HURRICANE) && pushes_away(5, reaction::SLAPPED));
         assert!(pushes_away(2, reaction::SHOCKED) && !pushes_away(2, reaction::SLAPPED));
         assert!(!pushes_away(3, reaction::HURRICANE));
+    }
+
+    #[test]
+    fn a_guard_that_loses_health_shows_a_hit() {
+        assert!(Guard::Closed.is_seen());
+        assert!(!Guard::Chip.is_seen());
     }
 }

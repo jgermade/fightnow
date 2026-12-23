@@ -210,6 +210,8 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             state @ 0x0400..=0x0404 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             // Knocked out by a flash kick.
             state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
+            // Knocked out by a psycho crusher.
+            state @ 0x0C00..=0x0C04 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             state => state & mask,
         };
         let mut ours = state_number(fighter.state);
