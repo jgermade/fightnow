@@ -1,6 +1,6 @@
 //! Keeps the players from overlapping (`0x7E516`).
 
-use super::{Fighter, State, fighter::Wall, hit};
+use super::{Fighter, HurtPhase, State, fighter::Wall, hit};
 use crate::{
     DataError,
     boxes::{BoxKind, BoxTable},
@@ -61,11 +61,16 @@ pub(super) fn separate(
 }
 
 impl Fighter {
+    /// In the first flight after a throw or a knockdown.
+    pub(super) fn is_thrown_away(&self) -> bool {
+        self.air_bits() & 0x80 != 0
+    }
+
     fn air_bits(&self) -> u8 {
         match self.state {
             _ if !self.airborne => 0,
             State::Thrown(_) if self.tumble_phase <= 2 => 0xFE,
-            State::Hurt(_) | State::Defeated(_) if self.tumble_phase <= 2 => 0xFF,
+            State::Hurt(HurtPhase::Recoil) | State::Defeated(_) if self.tumble_phase <= 2 => 0xFF,
             _ => 1,
         }
     }

@@ -34,6 +34,18 @@ const DUST: u32 = 0x1_DE1A;
 /// Steps from a hit to the dust, by its strength.
 const SLIDE_TIMES: [u8; 3] = [0x10, 0x15, 0x18];
 
+/// Poses of the pieces of the crates (`0x18134`), and lists of 8 numbers for their velocity, where
+/// they start, the height where they bounce, and how much they go up then.
+const SPLINTERS: u32 = 0x1_8318;
+const SPLINTER_SPEEDS: [u32; 2] = [0x1_8274, 0x1_8284];
+const SPLINTER_STARTS: [u32; 2] = [0x1_8294, 0x1_82A4];
+const SPLINTER_FLOORS: u32 = 0x1_82B4;
+const SPLINTER_BOUNCES: u32 = 0x1_8304;
+const SPLINTER_GRAVITY: i16 = 0x40;
+const SPLINTER_STEPS: u8 = 80;
+/// Which random numbers put a piece behind the stage.
+const SPLINTERS_BEHIND: u16 = 0x9249;
+
 /// Something that is only seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -86,6 +98,13 @@ pub(super) enum Kind {
     Quake,
     /// The same for a text of the [`Hud`](crate::hud::Hud), until it goes away.
     Text,
+    /// A piece of a crate. It bounces on this height for some steps.
+    Splinter {
+        number: u8,
+        velocity: (i16, i16),
+        floor: i16,
+        steps: u8,
+    },
     /// Steps before it starts, for those who slide.
     Dust {
         path: u32,
@@ -104,6 +123,13 @@ pub enum Layer {
     Player(usize),
     /// Behind the players.
     Back,
+    /// Behind what the stage has there.
+    Stage,
+}
+
+/// One of the 8 numbers of a list.
+fn draw(program: &Program, rng: &mut Rng, list: u32) -> Result<i16, DataError> {
+    word(program, list + u32::from(rng.next() & 0xE)).map(|number| number as i16)
 }
 
 fn place(fighter: &Fighter) -> (i16, i16) {
@@ -166,6 +192,18 @@ impl Effect {
         Self::new(kind, fighter.player.into(), start, false)
     }
 
+    /// A piece of a crate that breaks.
+    pub(super) fn splinter(number: u8, at: (i16, i16)) -> Self {
+        let kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: SPLINTER_STEPS };
+        Self::new(kind, 0, at, false)
+    }
+
+    /// Like the original, it keeps the fractions.
+    fn place_at(&mut self, (x, y): (i16, i16)) {
+        self.x = i32::from(x) << 16 | self.x & 0xFFFF;
+        self.y = i32::from(y) << 16 | self.y & 0xFFFF;
+    }
+
     /// Horizontal position without the fraction.
     pub fn pixel_x(&self) -> i16 {
         (self.x >> 16) as i16
@@ -224,13 +262,17 @@ impl Effect {
         let raw = word(program, table + u32::from(part))?;
         let [x, y] = raw.to_be_bytes().map(|byte| i16::from(byte as i8));
         let (from_x, from_y) = place(fighter);
-        self.x = i32::from(from_x + if fighter.faces_right { -x } else { x }) << 16;
-        self.y = i32::from(from_y + y) << 16;
+        self.place_at((from_x + if fighter.faces_right { -x } else { x }, from_y + y));
         Ok(())
     }
 
     /// Advances one step. Returns false when it is no longer there.
-    fn step(&mut self, around: &Surroundings, rng: &mut Rng) -> Result<bool, DataError> {
+    fn step(
+        &mut self,
+        place_number: u8,
+        around: &Surroundings,
+        rng: &mut Rng,
+    ) -> Result<bool, DataError> {
         let &Surroundings { program, fighters, camera, clock, shaking } = around;
         self.visible = false;
         let fighter = &fighters[self.owner];
@@ -317,6 +359,39 @@ impl Effect {
                 self.kind = Kind::Star { number, long, waits, velocity, center, last: now };
                 self.visible = true;
             }
+            (Phase::New, Kind::Splinter { number, steps, .. }) if steps == SPLINTER_STEPS => {
+                if SPLINTERS_BEHIND >> (rng.next() % 16) & 1 != 0 {
+                    self.layer = Layer::Stage;
+                }
+                self.show(program, SPLINTERS, number)?;
+                self.kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: 0 };
+            }
+            (Phase::New, Kind::Splinter { number, .. }) => {
+                let mut draw = |list| draw(program, rng, list);
+                let speed = (draw(SPLINTER_SPEEDS[0])?, draw(SPLINTER_SPEEDS[1])?);
+                let start = (draw(SPLINTER_STARTS[0])?, draw(SPLINTER_STARTS[1])?);
+                let floor = Fighter::GROUND + draw(SPLINTER_FLOORS)?;
+                self.move_pixels(start);
+                self.faces_right = true;
+                let velocity = (-speed.0, speed.1);
+                self.kind = Kind::Splinter { number, velocity, floor, steps: SPLINTER_STEPS };
+                self.phase = Phase::Moving;
+                self.visible = !(clock ^ place_number).is_multiple_of(2);
+            }
+            (Phase::Moving, Kind::Splinter { number, mut velocity, floor, steps }) => {
+                if steps == 1 {
+                    self.phase = Phase::Ending;
+                }
+                velocity.1 -= SPLINTER_GRAVITY;
+                self.x += i32::from(velocity.0) << 8;
+                self.y += i32::from(velocity.1) << 8;
+                if velocity.1 < 0 && self.pixel_y() <= floor {
+                    velocity.1 = draw(program, rng, SPLINTER_BOUNCES)?;
+                    self.place_at((self.pixel_x(), floor));
+                }
+                self.kind = Kind::Splinter { number, velocity, floor, steps: steps - 1 };
+                self.visible = !(clock ^ place_number).is_multiple_of(2);
+            }
             (Phase::New, Kind::Dust { path, wait: Some(wait), start, to_right }) if wait > 0 => {
                 self.kind = Kind::Dust { path, wait: Some(wait - 1), start, to_right };
                 if wait == 1 {
@@ -329,8 +404,7 @@ impl Effect {
                 let [x, y, pose] = program.bytes::<3>(path).ok_or(DataError { address: path })?;
                 let x = i16::from(x as i8);
                 let x = start.0 + if to_right { x } else { -x };
-                self.x = i32::from(x) << 16;
-                self.y = i32::from(start.1 + i16::from(y as i8)) << 16;
+                self.place_at((x, start.1 + i16::from(y as i8)));
                 self.kind = Kind::Dust { path: path + 3, wait, start, to_right };
                 match pose as i8 {
                     0 => {}
@@ -348,8 +422,10 @@ impl Effect {
     }
 }
 
-/// The places of what the stage has over the background.
-pub(crate) const STAGE_PLACES: core::ops::Range<u8> = 41..58;
+/// The places of what the stage has over the background end here.
+pub(crate) const STAGE_END: u8 = 58;
+
+const EVERY_PLACE: usize = STAGE_END as usize + 1;
 
 /// All of them, each one with a place in memory (`0x2370`). The places say in which order they
 /// go and are drawn. The one that was freed last is used first.
@@ -358,6 +434,9 @@ pub(super) struct Effects {
     /// In the order of their places.
     placed: Vec<(u8, Effect)>,
     free: Vec<u8>,
+    /// The fractions of the positions that the last ones left in each place. The original only
+    /// writes the whole part, except in the stars.
+    fractions: [(i32, i32); EVERY_PLACE],
 }
 
 /// What effects can look at.
@@ -372,11 +451,12 @@ pub(super) struct Surroundings<'a> {
 
 impl Effects {
     /// The free places when a fight starts. The stage and the health bars have the others, up to
-    /// the one that `ROUND` has just left.
-    pub fn new() -> Self {
+    /// the one that `ROUND` has just left. The stage takes some.
+    pub fn new(stage: u8) -> Self {
         Self {
             placed: Vec::new(),
-            free: (0..STAGE_PLACES.start).chain([STAGE_PLACES.end]).collect(),
+            free: (0..STAGE_END - stage).chain([STAGE_END]).collect(),
+            fractions: [(0, 0); EVERY_PLACE],
         }
     }
 
@@ -395,7 +475,12 @@ impl Effects {
     }
 
     /// Starts an effect in a place that was taken.
-    pub fn put(&mut self, place: u8, effect: Effect) {
+    pub fn put(&mut self, place: u8, mut effect: Effect) {
+        if !matches!(effect.kind, Kind::Star { .. }) {
+            let (x, y) = self.fractions[usize::from(place)];
+            effect.x |= x;
+            effect.y |= y;
+        }
         let at = self.placed.partition_point(|(other, _)| *other < place);
         self.placed.insert(at, (place, effect));
     }
@@ -425,9 +510,10 @@ impl Effects {
     /// Advances one step.
     pub fn step(&mut self, around: &Surroundings, rng: &mut Rng) -> Result<(), DataError> {
         for (place, mut effect) in core::mem::take(&mut self.placed) {
-            if effect.step(around, rng)? {
+            if effect.step(place, around, rng)? {
                 self.placed.push((place, effect));
             } else {
+                self.fractions[usize::from(place)] = (effect.x & 0xFFFF, effect.y & 0xFFFF);
                 self.free.push(place);
             }
         }
@@ -447,7 +533,10 @@ pub(super) struct Hit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fight::{Fight, fighter};
+    use crate::{
+        fight::{Fight, fighter},
+        stage,
+    };
     use alloc::vec;
 
     /// Every pose lasts one step, and the second one of a spark is the last. The dust goes 5
@@ -476,7 +565,10 @@ mod tests {
         fighters: &[Fighter; 2],
         camera_x: i16,
     ) -> Option<(i16, i16, Option<u16>)> {
-        let camera = Camera { x: camera_x, ..Fight::new([fighter::TEST; 2], Rng::POWER_ON).camera };
+        let camera = Camera {
+            x: camera_x,
+            ..Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).camera
+        };
         let around = Surroundings { program, fighters, camera: &camera, clock: 0, shaking: false };
         effects.step(&around, &mut Rng::POWER_ON.clone()).unwrap();
         let (_, one) = effects.iter().next()?;
@@ -486,9 +578,9 @@ mod tests {
     #[test]
     fn a_spark_appears_near_the_hit_and_ends_with_its_poses() {
         let program = program();
-        let fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
+        let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         for (kind, palette) in [(0, Some(0xE)), (BLOCKED, None)] {
-            let mut effects = Effects::new();
+            let mut effects = Effects::new(17);
             effects.push(Effect::spark(kind, 1, (600, 100), true));
             let mut seen = Vec::new();
             while effects.iter().next().is_some() {
@@ -498,7 +590,7 @@ mod tests {
             assert_eq!(seen, [None, at, at, None, None]);
         }
         // Too far to be seen.
-        let mut effects = Effects::new();
+        let mut effects = Effects::new(17);
         effects.push(Effect::spark(0, 1, (600, 100), true));
         assert!((0..4).all(|_| step(&mut effects, &program, &fighters, 0).is_none()));
     }
@@ -506,8 +598,8 @@ mod tests {
     #[test]
     fn dust_follows_who_slides_after_a_while() {
         let program = program();
-        let mut fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
-        let mut effects = Effects::new();
+        let mut fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
+        let mut effects = Effects::new(17);
         effects.push(Effect::slide_dust(0, &fighters[1]));
         for _ in 0..SLIDE_TIMES[0] {
             assert_eq!(step(&mut effects, &program, &fighters, 448), None);
@@ -520,9 +612,9 @@ mod tests {
     #[test]
     fn the_place_that_was_freed_last_is_used_first() {
         let program = program();
-        let mut fighters = Fight::new([fighter::TEST; 2], Rng::POWER_ON).fighters;
+        let mut fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         fighters[0].slows_down = true;
-        let mut effects = Effects::new();
+        let mut effects = Effects::new(17);
         let places = |effects: &Effects| effects.iter().map(|(at, _)| at).collect::<Vec<_>>();
         for owner in [0, 1, 0] {
             effects.push(Effect::hidden(Kind::SlowMotion, owner));
@@ -543,5 +635,48 @@ mod tests {
         assert_eq!((places(&effects), effects.free().last()), (vec![38, 39, 58], Some(&40)));
         (0..100).for_each(|_| effects.push(Effect::hidden(Kind::SlowMotion, 0)));
         assert_eq!(effects.iter().count(), 42);
+    }
+
+    /// All the numbers of the lists are zero but the bounce and the start of the jump.
+    #[test]
+    fn a_splinter_jumps_and_bounces_until_its_time_ends() {
+        let mut data = vec![0; 0x2_0000];
+        let mut put = |at: u32, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        put(SPLINTER_SPEEDS[0], &[0x80; 8]);
+        put(SPLINTER_SPEEDS[1], &[0x200; 8]);
+        put(SPLINTER_BOUNCES, &[0x100; 8]);
+        put(SPLINTERS, &[0x20]);
+        put(SPLINTERS + 0x20, &[0xFFFF]);
+        let program = Program::new(data);
+        let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
+        let mut effects = Effects::new(17);
+        effects.push(Effect::splinter(0, (600, 50)));
+        let mut seen = Vec::new();
+        while !effects.placed.is_empty() {
+            let (_, one) = &effects.placed[0];
+            seen.push((one.pixel_x(), one.pixel_y()));
+            step(&mut effects, &program, &fighters, 448);
+        }
+        // Two steps to start, the last one is only to leave, and it moves in all the others.
+        assert_eq!(seen.len(), 2 + usize::from(SPLINTER_STEPS) + 1);
+        assert_eq!((seen[2], *seen.last().unwrap()), ((600, 50), (560, seen.last().unwrap().1)));
+        let heights: Vec<_> = seen.iter().map(|(_, y)| *y).collect();
+        assert_eq!(*heights.iter().max().unwrap(), 57);
+        assert!(
+            heights.iter().all(|y| *y >= Fighter::GROUND) && heights.contains(&Fighter::GROUND)
+        );
+    }
+
+    #[test]
+    fn a_place_keeps_the_fractions_of_the_last_one() {
+        let mut effects = Effects::new(17);
+        effects.fractions[58] = (0x8000, 0x4000);
+        effects.push(Effect::splinter(0, (600, 50)));
+        let (place, one) = effects.iter().next().unwrap();
+        assert_eq!((place, one.x, one.y), (58, 600 << 16 | 0x8000, 50 << 16 | 0x4000));
     }
 }

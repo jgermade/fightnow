@@ -5,7 +5,7 @@ use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
     settings::Settings,
 };
-use fightnow_core::game::OPPONENTS;
+use fightnow_core::game::{PLAYERS, STAGES};
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -45,7 +45,8 @@ pub struct Text {
 enum Item {
     Play,
     Players,
-    Opponent,
+    Fight,
+    Stage,
     Controls,
     Volume,
     Fullscreen,
@@ -54,10 +55,11 @@ enum Item {
     Quit,
 }
 
-const ITEMS: [Item; 9] = [
+const ITEMS: [Item; 10] = [
     Item::Play,
     Item::Players,
-    Item::Opponent,
+    Item::Fight,
+    Item::Stage,
     Item::Controls,
     Item::Volume,
     Item::Fullscreen,
@@ -65,8 +67,11 @@ const ITEMS: [Item; 9] = [
     Item::Rom,
     Item::Quit,
 ];
-/// Names of the [`OPPONENTS`].
-const NAMES: [&str; OPPONENTS.len()] = ["Ken", "Guile"];
+/// Names of the [`PLAYERS`].
+const NAMES: [[&str; 2]; PLAYERS.len()] =
+    [["Ryu", "Ken"], ["Ryu", "Guile"], ["Guile", "Ryu"], ["Guile", "Ken"]];
+/// Whose are the [`STAGES`].
+const STAGE_NAMES: [&str; STAGES.len()] = ["Blanka", "Guile"];
 const VOLUME_STEP: u32 = 10;
 
 /// Rows of the page of the controls after the [`ACTIONS`].
@@ -147,7 +152,11 @@ impl Menu {
             (Press::Down, _) => self.row = (self.row + 1) % ITEMS.len(),
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
             (_, Item::Players) => settings.controls.two ^= true,
-            (_, Item::Opponent) => settings.opponent = (settings.opponent + 1) % OPPONENTS.len(),
+            (Press::Left, Item::Fight) => {
+                settings.fight = (settings.fight + PLAYERS.len() - 1) % PLAYERS.len();
+            }
+            (_, Item::Fight) => settings.fight = (settings.fight + 1) % PLAYERS.len(),
+            (_, Item::Stage) => settings.stage = (settings.stage + 1) % STAGES.len(),
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
             (Press::Left, Item::Volume) => {
@@ -172,7 +181,7 @@ impl Menu {
             put(2, 2, "CONTROLS".into(), false);
             for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
                 let x = 17 + 16 * i;
-                put(x, 4, ["Ryu", NAMES[settings.opponent]][player].into(), false);
+                put(x, 4, NAMES[settings.fight][player].into(), false);
                 let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
                 put(x, 5, kind.into(), false);
                 for action in 0..ACTIONS.len() {
@@ -205,7 +214,8 @@ impl Menu {
                 Item::Play => "Play (choose the ROM set first)".into(),
                 Item::Players if settings.controls.two => "Players: two".into(),
                 Item::Players => "Players: one".into(),
-                Item::Opponent => format!("Opponent: {}", NAMES[settings.opponent]),
+                Item::Fight => format!("Fight: {}", NAMES[settings.fight].join(" - ")),
+                Item::Stage => format!("Stage: {}'s", STAGE_NAMES[settings.stage]),
                 Item::Controls => "Controls".into(),
                 Item::Volume => format!("Volume: {}", settings.volume),
                 Item::Fullscreen if settings.fullscreen => "Full screen: yes".into(),
@@ -266,10 +276,13 @@ mod tests {
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         press(&mut menu, Press::Right);
         press(&mut menu, Press::Down);
+        press(&mut menu, Press::Left);
+        press(&mut menu, Press::Down);
         press(&mut menu, Press::Right);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
-        assert_eq!((settings.controls.two, settings.opponent, settings.volume), (true, 1, 70));
+        assert_eq!((settings.controls.two, settings.volume), (true, 70));
+        assert_eq!((settings.fight, settings.stage), (PLAYERS.len() - 1, 1));
         assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
     }
 

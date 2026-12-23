@@ -419,7 +419,6 @@ pub struct Fighter {
     pub(super) thrown_left: bool,
     pub(super) wall_pause: u8,
     pub(super) wall_hit: bool,
-    pub(super) resumes_late: bool,
     pub(super) tumble_phase: u8,
     /// Steps on the floor or before a bounce.
     pub(super) down_timer: u8,
@@ -507,7 +506,6 @@ impl Fighter {
             thrown_left: false,
             wall_pause: 0,
             wall_hit: false,
-            resumes_late: false,
             tumble_phase: 0,
             down_timer: 0,
             direction: 2,

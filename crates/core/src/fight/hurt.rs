@@ -356,6 +356,7 @@ impl Fighter {
         match phase {
             HurtPhase::Start => {
                 self.state = State::Hurt(HurtPhase::Freeze);
+                self.tumble_phase = 0;
                 self.faces_right = !self.hit_to_right;
                 let action = if in_air { Action::KnockedInAir } else { Action::KnockedDown };
                 return self.show(program, action, 0);
@@ -459,22 +460,20 @@ impl Fighter {
                 self.thrown_left = self.velocity.0 < 0;
             }
             2 => {
+                let ends = self.wall_pause == 1;
                 if self.pause_at_wall() {
-                    return if thrown {
-                        Ok(false)
-                    } else {
-                        self.advance_pose(program).map(|()| false)
-                    };
-                } else if thrown && self.wall_hit && self.wall_pause == 0 && self.resumes_late {
+                    if !thrown {
+                        self.advance_pose(program)?;
+                    }
+                    return Ok(false);
+                } else if ends && thrown {
                     // After a throw, the pause takes one more step.
-                    self.resumes_late = false;
                     return Ok(false);
                 }
                 self.move_in_air();
                 if self.bounce_on_wall() {
                     world.sounds.push(orders::FALL);
                     if thrown {
-                        self.resumes_late = true;
                         self.take_throw_damage();
                     }
                 }

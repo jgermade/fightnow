@@ -28,9 +28,14 @@ use std::{
 };
 
 const PLAYERS: [(&str, u32); 2] = [("player 1", 0xFF_83C6), ("player 2", 0xFF_86C6)];
+/// Number of the stage.
+const STAGE: u32 = 0xFF_89CA;
 const CAMERA: (u32, u32) = (0xFF_8BD8, 0xFF_8BDC);
-/// Horizontal position of the sky, whether there is an earthquake, and whether people cheer.
-const SKY: u32 = 0xFF_8B58;
+/// The seconds left, in decimal digits, and the frames until the next one.
+const CLOCK: u32 = 0xFF_8ACE;
+/// Counts the steps.
+const STEP: u32 = 0xFF_801D;
+/// Whether there is an earthquake, and whether people cheer.
 const QUAKE: u32 = 0xFF_8ADB;
 const CHEERING: u32 = 0xFF_8AE1;
 const PICTURE_DELAY: usize = 3;
@@ -149,8 +154,9 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
         report.mismatches.push(format!("frames missing after {}", gap[0].number()));
         return Ok(report);
     }
-    let palettes = palette::sprites(&rom.program, stage::NUMBER)?;
-    let stages = stages(rom, frames)?;
+    let number = frames.first().map_or(stage::BLANKA, |frame| frame.u16(STAGE).into());
+    let palettes = palette::sprites(&rom.program, number)?;
+    let stages = stages(rom, number, frames)?;
     for (i, frame) in frames.iter().enumerate() {
         if let Some(first) = i.checked_sub(PICTURE_DELAY) {
             let mut stage = stages[first].clone();
@@ -188,21 +194,45 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
     Ok(report)
 }
 
-/// The stage at the end of each frame. Its steps are counted with the sky, which moves on all of
-/// them, and before the first frame nothing else moves.
-fn stages(rom: &RomSet, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
-    let mut stage = Stage::new(&rom.program, true)?;
-    let mut still = Some(stage.state().far);
+/// Steps of a fight until the clock starts, and what it takes for each second.
+const STEPS_BEFORE_CLOCK: usize = 159;
+const FIRST_SECOND: usize = 40;
+const SECOND: usize = 30;
+
+/// Steps from the start of the fight to the first frame. The clock can still be waiting there, so
+/// it is counted back from the first change of the clock.
+fn first_steps(frames: &[Frame]) -> usize {
+    let Some(first) = frames.first() else { return 0 };
+    let clock = |frame: &Frame| {
+        let [seconds, left] = frame.u16(CLOCK).to_be_bytes();
+        let whole = 99 - usize::from(seconds >> 4) * 10 - usize::from(seconds & 0xF);
+        let next = if whole == 0 { FIRST_SECOND } else { FIRST_SECOND + whole * SECOND };
+        next - usize::from(left)
+    };
+    let runs = frames.iter().find(|frame| clock(frame) > 0).unwrap_or(first);
+    let since = runs.u8(STEP).wrapping_sub(first.u8(STEP));
+    (STEPS_BEFORE_CLOCK + clock(runs)).saturating_sub(since.into())
+}
+
+/// The stage at the end of each frame. Before the first one, only what does not depend on the
+/// camera has moved.
+fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
+    let mut stage = Stage::new(&rom.program, number, true)?;
+    let still = stage.state().far;
     let mut stages = Vec::new();
+    let mut last_step = None;
     for frame in frames {
-        let sky = frame.u32(SKY) as i32;
-        while stage.state().sky_x < sky {
+        let step = frame.u8(STEP);
+        let steps = match last_step {
+            None => first_steps(frames),
+            Some(last) => step.wrapping_sub(last).into(),
+        };
+        for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
-            let last = stage.state().sky_x + 0x4000 >= sky;
-            let camera = if last { camera } else { still.unwrap_or(camera) };
+            let camera = if left > 0 && last_step.is_none() { still } else { camera };
             stage.step(&rom.program, camera, frame.u8(QUAKE) != 0, frame.u8(CHEERING) != 0)?;
         }
-        still = None;
+        last_step = Some(step);
         stages.push(stage.clone());
     }
     Ok(stages)
@@ -210,7 +240,7 @@ fn stages(rom: &RomSet, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
 
 /// The game leaves out a sprite that does not fit in the 256 objects of the hardware. With the
 /// boxes, that can happen to the last ones, which are of the stage.
-const FULL_LIST: usize = 240;
+const FULL_LIST: usize = 224;
 
 /// Looks for the objects of the stage in the list the game wrote.
 fn compare_stage_objects(

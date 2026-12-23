@@ -137,8 +137,8 @@ with Ryu against Ken.)*
 
 ### 6. Content and extras
 
-- [ ] Remaining characters, one at a time, each validated, with their stages and music. (Guile is
-      done as player 2, which needs no stage of his own.)
+- [ ] Remaining characters, one at a time, each validated, with their stages and music. (Guile and
+      his stage are done.)
 - [ ] Bosses, AI and bonus stages.
 - [ ] Title, character select, map, continue and endings.
 - [ ] Training mode and rollback netcode.
@@ -197,5 +197,4 @@ Added on 2026-12-22 from the first research pass
 ## Next step
 
 The wider field of view of phase 5 is done as a view of the same fight, and Guile, the first of the
-characters of phase 6, too. Next: his stage, so that he can be player 1, then another character, or
-the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+characters of phase 6, too, with his stage. Next: another character, or the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.

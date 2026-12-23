@@ -6,7 +6,7 @@
 use crate::{DataError, rom::Program, sprite::Placement};
 
 /// Table with 8 bytes per character that starts with a pointer to its boxes.
-const CHARACTERS: u32 = 0x3486;
+pub(crate) const CHARACTERS: u32 = 0x3486;
 
 /// Ryu's position in the tables ordered by character.
 pub const RYU: u8 = 0;

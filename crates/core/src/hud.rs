@@ -389,6 +389,7 @@ impl Sign {
     fn step(
         &mut self,
         program: &Program,
+        stage: u32,
         health: [i16; 2],
         sounds: &mut Asked,
     ) -> Result<(), DataError> {
@@ -396,7 +397,7 @@ impl Sign {
             // They are not compared in the same way.
             SignPhase::Still if health[0] < LOW_HEALTH || health[1] <= LOW_HEALTH => {
                 self.phase = SignPhase::Blinking;
-                sounds.insert(orders::CROWD);
+                sounds.insert(orders::crowd(program, stage)?);
             }
             SignPhase::Blinking => {
                 self.timer -= 1;
@@ -703,7 +704,9 @@ impl Hud {
                 let pose = Pose::read(program, SIGN)?;
                 self.sign = Some(Sign { timer: pose.duration, pose, phase: SignPhase::Still });
             }
-            Some(sign) => sign.step(program, fight.health_before_hits(), &mut fight.sounds)?,
+            Some(sign) => {
+                sign.step(program, fight.stage, fight.health_before_hits(), &mut fight.sounds)?;
+            }
         }
         if let Some(banner) = &mut self.banner {
             let Record { battle, round, .. } = self.record;
@@ -903,7 +906,7 @@ mod tests {
     }
 
     fn start(program: &Program) -> (Fight, Hud) {
-        let fight = Fight::new([RYU, KEN], Rng::POWER_ON);
+        let fight = Fight::new([RYU, KEN], crate::stage::BLANKA, Rng::POWER_ON);
         let hud = Hud::new(program, Record::new(program).unwrap(), &fight).unwrap();
         (fight, hud)
     }

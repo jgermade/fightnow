@@ -4,6 +4,7 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+mod crates;
 pub(crate) mod effects;
 mod fighter;
 mod guile;
@@ -16,6 +17,7 @@ pub(crate) mod score;
 mod special;
 mod victory;
 
+pub use crates::Crate;
 pub use effects::{Effect, Layer};
 pub use fighter::{
     AirThrowPhase, Attack, Character, DefeatPhase, Fighter, GUILE, HurtPhase, JumpPhase, KEN, RYU,
@@ -30,7 +32,7 @@ use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
 
-use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked};
+use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked, stage};
 use alloc::vec::Vec;
 
 /// Input words of a player, as the original keeps them.
@@ -159,7 +161,7 @@ pub(crate) struct Quake {
 
 impl Quake {
     pub const STEPS: u8 = 64;
-    const HEIGHT: i16 = 3;
+    pub const HEIGHT: i16 = 3;
 }
 
 /// After a fireball hits, only one frame of every two has a step, and after the last hit of a
@@ -277,22 +279,27 @@ pub struct Fight {
     quake: Option<Quake>,
     projectiles: Projectiles,
     slow_motion: SlowMotion,
+    /// Number of the stage, one of those of [`stage`].
+    pub stage: u32,
+    /// Read in the first step.
+    crates: Option<Vec<Crate>>,
     /// See [`take_sounds`](Self::take_sounds).
     pub(crate) sounds: Asked,
 }
 
 impl Fight {
-    /// The start of a round. The numbers are those of the stages of Ryu and Ken.
-    pub fn new(characters: [Character; 2], rng: Rng) -> Self {
+    /// The start of a round in a stage.
+    pub fn new(characters: [Character; 2], stage: u32, rng: Rng) -> Self {
         let camera = Camera { x: 448, y: 0, x_range: (256, 640), y_range: (0, 16) };
         let [one, two] = characters;
         let fighters =
             [Fighter::ready(one, camera.x + 104, true), Fighter::ready(two, camera.x + 280, false)];
-        Self::resume(fighters, camera, rng)
+        Self::resume(fighters, camera, stage, rng)
     }
 
     /// Continues with players who are both ready.
-    pub fn resume(fighters: [Fighter; 2], camera: Camera, rng: Rng) -> Self {
+    pub fn resume(fighters: [Fighter; 2], camera: Camera, stage: u32, rng: Rng) -> Self {
+        let places = stage::layout(stage).places;
         let mut fight = Self {
             fighters,
             camera,
@@ -307,7 +314,9 @@ impl Fight {
             health: [Fighter::HEALTH; 2],
             distance: 0,
             hold: 0,
-            effects: Effects::new(),
+            effects: Effects::new(places),
+            stage,
+            crates: None,
             first_in_front: true,
             usually_first: true,
             quake: None,
@@ -323,12 +332,20 @@ impl Fight {
     /// The next round of the same players.
     pub fn next_round(&self) -> Self {
         let characters = [0, 1].map(|i| self.fighters[i].character);
-        let mut next =
-            Self { wins: self.wins, clock: self.clock, ..Self::new(characters, self.rng) };
+        let mut next = Self {
+            wins: self.wins,
+            clock: self.clock,
+            ..Self::new(characters, self.stage, self.rng)
+        };
         for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
             fighter.score = last.score;
         }
         next
+    }
+
+    /// The crates of the stage, if it has any.
+    pub fn crates(&self) -> impl DoubleEndedIterator<Item = &Crate> {
+        self.crates.iter().flatten()
     }
 
     /// The projectiles in the air.
@@ -490,6 +507,14 @@ impl Fight {
             throwing,
             (&mut self.rng, &mut self.effects, &mut self.sounds),
         )?;
+        let crates = match &mut self.crates {
+            Some(crates) => crates,
+            none => none.insert(Crate::all(program, self.stage)?),
+        };
+        for one in crates {
+            let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
+            one.step(program, self.camera.x, &mut self.fighters, shown)?;
+        }
         self.clock = self.clock.wrapping_add(1);
         for fighter in &mut self.fighters {
             // It waits for the pause of the hit to end.
@@ -696,7 +721,7 @@ mod tests {
     use alloc::{vec, vec::Vec};
 
     fn fight(one: i16, two: i16) -> Fight {
-        let mut fight = Fight::new([RYU, KEN], Rng::POWER_ON);
+        let mut fight = Fight::new([RYU, KEN], stage::BLANKA, Rng::POWER_ON);
         fight.fighters = [Fighter::ready(RYU, one, true), Fighter::ready(KEN, two, false)];
         fight
     }
@@ -742,7 +767,7 @@ mod tests {
     #[test]
     fn holding_a_direction_walks_and_holding_up_jumps() {
         let program = test_program();
-        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         let mut play = |inputs, steps| {
             (0..steps).for_each(|_| fight.step(&program, inputs).unwrap());
             fight.fighters.clone().map(|f| (f.pixel_x(), f.pixel_y(), f.state))
@@ -764,7 +789,7 @@ mod tests {
     #[test]
     fn the_edge_of_the_screen_stops_the_players() {
         let program = test_program();
-        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         for _ in 0..200 {
             fight.step(&program, [input::LEFT, input::RIGHT]).unwrap();
         }
@@ -776,7 +801,7 @@ mod tests {
     /// Two players near each other, already standing.
     fn close_fight(distance: i16) -> (Program, Fight) {
         let program = test_program();
-        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         fight.fighters[1].x = fight.fighters[0].x + (i32::from(distance) << 16);
         fight.step(&program, [0, 0]).unwrap();
         (program, fight)
@@ -930,7 +955,7 @@ mod tests {
     #[test]
     fn the_players_wait_for_the_round_to_start() {
         let program = test_program();
-        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         fight.waiting = true;
         for _ in 0..5 {
             fight.frame(&program, [input::RIGHT, input::UP]).unwrap();
@@ -1051,7 +1076,7 @@ mod tests {
 
     #[test]
     fn the_pose_says_who_is_drawn_in_front() {
-        let mut fight = Fight::new([fighter::TEST, fighter::TEST], Rng::POWER_ON);
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         for (fronts, first) in [([0, 1], false), ([1, 1], false), ([2, 1], true), ([0, 0], true)] {
             for (fighter, front) in fight.fighters.iter_mut().zip(fronts) {
                 fighter.pose.front = front;
@@ -1129,7 +1154,10 @@ mod tests {
                 data[address + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         }
-        (Program::new(data), Fight::new([fighter::TEST_GUILE, fighter::TEST], Rng::POWER_ON))
+        (
+            Program::new(data),
+            Fight::new([fighter::TEST_GUILE, fighter::TEST], stage::BLANKA, Rng::POWER_ON),
+        )
     }
 
     #[test]
@@ -1206,6 +1234,9 @@ mod tests {
         put(0x2_49C0, &[12, 12, 12, 12, 24, 12]);
         put(0x2_49C0 + 12 + 4, &[0, 0x1010]);
         put(0x2_49C0 + 24 + 12, &[0, 0x1020, 0x0101, 0, 0, 0]);
+        // A stage with a single thing, which is not a crate.
+        put(stage::OBJECTS + 4 * stage::BLANKA, &[8, 0x3000]);
+        put(0x8_3000, &[0, 0x0800, 0x3300]);
         data
     }
 

@@ -1,4 +1,5 @@
-//! The stage where the original puts the first fight between two players, Blanka's: three
+//! The stages. The original chooses the one of the first player, and for now there are two: with
+//! Ryu or Ken there it is Blanka's, and with Guile, his own. Each one has three
 //! layers of tiles, sprites in front of and behind the players, and people that move.
 //!
 //! Nothing here changes the fight. The stage goes on with it: it has one step for each step
@@ -15,8 +16,10 @@ use crate::{
 };
 use alloc::vec::Vec;
 
-/// Number of the stage in the tables of the ROM.
-pub const NUMBER: u32 = 2;
+/// Numbers of the stages in the tables of the ROM.
+pub const BLANKA: u32 = 2;
+/// See [`BLANKA`].
+pub const GUILE: u32 = 3;
 
 /// For each layer, pointers to the numbers of its pages, by stage.
 const PAGES: [u32; 3] = [0x8_A2CA, 0x8_A31A, 0x8_A36A];
@@ -43,25 +46,27 @@ const LINE_CENTERS: u32 = 0x8_48B0;
 const LINE_SLOPES: u32 = 0x8_48D0;
 /// Lines of the floor, counted down from the top of the layer (`0x84AE8`). The one in the
 /// middle moves with the camera. Those above the floor move like the last of a few more.
-const FLOOR: (i32, i32) = (960, 1008);
 const FLOOR_MIDDLE: i32 = 984;
-const LINES_TO_FAR: i32 = 24;
-const LINES_TO_WALL: i32 = 40;
-/// Columns of the second layer with floor, by stage: from the first one, up to the last one after
-/// going around. The original camera never shows the others. Measured in the pages.
-const FLOOR_ENDS: (i32, i32) = (192, 1024 + 64);
+const FLOOR_END: i32 = 1008;
 /// The tables of the original have this added to each line.
 const LINE_ORIGIN: i32 = 0xC0;
 
 /// Lists of the objects of each stage (`0x826A6`).
-const OBJECTS: u32 = 0x8_2664;
+pub(crate) const OBJECTS: u32 = 0x8_2664;
 const OBJECT_BYTES: u32 = 12;
 /// Animations of the people, before and after somebody wins (`0xE1EE`).
 const PEOPLE: u32 = 0xE20A;
 const PEOPLE_CHEERING: u32 = 0xE23C;
-const PERSON: u8 = 8;
-/// Poses of the other kinds of object: the kind and the table.
-const PROPS: [(u8, u32); 3] = [(0, 0x2_4E3A), (1, 0xFAE6), (0x33, 0x1_E0E6)];
+/// What each kind of object is. The first number is the list where the original keeps it.
+const KINDS: [((u8, u8), Kind); 7] = [
+    ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Some(PEOPLE_CHEERING) }),
+    ((8, 0x00), Kind::Person { poses: 0x1_0330, cheering: None }),
+    ((6, 0x00), Kind::Prop(0x2_4E3A)),
+    ((8, 0x01), Kind::Prop(0xFAE6)),
+    ((8, 0x19), Kind::Prop(0x1_A88C)),
+    ((8, 0x33), Kind::Prop(0x1_E0E6)),
+    ((6, 0x07), Kind::Crate),
+];
 /// Set in the last pose of an animation. The address of the next one follows.
 const LAST: u16 = 0x8000;
 
@@ -82,6 +87,110 @@ fn entry(program: &Program, table: u32, index: u8) -> Result<u32, DataError> {
     Ok(table + u32::from(word(program, table + 2 * u32::from(index))?))
 }
 
+/// A kind of object, with the tables of its poses.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Person {
+        poses: u32,
+        /// After somebody wins.
+        cheering: Option<u32>,
+    },
+    Prop(u32),
+    /// They can be broken, so they are part of the fight.
+    Crate,
+}
+
+/// What the code of the original has for each stage.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    /// How many of the places of the effects the stage takes.
+    pub places: u8,
+    /// Lines above the middle of the floor that the third layer moves like.
+    far: i32,
+    /// The same for the sky, if it does not move on its own.
+    sky: Option<i32>,
+    /// First line of the floor, and how many lines above the middle it is taken to be. Those over
+    /// it move the same.
+    wall: (i32, i32),
+    /// Over this one, each line moves less than the one below it.
+    ceiling: i32,
+    /// Columns of the second layer with floor: from the first one, up to the last one after going
+    /// around. The original camera never shows the others. Measured in the pages.
+    ends: (i32, i32),
+    /// The sky also shakes in an earthquake.
+    sky_shakes: bool,
+}
+
+/// See [`Layout`].
+pub(crate) fn layout(number: u32) -> &'static Layout {
+    match number {
+        GUILE => &Layout {
+            places: 6,
+            far: 8,
+            sky: Some(42),
+            wall: (958, 26),
+            ceiling: 832,
+            // There is floor everywhere: these are farther than any view.
+            ends: (0, 1024 + 256),
+            sky_shakes: true,
+        },
+        _ => &Layout {
+            places: 17,
+            far: 24,
+            sky: None,
+            wall: (960, 40),
+            ceiling: 0,
+            ends: (192, 1024 + 64),
+            sky_shakes: false,
+        },
+    }
+}
+
+/// An object of the list of a stage.
+struct Placed {
+    index: u8,
+    kind: Kind,
+    /// Looking to the right.
+    flipped: bool,
+    far: bool,
+    in_front: bool,
+    line: u16,
+    position: (i16, i16),
+}
+
+fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
+    let list = long(program, OBJECTS + 4 * number)?;
+    let count = usize::from(word(program, list)?) + 1;
+    let read = |at| {
+        let raw = program.bytes::<12>(at).ok_or(DataError { address: at })?;
+        let word = |i: usize| i16::from_be_bytes([raw[i], raw[i + 1]]);
+        let (_, kind) = *KINDS
+            .iter()
+            .find(|(known, _)| *known == (raw[0], raw[2]))
+            .ok_or(DataError { address: at })?;
+        Ok(Placed {
+            index: raw[1],
+            kind,
+            flipped: raw[3] != 0,
+            far: raw[4] == 4,
+            in_front: raw[5] == 2,
+            line: word(6) as u16,
+            position: (word(8), word(10)),
+        })
+    };
+    (list + 2..).step_by(OBJECT_BYTES as usize).take(count).map(read).collect()
+}
+
+/// Where a crate is, and whether it looks to the right.
+pub(crate) type CratePlace = ((i16, i16), bool);
+
+/// The crates of a stage.
+pub(crate) fn crates(program: &Program, number: u32) -> Result<Vec<CratePlace>, DataError> {
+    let objects = placed(program, number)?.into_iter();
+    let crates = objects.filter(|object| matches!(object.kind, Kind::Crate));
+    Ok(crates.map(|object| (object.position, object.flipped)).collect())
+}
+
 /// A sprite that stays in its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Prop {
@@ -99,7 +208,8 @@ struct Prop {
 /// Somebody who watches the fight, made of tiles of a layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Person {
-    index: u8,
+    /// Its first pose after somebody wins, if it changes.
+    cheering: Option<u32>,
     position: (i16, i16),
     far: bool,
     /// Address of the current pose.
@@ -124,6 +234,7 @@ pub struct State {
 /// The stage of a round.
 #[derive(Clone)]
 pub struct Stage {
+    layout: &'static Layout,
     /// From the back to the front.
     layers: [TileLayer; 3],
     palettes: [Vec<[Rgb; 16]>; 3],
@@ -152,21 +263,25 @@ pub struct Stage {
     turns: [i16; 4],
     turn: usize,
     far_shift: i16,
+    sky_shift: i16,
     line_center: i16,
     line_slope: i16,
 }
 
 impl Stage {
-    /// The stage at the start of a round.
-    pub fn new(program: &Program, first_round: bool) -> Result<Self, DataError> {
-        let start = |at| word(program, STARTS + 12 * NUMBER + at).map(|value| value as i16);
+    /// A stage at the start of a round.
+    pub fn new(program: &Program, number: u32, first_round: bool) -> Result<Self, DataError> {
+        let start = |at| word(program, STARTS + 12 * number + at).map(|value| value as i16);
         let camera = (start(4)?, start(6)?);
+        let layout = layout(number);
+        let moves = first_round && layout.sky.is_none();
         let mut stage = Self {
-            layers: [sky(program)?, near(program)?, far(program)?],
+            layout,
+            layers: [sky(program, number)?, near(program, number)?, far(program, number)?],
             palettes: [
-                palette::stage_layer(program, NUMBER, 0)?,
-                palette::stage_layer(program, NUMBER, 1)?,
-                palette::stage_layer(program, NUMBER, 2)?,
+                palette::stage_layer(program, number, 0)?,
+                palette::stage_layer(program, number, 1)?,
+                palette::stage_layer(program, number, 2)?,
             ],
             props: Vec::new(),
             people: Vec::new(),
@@ -174,7 +289,7 @@ impl Stage {
             camera,
             line_camera: camera.0,
             sky: (
-                (i32::from(start(0)?) << 16) + i32::from(first_round) * WIND,
+                (i32::from(start(0)?) << 16) + i32::from(moves) * WIND,
                 i32::from(start(2)?) << 16,
             ),
             level: camera.1,
@@ -186,42 +301,35 @@ impl Stage {
             turns: [0; 4],
             turn: 0,
             far_shift: 0,
-            line_center: word(program, LINE_CENTERS + 2 * NUMBER)? as i16,
-            line_slope: word(program, LINE_SLOPES + 2 * NUMBER)? as i16,
+            sky_shift: 0,
+            line_center: word(program, LINE_CENTERS + 2 * number)? as i16,
+            line_slope: word(program, LINE_SLOPES + 2 * number)? as i16,
         };
-        stage.read_objects(program)?;
+        stage.read_objects(program, number)?;
         for i in 0..stage.people.len() {
-            let first = entry(program, PEOPLE, stage.people[i].index)?;
-            stage.pose(program, i, first)?;
+            stage.pose(program, i, stage.people[i].pose)?;
             // The time starts to count after the first step.
             stage.people[i].timer += 1;
         }
         Ok(stage)
     }
 
-    fn read_objects(&mut self, program: &Program) -> Result<(), DataError> {
-        let list = long(program, OBJECTS + 4 * NUMBER)?;
-        let count = u32::from(word(program, list)?) + 1;
-        for at in (list + 2..).step_by(OBJECT_BYTES as usize).take(count as usize) {
-            let raw = program.bytes::<12>(at).ok_or(DataError { address: at })?;
-            let word = |i: usize| i16::from_be_bytes([raw[i], raw[i + 1]]);
-            let (index, kind, position) = (raw[1], raw[2], (word(8), word(10)));
-            let far = raw[4] == 4;
-            if kind == PERSON {
-                self.people.push(Person { index, position, far, pose: 0, timer: 0 });
-            } else if let Some((_, table)) = PROPS.iter().find(|(known, _)| *known == kind) {
-                let pose = Pose::read(program, entry(program, *table, index)?)?;
-                let line = word(6) as u16;
-                self.props.push(Prop {
-                    pose,
+    fn read_objects(&mut self, program: &Program, number: u32) -> Result<(), DataError> {
+        for object in placed(program, number)? {
+            let Placed { index, position, far, line, in_front, .. } = object;
+            match object.kind {
+                Kind::Person { poses, cheering } => self.people.push(Person {
+                    cheering: cheering.map(|table| entry(program, table, index)).transpose()?,
                     position,
                     far,
-                    line,
-                    in_front: raw[5] == 2,
-                    near: true,
-                });
-            } else {
-                return Err(DataError { address: at });
+                    pose: entry(program, poses, index)?,
+                    timer: 0,
+                }),
+                Kind::Prop(poses) => {
+                    let pose = Pose::read(program, entry(program, poses, index)?)?;
+                    self.props.push(Prop { pose, position, far, line, in_front, near: true });
+                }
+                Kind::Crate => {}
             }
         }
         Ok(())
@@ -243,23 +351,28 @@ impl Stage {
         }
         self.camera = camera;
         self.line_camera = camera.0;
-        let wind = if self.calm == 0 { WIND } else { 0 };
-        self.calm = self.calm.saturating_sub(1);
         self.hidden = self.hidden.saturating_sub(1);
-        self.sky.0 = self.sky.0.wrapping_add(wind);
         self.raise_sky(camera.1, quake);
         if self.turns[self.turn] != camera.0 {
             self.turns[self.turn] = camera.0;
-            self.far_shift = ((self.line_shift(LINES_TO_FAR) >> 16) - LINE_ORIGIN) as i16;
+            self.far_shift = ((self.line_shift(self.layout.far) >> 16) - LINE_ORIGIN) as i16;
+            if let Some(lines) = self.layout.sky {
+                self.sky_shift = ((self.line_shift(lines) >> 16) - LINE_ORIGIN) as i16;
+            }
         }
+        if self.layout.sky.is_some() {
+            self.sky.0 = i32::from(camera.0 + self.sky_shift) << 16;
+        } else if self.calm == 0 {
+            self.sky.0 = self.sky.0.wrapping_add(WIND);
+        }
+        self.calm = self.calm.saturating_sub(1);
         self.turn = (self.turn + 1) % self.turns.len();
         self.far = (camera.0 + self.far_shift, camera.1);
         let starts = cheering && !self.cheering;
         self.cheering |= cheering;
         for i in 0..self.people.len() {
-            let Person { index, pose, timer, .. } = self.people[i];
-            if starts {
-                let first = entry(program, PEOPLE_CHEERING, index)?;
+            let Person { cheering, pose, timer, .. } = self.people[i];
+            if starts && let Some(first) = cheering {
                 self.pose(program, i, first)?;
             } else if timer > 1 {
                 self.people[i].timer -= 1;
@@ -322,8 +435,12 @@ impl Stage {
 
     /// How much a line of the second layer is moved.
     fn line(&self, line: i32) -> i32 {
-        let lines =
-            if line < FLOOR.0 { LINES_TO_WALL } else { FLOOR_MIDDLE - line.min(FLOOR.1 - 1) };
+        let Layout { wall: (floor, wall), ceiling, .. } = *self.layout;
+        let lines = if line >= floor {
+            FLOOR_MIDDLE - line.min(FLOOR_END - 1)
+        } else {
+            wall - (ceiling - line).max(0)
+        };
         (self.line_shift(lines) >> 16) - LINE_ORIGIN
     }
 
@@ -372,9 +489,9 @@ impl Stage {
     /// the floor ends.
     pub fn wide_left(&self) -> i32 {
         let camera = i32::from(self.camera.0);
-        let ends = [FLOOR.0, FLOOR.1 - 1].map(|line| self.line(line));
-        let first = FLOOR_ENDS.0 - camera - ends[0].min(ends[1]);
-        let last = FLOOR_ENDS.1 - camera - ends[0].max(ends[1]);
+        let ends = [self.layout.wall.0, FLOOR_END - 1].map(|line| self.line(line));
+        let first = self.layout.ends.0 - camera - ends[0].min(ends[1]);
+        let last = self.layout.ends.1 - camera - ends[0].max(ends[1]);
         let (extra, wide) = ((WIDE_SCREEN.0 - SCREEN.0) as i32, WIDE_SCREEN.0 as i32);
         (-extra / 2).min(last - wide).max(first)
     }
@@ -389,10 +506,14 @@ impl Stage {
         if self.quake == 1 || raised {
             self.before_quake = (self.sky.1 >> 16, self.level);
         }
+        let shakes = self.layout.sky_shakes;
         if raised {
+            if shakes {
+                self.sky.1 += i32::from(Quake::HEIGHT) << 16;
+            }
             return;
         }
-        if self.quake == 2 || self.quake == last {
+        if self.quake == 2 || self.quake == last || shakes && (2..last).contains(&self.quake) {
             self.sky.1 = self.before_quake.0 << 16 | self.sky.1 & 0xFFFF;
             self.level = self.before_quake.1;
         }
@@ -451,15 +572,15 @@ impl Stage {
 }
 
 /// Number of a page of a layer. Each one has two rows of four.
-fn page(program: &Program, layer: usize, index: usize) -> Result<u32, DataError> {
-    let list = long(program, PAGES[layer] + 4 * NUMBER)?;
+fn page(program: &Program, number: u32, layer: usize, index: usize) -> Result<u32, DataError> {
+    let list = long(program, PAGES[layer] + 4 * number)?;
     word(program, list + 2 * index as u32).map(u32::from)
 }
 
 /// The first layer (`0x84236`).
-fn sky(program: &Program) -> Result<TileLayer, DataError> {
+fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     TileLayer::new(8, (128, 64), 0, |column, row| {
-        let page = page(program, 0, row / 32 * 4 + column / 32)?;
+        let page = page(program, number, 0, row / 32 * 4 + column / 32)?;
         let block = (column % 32 / 4 * 8 + row % 32 / 4) as u32;
         let block = u32::from(word(program, SKY_PAGES + 0x80 * page + 2 * block)?);
         let tile = (column % 4 * 4 + row % 4) as u32;
@@ -470,9 +591,9 @@ fn sky(program: &Program) -> Result<TileLayer, DataError> {
 }
 
 /// The second layer (`0x83ECC`), whose pages are in its lower half.
-fn near(program: &Program) -> Result<TileLayer, DataError> {
+fn near(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     TileLayer::new(16, (64, 32), 0x200, |column, row| {
-        let page = page(program, 1, row / 16 * 4 + column / 16)?;
+        let page = page(program, number, 1, row / 16 * 4 + column / 16)?;
         let tile = (column % 16 * 16 + row % 16) as u32;
         let address = NEAR_PAGES + 0x400 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
@@ -480,9 +601,9 @@ fn near(program: &Program) -> Result<TileLayer, DataError> {
 }
 
 /// The third layer (`0x83F10`). Only its second row of pages can be seen.
-fn far(program: &Program) -> Result<TileLayer, DataError> {
+fn far(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     TileLayer::new(32, (32, 8), 0x700, |column, row| {
-        let page = page(program, 2, 4 + column / 8)?;
+        let page = page(program, number, 2, 4 + column / 8)?;
         let tile = (column % 8 * 8 + row) as u32;
         let address = FAR_PAGES + 0x100 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
@@ -502,10 +623,10 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(STARTS + 12 * NUMBER, &[0x100, 0, 0x1C0, 0, 0x1C0, 0]);
-        put(LINE_CENTERS + 2 * NUMBER, &[0x1C0]);
-        put(LINE_SLOPES + 2 * NUMBER, &[0x100]);
-        put(OBJECTS + 4 * NUMBER, &[0, 0x4000]);
+        put(STARTS + 12 * BLANKA, &[0x100, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(LINE_CENTERS + 2 * BLANKA, &[0x1C0]);
+        put(LINE_SLOPES + 2 * BLANKA, &[0x100]);
+        put(OBJECTS + 4 * BLANKA, &[0, 0x4000]);
         put(0x4000, &[1]);
         put(0x4002, &[0x0800, 0x0800, 0, 0, 0x200, 0x80]);
         put(0x400E, &[0x0803, 0x3300, 0x0002, 100, 0x1F0, 0]);
@@ -531,7 +652,7 @@ mod tests {
     #[test]
     fn people_move_and_then_cheer() {
         let program = program();
-        let mut stage = Stage::new(&program, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
         let mut codes = Vec::new();
         for _ in 0..6 {
             codes.push((person(&mut stage).code - NEAR_CODES, stage.state().people[0].1));
@@ -548,7 +669,7 @@ mod tests {
     #[test]
     fn people_far_from_the_screen_are_not_drawn() {
         let program = program();
-        let mut stage = Stage::new(&program, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
         for _ in 0..3 {
             stage.step(&program, (0x300, 0), false, false).unwrap();
         }
@@ -558,7 +679,7 @@ mod tests {
     #[test]
     fn each_part_moves_at_its_own_pace() {
         let program = program();
-        let mut stage = Stage::new(&program, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
         let post = |stage: &Stage| stage.objects(&program, true).unwrap()[0].x;
         // It is not seen at once.
         for _ in 0..2 {
@@ -585,7 +706,7 @@ mod tests {
     #[test]
     fn the_sky_loses_its_fraction_when_the_ground_shakes() {
         let program = program();
-        let mut stage = Stage::new(&program, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
         let mut step = |height, quake| {
             stage.step(&program, (0x1C0, height), quake, false).unwrap();
             stage.state().sky_y
@@ -601,12 +722,47 @@ mod tests {
     #[test]
     fn the_sky_waits_in_the_next_rounds() {
         let program = program();
-        let mut stage = Stage::new(&program, false).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, false).unwrap();
         let mut sky = Vec::new();
         for _ in 0..5 {
             stage.step(&program, (0x1C0, 0), false, false).unwrap();
             sky.push(stage.state().sky_x - 0x100_0000);
         }
         assert_eq!(sky, [0, 0, 0, WIND, 2 * WIND]);
+    }
+
+    #[test]
+    fn the_sky_of_guile_moves_with_the_camera() {
+        let mut data = vec![0; 0x10_0000];
+        let mut put = |at: u32, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        put(STARTS + 12 * GUILE, &[0x1C0, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(LINE_CENTERS + 2 * GUILE, &[0x1C0]);
+        put(LINE_SLOPES + 2 * GUILE, &[0x100]);
+        // Two crates, which are not of the stage but of the fight.
+        put(OBJECTS + 4 * GUILE, &[0, 0x4000]);
+        put(0x4000, &[1, 0x0600, 0x0701, 0, 0, 0x3A0, 0x28, 0x0600, 0x0700, 0, 0, 0x160, 0x28]);
+        let program = Program::new(data);
+        let found = crates(&program, GUILE).unwrap();
+        assert_eq!(found, [((0x3A0, 0x28), true), ((0x160, 0x28), false)]);
+        let mut stage = Stage::new(&program, GUILE, true).unwrap();
+        // 64 pixels to the left. The sky is 42 lines above the middle of the floor.
+        for _ in 0..4 {
+            stage.step(&program, (0x180, 8), false, false).unwrap();
+        }
+        let state = stage.state();
+        assert_eq!((state.sky_x >> 16, state.sky_y, state.far), (0x180 + 10, 4, (0x180 + 2, 8)));
+        // The wall moves as a block, and the ceiling does not.
+        let lines = [FLOOR_MIDDLE - 26, 900, 832, 800].map(|line| stage.line(line));
+        assert_eq!(lines, [6, 6, 6, -2]);
+        // In an earthquake, all of it goes up and down.
+        let mut step = |height| {
+            stage.step(&program, (0x180, height), true, false).unwrap();
+            stage.state().sky_y
+        };
+        assert_eq!([step(8), step(8), step(11), step(8), step(11)], [4, 4, 7, 4, 7]);
     }
 }

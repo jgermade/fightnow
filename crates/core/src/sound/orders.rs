@@ -1,8 +1,26 @@
 //! What the game can ask the sound board, and how it does it. The names are ours, given by the
 //! code that asks for each one.
+use crate::{DataError, rom::Program};
 
-/// Music of the stage where Ryu and Ken fight (`0x636A`).
-pub const MUSIC: u16 = 0x03;
+/// By stage: the music, and the people when somebody has little health (`0x116BA`).
+const MUSIC: u32 = 0x6378;
+const CROWDS: u32 = 0x1_16BA;
+
+fn of_stage(program: &Program, table: u32, stage: u32) -> Result<u16, DataError> {
+    let address = table + 2 * stage;
+    program.u16(address).ok_or(DataError { address })
+}
+
+/// Music of a stage.
+pub fn music(program: &Program, stage: u32) -> Result<u16, DataError> {
+    of_stage(program, MUSIC, stage)
+}
+
+/// The people of a stage.
+pub(crate) fn crowd(program: &Program, stage: u32) -> Result<u16, DataError> {
+    of_stage(program, CROWDS, stage)
+}
+
 /// The points are added to the score.
 pub const POINTS: u16 = 0x24;
 /// A punch or a kick in the air, by strength. The hits have their own number in the ROM.
@@ -41,8 +59,6 @@ pub(crate) const HURRICANE_KICK: u16 = 0x6B;
 pub(crate) const BLOCKED: u16 = 0x72;
 /// Shout of a fireball.
 pub(crate) const FIREBALL: u16 = 0x74;
-/// The people of the stage, when somebody has little health (`0x116BA`).
-pub(crate) const CROWD: u16 = 0x7B;
 /// What stops everything, before another round (`0x62CC`).
 pub const SILENCE: [u16; 2] = [0xF0, 0xF7];
 /// The music fades. The first byte is how fast, and it is asked for in every frame.

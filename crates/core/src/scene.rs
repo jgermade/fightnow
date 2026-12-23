@@ -2,7 +2,7 @@
 
 use crate::{
     DataError,
-    fight::{Camera, Effect, Fight, Fighter, Layer, effects::STAGE_PLACES},
+    fight::{Camera, Effect, Fight, Fighter, Layer, effects::STAGE_END},
     hud::Hud,
     rom::Program,
     sprite::{Placement, Sprite},
@@ -73,7 +73,7 @@ impl Scene {
             .into_iter()
             .map(|(place, list)| (place, fixed_all(list).collect()))
             .collect();
-        let over = |place: u8| place >= STAGE_PLACES.end;
+        let over = |place: u8| place >= STAGE_END;
         front.extend(tallies.iter().filter(|(place, _)| over(*place)).flat_map(|(_, it)| it));
         front.extend(props(true)?);
         front.extend(tallies.iter().filter(|(place, _)| !over(*place)).flat_map(|(_, it)| it));
@@ -117,7 +117,19 @@ impl Scene {
             draw_shadow(program, fighter, (camera, wide), &mut back)?;
         }
         effects(&mut back, Layer::Back, 0..u8::MAX)?;
+        for one in fight.crates().rev().filter(|one| one.is_visible(wide)) {
+            let sprite = Sprite::read(program, one.pose.sprite)?;
+            let placement = Placement {
+                flip: one.faces_right().into(),
+                wide,
+                ..Placement::screen(one.position(), (camera.x, camera.y))
+            };
+            back.extend(sprite.compose(&one.pose, &placement));
+        }
+        // The stage has its own places among these.
+        effects(&mut back, Layer::Stage, STAGE_END..u8::MAX)?;
         back.extend(props(false)?);
+        effects(&mut back, Layer::Stage, 0..STAGE_END)?;
         let board = hud.board().iter().filter(|object| object.code != 0);
         let board = board.copied().map(fixed).collect();
         Ok(Self { board, front, back })

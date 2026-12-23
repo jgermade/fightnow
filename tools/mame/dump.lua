@@ -2,7 +2,8 @@
 -- every frame as CSV. Run it through `tools/mame/dump.sh`.
 --
 -- Environment:
---   FN_INPUTS  input script: lines of `FIRST LAST KEY`, frames inclusive, `#` comments
+--   FN_INPUTS  input script: lines of `FIRST LAST KEY`, frames inclusive, `#` comments.
+--              A line `stage N` puts a stage first in the list where the game takes them from
 --   FN_OUT     CSV file to write
 --   FN_FRAMES  frames to run
 --   FN_FROM    first frame to dump (default 1)
@@ -50,11 +51,13 @@ local function frame_set(name)
 end
 
 local function load_inputs(path)
-  local events, line_no = {}, 0
+  local events, line_no, stage = {}, 0, nil
   for line in io.lines(path) do
     line_no = line_no + 1
     line = line:gsub("#.*", "")
-    if line:match("%S") then
+    if line:match("^stage %d+%s*$") then
+      stage = tonumber(line:match("%d+"))
+    elseif line:match("%S") then
       local first, last, key = line:match("^%s*(%d+)%s+(%d+)%s+(%S+)%s*$")
       assert(key and KEYS[key], path .. ":" .. line_no .. ": bad input line")
       local port = machine.ioport.ports[KEYS[key][1]]
@@ -64,10 +67,10 @@ local function load_inputs(path)
       }
     end
   end
-  return events
+  return events, stage
 end
 
-local events = load_inputs(assert(os.getenv("FN_INPUTS"), "FN_INPUTS not set"))
+local events, first_stage = load_inputs(assert(os.getenv("FN_INPUTS"), "FN_INPUTS not set"))
 local out_path = assert(os.getenv("FN_OUT"), "FN_OUT not set")
 local out = assert(io.open(out_path, "w"))
 local frames = tonumber(os.getenv("FN_FRAMES"))
@@ -202,7 +205,7 @@ if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
-    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "sounds" })
+    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "sounds", "stage" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer", "score" }) do header[#header + 1] = "p" .. p .. "_" .. name end
@@ -234,7 +237,7 @@ if os.getenv("FN_STEPS") == "1" then
     -- The animations of the people of the stage: address and time left.
     local people = {}
     for object = 0xFFC20A, 0xFFD1CA, 0xC0 do
-      if mem:read_u8(object) ~= 0 and mem:read_u8(object + 0x20) == 8 then
+      if mem:read_u8(object) ~= 0 and (mem:read_u8(object + 0x20) == 8 or mem:read_u8(object + 0x20) == 0) then
         people[mem:read_u8(object + 0x21) + 1] =
           string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
       end
@@ -263,6 +266,7 @@ if os.getenv("FN_STEPS") == "1" then
     row[#row + 1] = table.concat(free, " ")
     row[#row + 1] = table.concat(asked, " ")
     asked = {}
+    row[#row + 1] = mem:read_u16(0xFF89CA)
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
@@ -295,6 +299,8 @@ out:write(table.concat(header, ","), "\n")
 
 local function on_frame()
   frame = frame + 1
+  -- The list is ready since both players have started, and it is read before the fight.
+  if first_stage and mem:read_u16(0xFF89CC) == 0 then mem:write_u16(0xFFDD7E, first_stage) end
   if frame >= from then
     local row = {
       frame, mem:read_u8(0xFF801C),

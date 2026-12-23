@@ -1,8 +1,8 @@
 //! Plays with the user's ROM set. Ignored when the set is not there.
 
 use fightnow_core::{
-    fight::{GUILE, KEN, input},
-    game::{Game, SCREEN, View},
+    fight::{GUILE, RYU, input},
+    game::{Game, Match, SCREEN, STAGES, View},
     rom::RomSet,
 };
 
@@ -11,7 +11,8 @@ use fightnow_core::{
 fn ryu_moves_to_the_right() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut game =
-        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
     let mut walk = |frames| {
         (0..frames).for_each(|_| game.step(input::RIGHT.into()).unwrap());
         game.fight().fighters[0].pixel_x()
@@ -29,7 +30,8 @@ fn ryu_moves_to_the_right() {
 fn the_stage_fills_the_screen() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut game =
-        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
     let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
     // From one end of the stage to the other.
     for side in [input::LEFT, input::RIGHT] {
@@ -48,37 +50,45 @@ fn the_stage_fills_the_screen() {
 fn a_wide_view_adds_the_sides() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut game =
-        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
     let wide = View::Wide.size();
-    let (mut picture, mut wide_picture) =
-        (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
-    let mut lefts = Vec::new();
-    for side in [input::LEFT, input::RIGHT] {
-        let both = u32::from(side) << 16 | u32::from(side);
-        for frame in 0..500 {
-            game.step(both).unwrap();
-            if frame % 5 != 0 {
-                continue;
-            }
-            game.draw(View::Original, &mut picture).unwrap();
-            game.draw(View::Wide, &mut wide_picture).unwrap();
-            // Below the texts of the board, the original picture is inside, somewhere.
-            let row =
-                |picture: &[u8], width, y| picture[y * width * 4..(y + 1) * width * 4].to_vec();
-            let rows: Vec<_> = (60..SCREEN.1)
-                .map(|y| (row(&picture, SCREEN.0, y), row(&wide_picture, wide.0, y)))
-                .collect();
-            let is_at =
-                |x: &usize| rows.iter().all(|(row, wide)| wide[x * 4..][..SCREEN.0 * 4] == row[..]);
-            if frame > 100 || side == input::RIGHT {
-                let found = (0..=wide.0 - SCREEN.0).find(is_at);
-                lefts.push(found.unwrap_or_else(|| panic!("frame {frame}")));
+    // In the stage of Guile there is floor everywhere, so the view never has to stop.
+    let [blanka, guile] = STAGES.map(|stage| {
+        game.set_match(Match { stage, ..Match::default() }).unwrap();
+        let (mut picture, mut wide_picture) =
+            (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
+        let mut lefts = Vec::new();
+        for side in [input::LEFT, input::RIGHT] {
+            let both = u32::from(side) << 16 | u32::from(side);
+            for frame in 0..500 {
+                game.step(both).unwrap();
+                if frame % 5 != 0 {
+                    continue;
+                }
+                game.draw(View::Original, &mut picture).unwrap();
+                game.draw(View::Wide, &mut wide_picture).unwrap();
+                // Below the texts of the board, the original picture is inside, somewhere.
+                let row =
+                    |picture: &[u8], width, y| picture[y * width * 4..(y + 1) * width * 4].to_vec();
+                let rows: Vec<_> = (60..SCREEN.1)
+                    .map(|y| (row(&picture, SCREEN.0, y), row(&wide_picture, wide.0, y)))
+                    .collect();
+                let is_at = |x: &usize| {
+                    rows.iter().all(|(row, wide)| wide[x * 4..][..SCREEN.0 * 4] == row[..])
+                };
+                if frame > 100 || side == input::RIGHT {
+                    let found = (0..=wide.0 - SCREEN.0).find(is_at);
+                    lefts.push(found.unwrap_or_else(|| panic!("frame {frame}")));
+                }
             }
         }
-    }
+        lefts
+    });
+    assert!(guile.iter().all(|left| *left == 64));
     // In the middle there is as much at each side, and at the ends the stage is over.
-    let (least, most) = (*lefts.iter().min().unwrap(), *lefts.iter().max().unwrap());
-    assert!(lefts.contains(&64) && least < 30 && most > 90, "from {least} to {most}");
+    let (least, most) = (*blanka.iter().min().unwrap(), *blanka.iter().max().unwrap());
+    assert!(blanka.contains(&64) && least < 30 && most > 90, "from {least} to {most}");
 }
 
 #[test]
@@ -86,7 +96,8 @@ fn a_wide_view_adds_the_sides() {
 fn a_round_follows_a_knockout() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut game =
-        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
     // Ryu walks and kicks, and Ken does nothing.
     let mut wins = Vec::new();
     for frame in 0..9000 {
@@ -104,7 +115,8 @@ fn a_round_follows_a_knockout() {
 fn the_music_plays_in_each_round() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let mut game =
-        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
     // Nobody moves: the time ends, and another round starts.
     let loudness: Vec<_> = (0..4200)
         .map(|_| {
@@ -120,23 +132,25 @@ fn the_music_plays_in_each_round() {
 
 #[test]
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
-fn another_opponent_starts_the_game_again() {
+fn another_match_starts_the_game_again() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
-    let mut game = Game::new(rom, KEN).unwrap();
+    let mut game = Game::new(rom, Match::default()).unwrap();
     let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
     for _ in 0..200 {
         game.step(0).unwrap();
     }
-    game.set_opponent(GUILE).unwrap();
-    assert_eq!(game.fight().fighters[1].character, GUILE);
+    let playing = Match { players: [GUILE, RYU], stage: STAGES[1] };
+    game.set_match(playing).unwrap();
+    let characters = |game: &Game| [0, 1].map(|i| game.fight().fighters[i].character);
+    assert_eq!(characters(&game), playing.players);
     assert_eq!(game.fight().wins, [0, 0]);
-    // A whole round without touching anything, and the next one, are still with him.
+    // A whole round without touching anything, and the next one, are still the same.
     for frame in 0..8000 {
         game.step(0).unwrap();
         if frame % 100 == 0 {
             game.draw(View::Original, &mut picture).unwrap();
         }
     }
-    assert_eq!(game.fight().fighters[1].character, GUILE);
+    assert_eq!((characters(&game), game.fight().stage), (playing.players, playing.stage));
 }

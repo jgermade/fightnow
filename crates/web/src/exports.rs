@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use fightnow_core::{
-    game::{Game, OPPONENTS, View},
+    game::{Game, Match, View},
     rom::RomSet,
     sound::SAMPLE_RATE,
 };
@@ -13,7 +13,7 @@ use std::cell::RefCell;
 struct State {
     upload: Vec<u8>,
     game: Option<Game>,
-    opponent: usize,
+    playing: Match,
     view: View,
     picture: Vec<u8>,
     sound: Vec<i16>,
@@ -44,10 +44,10 @@ pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
 pub extern "C" fn load_rom() -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let opponent = OPPONENTS[state.opponent];
+        let playing = state.playing;
         let game = RomSet::from_zip(&data)
             .map_err(|e| e.to_string())
-            .and_then(|rom| Game::new(rom, opponent).map_err(|e| e.to_string()));
+            .and_then(|rom| Game::new(rom, playing).map_err(|e| e.to_string()));
         let result = game.map(|game| state.game = Some(game));
         finish(state, result)
     })
@@ -72,16 +72,16 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Chooses the opponent, by its place in [`OPPONENTS`]. If it is another one, the game starts again.
+/// Chooses who fights and where, as [`Match::choose`]. If it is something else, the game starts again.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_opponent(opponent: usize) -> u32 {
+pub extern "C" fn set_match(players: usize, stage: usize) -> u32 {
     STATE.with_borrow_mut(|state| {
-        let Some(&character) = OPPONENTS.get(opponent) else {
-            return finish(state, Err("no such opponent".into()));
+        let Some(playing) = Match::choose(players, stage) else {
+            return finish(state, Err("no such fight".into()));
         };
-        state.opponent = opponent;
+        state.playing = playing;
         let result = match &mut state.game {
-            Some(game) if game.opponent() != character => game.set_opponent(character),
+            Some(game) if game.playing() != playing => game.set_match(playing),
             _ => Ok(()),
         };
         finish(state, result.map_err(|e| e.to_string()))

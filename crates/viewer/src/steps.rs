@@ -10,7 +10,7 @@ use fightnow_core::{
     rng::Rng,
     rom::Program,
     scene::Scene,
-    stage::Stage,
+    stage::{self, Stage},
     video::Object,
 };
 use std::{collections::HashMap, str::FromStr};
@@ -87,7 +87,9 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         y_range: (row.number("camera_bottom")?, row.number("camera_top")?),
     };
     let rng = Rng::from_state(row.hex("rng")? as u16);
-    let mut fight = Fight::resume(fighters, camera, rng);
+    // Older dumps do not have it.
+    let stage = row.number("stage").unwrap_or(stage::BLANKA);
+    let mut fight = Fight::resume(fighters, camera, stage, rng);
     fight.clock = row.number("clock")?;
     Ok(fight)
 }
@@ -388,7 +390,9 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 let record = record.map_or_else(|| Record::new(program), Ok);
                 let new = record.and_then(|record| Hud::new(program, record, fight));
                 hud = Some(new.map_err(|e| at(e.to_string()))?);
-                stage = Some(Stage::new(program, rounds == 1).map_err(|e| at(e.to_string()))?);
+                stage = Some(
+                    Stage::new(program, fight.stage, rounds == 1).map_err(|e| at(e.to_string()))?,
+                );
                 fight
             }
         };
