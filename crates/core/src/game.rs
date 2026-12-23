@@ -1,10 +1,10 @@
-//! The game that can be played for now: Ryu, Ken and Guile, one fight after another. It is the same
+//! The game that can be played for now: some of the players, one fight after another. It is the same
 //! for the web and for the desktop, which give it the inputs and show what comes out.
 
 use crate::{
     DataError,
     checksum::crc32,
-    fight::{Character, Fight, GUILE, KEN, RYU, input},
+    fight::{BLANKA, Character, Fight, GUILE, KEN, RYU, input},
     hud::{Hud, Record},
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -39,8 +39,8 @@ const FULL_LIGHT: u32 = 15;
 /// Frames that each level lasts while the screen fades.
 const FADE_STEP: u32 = 2;
 
-/// The players that there can be.
-pub const PLAYERS: [[Character; 2]; 4] = [[RYU, KEN], [RYU, GUILE], [GUILE, RYU], [GUILE, KEN]];
+/// The characters that can be chosen, by their numbers in the original.
+pub const CHARACTERS: [Character; 4] = [RYU, BLANKA, GUILE, KEN];
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
 pub const STAGES: [u32; 2] = [stage::BLANKA, stage::GUILE];
@@ -48,22 +48,25 @@ pub const STAGES: [u32; 2] = [stage::BLANKA, stage::GUILE];
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match {
-    /// One of the [`PLAYERS`].
+    /// Two of the [`CHARACTERS`]. In this version of the game they cannot be the same one.
     pub players: [Character; 2],
     /// One of the [`STAGES`].
     pub stage: u32,
 }
 
 impl Match {
-    /// By the places in the lists of [`PLAYERS`] and [`STAGES`].
-    pub fn choose(players: usize, stage: usize) -> Option<Self> {
-        Some(Self { players: *PLAYERS.get(players)?, stage: *STAGES.get(stage)? })
+    /// By the numbers of both characters and of the stage. Nothing if one of them is not in
+    /// [`CHARACTERS`] or [`STAGES`], or if both characters are the same.
+    pub fn choose(players: [u32; 2], stage: u32) -> Option<Self> {
+        let find = |number| CHARACTERS.into_iter().find(|one| u32::from(one.index) == number);
+        let playing = Self { players: [find(players[0])?, find(players[1])?], stage };
+        (players[0] != players[1] && STAGES.contains(&stage)).then_some(playing)
     }
 }
 
 impl Default for Match {
     fn default() -> Self {
-        Self { players: PLAYERS[0], stage: STAGES[0] }
+        Self { players: [RYU, KEN], stage: STAGES[0] }
     }
 }
 
@@ -107,8 +110,8 @@ impl Game {
     pub fn new(rom: RomSet, playing: Match) -> Result<Self, DataError> {
         let Match { players, stage: number } = playing;
         let palettes = palette::sprites(&rom.program, number)?;
-        let stage = Stage::new(&rom.program, number, true)?;
         let fight = Fight::new(players, number, Rng::POWER_ON);
+        let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
         let board = Board::new(&rom.sound_program, &rom.samples);
         let mut orders = Queue::default();
@@ -125,7 +128,7 @@ impl Game {
         fight.clock = self.fight.clock;
         self.hud = Hud::new(program, Record::new(program)?, &fight)?;
         self.palettes = palette::sprites(program, playing.stage)?;
-        self.stage = Stage::new(program, playing.stage, true)?;
+        self.stage = Stage::new(program, playing.stage, true, fight.camera.x)?;
         (self.playing, self.fight, self.frames, self.ended) = (playing, fight, 0, 0);
         orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
         self.orders.push(orders::music(program, playing.stage)?);
@@ -184,7 +187,8 @@ impl Game {
             self.fight.next_round()
         };
         self.fight.clock = clock;
-        self.stage = Stage::new(program, self.playing.stage, record.round == 0)?;
+        self.stage =
+            Stage::new(program, self.playing.stage, record.round == 0, self.fight.camera.x)?;
         self.hud = Hud::new(program, record, &self.fight)?;
         (self.frames, self.ended) = (1, 0);
         Ok(())

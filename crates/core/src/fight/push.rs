@@ -7,12 +7,13 @@ use crate::{
     rom::Program,
 };
 
-/// Moves the players apart. `moved` is how many pixels each one moved in this step.
+/// Moves the players apart. `moved` is how many pixels each one moved in this step. Returns true
+/// if they were touching.
 pub(super) fn separate(
     program: &Program,
     fighters: &mut [Fighter; 2],
     moved: [i16; 2],
-) -> Result<(), DataError> {
+) -> Result<bool, DataError> {
     let mut boxes = [None; 2];
     for (found, fighter) in boxes.iter_mut().zip(&*fighters) {
         let index = fighter.pose.boxes[BoxKind::Push as usize];
@@ -22,11 +23,11 @@ pub(super) fn separate(
             index,
         )?;
     }
-    let [Some(one), Some(two)] = boxes else { return Ok(()) };
+    let [Some(one), Some(two)] = boxes else { return Ok(false) };
     let [first, second] = &*fighters;
     // How far the first player has to go to the left, or to the right if negative.
     let Some((overlap, _)) = hit::overlap((first.anchor(), one), (second.anchor(), two)) else {
-        return Ok(());
+        return Ok(false);
     };
     let [one, two] = fighters;
     // The original keeps in the same byte that they are in the air and why. Its bits make the
@@ -57,7 +58,7 @@ pub(super) fn separate(
             }
         }
     }
-    Ok(())
+    Ok(overlap != 0)
 }
 
 impl Fighter {
@@ -70,7 +71,9 @@ impl Fighter {
         match self.state {
             _ if !self.airborne => 0,
             State::Thrown(_) if self.tumble_phase <= 2 => 0xFE,
-            State::Hurt(HurtPhase::Recoil) | State::Defeated(_) if self.tumble_phase <= 2 => 0xFF,
+            State::Hurt(HurtPhase::Recoil) if self.tumble_phase <= 2 => 0xFF,
+            // Not until the fall starts, one step after the hit.
+            State::Defeated(_) if matches!(self.tumble_phase, 1 | 2) => 0xFF,
             _ => 1,
         }
     }

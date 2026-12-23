@@ -82,7 +82,7 @@
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: Ryu, Ken and Guile, with all their moves and two stages.
+<p>An early prototype: Ryu, Ken, Guile and Blanka, with all their moves and two stages.
   To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
@@ -106,15 +106,22 @@
   <label><input type="radio" name="players" value="1" checked> One</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
-<label>Fight <select id="fight">
-  <option value="0">Ryu against Ken</option>
-  <option value="1">Ryu against Guile</option>
-  <option value="2">Guile against Ryu</option>
-  <option value="3">Guile against Ken</option>
+<!-- The values are the numbers of the original. -->
+<label>Player 1 <select id="player-1">
+  <option value="0" selected>Ryu</option>
+  <option value="4">Ken</option>
+  <option value="3">Guile</option>
+  <option value="2">Blanka</option>
 </select></label>
-<label>Stage <select id="where">
-  <option value="0">Blanka's</option>
-  <option value="1">Guile's</option>
+<label>Player 2 <select id="player-2">
+  <option value="0">Ryu</option>
+  <option value="4" selected>Ken</option>
+  <option value="3">Guile</option>
+  <option value="2">Blanka</option>
+</select></label>
+<label>Stage <select id="place">
+  <option value="2" selected>Blanka's</option>
+  <option value="3">Guile's</option>
 </select></label>
 <label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
   the same</label>
@@ -130,6 +137,9 @@
   punch, and ↓ ↙ ← and kick for a hurricane kick. Facing left, the other way around.</p>
 <p>Guile's are different: hold ← for a second, then → and punch for a sonic boom, and hold ↓ for a
   second, then ↑ and kick for a flash kick.</p>
+<p>Blanka's too: hold ← for a second, then → and punch to roll, and press a punch many times for
+  electricity. Close to the opponent, → or ← and a strong punch is a bite, and a medium one a
+  headbutt.</p>
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
 <p>On a phone or a tablet, the controls are on the screen, and they are for the first player.</p>
@@ -189,13 +199,25 @@ const SETUPS = {
   "keyboard-pad": [[0, "keys", 0], [1, "pads", 1]],
   pads: [[0, "pads", 0], [1, "pads", 1]],
 };
-// In the order of the game.
-const FIGHTS = [["Ryu", "Ken"], ["Ryu", "Guile"], ["Guile", "Ryu"], ["Guile", "Ken"]];
-const choices = ["fight", "where"].map(id => document.getElementById(id));
+const choices = ["player-1", "player-2", "place"].map(id => document.getElementById(id));
+const fighters = choices.slice(0, 2);
 for (const choice of choices) {
-  choice.value = kept(choice.id, value => Number.isInteger(value) && value in choice.options, 0);
+  choice.value = kept(choice.id,
+    value => [...choice.options].some(option => option.value === value), choice.value);
+}
+if (fighters[0].value === fighters[1].value) {
+  for (const choice of fighters) choice.value = [...choice.options].find(o => o.defaultSelected).value;
+}
+let chosen = fighters.map(choice => choice.value);
+for (const choice of choices) {
   choice.addEventListener("change", () => {
-    keep(choice.id, Number(choice.value));
+    // They cannot be the same one: the other player takes the one that is left.
+    const player = fighters.indexOf(choice);
+    if (player >= 0 && choice.value === fighters[1 - player].value) {
+      fighters[1 - player].value = chosen[player];
+    }
+    chosen = fighters.map(choice => choice.value);
+    for (const one of choices) keep(one.id, one.value);
     choice.blur(); // the arrows are for playing
     if (!setMatch()) { status.textContent = failure(); running = false; }
     showControls();
@@ -228,7 +250,7 @@ function showControls() {
       [code, ACTIONS[i] << player * SECOND_PLAYER])));
   document.getElementById("controls").replaceChildren(...SETUPS[setup].map(([player, kind, set]) => {
     const row = document.createElement("tr"), name = document.createElement("th");
-    name.textContent = FIGHTS[choices[0].value][player] + (kind === "pads" ? ", gamepad" : "");
+    name.textContent = fighters[player].selectedOptions[0].text + (kind === "pads" ? ", gamepad" : "");
     row.append(name, ...COLUMNS.map(actions => {
       const cell = document.createElement("td");
       if (kind === "pads" && actions[0] < FIRST_ATTACK) cell.textContent = "Stick or pad";
@@ -317,7 +339,7 @@ addEventListener("keydown", event => {
 addEventListener("keyup", event => { keys &= ~(bindings[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
 
-// The controls on the screen are for Ryu.
+// The controls on the screen are for the first player.
 const page = document.documentElement, pad = document.getElementById("pad");
 const attacks = document.getElementById("attacks");
 const playButton = document.getElementById("play");

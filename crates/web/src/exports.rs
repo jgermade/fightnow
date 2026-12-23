@@ -72,11 +72,12 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Chooses who fights and where, as [`Match::choose`]. If it is something else, the game starts again.
+/// Chooses who fights and where, as [`Match::choose`]. If it is something else, the game starts
+/// again.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_match(players: usize, stage: usize) -> u32 {
+pub extern "C" fn set_match(one: u32, two: u32, stage: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
-        let Some(playing) = Match::choose(players, stage) else {
+        let Some(playing) = Match::choose([one, two], stage) else {
             return finish(state, Err("no such fight".into()));
         };
         state.playing = playing;

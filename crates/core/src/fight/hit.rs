@@ -36,6 +36,8 @@ pub(super) fn throw_damage(
     spare(program, damage, health)
 }
 
+/// Steps after an electric shock, or a hit like it, without another one.
+const SHOCK_WAIT: u8 = 18;
 /// Pause of a hit for both players.
 const HITSTOP: u8 = 14;
 /// Reduces the damage when there is little health left.
@@ -57,6 +59,8 @@ pub(super) mod reaction {
     pub const AIR: u8 = 0x10;
     /// Falls and gets up dizzy, or falls after a strong hit in the air.
     pub const TUMBLE: u8 = 0x12;
+    /// Electrocuted.
+    pub const SHOCKED: u8 = 0x1A;
     /// Falls after a flash kick.
     pub const LAUNCHED: u8 = 0x1C;
     pub const HURRICANE: u8 = 0x20;
@@ -117,7 +121,8 @@ pub(super) fn test(
         victim.hit_by = 0;
         return Ok(None);
     };
-    if victim.untouchable || effect.id == victim.hit_by {
+    let shocks = matches!(effect.reaction, 0x16 | reaction::SHOCKED);
+    if victim.untouchable || effect.id == victim.hit_by || shocks && victim.shock_wait > 0 {
         return Ok(None);
     }
     let striker = Striker { level: attacker.level, health: attacker.health as u16 };
@@ -126,13 +131,18 @@ pub(super) fn test(
         return Ok(None);
     };
     victim.hit_by = effect.id;
+    if shocks {
+        victim.shock_wait = SHOCK_WAIT;
+    }
     attacker.hitstop = HITSTOP;
-    // A hurricane kick pushes away from who does it, wherever they look.
-    victim.hit_to_right = if effect.reaction == reaction::HURRICANE {
-        attacker.pixel_x() < victim.pixel_x()
-    } else {
-        attacker.faces_right
+    // Some attacks push away from who does them, wherever they look.
+    let away = match attacker.character.index {
+        0 | 4 => effect.reaction == reaction::HURRICANE,
+        2 => effect.reaction == reaction::SHOCKED,
+        _ => false,
     };
+    victim.hit_to_right =
+        if away { attacker.pixel_x() < victim.pixel_x() } else { attacker.faces_right };
     victim.hit_from_far = false;
     if victim.health < 0 {
         (victim.slows_down, victim.grip_ended) = (true, false);
@@ -386,7 +396,7 @@ fn final_damage(
 }
 
 /// Reduces the damage when there is little health left (`0x7D860`).
-fn spare(program: &Program, damage: i16, health: i16) -> Result<i16, DataError> {
+pub(super) fn spare(program: &Program, damage: i16, health: i16) -> Result<i16, DataError> {
     if !(0..31).contains(&health) {
         return Ok(damage);
     }

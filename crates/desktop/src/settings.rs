@@ -1,7 +1,7 @@
 //! What is kept from one time to the next, in a text file.
 
 use crate::controls::Controls;
-use fightnow_core::game::{Match, PLAYERS, STAGES};
+use fightnow_core::game::{CHARACTERS, Match, STAGES};
 use std::path::PathBuf;
 
 /// The settings.
@@ -15,31 +15,27 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
-    /// Who fights, as a place in the list of the game.
-    pub fight: usize,
-    /// The same for where.
-    pub stage: usize,
+    /// The numbers of the characters of both players. They are never the same.
+    pub characters: [u32; 2],
+    /// The number of the stage.
+    pub stage: u32,
     /// The last ROM set that worked.
     pub rom: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
+        let playing = Match::default();
         Self {
             controls: Controls::default(),
             volume: 100,
             fullscreen: false,
             wide: false,
-            fight: 0,
-            stage: 0,
+            characters: playing.players.map(|character| character.index.into()),
+            stage: playing.stage,
             rom: None,
         }
     }
-}
-
-/// Reads a place in a list.
-fn place(value: &str, length: usize) -> usize {
-    value.parse().ok().filter(|place| *place < length).unwrap_or(0)
 }
 
 impl Settings {
@@ -52,8 +48,12 @@ impl Settings {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
                 "wide" => settings.wide = value == "1",
-                "fight" => settings.fight = place(value, PLAYERS.len()),
-                "stage" => settings.stage = place(value, STAGES.len()),
+                "player 1" => settings.choose_character(0, value),
+                "player 2" => settings.choose_character(1, value),
+                "place" => {
+                    let stage = value.parse().ok().filter(|stage| STAGES.contains(stage));
+                    settings.stage = stage.unwrap_or(settings.stage);
+                }
                 "fullscreen" => settings.fullscreen = value == "1",
                 "rom" => settings.rom = Some(value.into()),
                 _ => settings.controls.load(name, value),
@@ -62,9 +62,24 @@ impl Settings {
         settings
     }
 
+    fn choose_character(&mut self, player: usize, value: &str) {
+        let known = |number: &u32| CHARACTERS.iter().any(|one| u32::from(one.index) == *number);
+        if let Some(number) = value.parse().ok().filter(known) {
+            self.set_character(player, number);
+        }
+    }
+
+    /// Gives a character to a player. If the other one had it, they take the one that is left.
+    pub fn set_character(&mut self, player: usize, number: u32) {
+        let last = core::mem::replace(&mut self.characters[player], number);
+        if self.characters[1 - player] == number {
+            self.characters[1 - player] = last;
+        }
+    }
+
     /// The chosen fight.
     pub fn playing(&self) -> Match {
-        Match::choose(self.fight, self.stage).unwrap_or_default()
+        Match::choose(self.characters, self.stage).unwrap_or_default()
     }
 
     /// The text for the file.
@@ -73,8 +88,9 @@ impl Settings {
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
-        lines.push(("fight".into(), self.fight.to_string()));
-        lines.push(("stage".into(), self.stage.to_string()));
+        lines.push(("player 1".into(), self.characters[0].to_string()));
+        lines.push(("player 2".into(), self.characters[1].to_string()));
+        lines.push(("place".into(), self.stage.to_string()));
         if let Some(rom) = self.rom.as_ref().and_then(|path| path.to_str()) {
             lines.push(("rom".into(), rom.into()));
         }
@@ -97,7 +113,7 @@ mod tests {
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
         settings.wide = true;
-        (settings.fight, settings.stage) = (3, 1);
+        (settings.characters, settings.stage) = ([4, 2], STAGES[1]);
         settings.rom = Some("/some place/a=b.zip".into());
         assert_eq!(Settings::read(&settings.write()), settings);
     }
@@ -106,6 +122,7 @@ mod tests {
     fn a_broken_file_is_not_a_problem() {
         assert_eq!(Settings::read("\0\n===\nvolume=loud\nfullscreen="), Settings::default());
         assert_eq!(Settings::read("volume=300").volume, 100);
-        assert_eq!(Settings::read("fight=9\nstage=2"), Settings::default());
+        assert_eq!(Settings::read("player 1=4\nplayer 2=4").characters, [0, 4]);
+        assert_eq!(Settings::read("player 1=9\nplayer 2=\nplace=0"), Settings::default());
     }
 }

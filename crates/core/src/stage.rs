@@ -33,6 +33,8 @@ const FAR_PAGES: u32 = 0xD_8000;
 
 /// Where the camera and the sky are when the round starts, by stage (`0x83C3A`).
 const STARTS: u32 = 0x8_3DDA;
+/// Pixels that the camera moves in one step, at most.
+const CAMERA_SPEED: u16 = 6;
 /// The sky moves on its own a quarter of a pixel on each step (`0x83918`), and once before the
 /// first one of the fight. In the rounds that follow, it starts after some of them.
 const WIND: i32 = 0x4000;
@@ -269,12 +271,22 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// A stage at the start of a round.
-    pub fn new(program: &Program, number: u32, first_round: bool) -> Result<Self, DataError> {
+    /// A stage at the start of a round, with the camera already in its place.
+    pub fn new(
+        program: &Program,
+        number: u32,
+        first_round: bool,
+        camera_x: i16,
+    ) -> Result<Self, DataError> {
         let start = |at| word(program, STARTS + 12 * number + at).map(|value| value as i16);
         let camera = (start(4)?, start(6)?);
         let layout = layout(number);
-        let moves = first_round && layout.sky.is_none();
+        // The wind already blows while the camera goes from the middle of the stage to its place.
+        let steps = if first_round && layout.sky.is_none() {
+            1 + (camera_x - camera.0).unsigned_abs().div_ceil(CAMERA_SPEED)
+        } else {
+            0
+        };
         let mut stage = Self {
             layout,
             layers: [sky(program, number)?, near(program, number)?, far(program, number)?],
@@ -289,7 +301,7 @@ impl Stage {
             camera,
             line_camera: camera.0,
             sky: (
-                (i32::from(start(0)?) << 16) + i32::from(moves) * WIND,
+                (i32::from(start(0)?) << 16) + i32::from(steps) * WIND,
                 i32::from(start(2)?) << 16,
             ),
             level: camera.1,
@@ -652,7 +664,7 @@ mod tests {
     #[test]
     fn people_move_and_then_cheer() {
         let program = program();
-        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         let mut codes = Vec::new();
         for _ in 0..6 {
             codes.push((person(&mut stage).code - NEAR_CODES, stage.state().people[0].1));
@@ -669,7 +681,7 @@ mod tests {
     #[test]
     fn people_far_from_the_screen_are_not_drawn() {
         let program = program();
-        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         for _ in 0..3 {
             stage.step(&program, (0x300, 0), false, false).unwrap();
         }
@@ -679,7 +691,7 @@ mod tests {
     #[test]
     fn each_part_moves_at_its_own_pace() {
         let program = program();
-        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         let post = |stage: &Stage| stage.objects(&program, true).unwrap()[0].x;
         // It is not seen at once.
         for _ in 0..2 {
@@ -706,7 +718,7 @@ mod tests {
     #[test]
     fn the_sky_loses_its_fraction_when_the_ground_shakes() {
         let program = program();
-        let mut stage = Stage::new(&program, BLANKA, true).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         let mut step = |height, quake| {
             stage.step(&program, (0x1C0, height), quake, false).unwrap();
             stage.state().sky_y
@@ -722,7 +734,7 @@ mod tests {
     #[test]
     fn the_sky_waits_in_the_next_rounds() {
         let program = program();
-        let mut stage = Stage::new(&program, BLANKA, false).unwrap();
+        let mut stage = Stage::new(&program, BLANKA, false, 448).unwrap();
         let mut sky = Vec::new();
         for _ in 0..5 {
             stage.step(&program, (0x1C0, 0), false, false).unwrap();
@@ -748,7 +760,7 @@ mod tests {
         let program = Program::new(data);
         let found = crates(&program, GUILE).unwrap();
         assert_eq!(found, [((0x3A0, 0x28), true), ((0x160, 0x28), false)]);
-        let mut stage = Stage::new(&program, GUILE, true).unwrap();
+        let mut stage = Stage::new(&program, GUILE, true, 448).unwrap();
         // 64 pixels to the left. The sky is 42 lines above the middle of the floor.
         for _ in 0..4 {
             stage.step(&program, (0x180, 8), false, false).unwrap();

@@ -4,6 +4,7 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+mod blanka;
 mod crates;
 pub(crate) mod effects;
 mod fighter;
@@ -20,8 +21,8 @@ mod victory;
 pub use crates::Crate;
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    AirThrowPhase, Attack, Character, DefeatPhase, Fighter, GUILE, HurtPhase, JumpPhase, KEN, RYU,
-    State, ThrowPhase, VictoryPhase, Wall,
+    AirThrowPhase, Attack, BLANKA, Character, DefeatPhase, Fighter, GUILE, HurtPhase, JumpPhase,
+    KEN, RYU, State, ThrowPhase, VictoryPhase, Wall,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -95,8 +96,12 @@ struct World<'a> {
     program: &'a Program,
     rng: &'a mut Rng,
     buttons: Buttons,
-    /// Between the players, without the room that they take.
+    /// What the opponent has just pressed.
+    opponent_pressed: u16,
+    /// To the opponent, without the room that they take.
     distance: i16,
+    /// See [`Fight::touching`].
+    touching: bool,
     /// Somebody is holding the opponent.
     throwing: bool,
     /// See [`Fight::hold`].
@@ -112,6 +117,8 @@ struct World<'a> {
     waiting: bool,
     /// See [`Fight::outcome`].
     outcome: Option<Outcome>,
+    /// See [`Fight::is_time_over`].
+    time_over: bool,
     /// The slow motion before this step.
     slow_motion: SlowMotion,
     /// See [`Fight::wins`].
@@ -265,8 +272,12 @@ pub struct Fight {
     shaken: bool,
     /// See [`health_before_hits`](Self::health_before_hits).
     health: [i16; 2],
-    /// Distance between the players in the last step that measured it.
-    distance: i16,
+    /// Distance from each player to the other in the last step that measured it.
+    distance: [i16; 2],
+    /// The players were touching at the end of the last step.
+    touching: bool,
+    /// Steps left before the camera moves.
+    camera_rest: u8,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
     hold: u8,
     /// See [`effects`](Self::effects).
@@ -290,10 +301,11 @@ pub struct Fight {
 impl Fight {
     /// The start of a round in a stage.
     pub fn new(characters: [Character; 2], stage: u32, rng: Rng) -> Self {
-        let camera = Camera { x: 448, y: 0, x_range: (256, 640), y_range: (0, 16) };
         let [one, two] = characters;
-        let fighters =
-            [Fighter::ready(one, camera.x + 104, true), Fighter::ready(two, camera.x + 280, false)];
+        let fighters = [Fighter::ready(one, 552, true), Fighter::ready(two, 728, false)];
+        // Between what both of them take.
+        let x = (552 - one.half_width + 728 + two.half_width) / 2 - SCREEN_WIDTH / 2;
+        let camera = Camera { x, y: 0, x_range: (256, 640), y_range: (0, 16) };
         Self::resume(fighters, camera, stage, rng)
     }
 
@@ -312,7 +324,9 @@ impl Fight {
             ended: false,
             shaken: false,
             health: [Fighter::HEALTH; 2],
-            distance: 0,
+            distance: [0; 2],
+            touching: false,
+            camera_rest: 0,
             hold: 0,
             effects: Effects::new(places),
             stage,
@@ -337,10 +351,18 @@ impl Fight {
             clock: self.clock,
             ..Self::new(characters, self.stage, self.rng)
         };
+        next.camera.x = MIDDLE;
+        next.rest_camera();
         for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
             fighter.score = last.score;
         }
         next
+    }
+
+    /// In the rounds after the first one, the camera does not go to its place until some steps
+    /// later.
+    pub fn rest_camera(&mut self) {
+        self.camera_rest = CAMERA_REST;
     }
 
     /// The crates of the stage, if it has any.
@@ -533,7 +555,11 @@ impl Fight {
         };
         self.effects.step(&around, &mut self.rng)?;
         self.shaken = self.shake();
-        self.camera.follow(&self.fighters, throwing || self.shaken);
+        if self.camera_rest > 0 {
+            self.camera_rest -= 1;
+        } else {
+            self.camera.follow(&self.fighters, throwing || self.shaken);
+        }
         self.health = [0, 1].map(|i| self.fighters[i].health);
         self.sounds.start_hits();
         if !throwing && !self.ended {
@@ -585,12 +611,13 @@ impl Fight {
         }
         if self.hold > 0 {
             self.hold -= 1;
+            self.touching = false;
             return Ok(());
         }
         self.update_order();
         self.update_sides();
         let moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
-        push::separate(program, &mut self.fighters, moved)?;
+        self.touching = push::separate(program, &mut self.fighters, moved)?;
         self.measure();
         Ok(())
     }
@@ -605,7 +632,9 @@ impl Fight {
             program,
             rng: &mut self.rng,
             buttons: buttons[index],
-            distance: self.distance,
+            opponent_pressed: buttons[1 - index].pressed,
+            distance: self.distance[index],
+            touching: self.touching,
             throwing: self.fighters.iter().any(|fighter| fighter.grip != Grip::None),
             hold: &mut self.hold,
             effects: &mut self.effects,
@@ -614,6 +643,7 @@ impl Fight {
             sounds: &mut self.sounds,
             waiting: self.waiting,
             outcome: self.outcome,
+            time_over: self.time.ended,
             slow_motion: self.slow_motion,
             wins: self.wins[index],
         };
@@ -654,7 +684,8 @@ impl Fight {
     /// Measures the distance between the players (`0x28694`).
     fn measure(&mut self) {
         let [one, two] = &self.fighters;
-        self.distance = ((one.pixel_x() - two.pixel_x()).abs() - Fighter::HALF_WIDTH).max(0);
+        let distance = (one.pixel_x() - two.pixel_x()).abs();
+        self.distance = [two, one].map(|other| (distance - other.character.half_width).max(0));
     }
 
     /// Chooses who is drawn over the other one (`0x28566`).
@@ -682,13 +713,17 @@ impl Fight {
     }
 }
 
+/// Where the camera is at the start of a round, and the steps it waits there after the first one.
+const MIDDLE: i16 = 448;
+const CAMERA_REST: u8 = 3;
+
 impl Camera {
     /// Moves after the players (`0x83620`).
     fn follow(&mut self, fighters: &[Fighter; 2], steady: bool) {
         let [one, two] = fighters;
         let (left, right) = if two.pixel_x() > one.pixel_x() { (one, two) } else { (two, one) };
-        let left = left.pixel_x() - Fighter::HALF_WIDTH;
-        let right = right.pixel_x() + Fighter::HALF_WIDTH;
+        let left = left.pixel_x() - left.character.half_width;
+        let right = right.pixel_x() + right.character.half_width;
         let center = SCREEN_WIDTH / 2;
         let wanted = match right - left {
             // Far apart: look at the point between them.
@@ -915,6 +950,40 @@ mod tests {
         let next = fight.next_round();
         assert_eq!((next.outcome(), next.wins), (None, [1, 0]));
         assert!(next.fighters.iter().all(|fighter| fighter.health == Fighter::HEALTH));
+    }
+
+    #[test]
+    fn a_shock_shakes_before_the_last_fall() {
+        let (program, mut fight) = close_fight(90);
+        fight.fighters[1].health = -1;
+        fight.fighters[1].next_impact.reaction = hit::reaction::SHOCKED;
+        let mut phases = Vec::new();
+        for _ in 0..200 {
+            fight.step(&program, [0, 0]).unwrap();
+            if let State::Defeated(phase) = fight.fighters[1].state {
+                phases.push(phase);
+            }
+        }
+        let count = |phase| phases.iter().filter(|other| **other == phase).count();
+        assert_eq!((count(DefeatPhase::Start), count(DefeatPhase::Shock)), (1, 60));
+        assert_eq!(phases.last(), Some(&DefeatPhase::Down));
+    }
+
+    #[test]
+    fn the_camera_waits_in_the_next_rounds() {
+        let program = test_program();
+        let fight = Fight::new([BLANKA, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
+        // The wider player leaves less room at the left.
+        assert_eq!(fight.camera.x, 441);
+        let last = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON);
+        let mut next = last.next_round();
+        // Far enough for the camera to go after them.
+        next.fighters[0].x -= 20 << 16;
+        let seen = [0; 5].map(|_| {
+            next.step(&program, [0, 0]).unwrap();
+            next.camera.x
+        });
+        assert_eq!(seen, [448, 448, 448, 442, 438]);
     }
 
     #[test]

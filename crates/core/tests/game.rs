@@ -1,7 +1,7 @@
 //! Plays with the user's ROM set. Ignored when the set is not there.
 
 use fightnow_core::{
-    fight::{GUILE, RYU, input},
+    fight::{BLANKA, GUILE, input},
     game::{Game, Match, SCREEN, STAGES, View},
     rom::RomSet,
 };
@@ -140,7 +140,7 @@ fn another_match_starts_the_game_again() {
     for _ in 0..200 {
         game.step(0).unwrap();
     }
-    let playing = Match { players: [GUILE, RYU], stage: STAGES[1] };
+    let playing = Match { players: [BLANKA, GUILE], stage: STAGES[1] };
     game.set_match(playing).unwrap();
     let characters = |game: &Game| [0, 1].map(|i| game.fight().fighters[i].character);
     assert_eq!(characters(&game), playing.players);

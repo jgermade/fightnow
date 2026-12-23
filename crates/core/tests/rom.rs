@@ -84,7 +84,7 @@ fn ryu_actions_account_for_every_pose_in_his_data() {
 fn the_scene_goes_from_front_to_back() {
     let program = &RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}")).program;
     let mut fight = Fight::new([RYU_FIGHTER, KEN], BLANKA, Rng::POWER_ON);
-    let mut stage = Stage::new(program, BLANKA, true).unwrap();
+    let mut stage = Stage::new(program, BLANKA, true, 448).unwrap();
     let mut hud = Hud::new(program, Record::new(program).unwrap(), &fight).unwrap();
     fight.waiting = true;
     for _ in 0..30 {
@@ -105,7 +105,7 @@ fn the_scene_goes_from_front_to_back() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
-    let mut stage = Stage::new(&rom.program, BLANKA, true).unwrap();
+    let mut stage = Stage::new(&rom.program, BLANKA, true, 448).unwrap();
     for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
         stage.step(&rom.program, (x, y), false, false).unwrap();
         let left = stage.wide_left();

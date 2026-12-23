@@ -23,6 +23,10 @@ const SPARK_PALETTES: [u16; 2] = [0xB, 0xE];
 const PIECES: u32 = 0x1_EC3A;
 const PLACES: u32 = 0x1_EB50;
 const JITTER: u32 = 0x1_EC0A;
+/// What comes out with a bite: its pose, where it starts, and how often it blinks (`0x1EA60`).
+const BITE: u8 = 8;
+const BITE_START: (i16, i16) = (-32, 0x45);
+const BLINK: u8 = 3;
 /// Where each star starts and its velocity, in both directions.
 const STARS: u32 = 0x1_E986;
 const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
@@ -83,6 +87,8 @@ pub(super) enum Kind {
         steps: u8,
         last: (i16, i16),
     },
+    /// From the mouth of Blanka. It is not seen in one of every few steps.
+    Bite,
     /// A star around the head.
     Star {
         number: u8,
@@ -132,6 +138,16 @@ fn draw(program: &Program, rng: &mut Rng, list: u32) -> Result<i16, DataError> {
     word(program, list + u32::from(rng.next() & 0xE)).map(|number| number as i16)
 }
 
+/// How far something is from its place, at random.
+fn jitter(program: &Program, rng: &mut Rng) -> Result<(i16, i16), DataError> {
+    let number = u32::from(rng.next());
+    let read = |number| {
+        let address = JITTER + number % 8;
+        program.u8(address).ok_or(DataError { address }).map(|byte| i16::from(byte as i8))
+    };
+    Ok((read(number)?, read(number >> 3)?))
+}
+
 fn place(fighter: &Fighter) -> (i16, i16) {
     (fighter.pixel_x(), fighter.pixel_y())
 }
@@ -167,6 +183,12 @@ impl Effect {
         let last = place(fighter);
         let kind = Kind::Piece { pose, steps: 30, last };
         Self::new(kind, fighter.player.into(), last, fighter.faces_right)
+    }
+
+    /// What comes out when a player bites.
+    pub(super) fn bite(fighter: &Fighter) -> Self {
+        let at = place(fighter);
+        Self::new(Kind::Bite, fighter.player.into(), at, fighter.faces_right)
     }
 
     /// One of the three stars of a dizzy player. They are not the same if it takes long.
@@ -272,9 +294,18 @@ impl Effect {
         place_number: u8,
         around: &Surroundings,
         rng: &mut Rng,
+        blink: &mut u8,
     ) -> Result<bool, DataError> {
         let &Surroundings { program, fighters, camera, clock, shaking } = around;
         self.visible = false;
+        let mut blinks = || {
+            *blink = blink.wrapping_sub(1);
+            let seen = *blink != 0;
+            if !seen {
+                *blink = BLINK;
+            }
+            seen
+        };
         let fighter = &fighters[self.owner];
         let now = place(fighter);
         match (self.phase, self.kind) {
@@ -303,12 +334,8 @@ impl Effect {
                 self.show(program, PIECES, pose)?;
                 self.go_to(program, fighter, pose & 2)?;
                 self.faces_right = fighter.faces_right;
-                let number = u32::from(rng.next());
-                let jitter = |number| {
-                    let address = JITTER + number % 8;
-                    program.u8(address).ok_or(DataError { address }).map(|byte| byte as i8)
-                };
-                self.move_pixels((jitter(number)?.into(), jitter(number >> 3)?.into()));
+                let jitter = jitter(program, rng)?;
+                self.move_pixels(jitter);
                 self.kind = Kind::Piece { pose, steps, last: now };
                 self.phase = Phase::Moving;
             }
@@ -320,7 +347,23 @@ impl Effect {
                     self.phase = Phase::Ending;
                 }
                 self.animate(program)?;
-                self.visible = true;
+                self.visible = pose & 2 != 0 || blinks();
+            }
+            (Phase::New, Kind::Bite) => {
+                self.faces_right = fighter.faces_right;
+                self.place_at((now.0 + fighter.mirrored(BITE_START.0), now.1 + BITE_START.1));
+                let jitter = jitter(program, rng)?;
+                self.move_pixels(jitter);
+                self.show(program, PIECES, BITE)?;
+                *blink = BLINK;
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Bite) => {
+                if self.pose.flags & 0xFF != 0 {
+                    self.phase = Phase::Ending;
+                }
+                self.animate(program)?;
+                self.visible = blinks();
             }
             (Phase::New, Kind::Star { number, long, waits: true, velocity, center, last }) => {
                 self.kind = Kind::Star { number, long, waits: false, velocity, center, last };
@@ -437,6 +480,9 @@ pub(super) struct Effects {
     /// The fractions of the positions that the last ones left in each place. The original only
     /// writes the whole part, except in the stars.
     fractions: [(i32, i32); EVERY_PLACE],
+    /// Steps left until what is in each place is not seen in one, if it blinks. What jumps from a
+    /// head only does it after something else has left a number there: from 0 it takes 256.
+    blinks: [u8; EVERY_PLACE],
 }
 
 /// What effects can look at.
@@ -457,6 +503,7 @@ impl Effects {
             placed: Vec::new(),
             free: (0..STAGE_END - stage).chain([STAGE_END]).collect(),
             fractions: [(0, 0); EVERY_PLACE],
+            blinks: [0; EVERY_PLACE],
         }
     }
 
@@ -510,7 +557,7 @@ impl Effects {
     /// Advances one step.
     pub fn step(&mut self, around: &Surroundings, rng: &mut Rng) -> Result<(), DataError> {
         for (place, mut effect) in core::mem::take(&mut self.placed) {
-            if effect.step(place, around, rng)? {
+            if effect.step(place, around, rng, &mut self.blinks[usize::from(place)])? {
                 self.placed.push((place, effect));
             } else {
                 self.fractions[usize::from(place)] = (effect.x & 0xFFFF, effect.y & 0xFFFF);
@@ -669,6 +716,22 @@ mod tests {
         assert!(
             heights.iter().all(|y| *y >= Fighter::GROUND) && heights.contains(&Fighter::GROUND)
         );
+    }
+
+    #[test]
+    fn a_piece_blinks_where_something_that_blinked_was() {
+        let program = program();
+        let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
+        let seen = |pose, blink| {
+            let mut effects = Effects::new(17);
+            effects.blinks.fill(blink);
+            effects.push(Effect::piece(pose, &fighters[0]));
+            step(&mut effects, &program, &fighters, 448);
+            [0; 6].map(|_| step(&mut effects, &program, &fighters, 448).is_some())
+        };
+        assert_eq!(seen(0, 0), [true; 6]);
+        assert_eq!(seen(0, 2), [true, false, true, true, false, true]);
+        assert_eq!(seen(2, 2), [true; 6]);
     }
 
     #[test]

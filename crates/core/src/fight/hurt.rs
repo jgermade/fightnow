@@ -12,6 +12,8 @@ use crate::{DataError, rom::Program, sound::orders};
 const REACTION_ACTIONS: u32 = 0x2_B53A;
 /// Displacements of a recoil on the ground: offsets for each strength.
 const RECOILS: u32 = 0x2_B6E2;
+/// Steps of an electric shock.
+const SHOCK: u8 = 60;
 /// How the player shakes meanwhile, and what marks the end.
 const SHAKES: u32 = 0x2_B6CA;
 const SHAKES_END: u8 = 0x11;
@@ -133,6 +135,7 @@ impl Fighter {
         self.settled_health = self.health;
         self.attacking = false;
         self.impact = self.next_impact;
+        self.odd_hit = !self.odd_hit;
         if !core::mem::take(&mut self.dizzy) && !self.blocked {
             self.add_stun(world)?;
         }
@@ -219,6 +222,7 @@ impl Fighter {
             (reaction::TUMBLE | reaction::LAUNCHED, _) => {
                 self.advance_tumble(world, opponent, phase)
             }
+            (reaction::SHOCKED, _) => self.advance_shock(world, opponent, phase),
             (_, HurtPhase::Start) => self.start_recoil(world),
             _ => self.advance_recoil(world, opponent),
         }
@@ -258,6 +262,60 @@ impl Fighter {
         }
     }
 
+    /// Shakes for a while, and then falls (`0x2BAB6`).
+    fn advance_shock(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: HurtPhase,
+    ) -> Result<(), DataError> {
+        match phase {
+            HurtPhase::Start => {
+                self.state = State::Hurt(HurtPhase::Freeze);
+                self.start_shock(world.program)
+            }
+            HurtPhase::Freeze => {
+                if self.shake_with_shock(world, Fall::Launch)? {
+                    self.state = State::Hurt(HurtPhase::Recoil);
+                    self.recoil = AIR_RECOIL;
+                }
+                Ok(())
+            }
+            _ => {
+                if self.tumble(world, Fall::Launch)? {
+                    self.state = State::Hurt(HurtPhase::Down);
+                    self.down_timer = 10;
+                    return self.decide_dizzy(world);
+                }
+                if self.tumble_phase >= 2 {
+                    self.push_from_wall(world.program, opponent)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    pub(super) fn start_shock(&mut self, program: &Program) -> Result<(), DataError> {
+        self.down_timer = SHOCK;
+        self.show(program, Action::Shocked, 0)
+    }
+
+    /// Returns true when the fall starts.
+    pub(super) fn shake_with_shock(
+        &mut self,
+        world: &mut World,
+        fall: Fall,
+    ) -> Result<bool, DataError> {
+        self.down_timer -= 1;
+        if self.down_timer > 0 {
+            return self.advance_pose(world.program).map(|()| false);
+        }
+        (self.tumble_phase, self.hitstop, self.velocity) = (0, 0, (0, 0));
+        self.tumble(world, fall)?;
+        self.show(world.program, Action::Shocked, 0).map(|()| true)
+    }
+
     fn start_recoil(&mut self, world: &mut World) -> Result<(), DataError> {
         let program = world.program;
         let code = self.impact.reaction;
@@ -272,7 +330,8 @@ impl Fighter {
         self.recoil = RECOILS + u32::from(recoil);
         (self.shake, self.shaking) = (SHAKES, 0);
         self.faces_right = !self.hit_to_right;
-        let action = word(program, REACTION_ACTIONS + u32::from(code))?;
+        let turned = if code == 0x16 && self.odd_hit { 2 } else { 0 };
+        let action = word(program, REACTION_ACTIONS + u32::from(code + turned))?;
         self.show_entry(program, action, strength)?;
         world.effects.push(Effect::slide_dust(strength, self));
         // The strongest hits to the head or the body make something jump.

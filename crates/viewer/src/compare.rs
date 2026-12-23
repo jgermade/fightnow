@@ -220,7 +220,7 @@ fn first_steps(frames: &[Frame]) -> usize {
 /// The stage at the end of each frame. Before the first one, only what does not depend on the
 /// camera has moved.
 fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
-    let mut stage = Stage::new(&rom.program, number, true)?;
+    let mut stage = Stage::new(&rom.program, number, true, 448)?;
     let still = stage.state().far;
     let mut stages = Vec::new();
     let mut last_step = None;

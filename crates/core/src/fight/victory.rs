@@ -4,6 +4,7 @@ use super::{
     DefeatPhase, Fighter, Outcome, State, VictoryPhase, World,
     fighter::{Action, GuileAction, Style},
     guile,
+    hit::reaction,
     hurt::Fall,
 };
 use crate::{DataError, sound::orders};
@@ -31,9 +32,11 @@ impl Fighter {
     pub(super) fn advance_victory(
         &mut self,
         world: &mut World,
+        opponent: &Fighter,
         phase: VictoryPhase,
     ) -> Result<(), DataError> {
         let guile = self.character.style == Style::Guile;
+        let blanka = self.character.style == Style::Blanka;
         let wins = usize::from(world.wins.clamp(1, 2) - 1);
         let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
@@ -69,6 +72,11 @@ impl Fighter {
                 self.state = State::Victory(VictoryPhase::Pose);
                 return self.show_guile(world.program, GuileAction::Victory, second as u8);
             }
+            VictoryPhase::Prepare if blanka => {
+                self.state = State::Victory(VictoryPhase::Pose);
+                let at_right = opponent.pixel_x() > self.pixel_x();
+                return self.show_blanka_victory(world, at_right, wins);
+            }
             VictoryPhase::Prepare => {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
@@ -86,7 +94,8 @@ impl Fighter {
             // After a draw they do not move.
             VictoryPhase::Pose if world.outcome == Some(Outcome::Draw) => return Ok(()),
             VictoryPhase::Pose => {
-                if guile && !regrets && self.pose_mark() != 0 {
+                self.scene_ended = true;
+                if (guile || blanka) && !regrets && self.pose_mark() != 0 {
                     world.sounds.push(self.pose_mark().into());
                 }
                 return self.advance_pose(world.program);
@@ -108,6 +117,17 @@ impl Fighter {
         phase: DefeatPhase,
     ) -> Result<(), DataError> {
         match phase {
+            DefeatPhase::Start if self.impact.reaction == reaction::SHOCKED => {
+                world.sounds.push(orders::DEFEAT);
+                self.state = State::Defeated(DefeatPhase::Shock);
+                self.start_shock(world.program)
+            }
+            DefeatPhase::Shock => {
+                if self.shake_with_shock(world, Fall::LastHit)? {
+                    self.state = State::Defeated(DefeatPhase::Fall);
+                }
+                Ok(())
+            }
             DefeatPhase::Start | DefeatPhase::Fall => {
                 if phase == DefeatPhase::Start {
                     world.sounds.push(orders::DEFEAT);

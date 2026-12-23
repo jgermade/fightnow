@@ -5,7 +5,7 @@ use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
     settings::Settings,
 };
-use fightnow_core::game::{PLAYERS, STAGES};
+use fightnow_core::game::{CHARACTERS, STAGES};
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -45,7 +45,8 @@ pub struct Text {
 enum Item {
     Play,
     Players,
-    Fight,
+    /// The character of a player.
+    Character(usize),
     Stage,
     Controls,
     Volume,
@@ -55,23 +56,23 @@ enum Item {
     Quit,
 }
 
-const ITEMS: [Item; 10] = [
-    Item::Play,
-    Item::Players,
-    Item::Fight,
-    Item::Stage,
-    Item::Controls,
-    Item::Volume,
-    Item::Fullscreen,
-    Item::Wide,
-    Item::Rom,
-    Item::Quit,
+/// Each one with its row of the screen.
+const ITEMS: [(Item, usize); 11] = [
+    (Item::Play, 4),
+    (Item::Players, 6),
+    (Item::Character(0), 7),
+    (Item::Character(1), 8),
+    (Item::Stage, 9),
+    (Item::Controls, 11),
+    (Item::Volume, 12),
+    (Item::Fullscreen, 13),
+    (Item::Wide, 14),
+    (Item::Rom, 16),
+    (Item::Quit, 18),
 ];
-/// Names of the [`PLAYERS`].
-const NAMES: [[&str; 2]; PLAYERS.len()] =
-    [["Ryu", "Ken"], ["Ryu", "Guile"], ["Guile", "Ryu"], ["Guile", "Ken"]];
-/// Whose are the [`STAGES`].
-const STAGE_NAMES: [&str; STAGES.len()] = ["Blanka", "Guile"];
+/// Names of the characters, by their numbers. The stages have the numbers of their owners.
+const NAMES: [&str; 8] =
+    ["Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim"];
 const VOLUME_STEP: u32 = 10;
 
 /// Rows of the page of the controls after the [`ACTIONS`].
@@ -89,6 +90,17 @@ pub struct Menu {
     waiting: Option<(Device, usize)>,
     /// Something that went wrong.
     pub message: String,
+}
+
+fn name(number: u32) -> &'static str {
+    NAMES.get(number as usize).copied().unwrap_or("?")
+}
+
+/// The next number of a list, or the previous one.
+fn next(numbers: &[u32], now: u32, back: bool) -> u32 {
+    let place = numbers.iter().position(|number| *number == now).unwrap_or(0);
+    let step = if back { numbers.len() - 1 } else { 1 };
+    numbers[(place + step) % numbers.len()]
 }
 
 impl Menu {
@@ -146,17 +158,20 @@ impl Menu {
             }
             return None;
         }
-        let item = ITEMS[self.row];
+        let (item, _) = ITEMS[self.row];
         match (press, item) {
             (Press::Up, _) => self.row = (self.row + ITEMS.len() - 1) % ITEMS.len(),
             (Press::Down, _) => self.row = (self.row + 1) % ITEMS.len(),
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
             (_, Item::Players) => settings.controls.two ^= true,
-            (Press::Left, Item::Fight) => {
-                settings.fight = (settings.fight + PLAYERS.len() - 1) % PLAYERS.len();
+            (_, Item::Character(player)) => {
+                let numbers = CHARACTERS.map(|character| character.index.into());
+                let chosen = next(&numbers, settings.characters[player], press == Press::Left);
+                settings.set_character(player, chosen);
             }
-            (_, Item::Fight) => settings.fight = (settings.fight + 1) % PLAYERS.len(),
-            (_, Item::Stage) => settings.stage = (settings.stage + 1) % STAGES.len(),
+            (_, Item::Stage) => {
+                settings.stage = next(&STAGES, settings.stage, press == Press::Left);
+            }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
             (Press::Left, Item::Volume) => {
@@ -181,7 +196,7 @@ impl Menu {
             put(2, 2, "CONTROLS".into(), false);
             for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
                 let x = 17 + 16 * i;
-                put(x, 4, NAMES[settings.fight][player].into(), false);
+                put(x, 4, name(settings.characters[player]).into(), false);
                 let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
                 put(x, 5, kind.into(), false);
                 for action in 0..ACTIONS.len() {
@@ -208,14 +223,16 @@ impl Menu {
             return texts;
         }
         put(2, 2, "FIGHTNOW".into(), false);
-        for (i, item) in ITEMS.into_iter().enumerate() {
+        for (i, (item, y)) in ITEMS.into_iter().enumerate() {
             let text = match item {
                 Item::Play if has_rom => "Play".into(),
                 Item::Play => "Play (choose the ROM set first)".into(),
                 Item::Players if settings.controls.two => "Players: two".into(),
                 Item::Players => "Players: one".into(),
-                Item::Fight => format!("Fight: {}", NAMES[settings.fight].join(" - ")),
-                Item::Stage => format!("Stage: {}'s", STAGE_NAMES[settings.stage]),
+                Item::Character(player) => {
+                    format!("Player {}: {}", player + 1, name(settings.characters[player]))
+                }
+                Item::Stage => format!("Stage: {}'s", name(settings.stage)),
                 Item::Controls => "Controls".into(),
                 Item::Volume => format!("Volume: {}", settings.volume),
                 Item::Fullscreen if settings.fullscreen => "Full screen: yes".into(),
@@ -225,7 +242,7 @@ impl Menu {
                 Item::Rom => "Choose the ROM set".into(),
                 Item::Quit => "Quit".into(),
             };
-            put(2, 4 + 2 * i, text, i == self.row);
+            put(2, y, text, i == self.row);
         }
         for (y, line) in (21..24).zip(wrap(&self.message, SIZE.0 - 4)) {
             put(2, y, line, false);
@@ -278,11 +295,14 @@ mod tests {
         press(&mut menu, Press::Down);
         press(&mut menu, Press::Left);
         press(&mut menu, Press::Down);
+        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Right), None));
+        press(&mut menu, Press::Down);
         press(&mut menu, Press::Right);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
         assert_eq!((settings.controls.two, settings.volume), (true, 70));
-        assert_eq!((settings.fight, settings.stage), (PLAYERS.len() - 1, 1));
+        // Player 1 takes Ken from player 2, who then goes from Ryu to Guile.
+        assert_eq!((settings.characters, settings.stage), ([4, 3], STAGES[1]));
         assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
     }
 

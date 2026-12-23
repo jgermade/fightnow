@@ -3,7 +3,7 @@
 
 use fightnow_core::{
     fight::{
-        Attack, Camera, DefeatPhase, Fight, Fighter, GUILE, JumpPhase, KEN, Outcome, RYU,
+        Attack, BLANKA, Camera, DefeatPhase, Fight, Fighter, GUILE, JumpPhase, KEN, Outcome, RYU,
         SpecialPhase, State, VictoryPhase,
     },
     hud::{Hud, Record},
@@ -59,6 +59,7 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         let name = |field| format!("p{player}_{field}");
         let character = match row.number(&name("character"))? {
             0 => RYU,
+            2 => BLANKA,
             3 => GUILE,
             4 => KEN,
             other => return Err(format!("character {other} is not supported")),
@@ -133,6 +134,7 @@ fn state_number(state: State) -> u32 {
                 }
         }
         State::Defeated(DefeatPhase::Start) => 0x0000,
+        State::Defeated(DefeatPhase::Shock) => 0x0602,
         State::Defeated(DefeatPhase::Fall) => 0x0002,
         State::Defeated(DefeatPhase::Rest) => 0x0200,
         State::Defeated(DefeatPhase::Down) => 0x0004,
@@ -170,14 +172,23 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
                 | State::Thrown(_)
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
+        // The parts of the attacks of Blanka have other numbers.
+        let own = fighter.character == BLANKA && matches!(fighter.state, State::Attack { .. });
+        let mask = if whole && !own { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {
             // On the floor after a throw.
             0x0202 if fighter.state == State::Defeated(DefeatPhase::Down) => 0x0004,
+            // Electrocuted.
+            0x0600 if fighter.state == State::Defeated(DefeatPhase::Start) => 0x0000,
+            state @ 0x0606..=0x0608 if matches!(fighter.state, State::Defeated(_)) => {
+                (state & 0xF) - 4
+            }
             // Knocked out by a flash kick.
             state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
-            state => state & if whole { 0xFFFF } else { 0xFF00 },
+            state => state & mask,
         };
-        check(name("state"), state_number(fighter.state).into(), state.into());
+        let ours = state_number(fighter.state) & mask;
+        check(name("state"), ours.into(), state.into());
         check(name("health"), fighter.health.into(), row.number(&name("health"))?);
         check(name("pose"), fighter.pose.address.into(), row.hex(&name("pose"))?.into());
         check(name("pose_timer"), fighter.timer.into(), row.number(&name("pose_timer"))?);
@@ -386,12 +397,16 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 scene = None;
                 let fight = fight.insert(start(program, &row).map_err(at)?);
                 fight.wins = wins;
+                if rounds > 1 {
+                    fight.rest_camera();
+                }
                 (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                 let record = record.map_or_else(|| Record::new(program), Ok);
                 let new = record.and_then(|record| Hud::new(program, record, fight));
                 hud = Some(new.map_err(|e| at(e.to_string()))?);
                 stage = Some(
-                    Stage::new(program, fight.stage, rounds == 1).map_err(|e| at(e.to_string()))?,
+                    Stage::new(program, fight.stage, rounds == 1, fight.camera.x)
+                        .map_err(|e| at(e.to_string()))?,
                 );
                 fight
             }

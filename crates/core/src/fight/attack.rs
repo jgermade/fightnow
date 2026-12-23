@@ -52,6 +52,8 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_standing(world, opponent);
+        } else if self.character.style == Style::Blanka {
+            return self.blanka_standing(world, opponent);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -70,6 +72,8 @@ impl Fighter {
     pub(super) fn attack_crouching(&mut self, world: &mut World) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_crouching(world);
+        } else if self.character.style == Style::Blanka {
+            return self.blanka_crouching(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -87,6 +91,8 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_in_air(world, opponent);
+        } else if self.character.style == Style::Blanka {
+            return self.blanka_in_air(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -133,10 +139,13 @@ impl Fighter {
         self.attacking = true;
         if self.hitstop > 0 {
             self.hitstop -= 1;
+            self.feel_hit();
             return Ok(());
         }
         if self.character.style == Style::Guile {
             return self.advance_guile_attack(world, opponent, kind, started);
+        } else if self.character.style == Style::Blanka {
+            return self.advance_blanka_attack(world, opponent, kind, started);
         }
         self.cancel_timer = self.cancel_timer.saturating_sub(1);
         if let Attack::Throw(phase) = kind {

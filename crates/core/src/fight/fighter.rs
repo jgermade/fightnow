@@ -2,6 +2,7 @@
 
 use super::{
     World,
+    blanka::Blanka,
     guile::Charge,
     hit::Anchor,
     hurt::Toss,
@@ -26,6 +27,8 @@ const STILL_TABLE: u32 = 0x2_87A0;
 pub struct Character {
     /// Position in the tables ordered by character.
     pub index: u8,
+    /// Room that they take to each side (`0x3412`).
+    pub(super) half_width: i16,
     /// Address of the table of animations.
     actions: u32,
     /// Who else moves in the same way.
@@ -38,17 +41,26 @@ pub(super) enum Style {
     /// Ryu and Ken.
     Ryu,
     Guile,
+    /// Blanka.
+    Blanka,
 }
 
 /// Ryu.
-pub const RYU: Character = Character { index: 0, actions: 0x7_6BF6, style: Style::Ryu };
+pub const RYU: Character =
+    Character { index: 0, half_width: 40, actions: 0x7_6BF6, style: Style::Ryu };
 /// Ken.
-pub const KEN: Character = Character { index: 4, actions: 0x5_D136, style: Style::Ryu };
+pub const KEN: Character =
+    Character { index: 4, half_width: 40, actions: 0x5_D136, style: Style::Ryu };
 /// Guile.
-pub const GUILE: Character = Character { index: 3, actions: 0x6_27C2, style: Style::Guile };
+pub const GUILE: Character =
+    Character { index: 3, half_width: 40, actions: 0x6_27C2, style: Style::Guile };
+/// Blanka.
+pub const BLANKA: Character =
+    Character { index: 2, half_width: 53, actions: 0x6_9346, style: Style::Blanka };
 /// Made-up character of the tests.
 #[cfg(test)]
-pub(super) const TEST: Character = Character { index: 0, actions: 0x100, style: Style::Ryu };
+pub(super) const TEST: Character =
+    Character { index: 0, half_width: 40, actions: 0x100, style: Style::Ryu };
 #[cfg(test)]
 pub(super) const TEST_GUILE: Character = Character { style: Style::Guile, ..TEST };
 
@@ -80,6 +92,8 @@ pub(super) enum Action {
     GetUp = 20,
     Dizzy = 21,
     KnockedInAir = 22,
+    /// With electricity.
+    Shocked = 23,
     Thrown = 24,
     /// Hit by a flash kick.
     Launched = 25,
@@ -180,6 +194,8 @@ pub enum State {
 pub enum DefeatPhase {
     /// The hit was in the last step.
     Start,
+    /// Electrocuted, before the fall.
+    Shock,
     /// Flying until lying on the floor.
     Fall,
     /// On the floor after a throw, which already was a fall.
@@ -357,6 +373,8 @@ pub struct Fighter {
     pub(super) hitstop: u8,
     /// Attacks go through. Only some reactions use it.
     pub(super) untouchable: bool,
+    /// Steps left without being electrocuted again.
+    pub(super) shock_wait: u8,
     /// An attack is going on, so the opponent can guard.
     pub(super) attacking: bool,
     /// Last attack button: a kick, and its strength from 0 to 2.
@@ -377,6 +395,9 @@ pub struct Fighter {
     pub(super) special_strength: u8,
     /// The sonic boom and the flash kick.
     pub(super) charges: [Charge; 2],
+    pub(super) blanka: Blanka,
+    /// Changes after every hit. It chooses one of two poses for some of them.
+    pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
     pub(super) special_velocity: (i32, i32),
     /// Turns left of a hurricane kick, or steps without moving after a fireball.
@@ -437,8 +458,6 @@ impl Fighter {
     pub const FIRST_SCORE: u32 = 1;
     /// Height of the ground.
     pub const GROUND: i16 = 40;
-    /// Room that a player takes at the edges of the screen.
-    pub const HALF_WIDTH: i16 = 40;
     /// Health at the start of a round.
     pub const HEALTH: i16 = 144;
 
@@ -472,6 +491,7 @@ impl Fighter {
             hit_by: 0,
             hitstop: 0,
             untouchable: false,
+            shock_wait: 0,
             attacking: false,
             kick: false,
             strength: 0,
@@ -483,6 +503,8 @@ impl Fighter {
             attack_steps: 0,
             special_strength: 0,
             charges: [Charge::default(); 2],
+            blanka: Blanka::default(),
+            odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
             toss: Toss::Normal,
@@ -600,11 +622,15 @@ impl Fighter {
         let followed = if self.character.style == Style::Guile {
             self.follow_charges(world)?;
             Followed::default()
+        } else if self.character.style == Style::Blanka {
+            self.follow_blanka(world)?;
+            Followed::default()
         } else if self.scene_ended {
             Followed::default()
         } else {
             motion::follow(program, &mut self.motions, buttons, free, fireball, world.rng)?
         };
+        self.shock_wait = self.shock_wait.saturating_sub(1);
         if world.waiting {
             return self.advance_pose(program);
         }
@@ -640,7 +666,9 @@ impl Fighter {
             State::Special { kind, phase } => {
                 self.advance_special(world, opponent, kind, phase)?;
             }
-            State::Victory(phase) | State::Regret(phase) => self.advance_victory(world, phase)?,
+            State::Victory(phase) | State::Regret(phase) => {
+                self.advance_victory(world, opponent, phase)?
+            }
             State::Defeated(_) => {}
         }
         self.forget_stun();
@@ -662,7 +690,8 @@ impl Fighter {
     /// them. Only whole pixels change.
     pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
         self.wall = None;
-        let (first, last) = (left + Self::HALF_WIDTH, left + width - Self::HALF_WIDTH);
+        let room = self.character.half_width;
+        let (first, last) = (left + room, left + width - room);
         let x = self.pixel_x();
         let mut stop = |wall, edge: i16| {
             self.wall = Some(wall);
