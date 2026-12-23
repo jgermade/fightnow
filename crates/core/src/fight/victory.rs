@@ -1,7 +1,10 @@
 //! The scene after a round: the loser stays on the floor and the winner celebrates.
 
 use super::{
-    DefeatPhase, Fighter, Outcome, State, VictoryPhase, World, fighter::Action, hurt::Fall,
+    DefeatPhase, Fighter, Outcome, State, VictoryPhase, World,
+    fighter::{Action, GuileAction, Style},
+    guile,
+    hurt::Fall,
 };
 use crate::{DataError, sound::orders};
 
@@ -30,6 +33,8 @@ impl Fighter {
         world: &mut World,
         phase: VictoryPhase,
     ) -> Result<(), DataError> {
+        let guile = self.character.style == Style::Guile;
+        let wins = usize::from(world.wins.clamp(1, 2) - 1);
         let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
             VictoryPhase::Start => {
@@ -57,6 +62,13 @@ impl Fighter {
                 self.down_timer = WAIT;
                 VictoryPhase::Wait
             }
+            VictoryPhase::Prepare if guile => {
+                self.scene_ended = true;
+                let number = world.rng.next() % 16;
+                let second = guile::SECOND_POSE[wins] >> number & 1;
+                self.state = State::Victory(VictoryPhase::Pose);
+                return self.show_guile(world.program, GuileAction::Victory, second as u8);
+            }
             VictoryPhase::Prepare => {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
@@ -67,13 +79,18 @@ impl Fighter {
                 self.scene_ended = true;
                 self.faces_right = self.opponent_at_right;
                 let number = world.rng.next() % 16;
-                let second = SECOND_POSE[usize::from(world.wins.clamp(1, 2) - 1)] >> number & 1;
+                let second = SECOND_POSE[wins] >> number & 1;
                 self.show(world.program, Action::Victory, second as u8)?;
                 VictoryPhase::Pose
             }
             // After a draw they do not move.
             VictoryPhase::Pose if world.outcome == Some(Outcome::Draw) => return Ok(()),
-            VictoryPhase::Pose => return self.advance_pose(world.program),
+            VictoryPhase::Pose => {
+                if guile && !regrets && self.pose_mark() != 0 {
+                    world.sounds.push(self.pose_mark().into());
+                }
+                return self.advance_pose(world.program);
+            }
         };
         self.state = if regrets { State::Regret(next) } else { State::Victory(next) };
         if next == VictoryPhase::Prepare {

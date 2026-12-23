@@ -1,6 +1,6 @@
 //! Keeps the players from overlapping (`0x7E516`).
 
-use super::{Fighter, fighter::Wall, hit};
+use super::{Fighter, State, fighter::Wall, hit};
 use crate::{
     DataError,
     boxes::{BoxKind, BoxTable},
@@ -29,10 +29,13 @@ pub(super) fn separate(
         return Ok(());
     };
     let [one, two] = fighters;
+    // The original keeps in the same byte that they are in the air and why. Its bits make the
+    // first flight after a throw go only with other falls.
+    let together = one.air_bits() & two.air_bits() != 0;
     let both_move = one.velocity.0 != 0 && two.velocity.0 != 0;
     match (one.wall, two.wall) {
         _ if !one.airborne && !two.airborne => share(one, two, overlap, moved),
-        (None, None) if one.airborne && two.airborne && both_move => {
+        (None, None) if together && both_move => {
             share(one, two, overlap, moved);
         }
         // In the air the correction is gradual, but only in one direction.
@@ -55,6 +58,17 @@ pub(super) fn separate(
         }
     }
     Ok(())
+}
+
+impl Fighter {
+    fn air_bits(&self) -> u8 {
+        match self.state {
+            _ if !self.airborne => 0,
+            State::Thrown(_) if self.tumble_phase <= 2 => 0xFE,
+            State::Hurt(_) | State::Defeated(_) if self.tumble_phase <= 2 => 0xFF,
+            _ => 1,
+        }
+    }
 }
 
 /// Moves each player half of the way. If it is odd, the last pixel is for the one that moved
@@ -95,6 +109,17 @@ mod tests {
         assert_eq!(overlap(100, 132), Some(0));
         assert_eq!(overlap(100, 133), None);
         assert_eq!(overlap(110, 100), Some(-38));
+    }
+
+    #[test]
+    fn a_thrown_player_is_not_together_with_a_jumping_one() {
+        let [mut jumping, mut thrown] = pair(100, 110);
+        (jumping.airborne, thrown.airborne) = (true, true);
+        jumping.state = State::Jump(super::super::JumpPhase::Air);
+        thrown.state = State::Thrown(super::super::HurtPhase::Start);
+        assert_eq!(jumping.air_bits() & thrown.air_bits(), 0);
+        thrown.tumble_phase = 3; // after the first fall
+        assert_ne!(jumping.air_bits() & thrown.air_bits(), 0);
     }
 
     #[test]

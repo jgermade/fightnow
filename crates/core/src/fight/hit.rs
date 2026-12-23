@@ -15,6 +15,8 @@ use crate::{
 const DAMAGE: u32 = 0x9_9E2A;
 /// Damage that depends on the health of the opponent: 16 bytes per attack.
 const RELATIVE_DAMAGE: u32 = 0x9_A06C;
+/// First attack with it.
+const RELATIVE: u8 = 0x20;
 /// Defense of each player, 32 bytes per player: one per level.
 const DEFENSE: u32 = 0x9_9CAA;
 /// Random changes of the damage, in groups of 32.
@@ -26,8 +28,12 @@ pub(super) fn throw_damage(
     level: u8,
     health: i16,
 ) -> Result<i16, DataError> {
-    let damage = byte(program, DAMAGE + 32 * u32::from(attack) + u32::from(level))? as i8;
-    spare(program, damage.into(), health)
+    let damage = if attack < RELATIVE {
+        i16::from(byte(program, DAMAGE + 32 * u32::from(attack) + u32::from(level))? as i8)
+    } else {
+        relative_damage(program, attack, health as u16, health)?
+    };
+    spare(program, damage, health)
 }
 
 /// Pause of a hit for both players.
@@ -51,6 +57,8 @@ pub(super) mod reaction {
     pub const AIR: u8 = 0x10;
     /// Falls and gets up dizzy, or falls after a strong hit in the air.
     pub const TUMBLE: u8 = 0x12;
+    /// Falls after a flash kick.
+    pub const LAUNCHED: u8 = 0x1C;
     pub const HURRICANE: u8 = 0x20;
 }
 
@@ -322,20 +330,30 @@ fn base_damage(
     striker: Striker,
     victim: &Fighter,
 ) -> Result<i16, DataError> {
-    let attack = u32::from(effect.damage);
-    if attack < 0x20 {
-        let entry = DAMAGE + 32 * attack + u32::from(striker.level);
+    if effect.damage < RELATIVE {
+        let entry = DAMAGE + 32 * u32::from(effect.damage) + u32::from(striker.level);
         return byte(program, entry).map(|damage| i16::from(damage as i8));
     }
-    let entry = RELATIVE_DAMAGE + 16 * (attack - 0x20);
-    let value = |index: u32| word(program, entry + 2 * index);
     // The original looks at the health of the attacker, probably by mistake.
-    Ok(if striker.health <= value(1)? {
+    relative_damage(program, effect.damage, striker.health, victim.health)
+}
+
+/// Damage that depends on the health left. `limits` is the health that is compared with those of
+/// the table.
+fn relative_damage(
+    program: &Program,
+    attack: u8,
+    limits: u16,
+    health: i16,
+) -> Result<i16, DataError> {
+    let entry = RELATIVE_DAMAGE + 16 * u32::from(attack - RELATIVE);
+    let value = |index: u32| word(program, entry + 2 * index);
+    Ok(if limits <= value(1)? {
         value(2)? as i16
-    } else if striker.health >= value(3)? {
+    } else if limits >= value(3)? {
         value(4)? as i16
     } else {
-        victim.health - (victim.health >> value(0)?)
+        health - (health >> value(0)?)
     })
 }
 

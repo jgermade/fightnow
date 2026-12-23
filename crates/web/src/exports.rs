@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use fightnow_core::{
-    game::{Game, View},
+    game::{Game, OPPONENTS, View},
     rom::RomSet,
     sound::SAMPLE_RATE,
 };
@@ -13,6 +13,7 @@ use std::cell::RefCell;
 struct State {
     upload: Vec<u8>,
     game: Option<Game>,
+    opponent: usize,
     view: View,
     picture: Vec<u8>,
     sound: Vec<i16>,
@@ -43,9 +44,10 @@ pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
 pub extern "C" fn load_rom() -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
+        let opponent = OPPONENTS[state.opponent];
         let game = RomSet::from_zip(&data)
             .map_err(|e| e.to_string())
-            .and_then(|rom| Game::new(rom).map_err(|e| e.to_string()));
+            .and_then(|rom| Game::new(rom, opponent).map_err(|e| e.to_string()));
         let result = game.map(|game| state.game = Some(game));
         finish(state, result)
     })
@@ -65,6 +67,22 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
                 result
             }
             None => return finish(state, Err("no ROM loaded".into())),
+        };
+        finish(state, result.map_err(|e| e.to_string()))
+    })
+}
+
+/// Chooses the opponent, by its place in [`OPPONENTS`]. If it is another one, the game starts again.
+#[unsafe(no_mangle)]
+pub extern "C" fn set_opponent(opponent: usize) -> u32 {
+    STATE.with_borrow_mut(|state| {
+        let Some(&character) = OPPONENTS.get(opponent) else {
+            return finish(state, Err("no such opponent".into()));
+        };
+        state.opponent = opponent;
+        let result = match &mut state.game {
+            Some(game) if game.opponent() != character => game.set_opponent(character),
+            _ => Ok(()),
         };
         finish(state, result.map_err(|e| e.to_string()))
     })

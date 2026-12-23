@@ -1,10 +1,10 @@
-//! The game that can be played for now: Ryu against Ken, one fight after another. It is the same
+//! The game that can be played for now: Ryu against Ken or Guile, one fight after another. It is the same
 //! for the web and for the desktop, which give it the inputs and show what comes out.
 
 use crate::{
     DataError,
     checksum::crc32,
-    fight::{Fight, KEN, RYU, input},
+    fight::{Character, Fight, GUILE, KEN, RYU, input},
     hud::{Hud, Record},
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -39,6 +39,9 @@ const FULL_LIGHT: u32 = 15;
 /// Frames that each level lasts while the screen fades.
 const FADE_STEP: u32 = 2;
 
+/// Whom the second player can be.
+pub const OPPONENTS: [Character; 2] = [KEN, GUILE];
+
 /// What is seen of the fight. It does not change what happens in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
@@ -63,6 +66,7 @@ impl View {
 pub struct Game {
     rom: RomSet,
     palettes: [[Rgb; 16]; SPRITE_PALETTES],
+    opponent: Character,
     fight: Fight,
     stage: Stage,
     hud: Hud,
@@ -74,18 +78,36 @@ pub struct Game {
 }
 
 impl Game {
-    /// Starts a fight between Ryu and Ken.
-    pub fn new(rom: RomSet) -> Result<Self, DataError> {
+    /// Starts a fight between Ryu and one of the [`OPPONENTS`].
+    pub fn new(rom: RomSet, opponent: Character) -> Result<Self, DataError> {
         let palettes = palette::sprites(&rom.program, stage::NUMBER)?;
         let stage = Stage::new(&rom.program, true)?;
-        let fight = Fight::new([RYU, KEN], Rng::POWER_ON);
+        let fight = Fight::new([RYU, opponent], Rng::POWER_ON);
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
         let board = Board::new(&rom.sound_program, &rom.samples);
         let mut orders = Queue::default();
         // The board misses the first one, as it is still starting.
         orders::SILENCE.into_iter().for_each(|order| orders.push(order));
         orders.push(orders::MUSIC);
-        Ok(Self { rom, palettes, fight, stage, hud, board, orders, frames: 0, ended: 0 })
+        Ok(Self { rom, palettes, opponent, fight, stage, hud, board, orders, frames: 0, ended: 0 })
+    }
+
+    /// Leaves the fight and starts the first one against another opponent.
+    pub fn set_opponent(&mut self, opponent: Character) -> Result<(), DataError> {
+        let program = &self.rom.program;
+        let mut fight = Fight::new([RYU, opponent], self.fight.rng);
+        fight.clock = self.fight.clock;
+        self.hud = Hud::new(program, Record::new(program)?, &fight)?;
+        self.stage = Stage::new(program, true)?;
+        (self.opponent, self.fight, self.frames, self.ended) = (opponent, fight, 0, 0);
+        orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
+        self.orders.push(orders::MUSIC);
+        Ok(())
+    }
+
+    /// Whom the second player is.
+    pub fn opponent(&self) -> Character {
+        self.opponent
     }
 
     /// Advances one frame. The inputs are those of [`crate::fight::input`].
@@ -130,7 +152,7 @@ impl Game {
         let clock = self.fight.clock;
         self.fight = if self.fight.wins.contains(&ROUNDS_TO_WIN) {
             record = record.next_fight();
-            Fight::new([RYU, KEN], self.fight.rng)
+            Fight::new([RYU, self.opponent], self.fight.rng)
         } else {
             self.fight.next_round()
         };

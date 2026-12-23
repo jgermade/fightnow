@@ -5,7 +5,7 @@ use fightnow_core::{game::Game, rom::RomSet};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("usage: self_check ROM.zip")?;
-    let mut game = Game::new(RomSet::from_zip(&std::fs::read(path)?)?)?;
+    let mut game = Game::new(RomSet::from_zip(&std::fs::read(path)?)?, fightnow_core::fight::KEN)?;
     println!("{:08x}", game.self_check()?);
     Ok(())
 }

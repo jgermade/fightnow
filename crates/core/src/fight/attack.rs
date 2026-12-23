@@ -1,10 +1,12 @@
 //! Attacks from the ground and in the air, and throws.
 
 use super::{
-    Attack, Effect, Fighter, HurtPhase, Quake, Special, State, ThrowPhase, World,
+    Attack, Effect, Fighter, HurtPhase, Special, State, ThrowPhase, World,
     effects::Kind,
-    fighter::{Action, Grip},
-    hit, input,
+    fighter::{Action, Grip, Style},
+    hit,
+    hurt::Toss,
+    input,
     motion::Buttons,
     score, word,
 };
@@ -23,6 +25,9 @@ const HOLDS: u32 = 0x9_392C;
 const THROW_DAMAGE: u8 = 13;
 /// Which of 32 random numbers turn a punch into a fireball and not into a dragon punch.
 const LUCKY_FIREBALL: u32 = 0xBBBB_BBBB;
+
+/// Where somebody can be held, from the player: center and half size.
+pub(super) type Area = [i16; 4];
 
 impl Fighter {
     /// Keeps which button was pressed. Returns false if there is none.
@@ -45,12 +50,15 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
+        if self.character.style == Style::Guile {
+            return self.guile_standing(world, opponent);
+        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
         let kind = if self.lucky_special(world)? {
             return Ok(true);
-        } else if self.grab(world, opponent)? {
+        } else if self.throws(world, opponent)? {
             Attack::Throw(ThrowPhase::Hold)
         } else {
             Attack::Standing
@@ -60,6 +68,9 @@ impl Fighter {
     }
 
     pub(super) fn attack_crouching(&mut self, world: &mut World) -> Result<bool, DataError> {
+        if self.character.style == Style::Guile {
+            return self.guile_crouching(world);
+        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
@@ -69,7 +80,14 @@ impl Fighter {
         Ok(true)
     }
 
-    pub(super) fn attack_in_air(&mut self, world: &World) -> Result<bool, DataError> {
+    pub(super) fn attack_in_air(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if self.character.style == Style::Guile {
+            return self.guile_in_air(world, opponent);
+        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
@@ -78,6 +96,7 @@ impl Fighter {
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
         let variant = 2 * self.strength + u8::from(self.velocity.0 != 0);
         self.show(world.program, action, variant)?;
+        world.sounds.push(orders::SWING + u16::from(self.strength));
         Ok(true)
     }
 
@@ -99,7 +118,7 @@ impl Fighter {
         Ok(true)
     }
 
-    fn start_attack(&mut self, kind: Attack) {
+    pub(super) fn start_attack(&mut self, kind: Attack) {
         self.state = State::Attack { kind, started: false };
         self.attacking = true;
     }
@@ -115,6 +134,9 @@ impl Fighter {
         if self.hitstop > 0 {
             self.hitstop -= 1;
             return Ok(());
+        }
+        if self.character.style == Style::Guile {
+            return self.advance_guile_attack(world, opponent, kind, started);
         }
         self.cancel_timer = self.cancel_timer.saturating_sub(1);
         if let Attack::Throw(phase) = kind {
@@ -160,7 +182,7 @@ impl Fighter {
     }
 
     /// While an attack can be repeated, the stick can also end it (`0x2AE64`).
-    fn leave_attack(
+    pub(super) fn leave_attack(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -182,26 +204,46 @@ impl Fighter {
     }
 
     /// Tries to hold the opponent: pressing to a side and a button that is not the weakest,
-    /// near enough (`0x32562` and `0x2E9E`).
-    fn grab(&mut self, world: &World, opponent: &mut Fighter) -> Result<bool, DataError> {
+    /// near enough (`0x32562`).
+    fn throws(&mut self, world: &World, opponent: &mut Fighter) -> Result<bool, DataError> {
         // This one is decided when the button is pressed, not when the attack starts.
         self.close = self.is_close(world)?;
-        if self.strength == 0 || !world.sideways() || self.throw_wait > 0 {
+        if self.strength == 0 || !world.sideways() {
             return Ok(false);
         }
+        let area = THROW_AREA + if self.kick { 8 } else { 0 };
+        let area = |at: u32| word(world.program, area + 2 * at).map(|word| word as i16);
+        let area = [area(0)?, area(1)?, area(2)?, area(3)?];
+        let holds = self.grab(opponent, world.program, area, false)?;
+        if holds {
+            self.faces_right = world.buttons.held & input::LEFT != 0;
+        }
+        Ok(holds)
+    }
+
+    /// Holds the opponent if they are in an area and can be held (`0x2E9E`), even in the air with
+    /// `in_air` (`0x2E98`).
+    pub(super) fn grab(
+        &mut self,
+        opponent: &mut Fighter,
+        program: &Program,
+        area: Area,
+        in_air: bool,
+    ) -> Result<bool, DataError> {
         let ready = |fighter: &Fighter| {
             !fighter.blocked && fighter.health >= 0 && fighter.health == fighter.settled_health
         };
         let boxes = &opponent.pose.boxes[..=BoxKind::Weak as usize];
-        if !ready(self)
+        if self.throw_wait > 0
+            || !ready(self)
             || !ready(opponent)
             || matches!(opponent.state, State::Thrown(_))
             || (matches!(opponent.state, State::Hurt(_)) && !opponent.dizzy)
-            || opponent.airborne
+            || (opponent.airborne && !in_air)
             || opponent.unthrowable > 0
             || opponent.untouchable
             || boxes.iter().all(|&index| index == 0)
-            || !self.reaches(world.program, opponent)?
+            || !self.reaches(program, opponent, area)?
         {
             return Ok(false);
         }
@@ -209,19 +251,21 @@ impl Fighter {
         opponent.attacking = false;
         // The original keeps the dizziness for later, only to add no more to it.
         opponent.held_dizzy = core::mem::take(&mut opponent.dizzy);
-        self.faces_right = world.buttons.held & input::LEFT != 0;
         Ok(true)
     }
 
-    fn reaches(&self, program: &Program, opponent: &Fighter) -> Result<bool, DataError> {
-        let area = THROW_AREA + if self.kick { 8 } else { 0 };
-        let area = |at: u32| word(program, area + 2 * at).map(|word| word as i16);
+    fn reaches(
+        &self,
+        program: &Program,
+        opponent: &Fighter,
+        [x, y, width, height]: Area,
+    ) -> Result<bool, DataError> {
         let body = BODY_SIZE + 8 * u32::from(opponent.character.index);
         let body = |at: u32| word(program, body + 2 * at).map(|word| word as i16);
-        let dx = self.mirrored(area(0)?) + self.pixel_x() - opponent.pixel_x();
-        let dy = self.pixel_y() + area(1)? - opponent.pixel_y() - body(1)?;
+        let dx = self.mirrored(x) + self.pixel_x() - opponent.pixel_x();
+        let dy = self.pixel_y() + y - opponent.pixel_y() - body(1)?;
         // Upwards only the area counts, not the body.
-        Ok(dx.abs() <= area(2)? + body(0)? && dy.abs() <= area(3)?)
+        Ok(dx.abs() <= width + body(0)? && dy.abs() <= height)
     }
 
     fn advance_throw(
@@ -257,26 +301,21 @@ impl Fighter {
                 }
                 if self.pose_mark() != 0 {
                     self.state = state(ThrowPhase::Fall);
-                    self.release(world, opponent)?;
+                    self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal)?;
                 }
                 self.advance_pose(program)
             }
             ThrowPhase::Fall => {
                 if self.advance_roll() && self.touches_ground() {
                     self.state = state(ThrowPhase::End);
-                    if world.quake.is_none()
-                        && let Some(place) = world.effects.take_place()
-                    {
-                        *world.quake = Some(Quake::default());
-                        world.effects.put(place, Effect::hidden(Kind::Quake, 0));
-                    }
+                    world.shake_ground();
                 }
                 Ok(())
             }
             ThrowPhase::Hold => {
                 if self.pose_mark() != 0 {
                     self.state = state(ThrowPhase::End);
-                    self.release(world, opponent)?;
+                    self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal)?;
                 }
                 self.advance_pose(program)
             }
@@ -298,24 +337,53 @@ impl Fighter {
     }
 
     /// Lets the opponent go (`0x3200`). The damage comes when they touch the ground.
-    fn release(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
-        let program = world.program;
-        opponent.hit_to_right = !self.faces_right;
+    pub(super) fn release(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        to_right: bool,
+        damage: u8,
+        toss: Toss,
+    ) -> Result<(), DataError> {
+        opponent.hit_to_right = to_right;
         (opponent.throw_damage, opponent.throw_points) = if world.outcome.is_some() {
             (0, 0)
         } else {
-            (
-                hit::throw_damage(program, THROW_DAMAGE, self.level, opponent.health)?,
-                score::attack_points(program, THROW_DAMAGE)?,
-            )
+            self.throw_damage(world.program, opponent, damage)?
         };
         if opponent.health < opponent.throw_damage {
             (opponent.health, opponent.throw_damage) = (-1, 0);
             opponent.given_points += core::mem::take(&mut opponent.throw_points);
-            (opponent.slows_down, opponent.grip_ended) = (true, true);
-            world.effects.push(Effect::hidden(Kind::SlowMotion, opponent.player.into()));
+            opponent.lose_by_throw(world);
             world.sounds.push(orders::DEFEAT);
         }
+        self.let_go(world, opponent, toss)
+    }
+
+    /// Damage and points of a throw, by its entry of the table of damage.
+    pub(super) fn throw_damage(
+        &self,
+        program: &Program,
+        opponent: &Fighter,
+        attack: u8,
+    ) -> Result<(i16, u32), DataError> {
+        let damage = hit::throw_damage(program, attack, self.level, opponent.health)?;
+        Ok((damage, score::attack_points(program, attack)?))
+    }
+
+    pub(super) fn lose_by_throw(&mut self, world: &mut World) {
+        (self.slows_down, self.grip_ended) = (true, true);
+        world.effects.push(Effect::hidden(Kind::SlowMotion, self.player.into()));
+    }
+
+    /// Ends a throw. The opponent flies away.
+    pub(super) fn let_go(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        toss: Toss,
+    ) -> Result<(), DataError> {
+        opponent.toss = toss;
         opponent.state = State::Thrown(HurtPhase::Start);
         if !core::mem::take(&mut opponent.held_dizzy) {
             opponent.add_throw_stun(world)?;

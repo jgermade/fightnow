@@ -208,6 +208,10 @@ fn stages(rom: &RomSet, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
     Ok(stages)
 }
 
+/// The game leaves out a sprite that does not fit in the 256 objects of the hardware. With the
+/// boxes, that can happen to the last ones, which are of the stage.
+const FULL_LIST: usize = 240;
+
 /// Looks for the objects of the stage in the list the game wrote.
 fn compare_stage_objects(
     rom: &RomSet,
@@ -228,6 +232,11 @@ fn compare_stage_objects(
         for object in ours.iter().filter(|object| seen(object)) {
             if theirs.any(|other| other == object) {
                 report.stage_objects += 1;
+            } else if list.len() > FULL_LIST {
+                *report
+                    .skipped
+                    .entry("objects of the stage without room in the list")
+                    .or_default() += 1;
             } else {
                 report.mismatches.push(format!(
                     "frame {}: {object:x?} of the stage is not in the object list",

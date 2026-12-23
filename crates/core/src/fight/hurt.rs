@@ -1,7 +1,7 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    DefeatPhase, Effect, Fighter, HurtPhase, JumpPhase, Outcome, State, World,
+    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World,
     fighter::{Action, Wall},
     hit::reaction,
     input, word,
@@ -42,6 +42,7 @@ struct Flight {
 }
 
 const KNOCKED: Flight = Flight { speed: (0x200, 0x5C0), gravity: 0x48 };
+const LAUNCHED: Flight = Flight { speed: (0x200, 0x600), gravity: 0x48 };
 const TUMBLE: Flight = Flight { speed: (0x200, 0x500), gravity: 0x48 };
 const THROWN: Flight = Flight { speed: (0x380, 0x380), gravity: 0x48 };
 const BOUNCE: Flight = Flight { speed: (0x280, 0x280), gravity: 0x48 };
@@ -50,10 +51,47 @@ const DEFEAT_BOUNCE: Flight = Flight { speed: (0x280, 0x300), gravity: 0x48 };
 /// Speed on the floor after the bounce, and how much it loses on each step.
 const SLIDE: (i16, i16) = (0x100, 0x14);
 
+/// How somebody flies after a throw (`0x2BE1E`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Toss {
+    /// The most usual one.
+    Normal,
+    /// Up, after hitting the floor.
+    Slam,
+    /// Down, from the air.
+    Down,
+    /// Up and to the other side.
+    Back,
+}
+
+impl Toss {
+    /// The flight until the floor, and the one that follows. A negative speed goes back.
+    fn flights(self) -> (&'static Flight, &'static Flight) {
+        const SLAM: Flight = Flight { speed: (0x200, 0x600), gravity: 0x58 };
+        const DOWN: Flight = Flight { speed: (0x380, -0x600), gravity: 0x80 };
+        const DOWN_BOUNCE: Flight = Flight { speed: (0x280, 0x400), gravity: 0x48 };
+        const BACK: Flight = Flight { speed: (-0x200, 0x600), gravity: 0x58 };
+        const BACK_BOUNCE: Flight = Flight { speed: (-0x280, 0x280), gravity: 0x48 };
+        match self {
+            Self::Normal => (&THROWN, &BOUNCE),
+            Self::Slam => (&SLAM, &BOUNCE),
+            Self::Down => (&DOWN, &DOWN_BOUNCE),
+            Self::Back => (&BACK, &BACK_BOUNCE),
+        }
+    }
+
+    /// The opponent stops too when it starts.
+    fn waits(self) -> bool {
+        matches!(self, Self::Slam | Self::Back)
+    }
+}
+
 /// Why a player tumbles.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Fall {
     Hit,
+    /// A flash kick.
+    Launch,
     Throw,
     /// The hit that ends the round.
     LastHit,
@@ -79,6 +117,7 @@ impl Fighter {
                 return Ok(());
             } else if world.outcome != Some(Outcome::Winner(self.player)) {
                 self.state = State::Defeated(DefeatPhase::Start);
+                self.impact = self.next_impact;
                 self.tumble_phase = 0;
                 self.dizzy = false;
                 self.attacking = false;
@@ -177,13 +216,15 @@ impl Fighter {
             (reaction::KNOCKDOWN | reaction::AIR, _) => {
                 self.advance_knocked(world, opponent, phase)
             }
-            (reaction::TUMBLE, _) => self.advance_tumble(world, opponent, phase),
+            (reaction::TUMBLE | reaction::LAUNCHED, _) => {
+                self.advance_tumble(world, opponent, phase)
+            }
             (_, HurtPhase::Start) => self.start_recoil(world),
             _ => self.advance_recoil(world, opponent),
         }
     }
 
-    /// Falls after a throw. The numbers are those of the throws of Ryu and Ken.
+    /// Falls after a throw (`0x2BE12`).
     pub(super) fn advance_thrown(
         &mut self,
         world: &mut World,
@@ -196,6 +237,10 @@ impl Fighter {
             HurtPhase::Dizzy => self.advance_dizzy(world, opponent),
             _ => {
                 if phase == HurtPhase::Start {
+                    if self.toss.waits() && self.hitstop > 0 {
+                        self.hitstop -= 1;
+                        return Ok(());
+                    }
                     self.state = State::Thrown(HurtPhase::Recoil);
                     self.tumble_phase = 0;
                 }
@@ -286,6 +331,10 @@ impl Fighter {
             opponent.move_pixels(-push);
         } else {
             self.move_pixels(push);
+            // Hit just when they touched the ground, and lifted by it.
+            if self.pixel_y() > Self::GROUND {
+                return self.drop_down(world);
+            }
         }
         if matches!(self.impact.reaction, reaction::GUARD | reaction::GUARD_LOW) {
             // The stick can change how the player guards.
@@ -341,12 +390,7 @@ impl Fighter {
         if in_air {
             self.draw_unthrowable(world)?;
             self.untouchable = false;
-            self.attacking = false;
-            self.airborne = false;
-            world.sounds.push(orders::LAND);
-            self.show(program, Action::Land, 0)?;
-            self.state = State::Jump(JumpPhase::Landing(7));
-            return self.land(world, opponent, 7);
+            return self.land_on_feet(world, opponent);
         }
         self.state = State::Hurt(HurtPhase::Down);
         self.down_timer = 10;
@@ -366,8 +410,12 @@ impl Fighter {
             self.state = State::Hurt(HurtPhase::Recoil);
             self.tumble_phase = 0;
             self.recoil = AIR_RECOIL;
+            if self.impact.reaction == reaction::LAUNCHED {
+                self.velocity.0 = 0;
+            }
         }
-        if self.tumble(world, Fall::Hit)? {
+        let launched = self.impact.reaction == reaction::LAUNCHED;
+        if self.tumble(world, if launched { Fall::Launch } else { Fall::Hit })? {
             self.state = State::Hurt(HurtPhase::Down);
             self.down_timer = 10;
             return self.decide_dizzy(world);
@@ -380,10 +428,16 @@ impl Fighter {
     pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
         let program = world.program;
         let thrown = fall == Fall::Throw;
-        let action = if thrown { Action::Thrown } else { Action::Tumble };
+        let action = match fall {
+            Fall::Throw if self.toss == Toss::Slam => Action::Slammed,
+            Fall::Throw => Action::Thrown,
+            _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
+            _ => Action::Tumble,
+        };
         let (flight, bounce) = match fall {
             Fall::Hit => (&TUMBLE, &BOUNCE),
-            Fall::Throw => (&THROWN, &BOUNCE),
+            Fall::Launch => (&LAUNCHED, &BOUNCE),
+            Fall::Throw => self.toss.flights(),
             Fall::LastHit => (&DEFEAT, &DEFEAT_BOUNCE),
         };
         match self.tumble_phase {
@@ -430,6 +484,9 @@ impl Fighter {
                     }
                     world.effects.push(Effect::fall_dust(self));
                     world.sounds.push(orders::FALL);
+                    if thrown && self.toss == Toss::Down {
+                        world.shake_ground();
+                    }
                     self.tumble_phase = 3;
                     self.down_timer = 4;
                     self.airborne = false;
@@ -455,7 +512,8 @@ impl Fighter {
                 }
                 if self.touches_ground() {
                     self.tumble_phase = 5;
-                    let direction = if self.hit_to_right { 1 } else { -1 };
+                    let back = thrown && self.toss == Toss::Back;
+                    let direction = if self.hit_to_right != back { 1 } else { -1 };
                     self.velocity = (SLIDE.0 * direction, 0);
                     self.deceleration = (SLIDE.1 * direction, 0);
                     self.airborne = false;

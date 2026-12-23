@@ -6,6 +6,7 @@
 mod attack;
 pub(crate) mod effects;
 mod fighter;
+mod guile;
 mod hit;
 mod hurt;
 mod motion;
@@ -17,8 +18,8 @@ mod victory;
 
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    Attack, Character, DefeatPhase, Fighter, HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase,
-    VictoryPhase, Wall,
+    AirThrowPhase, Attack, Character, DefeatPhase, Fighter, GUILE, HurtPhase, JumpPhase, KEN, RYU,
+    State, ThrowPhase, VictoryPhase, Wall,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -131,6 +132,16 @@ impl World<'_> {
 
     fn up(&self) -> bool {
         self.buttons.held & input::UP != 0
+    }
+
+    /// Somebody falls with all their weight (`0x1DB30`).
+    fn shake_ground(&mut self) {
+        if self.quake.is_none()
+            && let Some(place) = self.effects.take_place()
+        {
+            *self.quake = Some(Quake::default());
+            self.effects.put(place, Effect::hidden(Kind::Quake, 0));
+        }
     }
 
     fn sideways(&self) -> bool {
@@ -1100,9 +1111,49 @@ mod tests {
         assert_eq!(fight.fighters[0].score, Fighter::FIRST_SCORE);
     }
 
+    /// The same as [`test_data`], with what the moves of Guile need.
+    fn guile_fight() -> (Program, Fight) {
+        let mut data = test_data();
+        // The opposite direction has to come before 8 steps.
+        data[0x2_FF34..][..32].fill(8);
+        // The sonic boom: its animation, and its boxes to meet others and to hit.
+        for (address, words) in [
+            (0x2_45B8, &[8, 8, 8][..]),
+            (0x2_45C0, &[2, i16::MIN, 0, 0, 0, 0, 0x0101]),
+            (0x2_45C0 + 24, &[2, 0x45C0]),
+            (0x2_4A58, &[12, 12, 12, 12, 24, 12]),
+            (0x2_4A58 + 12 + 4, &[0, 0x1010]),
+            (0x2_4A58 + 24 + 12, &[0, 0x1020, 0x0101, 0, 0, 0]),
+        ] {
+            for (i, word) in words.iter().enumerate() {
+                data[address + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        }
+        (Program::new(data), Fight::new([fighter::TEST_GUILE, fighter::TEST], Rng::POWER_ON))
+    }
+
+    #[test]
+    fn a_sonic_boom_needs_a_charge() {
+        let is_special = |held, wait| {
+            let (program, mut fight) = guile_fight();
+            let mut play = |input, steps| {
+                (0..steps).for_each(|_| fight.step(&program, [input, 0]).unwrap());
+            };
+            play(0, 1);
+            play(input::LEFT, held);
+            play(0, wait);
+            play(input::RIGHT, 1);
+            play(input::RIGHT | input::LOW_PUNCH, 1);
+            matches!(fight.fighters[0].state, State::Special { kind: Special::SonicBoom, .. })
+        };
+        assert!(is_special(60, 3));
+        assert!(!is_special(59, 3), "not enough");
+        assert!(!is_special(60, 10), "too late");
+    }
+
     /// Made-up data: every animation is one pose of 4 steps, and each one is a box of 80 by 80
     /// pixels where the attacks hit. Those of the attacks reach 60 pixels ahead.
-    fn test_program() -> Program {
+    fn test_data() -> Vec<u8> {
         const ACTIONS: u32 = 0x100;
         let mut data = vec![0; 0x10_0000];
         let mut put = |address: u32, words: &[i16]| {
@@ -1155,6 +1206,10 @@ mod tests {
         put(0x2_49C0, &[12, 12, 12, 12, 24, 12]);
         put(0x2_49C0 + 12 + 4, &[0, 0x1010]);
         put(0x2_49C0 + 24 + 12, &[0, 0x1020, 0x0101, 0, 0, 0]);
-        Program::new(data)
+        data
+    }
+
+    fn test_program() -> Program {
+        Program::new(test_data())
     }
 }

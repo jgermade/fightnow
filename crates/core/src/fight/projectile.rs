@@ -1,8 +1,9 @@
-//! The fireballs that are in the air (`0x24252`).
+//! The fireballs and sonic booms that are in the air (`0x24252`).
 
 use super::{
     Camera, Effect, Fighter,
     effects::{Effects, FIREBALL, Hit},
+    fighter::Style,
     hit,
     hit::Anchor,
 };
@@ -17,11 +18,19 @@ use crate::{
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
 const VELOCITIES: u32 = 0x2_4362;
-/// Animation of each strength.
-const ANIMATIONS: u32 = 0x2_4402;
-const BOXES: u32 = 0x2_49C0;
-/// Where it appears, from the player.
-const START: (i16, i16) = (0x50, 0x38);
+
+/// What is not the same in both.
+struct Shape {
+    /// Animation of each strength.
+    animations: u32,
+    boxes: u32,
+    /// Where it appears, from the player.
+    start: (i16, i16),
+}
+
+const FIREBALL_SHAPE: Shape = Shape { animations: 0x2_4402, boxes: 0x2_49C0, start: (0x50, 0x38) };
+const SONIC_BOOM_SHAPE: Shape =
+    Shape { animations: 0x2_45B8, boxes: 0x2_4A58, start: (0x40, 0x32) };
 
 /// Parts of the life of a projectile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,11 +52,13 @@ enum Stop {
     Clash,
 }
 
-/// A fireball.
+/// A fireball or a sonic boom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projectile {
     /// The player who threw it, 0 or 1.
     pub owner: u8,
+    /// Who throws ones like this.
+    style: Style,
     /// 0 to 2.
     pub strength: u8,
     /// Horizontal position in the stage, with 16 fractional bits.
@@ -105,17 +116,24 @@ impl Projectile {
         Anchor { x: self.pixel_x(), y: self.pixel_y(), faces_right: self.faces_right }
     }
 
+    fn shape(&self) -> &'static Shape {
+        match self.style {
+            Style::Ryu => &FIREBALL_SHAPE,
+            Style::Guile => &SONIC_BOOM_SHAPE,
+        }
+    }
+
     fn appear(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
         self.phase = Phase::Flying;
         self.on_screen = true;
-        let ahead = if self.faces_right { START.0 } else { -START.0 };
-        self.x += i32::from(ahead) << 16;
-        self.y += i32::from(START.1) << 16;
-        let address = ANIMATIONS + 2 * u32::from(self.strength);
+        let &Shape { animations, start: (x, y), .. } = self.shape();
+        self.x += i32::from(if self.faces_right { x } else { -x }) << 16;
+        self.y += i32::from(y) << 16;
+        let address = animations + 2 * u32::from(self.strength);
         let first = program.u16(address).ok_or(DataError { address })?;
-        self.pose = Pose::read(program, ANIMATIONS + u32::from(first))?;
+        self.pose = Pose::read(program, animations + u32::from(first))?;
         self.timer = self.pose.duration;
-        self.red = rng.next() == 0;
+        self.red = self.style == Style::Ryu && rng.next() == 0;
         Ok(())
     }
 
@@ -139,9 +157,10 @@ impl Projectile {
 
     /// Whether it touches another one (`0x7D56A`). They use the boxes that keep players apart.
     fn meets(&self, program: &Program, other: &Self) -> Result<bool, DataError> {
-        let table = BoxTable::at(BOXES);
-        let own =
-            |one: &Self| table.get(program, BoxKind::Push, one.pose.boxes[BoxKind::Push as usize]);
+        let own = |one: &Self| {
+            let index = one.pose.boxes[BoxKind::Push as usize];
+            BoxTable::at(one.shape().boxes).get(program, BoxKind::Push, index)
+        };
         let (Some(one), Some(two)) = (own(self)?, own(other)?) else { return Ok(false) };
         Ok(hit::overlap((self.anchor(), one), (other.anchor(), two)).is_some())
     }
@@ -152,7 +171,7 @@ impl Projectile {
         victim: &mut Fighter,
         rng: &mut Rng,
     ) -> Result<Option<Hit>, DataError> {
-        hit::test_projectile(program, BoxTable::at(BOXES), self, victim, rng)
+        hit::test_projectile(program, BoxTable::at(self.shape().boxes), self, victim, rng)
     }
 }
 
@@ -176,6 +195,7 @@ impl Projectiles {
         self.used += 1;
         self.places[place] = Some(Projectile {
             owner: owner.player,
+            style: owner.character.style,
             strength: owner.strength,
             x: owner.x,
             y: owner.y,

@@ -2,7 +2,9 @@
 
 use super::{
     World,
+    guile::Charge,
     hit::Anchor,
+    hurt::Toss,
     input, mirror,
     motion::{self, Followed, Motion},
     special::{Special, SpecialPhase},
@@ -14,6 +16,8 @@ use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders};
 const WALK_TABLE: u32 = 0x2_D1E6;
 /// Jumps: 4 per character, 8 bytes each.
 const JUMP_TABLE: u32 = 0x2_D066;
+/// How a player falls from the height where a hit left them.
+const FALL_GRAVITY: i16 = 0x48;
 /// Times between random numbers when standing still.
 const STILL_TABLE: u32 = 0x2_87A0;
 
@@ -24,15 +28,29 @@ pub struct Character {
     pub index: u8,
     /// Address of the table of animations.
     actions: u32,
+    /// Who else moves in the same way.
+    pub(super) style: Style,
+}
+
+/// How a character attacks. Everything else is data in the ROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Style {
+    /// Ryu and Ken.
+    Ryu,
+    Guile,
 }
 
 /// Ryu.
-pub const RYU: Character = Character { index: 0, actions: 0x7_6BF6 };
+pub const RYU: Character = Character { index: 0, actions: 0x7_6BF6, style: Style::Ryu };
 /// Ken.
-pub const KEN: Character = Character { index: 4, actions: 0x5_D136 };
+pub const KEN: Character = Character { index: 4, actions: 0x5_D136, style: Style::Ryu };
+/// Guile.
+pub const GUILE: Character = Character { index: 3, actions: 0x6_27C2, style: Style::Guile };
 /// Made-up character of the tests.
 #[cfg(test)]
-pub(super) const TEST: Character = Character { index: 0, actions: 0x100 };
+pub(super) const TEST: Character = Character { index: 0, actions: 0x100, style: Style::Ryu };
+#[cfg(test)]
+pub(super) const TEST_GUILE: Character = Character { style: Style::Guile, ..TEST };
 
 /// Actions of the table of animations.
 #[derive(Clone, Copy)]
@@ -48,6 +66,8 @@ pub(super) enum Action {
     Land = 5,
     Turn = 6,
     TurnCrouching = 7,
+    /// Falling after a hit on the ground.
+    Drop = 8,
     Guard = 9,
     GuardEnd = 10,
     GuardLow = 11,
@@ -61,6 +81,10 @@ pub(super) enum Action {
     Dizzy = 21,
     KnockedInAir = 22,
     Thrown = 24,
+    /// Hit by a flash kick.
+    Launched = 25,
+    /// Thrown against the floor.
+    Slammed = 27,
     /// The time ended.
     Regret = 30,
     Held = 31,
@@ -73,7 +97,7 @@ pub(super) enum Action {
     /// Variants: 2 per strength, for straight and diagonal jumps.
     JumpPunch = 36,
     JumpKick = 37,
-    /// Variants of the special moves: one per strength.
+    /// Variants of the special moves: one per strength. From here on, the ones of Ryu and Ken.
     Fireball = 38,
     DragonPunch = 39,
     /// Variants: rising, falling and, one per strength, spinning.
@@ -82,6 +106,21 @@ pub(super) enum Action {
     Victory = 41,
     /// Variants: with punch and with kick.
     Throw = 42,
+}
+
+/// Actions of Guile that are not at the same place as those of Ryu.
+#[derive(Clone, Copy)]
+pub(super) enum GuileAction {
+    /// One variant per strength.
+    SonicBoom = 38,
+    FlashKick = 39,
+    /// Two variants.
+    Victory = 40,
+    /// Variants: with punch and with kick.
+    AirThrow = 41,
+    /// On the floor, still holding the opponent, after each of them.
+    Crash = 42,
+    Slam = 43,
 }
 
 /// What a player is doing.
@@ -175,6 +214,21 @@ pub enum Attack {
     Crouching,
     /// Holding the opponent.
     Throw(ThrowPhase),
+    /// Holding the opponent, after jumping. Only Guile does it.
+    AirThrow(AirThrowPhase),
+}
+
+/// Parts of a throw in the air.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AirThrowPhase {
+    /// In the air with the opponent.
+    Hold,
+    /// In the air, without the opponent.
+    Fall,
+    /// On the floor with the opponent.
+    Crash,
+    /// On the floor, without the opponent.
+    End,
 }
 
 /// Parts of a throw.
@@ -315,10 +369,20 @@ pub struct Fighter {
     pub(super) grip: Grip,
     /// They were dizzy when the opponent held them.
     pub(super) held_dizzy: bool,
+    /// The attack of Guile, as a variant of the action.
+    pub(super) variant: u8,
+    /// Steps since the attack of Guile started. It goes on if something else cuts it.
+    pub(super) attack_steps: u8,
+    /// Of the special move of Guile that is going on.
+    pub(super) special_strength: u8,
+    /// The sonic boom and the flash kick.
+    pub(super) charges: [Charge; 2],
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
     pub(super) special_velocity: (i32, i32),
     /// Turns left of a hurricane kick, or steps without moving after a fireball.
     pub(super) special_timer: u8,
+    /// How they fly after a throw.
+    pub(super) toss: Toss,
     /// Damage of a throw, taken on touching the ground.
     pub(super) throw_damage: i16,
     /// How far from its place it is drawn while it shakes after a hit.
@@ -416,8 +480,13 @@ impl Fighter {
             close: false,
             grip: Grip::None,
             held_dizzy: false,
+            variant: 0,
+            attack_steps: 0,
+            special_strength: 0,
+            charges: [Charge::default(); 2],
             special_velocity: (0, 0),
             special_timer: 0,
+            toss: Toss::Normal,
             throw_damage: 0,
             shaking: 0,
             shake: 0,
@@ -526,22 +595,17 @@ impl Fighter {
         if world.waiting && self.pose == Pose::default() {
             return self.show_standing(world);
         }
-        let free = world.outcome.is_none()
-            && !world.waiting
-            && !self.airborne
-            && !world.throwing
-            && !matches!(self.state, State::Special { .. } | State::Hurt(_) | State::Thrown(_))
-            && self.health == self.settled_health
-            && !self.blocked
-            && self.cancel_timer > 0;
+        let free = self.is_free(world) && self.cancel_timer > 0;
         let buttons = world.buttons;
-        let motions = &mut self.motions;
         let program = world.program;
         let fireball = world.projectiles.of(self.player).is_none();
-        let followed = if self.scene_ended {
+        let followed = if self.character.style == Style::Guile {
+            self.follow_charges(world)?;
+            Followed::default()
+        } else if self.scene_ended {
             Followed::default()
         } else {
-            motion::follow(program, motions, buttons, free, fireball, world.rng)?
+            motion::follow(program, &mut self.motions, buttons, free, fireball, world.rng)?
         };
         if world.waiting {
             return self.advance_pose(program);
@@ -583,6 +647,17 @@ impl Fighter {
         }
         self.forget_stun();
         self.settle(world)
+    }
+
+    /// A special move could start (`0x2E4A`).
+    pub(super) fn is_free(&self, world: &World) -> bool {
+        world.outcome.is_none()
+            && !world.waiting
+            && !self.airborne
+            && !world.throwing
+            && !matches!(self.state, State::Special { .. } | State::Hurt(_) | State::Thrown(_))
+            && self.health == self.settled_health
+            && !self.blocked
     }
 
     /// Stops at the edges of the screen (`0x2D98`), and with them who they hold or who holds
@@ -878,6 +953,15 @@ impl Fighter {
         self.show(world.program, Action::Jump, variant)
     }
 
+    /// Falls from where they are (`0x2CF2E`).
+    pub(super) fn drop_down(&mut self, world: &World) -> Result<(), DataError> {
+        self.state = State::Jump(JumpPhase::Air);
+        self.airborne = true;
+        self.velocity = (0, 0);
+        self.deceleration = (0, FALL_GRAVITY);
+        self.show(world.program, Action::Drop, 0)
+    }
+
     fn advance_jump(
         &mut self,
         world: &mut World,
@@ -894,10 +978,18 @@ impl Fighter {
                 Ok(())
             }
             JumpPhase::Air => {
-                if self.attack_in_air(world)? {
+                if self.attack_in_air(world, opponent)? {
+                    if matches!(self.state, State::Attack { .. }) {
+                        // A throw, which starts now.
+                        if self.hitstop > 0 {
+                            self.hitstop -= 1;
+                            return Ok(());
+                        }
+                        self.move_in_air();
+                        return self.advance_pose(world.program);
+                    }
                     self.state = State::Jump(JumpPhase::Attack);
                     self.attacking = true;
-                    world.sounds.push(orders::SWING + u16::from(self.strength));
                     self.fly_unless_frozen(world)
                 } else {
                     self.fly(world)
@@ -906,6 +998,20 @@ impl Fighter {
             JumpPhase::Attack => self.fly_unless_frozen(world),
             JumpPhase::Landing(left) => self.land(world, opponent, left),
         }
+    }
+
+    /// Touches the ground after a move in the air (`0x2AE06`).
+    pub(super) fn land_on_feet(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.attacking = false;
+        self.airborne = false;
+        world.sounds.push(orders::LAND);
+        self.show(world.program, Action::Land, 0)?;
+        self.state = State::Jump(JumpPhase::Landing(7));
+        self.land(world, opponent, 7)
     }
 
     /// Back on the ground (`0x2B10E`).
@@ -997,22 +1103,32 @@ impl Fighter {
         action: Action,
         variant: u8,
     ) -> Result<(), DataError> {
-        self.show_entry(program, 2 * action as u16, variant)
+        self.show_entry(program, 2 * action as u16, variant).map(drop)
     }
 
-    /// Shows the action at an offset of the table.
+    pub(super) fn show_guile(
+        &mut self,
+        program: &Program,
+        action: GuileAction,
+        variant: u8,
+    ) -> Result<(), DataError> {
+        self.show_entry(program, 2 * action as u16, variant).map(drop)
+    }
+
+    /// Shows the action at an offset of the table. Returns the offset of the pose from the list of
+    /// the action.
     pub(super) fn show_entry(
         &mut self,
         program: &Program,
         offset: u16,
         variant: u8,
-    ) -> Result<(), DataError> {
+    ) -> Result<u16, DataError> {
         let actions = self.character.actions;
         let list = actions + u32::from(word(program, actions + u32::from(offset))?);
-        let first = list + u32::from(word(program, list + 2 * u32::from(variant))?);
-        self.pose = Pose::read(program, first)?;
+        let first = word(program, list + 2 * u32::from(variant))?;
+        self.pose = Pose::read(program, list + u32::from(first))?;
         self.timer = self.pose.duration;
-        Ok(())
+        Ok(first)
     }
 
     /// Changes to the matching pose of another animation, without starting its time again.

@@ -5,6 +5,7 @@ use crate::{
     controls::{ACTIONS, Device, FIRST_ATTACK, PadButton},
     settings::Settings,
 };
+use fightnow_core::game::OPPONENTS;
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -44,6 +45,7 @@ pub struct Text {
 enum Item {
     Play,
     Players,
+    Opponent,
     Controls,
     Volume,
     Fullscreen,
@@ -52,9 +54,10 @@ enum Item {
     Quit,
 }
 
-const ITEMS: [Item; 8] = [
+const ITEMS: [Item; 9] = [
     Item::Play,
     Item::Players,
+    Item::Opponent,
     Item::Controls,
     Item::Volume,
     Item::Fullscreen,
@@ -62,6 +65,8 @@ const ITEMS: [Item; 8] = [
     Item::Rom,
     Item::Quit,
 ];
+/// Names of the [`OPPONENTS`].
+const NAMES: [&str; OPPONENTS.len()] = ["Ken", "Guile"];
 const VOLUME_STEP: u32 = 10;
 
 /// Rows of the page of the controls after the [`ACTIONS`].
@@ -142,6 +147,7 @@ impl Menu {
             (Press::Down, _) => self.row = (self.row + 1) % ITEMS.len(),
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
             (_, Item::Players) => settings.controls.two ^= true,
+            (_, Item::Opponent) => settings.opponent = (settings.opponent + 1) % OPPONENTS.len(),
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
             (Press::Left, Item::Volume) => {
@@ -166,7 +172,7 @@ impl Menu {
             put(2, 2, "CONTROLS".into(), false);
             for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
                 let x = 17 + 16 * i;
-                put(x, 4, ["Ryu", "Ken"][player].into(), false);
+                put(x, 4, ["Ryu", NAMES[settings.opponent]][player].into(), false);
                 let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
                 put(x, 5, kind.into(), false);
                 for action in 0..ACTIONS.len() {
@@ -199,6 +205,7 @@ impl Menu {
                 Item::Play => "Play (choose the ROM set first)".into(),
                 Item::Players if settings.controls.two => "Players: two".into(),
                 Item::Players => "Players: one".into(),
+                Item::Opponent => format!("Opponent: {}", NAMES[settings.opponent]),
                 Item::Controls => "Controls".into(),
                 Item::Volume => format!("Volume: {}", settings.volume),
                 Item::Fullscreen if settings.fullscreen => "Full screen: yes".into(),
@@ -208,7 +215,7 @@ impl Menu {
                 Item::Rom => "Choose the ROM set".into(),
                 Item::Quit => "Quit".into(),
             };
-            put(2, 5 + 2 * i, text, i == self.row);
+            put(2, 4 + 2 * i, text, i == self.row);
         }
         for (y, line) in (21..24).zip(wrap(&self.message, SIZE.0 - 4)) {
             put(2, y, line, false);
@@ -258,9 +265,11 @@ mod tests {
         assert_eq!(press(&mut menu, Press::Accept), Some(Request::Quit));
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         press(&mut menu, Press::Right);
+        press(&mut menu, Press::Down);
+        press(&mut menu, Press::Right);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
-        assert_eq!((settings.controls.two, settings.volume), (true, 70));
+        assert_eq!((settings.controls.two, settings.opponent, settings.volume), (true, 1, 70));
         assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
     }
 

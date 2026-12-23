@@ -3,8 +3,8 @@
 
 use fightnow_core::{
     fight::{
-        Attack, Camera, DefeatPhase, Fight, Fighter, JumpPhase, KEN, Outcome, RYU, SpecialPhase,
-        State, VictoryPhase,
+        Attack, Camera, DefeatPhase, Fight, Fighter, GUILE, JumpPhase, KEN, Outcome, RYU,
+        SpecialPhase, State, VictoryPhase,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -59,6 +59,7 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         let name = |field| format!("p{player}_{field}");
         let character = match row.number(&name("character"))? {
             0 => RYU,
+            3 => GUILE,
             4 => KEN,
             other => return Err(format!("character {other} is not supported")),
         };
@@ -106,12 +107,12 @@ fn state_number(state: State) -> u32 {
         State::Guard { crouching, ending } => {
             0x0800 + 4 * u32::from(crouching) + 2 * u32::from(ending)
         }
-        State::Attack { kind: Attack::Throw(_), .. } => 0x0A00,
+        State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. } => 0x0A00,
         State::Attack { started, .. } => 0x0A00 + 2 * u32::from(started),
         State::Special { phase, .. } => {
             0x0C00
                 + match phase {
-                    SpecialPhase::Start => 0,
+                    SpecialPhase::Start | SpecialPhase::Aim => 0,
                     SpecialPhase::End => 4,
                     _ => 2,
                 }
@@ -163,11 +164,15 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
         check(name("facing"), fighter.faces_right.into(), row.number(&name("facing"))?);
         let whole = !matches!(
             fighter.state,
-            State::Hurt(_) | State::Thrown(_) | State::Attack { kind: Attack::Throw(_), .. }
+            State::Hurt(_)
+                | State::Thrown(_)
+                | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
         let state = match row.hex(&name("state"))? {
             // On the floor after a throw.
             0x0202 if fighter.state == State::Defeated(DefeatPhase::Down) => 0x0004,
+            // Knocked out by a flash kick.
+            state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             state => state & if whole { 0xFFFF } else { 0xFF00 },
         };
         check(name("state"), state_number(fighter.state).into(), state.into());
@@ -292,7 +297,7 @@ fn doing(state: State) -> usize {
         State::Jump(_) => 2,
         State::Turn { .. } => 3,
         State::Guard { .. } => 4,
-        State::Attack { kind: Attack::Throw(_), .. } => 6,
+        State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. } => 6,
         State::Attack { .. } => 5,
         State::Special { .. } => 7,
         State::Hurt(_) | State::Thrown(_) => 8,
@@ -440,8 +445,8 @@ mod tests {
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
         assert_eq!(check("1,020406,,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(
-            check("2,02040a,,0,3,0000"),
-            Err("frame 2: character 3 is not supported".into())
+            check("2,02040a,,0,1,0000"),
+            Err("frame 2: character 1 is not supported".into())
         );
         assert_eq!(
             check("3,02040a,,0,0,0400"),

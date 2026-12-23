@@ -1,7 +1,7 @@
 //! Special moves: the fireball, the hurricane kick and the dragon punch (`0x32CC0`).
 
 use super::{
-    Fighter, JumpPhase, State, World,
+    Fighter, World,
     fighter::{Action, State::Special as Doing},
 };
 use crate::{DataError, sound::orders};
@@ -16,7 +16,7 @@ const DRAG: i32 = 0x8000;
 /// Steps without throwing after a hurricane kick.
 const THROW_WAITS: u32 = 0x3_2FAA;
 
-/// The special moves of Ryu and Ken.
+/// The special moves: those of Ryu and Ken, and then those of Guile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Special {
     /// Hadouken.
@@ -25,6 +25,10 @@ pub enum Special {
     HurricaneKick,
     /// Shoryuken.
     DragonPunch,
+    /// Guile's projectile.
+    SonicBoom,
+    /// Guile's jump, also called somersault kick.
+    FlashKick,
 }
 
 /// Parts of a special move. None of them has all.
@@ -32,6 +36,8 @@ pub enum Special {
 pub enum SpecialPhase {
     /// Decided, but not shown yet.
     Start,
+    /// Before throwing the sonic boom.
+    Aim,
     /// Before throwing the fireball or leaving the ground.
     Prepare,
     /// Going up. A dragon punch stops moving forward before it stops going up.
@@ -68,6 +74,8 @@ impl Fighter {
             Special::Fireball => self.advance_fireball(world, opponent, phase),
             Special::HurricaneKick => self.advance_hurricane(world, opponent, phase),
             Special::DragonPunch => self.advance_dragon(world, opponent, phase),
+            Special::SonicBoom => self.advance_sonic_boom(world, opponent, phase),
+            Special::FlashKick => self.advance_flash_kick(world, opponent, phase),
         }
     }
 
@@ -201,12 +209,7 @@ impl Fighter {
                 if self.touches_ground() {
                     let address = THROW_WAITS + u32::from(world.rng.next() % 16);
                     self.throw_wait = program.u8(address).ok_or(DataError { address })?;
-                    self.airborne = false;
-                    self.attacking = false;
-                    world.sounds.push(orders::LAND);
-                    self.show(program, Action::Land, 0)?;
-                    self.state = State::Jump(JumpPhase::Landing(7));
-                    return self.land(world, opponent, 7);
+                    return self.land_on_feet(world, opponent);
                 }
             }
         }

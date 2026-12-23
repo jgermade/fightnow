@@ -31,6 +31,8 @@ pub(crate) const ROUND: u16 = 0x5F;
 pub(crate) const FIRST_ROUND: u16 = 0x60;
 /// The last round has another name, and after it comes [`ROUND`].
 pub(crate) const FINAL: u16 = 0x69;
+/// Shout of a sonic boom.
+pub(crate) const SONIC_BOOM: u16 = 0x70;
 /// Shout of a dragon punch.
 pub(crate) const DRAGON_PUNCH: u16 = 0x6A;
 /// Shout of a hurricane kick.

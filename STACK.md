@@ -9,7 +9,7 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 *Super Street Fighter II* and *Street Fighter Alpha 3* come later.
 
-## Stack (planned; so far: MAME tooling, a viewer, and the fight between Ryu and Ken, with its sound, for the desktop and the web)
+## Stack (planned; so far: MAME tooling, a viewer, and the fight of Ryu against Ken or Guile, with its sound, for the desktop and the web)
 
 | Piece | Choice |
 |---|---|
@@ -133,4 +133,4 @@ make up               # to try it, at http://localhost:8000
 - **Games are closed one at a time**, in the order of the plan. Work on the next one can start
   before when it is convenient, for example because they share logic: say why in the record.
 - **One character at a time**, each compared with MAME before the next. Phase 4 is closed with
-  Ryu and Ken.
+  Ryu and Ken, and Guile came next.

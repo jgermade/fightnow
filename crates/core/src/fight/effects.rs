@@ -13,6 +13,8 @@ const SPARK_STARTS: u32 = 0x1_F7B2;
 /// Kinds of spark that are not the strength of a hit.
 pub(super) const BLOCKED: u8 = 3;
 pub(super) const FIREBALL: u8 = 4;
+/// The spark of the strongest hits.
+pub(super) const HIT_STRONG: u8 = 2;
 /// Palettes of the sparks of each player.
 const SPARK_PALETTES: [u16; 2] = [0xB, 0xE];
 

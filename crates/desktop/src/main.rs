@@ -9,8 +9,8 @@ mod sound;
 
 use controls::PadButton;
 use fightnow_core::{
-    fight::input,
-    game::{Game, View},
+    fight::{Character, input},
+    game::{Game, OPPONENTS, View},
     rom::RomSet,
 };
 use menu::{Menu, Press, Request};
@@ -64,11 +64,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_game(path: &Path) -> Result<Game, String> {
+fn load_game(path: &Path, opponent: Character) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let data = fs::read(path).map_err(|e| context(&e))?;
     let rom = RomSet::from_zip(&data).map_err(|e| context(&e))?;
-    Game::new(rom).map_err(|e| context(&e))
+    Game::new(rom, opponent).map_err(|e| context(&e))
 }
 
 /// Where the ROM set can be when nobody says it.
@@ -123,7 +123,7 @@ impl App {
     }
 
     fn open_rom(&mut self, path: &Path) {
-        match load_game(path) {
+        match load_game(path, OPPONENTS[self.settings.opponent]) {
             Ok(game) => {
                 self.game = Some(game);
                 self.menu.message.clear();
@@ -409,6 +409,16 @@ fn run() -> Result<(), Failure> {
         if changed {
             view = app.view();
             (texture, picture) = screen(view)?;
+        }
+        let opponent = OPPONENTS[app.settings.opponent];
+        if !app.paused
+            && let Some(game) = &mut app.game
+            && game.opponent() != opponent
+            && let Err(error) = game.set_opponent(opponent)
+        {
+            app.menu.message = error.to_string();
+            app.game = None;
+            app.pause();
         }
         while pending >= frame {
             pending -= frame;

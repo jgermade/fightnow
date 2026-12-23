@@ -1,7 +1,7 @@
 //! Plays with the user's ROM set. Ignored when the set is not there.
 
 use fightnow_core::{
-    fight::input,
+    fight::{GUILE, KEN, input},
     game::{Game, SCREEN, View},
     rom::RomSet,
 };
@@ -10,7 +10,8 @@ use fightnow_core::{
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn ryu_moves_to_the_right() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
-    let mut game = Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
     let mut walk = |frames| {
         (0..frames).for_each(|_| game.step(input::RIGHT.into()).unwrap());
         game.fight().fighters[0].pixel_x()
@@ -27,7 +28,8 @@ fn ryu_moves_to_the_right() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn the_stage_fills_the_screen() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
-    let mut game = Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
     let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
     // From one end of the stage to the other.
     for side in [input::LEFT, input::RIGHT] {
@@ -45,7 +47,8 @@ fn the_stage_fills_the_screen() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn a_wide_view_adds_the_sides() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
-    let mut game = Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
     let wide = View::Wide.size();
     let (mut picture, mut wide_picture) =
         (vec![0; SCREEN.0 * SCREEN.1 * 4], vec![0; wide.0 * wide.1 * 4]);
@@ -82,7 +85,8 @@ fn a_wide_view_adds_the_sides() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn a_round_follows_a_knockout() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
-    let mut game = Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
     // Ryu walks and kicks, and Ken does nothing.
     let mut wins = Vec::new();
     for frame in 0..9000 {
@@ -99,7 +103,8 @@ fn a_round_follows_a_knockout() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn the_music_plays_in_each_round() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
-    let mut game = Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), KEN).unwrap();
     // Nobody moves: the time ends, and another round starts.
     let loudness: Vec<_> = (0..4200)
         .map(|_| {
@@ -111,4 +116,27 @@ fn the_music_plays_in_each_round() {
     // It fades after the end.
     let parts = [loudest(100..3100), loudest(3660..3680), loudest(3800..4200)];
     assert!(parts[0] > 10_000 && parts[1] < 4_000 && parts[2] > 10_000, "{parts:?}");
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn another_opponent_starts_the_game_again() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    let mut game = Game::new(rom, KEN).unwrap();
+    let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+    for _ in 0..200 {
+        game.step(0).unwrap();
+    }
+    game.set_opponent(GUILE).unwrap();
+    assert_eq!(game.fight().fighters[1].character, GUILE);
+    assert_eq!(game.fight().wins, [0, 0]);
+    // A whole round without touching anything, and the next one, are still with him.
+    for frame in 0..8000 {
+        game.step(0).unwrap();
+        if frame % 100 == 0 {
+            game.draw(View::Original, &mut picture).unwrap();
+        }
+    }
+    assert_eq!(game.fight().fighters[1].character, GUILE);
 }

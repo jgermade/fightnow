@@ -82,7 +82,7 @@
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: Ryu and Ken with all their moves.
+<p>An early prototype: Ryu against Ken or Guile, with all their moves.
   To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
@@ -106,6 +106,11 @@
   <label><input type="radio" name="players" value="1" checked> One</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
+<fieldset id="opponents">
+  <legend>Opponent</legend>
+  <label><input type="radio" name="opponent" value="0" checked> Ken</label>
+  <label><input type="radio" name="opponent" value="1"> Guile</label>
+</fieldset>
 <label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
   the same</label>
 <label id="volume">Volume <input type="range" min="0" max="100" value="100"></label>
@@ -118,6 +123,8 @@
   button when close.</p>
 <p>Special moves, facing right: ↓ ↘ → and punch for a fireball, → ↓ ↘ and punch for a dragon
   punch, and ↓ ↙ ← and kick for a hurricane kick. Facing left, the other way around.</p>
+<p>Guile's are different: hold ← for a second, then → and punch for a sonic boom, and hold ↓ for a
+  second, then ↑ and kick for a flash kick.</p>
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
 <p>On a phone or a tablet, the controls are on the screen, and they are for Ryu.</p>
@@ -170,13 +177,26 @@ const failure = () => new TextDecoder().decode(
   new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
 
 // Who uses what: the player, and a set of keys or the gamepad of a player. With two players and
-// one gamepad, it is for Ken, and Ryu has the keyboard.
+// one gamepad, it is for the opponent, and Ryu has the keyboard.
 const SETUPS = {
   one: [[0, "keys", 0], [0, "pads", 0]],
   keyboard: [[0, "keys", 1], [1, "keys", 2]],
   "keyboard-pad": [[0, "keys", 0], [1, "pads", 1]],
   pads: [[0, "pads", 0], [1, "pads", 1]],
 };
+// In the order of the game.
+const OPPONENTS = ["Ken", "Guile"];
+let opponent = kept("opponent", value => Number.isInteger(value) && value in OPPONENTS, 0);
+const opponents = document.getElementById("opponents");
+opponents.querySelector(`[value="${opponent}"]`).checked = true;
+core.set_opponent(opponent);
+opponents.addEventListener("change", event => {
+  opponent = Number(event.target.value);
+  keep("opponent", opponent);
+  event.target.blur(); // the arrows are for playing
+  if (!core.set_opponent(opponent)) { status.textContent = failure(); running = false; }
+  showControls();
+});
 const mode = document.getElementById("mode");
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
 let keys = 0, bindings, setup;
@@ -202,7 +222,7 @@ function showControls() {
       [code, ACTIONS[i] << player * SECOND_PLAYER])));
   document.getElementById("controls").replaceChildren(...SETUPS[setup].map(([player, kind, set]) => {
     const row = document.createElement("tr"), name = document.createElement("th");
-    name.textContent = ["Ryu", "Ken"][player] + (kind === "pads" ? ", gamepad" : "");
+    name.textContent = ["Ryu", OPPONENTS[opponent]][player] + (kind === "pads" ? ", gamepad" : "");
     row.append(name, ...COLUMNS.map(actions => {
       const cell = document.createElement("td");
       if (kind === "pads" && actions[0] < FIRST_ATTACK) cell.textContent = "Stick or pad";
