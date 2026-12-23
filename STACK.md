@@ -8,12 +8,12 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned; so far: MAME tooling, a viewer, and a web prototype with the fight between Ryu and Ken and its sound)
+## Stack (planned; so far: MAME tooling, a viewer, and the fight between Ryu and Ken, with its sound, for the desktop and the web)
 
 | Piece | Choice |
 |---|---|
 | Core simulation | Rust, no platform dependencies |
-| Desktop | SDL3 |
+| Desktop | SDL3, with the crate `sdl3`, which compiles SDL and leaves it inside of the program. `LICENSE-sdl3.txt` goes with it |
 | Web | WebAssembly and browser APIs, without SDL3 or Emscripten |
 | FM synthesis (YM2151) | The part of [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) that it needs, translated to Rust. `LICENSE-ymfm.txt` goes with every package |
 | Sound board (Z80, OKI MSM6295) | Emulated |
@@ -22,6 +22,9 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 
 `make install` prepares the toolchain and `make test` runs what follows under *Rust* and *Web*
 (the latter only with the user's set). `make build` leaves everything in `dist/`.
+
+SDL3 is compiled from source, which needs CMake and a C compiler. On Linux it also needs the
+headers of X11, Wayland, ALSA and others: `make install-sdl` installs them on Debian and Ubuntu.
 
 ### Rust
 
@@ -62,7 +65,20 @@ the game draws (`RECORD/2026-12-22.hud`).
 
 `compare_sound.sh` checks what the program of the sound board writes to its chips, and when. The
 orders that the fight sends to the board are checked by `compare_steps.sh`, step by step. See
-`RECORD/2026-12-23.sound`.
+`RECORD/2026-12-23.sound`. It can fail once in many scripts without an error of ours: when an
+order comes a few microseconds before a write of the board, MAME can run its processors in
+another order than its log says. Then the write that differs is next to an order in the log.
+
+### Desktop
+
+```bash
+make play                                                  # with roms/sf2.zip
+cargo run --release -p fightnow-desktop -- path/to/sf2.zip
+```
+
+Escape or the start button open the menu. The settings are in `settings.txt`, in the folder that
+the system has for them: on Linux, `~/.local/share/fightnow/fightnow`. There are no automatic
+tests of the window; `RECORD/2026-12-23.desktop-and-controls` says how it was tried without one.
 
 ### Viewer
 

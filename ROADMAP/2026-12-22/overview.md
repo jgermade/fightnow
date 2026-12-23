@@ -107,9 +107,11 @@ therefore needed from this phase on, as the only exception to "Ryu first".)*
 - [x] One stage, HUD, rounds and two players. (See the records of the
       [stage](../../RECORD/2026-12-22.stage.completed.md) and the
       [HUD](../../RECORD/2026-12-22.hud.completed.md).)
-- [ ] Controllers, remapping and web build.
+- [x] Controllers, remapping, web build with controls on the screen for phones, and desktop
+      version ([record](../../RECORD/2026-12-23.desktop-and-controls.completed.md)).
 
-**Done when:** a full match can be played on desktop and in the browser.
+**Done when:** a full match can be played on desktop and in the browser. *(Met on 2026-12-23,
+with Ryu against Ken.)*
 
 ### 5. Widescreen and mods
 
@@ -155,7 +157,8 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the desktop version with SDL3, and remapping the controls (phase 4). The
+**Next:** phase 5, with the wider field of view first. The [desktop version and the
+controls](../../RECORD/2026-12-23.desktop-and-controls.completed.md), the
 [sound](../../RECORD/2026-12-23.sound.completed.md), the
 [HUD](../../RECORD/2026-12-22.hud.completed.md), the
 [stage](../../RECORD/2026-12-22.stage.completed.md), what follows a knockout and the clock are

@@ -21,6 +21,8 @@ pub(crate) const THROW: u16 = 0x47;
 pub(crate) const WINNER_NAME: u16 = 0x52;
 /// ...and that they win.
 pub(crate) const WINS: u16 = 0x53;
+/// A voice, for who wins a round without losing health (`0x2059C`).
+pub(crate) const PERFECT: u16 = 0x55;
 /// `FIGHT`.
 pub(crate) const FIGHT: u16 = 0x56;
 /// `ROUND`, and then its number.

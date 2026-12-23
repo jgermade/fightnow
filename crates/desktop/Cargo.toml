@@ -1,0 +1,17 @@
+[package]
+name = "fightnow-desktop"
+description = "The game for Linux, macOS and Windows, with SDL3"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fightnow"
+path = "src/main.rs"
+
+[dependencies]
+fightnow-core = { path = "../core" }
+sdl3 = { version = "0.23.0", features = ["build-from-source-static"] }
+
+[lints]
+workspace = true

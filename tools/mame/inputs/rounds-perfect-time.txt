@@ -1,0 +1,10 @@
+# Ken (2P) hits Ryu (1P) once, and then nobody does anything until the time ends. Ken has all
+# the health. Run at least 7000 frames.
+700 705 coin1
+720 725 coin1
+1000 1005 start1
+1000 1005 start2
+1150 1153 p1_lp
+1160 1163 p2_lp
+1840 1900 p2_left
+1910 1913 p2_mk

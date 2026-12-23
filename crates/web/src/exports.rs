@@ -2,14 +2,17 @@
 //! Pointers stop being valid when a function that changes the same buffer is called.
 #![allow(unsafe_code)]
 
-use crate::demo::{Demo, SCREEN};
-use fightnow_core::{rom::RomSet, sound::SAMPLE_RATE};
+use fightnow_core::{
+    game::{Game, SCREEN},
+    rom::RomSet,
+    sound::SAMPLE_RATE,
+};
 use std::cell::RefCell;
 
 #[derive(Default)]
 struct State {
     upload: Vec<u8>,
-    demo: Option<Demo>,
+    game: Option<Game>,
     picture: Vec<u8>,
     sound: Vec<i16>,
     error: String,
@@ -34,15 +37,15 @@ pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
     })
 }
 
-/// Reads the uploaded zip and starts the demo.
+/// Reads the uploaded zip and starts the game.
 #[unsafe(no_mangle)]
 pub extern "C" fn load_rom() -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let demo = RomSet::from_zip(&data)
+        let game = RomSet::from_zip(&data)
             .map_err(|e| e.to_string())
-            .and_then(|rom| Demo::new(rom).map_err(|e| e.to_string()));
-        let result = demo.map(|demo| state.demo = Some(demo));
+            .and_then(|rom| Game::new(rom).map_err(|e| e.to_string()));
+        let result = game.map(|game| state.game = Some(game));
         finish(state, result)
     })
 }
@@ -52,10 +55,10 @@ pub extern "C" fn load_rom() -> u32 {
 pub extern "C" fn frame(inputs: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         state.picture.resize(SCREEN.0 * SCREEN.1 * 4, 0);
-        let result = match &mut state.demo {
-            Some(demo) => {
-                let result = demo.step(inputs).and_then(|()| demo.draw(&mut state.picture));
-                state.sound = demo.take_samples();
+        let result = match &mut state.game {
+            Some(game) => {
+                let result = game.step(inputs).and_then(|()| game.draw(&mut state.picture));
+                state.sound = game.take_samples();
                 result
             }
             None => return finish(state, Err("no ROM loaded".into())),
@@ -100,11 +103,11 @@ pub extern "C" fn error_length() -> usize {
     STATE.with_borrow(|state| state.error.len())
 }
 
-/// See [`Demo::self_check`]. Returns 0 on error.
+/// See [`Game::self_check`]. Returns 0 on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn self_check() -> u32 {
     STATE.with_borrow_mut(|state| {
-        state.demo.as_mut().and_then(|demo| demo.self_check().ok()).unwrap_or(0)
+        state.game.as_mut().and_then(|game| game.self_check().ok()).unwrap_or(0)
     })
 }
 

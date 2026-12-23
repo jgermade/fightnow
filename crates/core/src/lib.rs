@@ -12,6 +12,7 @@ pub mod animation;
 pub mod boxes;
 pub mod checksum;
 pub mod fight;
+pub mod game;
 pub mod hud;
 pub mod inflate;
 pub mod palette;

@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: make install
+      - run: make install install-sdl
       - run: make test
 
   native:
@@ -32,12 +32,15 @@ jobs:
           - { os: windows-latest, name: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     env:
-      NAME: fightnow-viewer-${{ matrix.name }}
+      NAME: fightnow-${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
       - name: Install make if it is missing
         if: runner.os == 'Windows'
         run: command -v make || choco install make --yes --no-progress
+      - name: Install what SDL3 needs
+        if: runner.os == 'Linux'
+        run: make install-sdl
       - run: make install
       - run: make build-native
       - name: Pack

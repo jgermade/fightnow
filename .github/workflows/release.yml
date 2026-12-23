@@ -50,11 +50,11 @@ jobs:
           merge-multiple: true
       - name: Check the packages
         run: |
-          for package in fightnow-web.tar.gz fightnow-viewer-linux-x86_64.tar.gz \
-            fightnow-viewer-windows-x86_64.zip; do
+          for package in fightnow-web.tar.gz fightnow-linux-x86_64.tar.gz \
+            fightnow-windows-x86_64.zip; do
             [[ -s packages/$package ]] || { echo "::error::$package is missing"; exit 1; }
           done
-          if [[ ! -s packages/fightnow-viewer-macos-arm64.tar.gz ]]; then
+          if [[ ! -s packages/fightnow-macos-arm64.tar.gz ]]; then
             echo "::warning::Released without the macOS package"
             echo "Without the macOS package: its build did not finish." >> "$GITHUB_STEP_SUMMARY"
           fi

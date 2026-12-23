@@ -738,7 +738,10 @@ impl Hud {
             if tally.steps == 1 {
                 tally.left = match tally.kind {
                     0 => time.into(),
-                    1 if fighter.health >= Fighter::HEALTH => PERFECT,
+                    1 if fighter.health >= Fighter::HEALTH => {
+                        fight.sounds.insert(orders::PERFECT);
+                        PERFECT
+                    }
                     1 => fighter.health.max(0) as u16,
                     _ => 0,
                 };

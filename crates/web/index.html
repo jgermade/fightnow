@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>fightnow</title>
 <style>
   :root { color-scheme: dark; }
@@ -19,7 +19,64 @@
   fieldset { justify-self: start; border: 0; margin: 0; padding: 0; }
   legend { float: left; margin-right: 1rem; font-weight: 600; }
   #volume { display: flex; align-items: center; gap: 1rem; font-weight: 600; }
+  td { white-space: nowrap; }
+  button { font: inherit; color: inherit; background: #2a2c32; border: 1px solid #4a4d57;
+    border-radius: 4px; padding: .1rem .5rem; cursor: pointer; }
+  td button { min-width: 2rem; margin: .15rem .2rem .15rem 0; }
+  button:hover { border-color: #a5a9b4; }
   fieldset label { margin-right: 1rem; }
+  @media (max-width: 34rem) {
+    body { grid-template-columns: minmax(0, 1fr); }
+    canvas { width: 100%; }
+    table, tbody, tr { display: block; margin: 0; }
+    thead { display: none; }
+    tr { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-bottom: .8rem; }
+    #controls th { width: 100%; }
+    td button { min-width: 2.4rem; min-height: 2.2rem; }
+  }
+  #play { justify-self: start; padding: .5rem 1rem; }
+  #stage { display: contents; }
+  #touch { display: none; }
+  /* With the controls on the screen, the game uses all of it. */
+  .touch { overflow: hidden; }
+  .touch #stage { display: grid; position: fixed; inset: 0; z-index: 1; background: #000;
+    place-items: start center; touch-action: none; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; }
+  .touch canvas { width: min(100vw, 100dvh * 4 / 3);
+    margin-top: calc(env(safe-area-inset-top) + 3rem); }
+  .touch #touch { display: contents; --button: min(15vw, 4.2rem); }
+  #pad, #attacks { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 12vh);
+    touch-action: none; }
+  #pad { left: calc(env(safe-area-inset-left) + 3vw); width: calc(var(--button) * 2.7);
+    aspect-ratio: 1; border-radius: 50%; background: #ffffff1c; border: 2px solid #ffffff40;
+    box-sizing: border-box; }
+  /* A cross: each arm has its arrow. Diagonals light two. */
+  #pad i { position: absolute; width: 30%; height: 30%; display: grid; place-items: center;
+    background: #4a4d57b0; color: #eceef2; font: 600 1.3rem/1 system-ui, sans-serif;
+    pointer-events: none; }
+  #pad i:nth-child(1) { right: 5%; top: 35%;
+    border-radius: 0 .5rem .5rem 0; }
+  #pad i:nth-child(2) { left: 5%; top: 35%;
+    border-radius: .5rem 0 0 .5rem; }
+  #pad i:nth-child(3) { left: 35%; bottom: 5%; border-radius: 0 0 .5rem .5rem; }
+  #pad i:nth-child(4) { left: 35%; top: 5%; border-radius: .5rem .5rem 0 0; }
+  #pad::after { content: ""; position: absolute; left: 35%; top: 35%; width: 30%; height: 30%;
+    background: #4a4d57b0; pointer-events: none; }
+  #pad i.held { background: #ffffffb0; color: #17181b; }
+  #attacks { right: calc(env(safe-area-inset-right) + 3vw); display: grid; gap: .4rem;
+    grid-template-columns: repeat(3, var(--button)); }
+  #attacks button { width: var(--button); height: var(--button); padding: 0; border-radius: 50%;
+    border: 2px solid #ffffff59; background: #2f6fd070; font-weight: 600; pointer-events: none; }
+  #attacks button:nth-child(n + 4) { background: #c7453870; }
+  #attacks button.held { background: #ffffff8c; }
+  #screen-buttons { position: absolute; top: calc(env(safe-area-inset-top) + .3rem);
+    right: calc(env(safe-area-inset-right) + .5rem); display: flex; gap: .5rem; }
+  #screen-buttons button { min-width: 2.4rem; min-height: 2.4rem; background: #2a2c32b0; }
+  @media (orientation: landscape) {
+    .touch canvas { margin-top: 0; }
+    .touch #touch { --button: min(17vh, 9vw, 4.2rem); }
+    #pad, #attacks { bottom: calc(env(safe-area-inset-bottom) + 6vh); }
+  }
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
@@ -29,7 +86,19 @@
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
   browser.</p>
 <label>ROM set: <input type="file" id="file" accept=".zip"></label>
-<canvas id="canvas" width="384" height="224"></canvas>
+<button id="play" hidden>Play with the controls on the screen</button>
+<div id="stage">
+  <canvas id="canvas" width="384" height="224"></canvas>
+  <div id="touch">
+    <!-- In the order of ACTIONS. The last sign makes them letters and not emoji. -->
+    <div id="pad"><i>▶&#xFE0E;</i><i>◀&#xFE0E;</i><i>▼&#xFE0E;</i><i>▲&#xFE0E;</i></div>
+    <div id="attacks"></div>
+    <div id="screen-buttons">
+      <button id="fullscreen" aria-label="Full screen" hidden>⛶</button>
+      <button id="leave" aria-label="Pause and go to the settings">☰</button>
+    </div>
+  </div>
+</div>
 <fieldset id="mode">
   <legend>Players</legend>
   <label><input type="radio" name="players" value="1" checked> One</label>
@@ -37,17 +106,17 @@
 </fieldset>
 <label id="volume">Volume <input type="range" min="0" max="100" value="100"></label>
 <table>
-  <tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr>
-  <tr data-setups="one keyboard-pad"><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
-  <tr data-setups="keyboard"><th>Ryu</th><td>R D F G</td><td>W S X</td><td>Q A Z</td></tr>
-  <tr data-setups="keyboard"><th>Ken</th><td>Arrows</td><td>U I O</td><td>J K L</td></tr>
-  <tr><th id="pads"></th><td>Stick or pad</td><td>X Y RB</td><td>A B RT</td></tr>
-</table><p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
+  <thead><tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr></thead>
+  <tbody id="controls"></tbody>
+</table>
+<p><span id="help" role="status"></span> <button id="reset">Default controls</button></p>
+<p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
   button when close.</p>
 <p>Special moves, facing right: ↓ ↘ → and punch for a fireball, → ↓ ↘ and punch for a dragon
   punch, and ↓ ↙ ← and kick for a hurricane kick. Facing left, the other way around.</p>
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
+<p>On a phone or a tablet, the controls are on the screen, and they are for Ryu.</p>
 <p>A gamepad is found when you press one of its buttons.</p>
 <p>The music chip is emulated with a translation of ymfm, by Aaron Giles
   (<a href="LICENSE-ymfm.txt">license</a>).</p>
@@ -58,17 +127,35 @@ const FRAME_MS = 167680 / 1e4;
 const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
 const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
 const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
-// Keys of each player in the order of ACTIONS: one at the keyboard, and two.
+const NAMES = ["right", "left", "down", "up", "weak punch", "medium punch", "strong punch",
+  "weak kick", "medium kick", "strong kick"];
+const FIRST_ATTACK = 4;
+const COLUMNS = [[3, 1, 2, 0], [4, 5, 6], [7, 8, 9]]; // how the actions are shown
+// In the order of ACTIONS: the keys of who plays alone at the keyboard and of two who share it,
+// and the buttons of the standard gamepad for the attacks of each player.
 const ARROWS = ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"];
-const LAYOUTS = {
-  1: [[...ARROWS, "KeyA", "KeyS", "KeyD", "KeyZ", "KeyX", "KeyC"]],
-  2: [["KeyG", "KeyD", "KeyF", "KeyR", "KeyW", "KeyS", "KeyX", "KeyQ", "KeyA", "KeyZ"],
+const DEFAULTS = {
+  keys: [[...ARROWS, "KeyA", "KeyS", "KeyD", "KeyZ", "KeyX", "KeyC"],
+    ["KeyG", "KeyD", "KeyF", "KeyR", "KeyW", "KeyS", "KeyX", "KeyQ", "KeyA", "KeyZ"],
     [...ARROWS, "KeyU", "KeyI", "KeyO", "KeyJ", "KeyK", "KeyL"]],
+  pads: [[2, 3, 5, 0, 1, 7], [2, 3, 5, 0, 1, 7]],
 };
-const layout = players => Object.fromEntries(LAYOUTS[players].flatMap((keys, player) =>
-  keys.map((key, i) => [key, ACTIONS[i] << player * SECOND_PLAYER])));
-// Buttons of the standard gamepad for the attacks, in the order of ACTIONS.
-const PAD_ATTACKS = [2, 3, 5, 0, 1, 7];
+const PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", , , "LS", "RS"];
+const NOT_FOR_ATTACKS = [8, 9, 12, 13, 14, 15, 16]; // select, start, the pad and the logo
+
+// The browser can refuse to keep things.
+const keep = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch {} };
+function kept(name, isRight, other) {
+  try {
+    const value = JSON.parse(localStorage.getItem(name));
+    if (isRight(value)) return value;
+  } catch {}
+  return structuredClone(other);
+}
+const sameShape = (value, model, type) => value.length === model.length && value.every((list, i) =>
+  list.length === model[i].length && list.every(item => typeof item === type));
+let controls = kept("controls", value => sameShape(value.keys, DEFAULTS.keys, "string")
+  && sameShape(value.pads, DEFAULTS.pads, "number"), DEFAULTS);
 
 const context = document.getElementById("canvas").getContext("2d");
 const status = document.getElementById("status");
@@ -78,27 +165,106 @@ const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, leng
 const failure = () => new TextDecoder().decode(
   new Uint8Array(core.memory.buffer, core.error_text(), core.error_length()));
 
-// Who uses what. With two players and one gamepad, it is for Ken, and Ryu has the keyboard.
+// Who uses what: the player, and a set of keys or the gamepad of a player. With two players and
+// one gamepad, it is for Ken, and Ryu has the keyboard.
 const SETUPS = {
-  one: { players: 1, pads: "Ryu, gamepad" },
-  keyboard: { players: 2, pads: "Gamepads" },
-  "keyboard-pad": { players: 1, pads: "Ken, gamepad" },
-  pads: { players: 1, pads: "Gamepads" },
+  one: [[0, "keys", 0], [0, "pads", 0]],
+  keyboard: [[0, "keys", 1], [1, "keys", 2]],
+  "keyboard-pad": [[0, "keys", 0], [1, "pads", 1]],
+  pads: [[0, "pads", 0], [1, "pads", 1]],
 };
 const mode = document.getElementById("mode");
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
 let keys = 0, bindings, setup;
+let waiting; // the button of the page whose key is being changed
 function choose() {
   const next = mode.querySelector(":checked").value === "1" ? "one"
     : ["keyboard", "keyboard-pad"][gamepads().length] ?? "pads";
-  if (next === setup) return;
-  setup = next;
-  [keys, bindings] = [0, layout(SETUPS[setup].players)];
-  document.querySelectorAll("[data-setups]").forEach(row => {
-    row.hidden = !row.dataset.setups.split(" ").includes(setup);
-  });
-  document.getElementById("pads").textContent = SETUPS[setup].pads;
+  if (next !== setup) { setup = next; showControls(); }
 }
+
+let letters; // what is written in the keys of this keyboard, if the browser says it
+navigator.keyboard?.getLayoutMap?.().then(map => { letters = map; showControls(); }, () => {});
+function label(kind, code) {
+  if (kind === "pads") return PAD_NAMES[code] ?? `button ${code}`;
+  const arrow = { ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑" }[code];
+  return arrow ?? letters?.get(code)?.toUpperCase() ?? code.replace(/^(Key|Digit)/, "");
+}
+function showControls() {
+  stopWaiting();
+  keys = 0;
+  bindings = Object.fromEntries(SETUPS[setup].filter(([, kind]) => kind === "keys")
+    .flatMap(([player, , set]) => controls.keys[set].map((code, i) =>
+      [code, ACTIONS[i] << player * SECOND_PLAYER])));
+  document.getElementById("controls").replaceChildren(...SETUPS[setup].map(([player, kind, set]) => {
+    const row = document.createElement("tr"), name = document.createElement("th");
+    name.textContent = ["Ryu", "Ken"][player] + (kind === "pads" ? ", gamepad" : "");
+    row.append(name, ...COLUMNS.map(actions => {
+      const cell = document.createElement("td");
+      if (kind === "pads" && actions[0] < FIRST_ATTACK) cell.textContent = "Stick or pad";
+      else cell.append(...actions.map(action => {
+        const button = document.createElement("button");
+        const code = controls[kind][set][kind === "pads" ? action - FIRST_ATTACK : action];
+        button.textContent = label(kind, code);
+        button.setAttribute("aria-label",
+          `${name.textContent}, ${NAMES[action]}: ${button.textContent}`);
+        button.addEventListener("click", () => startWaiting(button, kind, set, action));
+        return button;
+      }));
+      return cell;
+    }));
+    return row;
+  }));
+}
+
+// Changing a key or a button: the game stops until it is pressed.
+const help = document.getElementById("help");
+function stopWaiting() {
+  if (waiting) waiting.button.textContent = waiting.text;
+  waiting = undefined;
+  help.textContent = "Press one of these to change it.";
+}
+function startWaiting(button, kind, set, action) {
+  const again = waiting?.button === button;
+  stopWaiting();
+  button.blur();
+  if (again) return;
+  waiting = { button, text: button.textContent, kind, set, action, held: heldButtons() };
+  button.textContent = "?";
+  help.textContent = `Press the new ${kind === "pads" ? "button" : "key"} for ${NAMES[action]}, ` +
+    "or Escape to leave it.";
+  if (kind === "pads") requestAnimationFrame(watchGamepads);
+}
+const heldButtons = () => gamepads().flatMap(pad => pad.buttons.flatMap((button, i) =>
+  button.pressed && !(pad.mapping === "standard" && NOT_FOR_ATTACKS.includes(i)) ? [i] : []));
+function watchGamepads() {
+  if (waiting?.kind !== "pads") return;
+  const held = heldButtons(), pressed = held.find(i => !waiting.held.includes(i));
+  if (pressed !== undefined) { change(pressed); return; }
+  waiting.held = held;
+  requestAnimationFrame(watchGamepads);
+}
+function change(code) {
+  const { kind, set, action } = waiting;
+  const place = kind === "pads" ? action - FIRST_ATTACK : action;
+  // The two who share the keyboard cannot use the same keys.
+  const together = kind === "keys" && set > 0 ? [1, 2] : [set];
+  const old = controls[kind][set][place];
+  // If something else used it, it gets the one that is left.
+  for (const other of together) {
+    controls[kind][other] = controls[kind][other].map(one => one === code ? old : one);
+  }
+  controls[kind][set][place] = code;
+  keep("controls", controls);
+  showControls();
+}
+document.getElementById("reset").addEventListener("click", event => {
+  event.target.blur();
+  controls = structuredClone(DEFAULTS);
+  keep("controls", controls);
+  showControls();
+});
+
 mode.addEventListener("change", choose);
 // Even if it was already chosen: with the focus there, the arrows would change it.
 mode.addEventListener("click", event => { event.target.blur(); });
@@ -106,29 +272,117 @@ addEventListener("gamepadconnected", choose);
 addEventListener("gamepaddisconnected", choose);
 choose(); // The browser may remember the choice when the page is loaded again.
 addEventListener("keydown", event => {
+  if (waiting) {
+    event.preventDefault();
+    if (event.code === "Escape") stopWaiting();
+    else if (waiting.kind === "keys" && event.code) change(event.code);
+    return;
+  }
   if (event.target.closest?.("input")) return; // choosing the players
-  if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) { keys |= bindings[event.code]; event.preventDefault(); }
+  if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!event.repeat) keys |= bindings[event.code];
+    event.preventDefault();
+  }
 });
 addEventListener("keyup", event => { keys &= ~(bindings[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
 
+// The controls on the screen are for Ryu.
+const page = document.documentElement, pad = document.getElementById("pad");
+const attacks = document.getElementById("attacks");
+const playButton = document.getElementById("play");
+const byFinger = new Map(); // what each finger holds
+let away = false; // the game waits, because the settings are open
+for (const [i, name] of ["LP", "MP", "HP", "LK", "MK", "HK"].entries()) {
+  const button = document.createElement("button");
+  button.textContent = name;
+  button.setAttribute("aria-label", NAMES[FIRST_ATTACK + i]);
+  attacks.append(button);
+}
+function direction(event) {
+  const box = pad.getBoundingClientRect(), radius = box.width / 2;
+  const x = (event.clientX - box.left) / radius - 1, y = (event.clientY - box.top) / radius - 1;
+  if (Math.hypot(x, y) < .2) return 0;
+  // Eight directions, all as wide.
+  const side = Math.round(Math.atan2(y, x) / (Math.PI / 4)) & 7;
+  return [RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT | UP, UP, UP | RIGHT][side];
+}
+function attack(event) {
+  // The nearest one, so that there is nothing between them.
+  const distance = button => {
+    const box = button.getBoundingClientRect();
+    return Math.hypot(event.clientX - box.left - box.width / 2,
+      event.clientY - box.top - box.height / 2);
+  };
+  const buttons = [...attacks.children], distances = buttons.map(distance);
+  const nearest = distances.indexOf(Math.min(...distances));
+  return distances[nearest] < buttons[nearest].offsetWidth ? ACTIONS[FIRST_ATTACK + nearest] : 0;
+}
+function showFingers() {
+  const held = heldByFingers();
+  [...pad.children, ...attacks.children].forEach((button, i) =>
+    button.classList.toggle("held", (held & ACTIONS[i]) !== 0));
+}
+const heldByFingers = () => [...byFinger.values()].reduce((held, bits) => held | bits, 0);
+for (const [zone, read] of [[pad, direction], [attacks, attack]]) {
+  zone.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    zone.setPointerCapture(event.pointerId);
+    byFinger.set(event.pointerId, read(event));
+    showFingers();
+  });
+  zone.addEventListener("pointermove", event => {
+    if (!byFinger.has(event.pointerId)) return;
+    byFinger.set(event.pointerId, read(event));
+    showFingers();
+  });
+  // It also comes after pointerup and pointercancel.
+  zone.addEventListener("lostpointercapture", event => {
+    byFinger.delete(event.pointerId);
+    showFingers();
+  });
+}
+document.getElementById("stage").addEventListener("contextmenu", event => {
+  if (page.classList.contains("touch")) event.preventDefault();
+});
+function useTouch(on) {
+  page.classList.toggle("touch", on);
+  away = !on;
+  byFinger.clear();
+  showFingers();
+}
+playButton.addEventListener("click", () => useTouch(true));
+document.getElementById("leave").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  useTouch(false);
+});
+const fullscreen = document.getElementById("fullscreen");
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else page.requestFullscreen().catch(() => {}); // it is played the same without it
+});
+
 function inputs() {
-  let held = setup === "pads" ? 0 : keys;
+  let held = keys | heldByFingers();
+  const devices = SETUPS[setup].filter(([, kind]) => kind === "pads");
   for (const [i, pad] of gamepads().slice(0, 2).entries()) {
-    const player = { one: 0, "keyboard-pad": 1 }[setup] ?? i;
+    const [player, , set] = devices[i] ?? devices[0] ?? [];
+    if (player === undefined) continue;
     const hold = action => { held |= action << player * SECOND_PLAYER; };
     const [x = 0, y = 0] = pad.axes, on = i => pad.buttons[i]?.pressed;
     if (x < -.5 || on(14)) hold(LEFT);
     if (x > .5 || on(15)) hold(RIGHT);
     if (y > .5 || on(13)) hold(DOWN);
     if (y < -.5 || on(12)) hold(UP);
-    PAD_ATTACKS.forEach((button, i) => { if (on(button)) hold(ACTIONS[4 + i]); });
+    controls.pads[set].forEach((button, i) => { if (on(button)) hold(ACTIONS[FIRST_ATTACK + i]); });
   }
   return held;
 }
 
 // The browser only lets a page make noise after the user does something in it.
 const volume = document.querySelector("#volume input");
+volume.value = kept("volume", value => typeof value === "number", 100);
 let speaker, gain;
 async function openSpeaker() {
   if (speaker || !window.AudioWorkletNode) return; // it needs https, or this same machine
@@ -150,12 +404,16 @@ function play() {
 const wake = () => { if (speaker && speaker.state !== "running") speaker.resume(); };
 for (const kind of ["keydown", "pointerdown", "pointerup"]) addEventListener(kind, wake);
 volume.addEventListener("input", () => { if (gain) gain.gain.value = volume.value / 100; });
-volume.addEventListener("change", () => volume.blur()); // the arrows are for playing
+volume.addEventListener("change", () => {
+  keep("volume", volume.valueAsNumber);
+  volume.blur(); // the arrows are for playing
+});
 
 let before = 0, pending = 0, running = false;
 let frames = 0, busy = 0, since = 0;
 function tick(now) {
   if (!running) return;
+  if (waiting || away) { before = now; requestAnimationFrame(tick); return; }
   // After a pause, such as a hidden tab, go on from where it was.
   pending = Math.min(pending + now - before, 4 * FRAME_MS);
   before = now;
@@ -185,6 +443,9 @@ document.getElementById("file").addEventListener("change", async event => {
   bytes(at, data.length).set(data);
   if (!core.load_rom()) { status.textContent = failure(); return; }
   event.target.blur();
+  playButton.hidden = navigator.maxTouchPoints === 0;
+  away = false;
+  if (matchMedia("(pointer: coarse)").matches) useTouch(true);
   requestAnimationFrame(now => {
     before = since = now; pending = frames = busy = 0; running = true; tick(now);
   });

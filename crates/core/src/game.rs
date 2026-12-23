@@ -1,6 +1,7 @@
-//! What the prototype shows: Ryu and Ken, with all their moves.
+//! The game that can be played for now: Ryu against Ken, one fight after another. It is the same
+//! for the web and for the desktop, which give it the inputs and show what comes out.
 
-use fightnow_core::{
+use crate::{
     DataError,
     checksum::crc32,
     fight::{Fight, KEN, RYU, input},
@@ -17,7 +18,9 @@ use fightnow_core::{
     video::{ObjectLayer, SCREEN_ORIGIN},
 };
 
-pub use fightnow_core::video::SCREEN;
+use alloc::{vec, vec::Vec};
+
+pub use crate::video::SCREEN;
 
 /// Bits of the inputs of the second player, over those of the first one.
 pub const SECOND_PLAYER: u32 = 16;
@@ -36,8 +39,8 @@ const FULL_LIGHT: u32 = 15;
 /// Frames that each level lasts while the screen fades.
 const FADE_STEP: u32 = 2;
 
-/// State of the prototype.
-pub struct Demo {
+/// The game, from the first round on.
+pub struct Game {
     rom: RomSet,
     palettes: [[Rgb; 16]; SPRITE_PALETTES],
     fight: Fight,
@@ -50,7 +53,7 @@ pub struct Demo {
     ended: u32,
 }
 
-impl Demo {
+impl Game {
     /// Starts a fight between Ryu and Ken.
     pub fn new(rom: RomSet) -> Result<Self, DataError> {
         let palettes = palette::sprites(&rom.program, stage::NUMBER)?;
@@ -65,7 +68,7 @@ impl Demo {
         Ok(Self { rom, palettes, fight, stage, hud, board, orders, frames: 0, ended: 0 })
     }
 
-    /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
+    /// Advances one frame. The inputs are those of [`crate::fight::input`].
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
         if let Some((order, fade)) = self.orders.pop() {
             self.board.send(order, fade);
@@ -173,7 +176,7 @@ impl Demo {
     }
 
     /// The sound since the last call: one channel, with
-    /// [`SAMPLE_RATE`](fightnow_core::sound::SAMPLE_RATE) samples per second.
+    /// [`SAMPLE_RATE`](crate::sound::SAMPLE_RATE) samples per second.
     pub fn take_samples(&mut self) -> Vec<i16> {
         self.board.take_samples()
     }
