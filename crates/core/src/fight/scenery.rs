@@ -4,7 +4,14 @@
 //!
 //! In the original it goes with the effects, after them.
 
-use super::{bats::Bats, effects::Effects, elephants::Elephants, ship::Ship, street::Street};
+use super::{
+    bath::{Bath, Droplet, Water},
+    bats::Bats,
+    effects::Effects,
+    elephants::Elephants,
+    ship::Ship,
+    street::Street,
+};
 use crate::{
     DataError,
     animation::Pose,
@@ -36,6 +43,10 @@ pub struct Shown<'a> {
     pub shifts: &'a [i16],
     /// The ship. The one of the original goes up and down as much as the flags of its pose.
     pub ship: Option<&'a Pose>,
+    /// The one of the bath.
+    pub water: Option<&'a Water>,
+    /// What falls.
+    pub drops: &'a [Droplet],
     /// How high the camera was in the turn of the stage.
     pub camera_y: i16,
 }
@@ -48,6 +59,7 @@ pub(super) enum Scenery {
     Street(Street),
     Ship(Ship),
     Bats(Bats),
+    Bath(Bath),
 }
 
 impl Scenery {
@@ -55,6 +67,7 @@ impl Scenery {
     pub fn new(program: &Program, number: u32) -> Result<Self, DataError> {
         Ok(match number {
             stage::RYU => Self::Bats(Bats::New),
+            stage::HONDA => Self::Bath(Bath::new(program, number)?),
             stage::DHALSIM => Self::Elephants(Elephants::new(program)?),
             stage::KEN => Self::Ship(Ship::default()),
             stage::CHUN_LI => Self::Street(Street::new()),
@@ -77,6 +90,7 @@ impl Scenery {
                 bats.step(rng, effects);
                 Ok(())
             }
+            Self::Bath(bath) => bath.step(program, rng, effects),
             Self::Ship(ship) => ship.step(program, rng),
         }
     }
@@ -86,6 +100,9 @@ impl Scenery {
             Self::Nothing | Self::Bats(_) => Shown::default(),
             Self::Elephants(all) => Shown { performers: &all.performers, ..Shown::default() },
             Self::Street(street) => Shown { shifts: &street.shifts, ..Shown::default() },
+            Self::Bath(bath) => {
+                Shown { water: Some(&bath.water), drops: &bath.drops, ..Shown::default() }
+            }
             Self::Ship(ship) => Shown { ship: ship.pose(), ..Shown::default() },
         }
     }

@@ -4,6 +4,7 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+mod bath;
 mod bats;
 mod blanka;
 mod chun_li;
@@ -28,6 +29,7 @@ mod street;
 mod victory;
 mod zangief;
 
+pub use bath::{Droplet, Water};
 pub use crates::Crate;
 pub(crate) use effects::Seen;
 pub use effects::{Effect, Layer};
@@ -623,6 +625,7 @@ impl Fight {
             camera: &camera,
             clock: self.clock.wrapping_sub(1),
             shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
+            in_bath: self.stage == stage::HONDA,
         };
         // What the stage does goes between the others and the place that `ROUND` had.
         let quakes_first = self.effects.quakes_first();

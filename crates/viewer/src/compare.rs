@@ -15,7 +15,7 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::{Fight, Fighter, Performer, Shown},
+    fight::{Droplet, Fight, Fighter, Performer, Shown, Water},
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -50,6 +50,11 @@ const KIND: u32 = 0x20;
 const ELEPHANT: u8 = 7;
 /// What goes up with the camera in Ryu's stage, and its place.
 const RISING: (u32, i16) = (0xFF_CF8A, 124);
+/// The drops of E. Honda's stage, and the water of the bath, with the drawing that it has and whether it
+/// is still to be done.
+const DROPS: [u32; 6] = [0xFF_CECA, 0xFF_CE0A, 0xFF_CD4A, 0xFF_CC8A, 0xFF_CBCA, 0xFF_CB0A];
+const BATH: u32 = 0xFF_C8CA;
+const BATH_DRAWN: (u32, u32) = (BATH + 0x80, BATH + 0x82);
 /// The ship of Ken's stage.
 const SHIP: u32 = 0xFF_C74A;
 /// The things of Chun-Li's stage with a place at random, and where they would be without it.
@@ -262,6 +267,8 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let still = stage.state().far;
     let mut stages = Vec::new();
     let mut last_step = None;
+    let mut changed = false;
+    let mut last_poses = Vec::new();
     for frame in frames {
         let step = frame.u8(STEP);
         let steps = if matches!(number, stage::BLANKA | stage::RYU) {
@@ -274,13 +281,31 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
         let mut performers = performers(rom, number, frame)?;
         let shifts =
             SHIFTED.map(|(at, x)| if number == stage::CHUN_LI { frame.i16(at + 6) - x } else { 0 });
-        // What they did before is not known, but if they did something they were drawn.
-        if last_step.is_none() {
-            performers.iter_mut().for_each(|one| one.animation.changed = one.animation.pose != 0);
+        // What they did before is not known, but if they did something they were drawn. A frame can have several
+        // steps, and then only the pose tells that it is new.
+        for (i, one) in performers.iter_mut().enumerate() {
+            let pose = one.animation.pose;
+            one.animation.changed |= pose != 0 && last_poses.get(i) != Some(&pose);
         }
+        last_poses = performers.iter().map(|one| one.animation.pose).collect();
         let ship = if number == stage::KEN { frame.u32(SHIP + 0x1A) } else { 0 };
         let ship = if ship == 0 { None } else { Some(Pose::read(&rom.program, ship)?) };
         let lift = if number == stage::RYU { frame.i16(RISING.0 + 10) - RISING.1 } else { 0 };
+        let pose = |at: u32| match frame.u32(at + 0x1A) {
+            0 => Ok(Pose::default()),
+            pose => Pose::read(&rom.program, pose),
+        };
+        let (mut water, mut drops) = (None, Vec::new());
+        if number == stage::HONDA {
+            for at in DROPS {
+                drops.push(Droplet::showing(pose(at)?, frame.i16(at + 10)));
+            }
+            let waits = frame.u8(BATH_DRAWN.1) != 0;
+            // Until the first change, there is only what the layer has.
+            changed |= waits;
+            let drawn = (changed && !waits).then(|| frame.u16(BATH_DRAWN.0));
+            water = Some(Water::showing(pose(BATH)?, drawn));
+        }
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
@@ -294,6 +319,8 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                     shifts: &shifts,
                     ship: ship.as_ref(),
                     camera_y: 2 * lift,
+                    water: water.as_ref(),
+                    drops: &drops,
                 },
             )?;
         }

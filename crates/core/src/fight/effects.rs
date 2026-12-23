@@ -37,6 +37,8 @@ const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
 const FALL_DUST: u32 = 0x1_DD8A;
 const SLIDE_DUST: u32 = 0x1_DDEE;
 const DUST: u32 = 0x1_DE1A;
+/// In the baths of E. Honda it is water.
+const DUST_IN_BATH: u32 = 0x1_DE26;
 /// The palette of the dust of who falls in flames, and of the sparks of fire.
 const FIRE_PALETTE: u16 = 15;
 /// Steps from a hit to the dust, by its strength.
@@ -71,6 +73,14 @@ const PLANK_POSES: u32 = 0x1_1B9E;
 const PLANK_NUMBERS: [u32; 4] = [0x1_1B54, 0x1_1B5C, 0x1_1B64, 0x1_1B6C];
 const PLANK_STEPS: u8 = 25;
 const PLANK_BLINKS: u8 = 30;
+
+/// The water that jumps in E. Honda's stage (`0x107FA`): its poses, before and after it falls, and lists of where they
+/// start from the bath.
+pub(super) const SPLASHES: u8 = 10;
+const SPLASH_POSES: [u32; 2] = [0x1_08C6, 0x1_08F6];
+const SPLASH_STARTS: [u32; 2] = [0xD13C, 0xD150];
+const SPLASH_LINE: u16 = 0x60;
+const SPLASH_GRAVITY: i16 = 0x20;
 
 /// The bats of Ryu's stage (`0x110C8`): their poses, where they can start, and what they do: how many steps, how far
 /// down in each one, with 16 fractional bits, and the number of the pose.
@@ -174,6 +184,14 @@ pub(super) enum Kind {
         steps: u8,
         seen: Seen,
     },
+    /// A drop that jumps out of the water, and falls.
+    Splash {
+        phase: SplashPhase,
+        steps: u8,
+        velocity: i16,
+        floor: i16,
+        seen: Seen,
+    },
     /// Steps before it starts, for those who slide.
     Dust {
         path: u32,
@@ -193,6 +211,15 @@ const RIDER_LINE: u16 = 0x40;
 const RIDER_SPEED: i16 = 2;
 /// Where who is on it is, going to the right.
 const RIDER_PLACE: (i16, i16) = (8, 0x40);
+
+/// What a splash does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SplashPhase {
+    Growing,
+    Waiting,
+    Falling,
+    Breaking,
+}
 
 /// Where something and the camera were when it was decided if it is seen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -320,6 +347,15 @@ impl Effect {
         Self { layer: Layer::Stage, ..Self::new(kind, 0, at, false) }
     }
 
+    /// Some water that jumps out of the bath that is there.
+    pub(super) fn splash(program: &Program, number: u8, at: (i16, i16)) -> Result<Self, DataError> {
+        let from = SPLASH_STARTS.map(|list| word(program, list + 2 * u32::from(number)));
+        let at = (at.0 + from[0]? as i16, at.1 + from[1]? as i16);
+        let (phase, seen) = (SplashPhase::Growing, Seen::default());
+        let kind = Kind::Splash { phase, steps: 0, velocity: 0, floor: 0, seen };
+        Ok(Self { layer: Layer::Stage, ..Self::new(kind, 0, at, false) })
+    }
+
     /// A bat.
     pub(super) fn bat() -> Self {
         let kind = Kind::Bat { does: 0, steps: 0, seen: Seen::default() };
@@ -338,6 +374,7 @@ impl Effect {
         match self.kind {
             Kind::Rider { seen, .. } => Some((RIDER_LINE, seen)),
             Kind::Bat { seen, .. } => Some((BAT_LINE, seen)),
+            Kind::Splash { seen, .. } => Some((SPLASH_LINE, seen)),
             _ => None,
         }
     }
@@ -423,7 +460,7 @@ impl Effect {
         rng: &mut Rng,
         blink: &mut u8,
     ) -> Result<bool, DataError> {
-        let &Surroundings { program, fighters, camera, clock, shaking } = around;
+        let &Surroundings { program, fighters, camera, clock, shaking, in_bath } = around;
         self.visible = false;
         let mut blinks = || {
             *blink = blink.wrapping_sub(1);
@@ -596,6 +633,48 @@ impl Effect {
                 self.kind = Kind::Plank { number, velocity, steps };
                 self.visible = steps > PLANK_BLINKS || steps.is_multiple_of(2);
             }
+            (Phase::New, Kind::Splash { .. }) => {
+                self.pose = Pose::read(program, SPLASH_POSES[0])?;
+                self.timer = self.pose.duration;
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Splash { mut phase, steps, mut velocity, mut floor, .. }) => {
+                let mut steps = steps.wrapping_sub(1);
+                match phase {
+                    SplashPhase::Growing => {
+                        self.animate(program)?;
+                        if self.pose.flags != 0 {
+                            (phase, velocity) = (SplashPhase::Waiting, -0x80);
+                            steps = rng.next() % 8 + 1;
+                        }
+                    }
+                    SplashPhase::Waiting if steps == 0 => {
+                        phase = SplashPhase::Falling;
+                        floor = 0x3F - i16::from(rng.next() % 4);
+                    }
+                    SplashPhase::Waiting => {}
+                    SplashPhase::Falling => {
+                        velocity -= SPLASH_GRAVITY;
+                        self.y += i32::from(velocity) << 8;
+                        if self.pixel_y() <= floor {
+                            (phase, steps) = (SplashPhase::Breaking, 15);
+                            self.place_at((self.pixel_x(), floor));
+                            self.pose = Pose::read(program, SPLASH_POSES[1])?;
+                            self.timer = self.pose.duration;
+                        }
+                    }
+                    SplashPhase::Breaking => {
+                        if steps == 0 {
+                            self.phase = Phase::Ending;
+                        }
+                        self.animate(program)?;
+                    }
+                }
+                let seen = Seen { x: self.pixel_x(), camera: camera.x };
+                self.kind = Kind::Splash { phase, steps, velocity, floor, seen };
+                self.visible = true;
+                return Ok(true);
+            }
             (Phase::New, Kind::Bat { .. }) => {
                 let number = u32::from(rng.next() & 0x1E);
                 let at = BAT_STARTS.map(|list| word(program, list + number));
@@ -670,7 +749,7 @@ impl Effect {
                 match pose as i8 {
                     0 => {}
                     1.. => {
-                        self.show(program, DUST, pose)?;
+                        self.show(program, if in_bath { DUST_IN_BATH } else { DUST }, pose)?;
                         self.visible = true;
                     }
                     _ => self.phase = Phase::Ending,
@@ -711,6 +790,8 @@ pub(super) struct Surroundings<'a> {
     pub clock: u8,
     /// The ground goes on shaking.
     pub shaking: bool,
+    /// In the stage of E. Honda.
+    pub in_bath: bool,
 }
 
 impl Effects {
@@ -879,7 +960,14 @@ mod tests {
             x: camera_x,
             ..Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).camera
         };
-        let around = Surroundings { program, fighters, camera: &camera, clock: 0, shaking: false };
+        let around = Surroundings {
+            program,
+            fighters,
+            camera: &camera,
+            clock: 0,
+            shaking: false,
+            in_bath: false,
+        };
         effects.step(0..u8::MAX, &around, &mut Rng::POWER_ON.clone()).unwrap();
         let (_, one) = effects.iter().next()?;
         one.pose().map(|_| (one.pixel_x(), one.pixel_y(), one.palette()))

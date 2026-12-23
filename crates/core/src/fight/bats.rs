@@ -67,6 +67,7 @@ mod tests {
             camera: &fight.camera,
             clock: 0,
             shaking: false,
+            in_bath: false,
         };
         let (mut bats, mut effects, mut rng) = (Bats::New, Effects::new(3), Rng::POWER_ON);
         let mut heights = Vec::new();

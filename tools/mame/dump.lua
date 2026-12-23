@@ -196,7 +196,8 @@ local function player_header(row)
   return row
 end
 -- The kinds of objects of the stages that are people.
-local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x07] = true, [0x08] = true, [0x15] = true }
+local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x07] = true, [0x08] = true, [0x0A] = true,
+  [0x15] = true }
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end

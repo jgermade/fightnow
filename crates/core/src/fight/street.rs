@@ -109,6 +109,7 @@ mod tests {
             camera: &fight.camera,
             clock,
             shaking: false,
+            in_bath: false,
         };
         let (mut street, mut rng, mut effects) = (Street::new(), Rng::POWER_ON, Effects::new(11));
         let mut step = |clock: u8, effects: &mut Effects| {

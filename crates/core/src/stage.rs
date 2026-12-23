@@ -7,7 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
-    fight::{Performer, Quake, Seen, Shown},
+    fight::{Droplet, Fighter, Performer, Quake, Seen, Shown, Water},
     palette::{self, Rgb},
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
@@ -17,6 +17,8 @@ use alloc::vec::Vec;
 
 /// Numbers of the stages in the tables of the ROM.
 pub const RYU: u32 = 0;
+/// See [`RYU`].
+pub const HONDA: u32 = 1;
 /// See [`RYU`].
 pub const BLANKA: u32 = 2;
 /// See [`BLANKA`].
@@ -64,6 +66,8 @@ const LINE_SLOPES: u32 = 0x8_48D0;
 /// middle moves with the camera. Those above the floor move like the last of a few more.
 const FLOOR_MIDDLE: i32 = 984;
 const FLOOR_END: i32 = 1008;
+/// Some line of the wall in every stage, counted up.
+const WALL: i32 = 90;
 /// The tables of the original have this added to each line.
 const LINE_ORIGIN: i32 = 0xC0;
 
@@ -79,6 +83,8 @@ const PROPS: u32 = 0xFAE6;
 const PROP_ORDERS: u32 = 0xFACE;
 /// The one that goes up with the camera (`0xFB8C`).
 const PROP_RISES: u8 = 1;
+/// The one whose palette changes.
+const PROP_LIGHTS: u8 = 0;
 const FRONT: u8 = 2;
 const EFFECTS: u8 = 0;
 /// Animations in the stage of Chun-Li, where the clouds are one more of the people. Those with a number here are
@@ -89,7 +95,7 @@ const STREET_ALWAYS: u32 = 0x1_1CA4;
 const THINGS: u32 = 0x1_E0E6;
 const THING_AT_RANDOM: u8 = 5;
 /// What each kind of object is. The first number is the list where the original keeps it.
-const KINDS: [((u8, u8), Kind); 16] = [
+const KINDS: [((u8, u8), Kind); 19] = [
     ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Cheering::Poses(PEOPLE_CHEERING, 9) }),
     ((8, 0x15), Kind::Person { poses: STREET_PEOPLE, cheering: Cheering::Poses(0x1_1CD4, 4) }),
     ((8, 0x00), Kind::Person { poses: 0x1_0330, cheering: Cheering::Never }),
@@ -103,6 +109,9 @@ const KINDS: [((u8, u8), Kind); 16] = [
     ((8, 0x07), Kind::Fight),
     ((8, 0x11), Kind::Fight),
     ((8, 0x03), Kind::Ship),
+    ((8, 0x0A), Kind::Cheerer(0xD3D6)),
+    ((8, 0x0B), Kind::Drop),
+    ((8, 0x09), Kind::Water),
     ((6, 0x02), Kind::Breakable(Breakable::Sign)),
     ((6, 0x01), Kind::Breakable(Breakable::Barrels)),
     ((6, 0x07), Kind::Breakable(Breakable::Crate)),
@@ -114,6 +123,9 @@ const LAST: u16 = 0x8000;
 /// left, for the second and the third layers.
 const LOADED_RIGHT: i16 = 0x200;
 const LOADED_LEFT: [i16; 2] = [-0x90, -0xA0];
+/// Tiles of the water in E. Honda's stage, for each drawing, and its columns and rows (`0xD062`).
+const WATER: u32 = 0xD2CA;
+const WATER_SIDES: (u16, u16) = (21, 1);
 /// Codes in the animations of the people start from here, in the second and third layers.
 const NEAR_CODES: u16 = 0x2800;
 const FAR_CODES: u16 = 0x400;
@@ -151,6 +163,12 @@ enum Kind {
     /// Somebody who has no table, but only these poses.
     Alone(u32),
     Prop(u32),
+    /// Somebody who is only there after somebody wins.
+    Cheerer(u32),
+    /// A prop that falls. The fight moves it.
+    Drop,
+    /// The same, with something in a layer too.
+    Water,
     /// They can be broken, so they are part of the fight.
     Breakable(Breakable),
     /// A [prop](Kind::Prop) that the fight moves.
@@ -232,6 +250,8 @@ pub(crate) struct Layout {
     /// The first layer is also over the sprites.
     covers: bool,
     /// Whether the first and the third layers also shake in an earthquake (`0x1DBEE`).
+    /// The third layer changes its colors after somebody wins.
+    shines: bool,
     shakes: (bool, bool),
 }
 
@@ -252,6 +272,32 @@ const RYU_LAYOUT: Layout = Layout {
     order: [0, 2, 1],
     covers: false,
     shakes: (false, true),
+    shines: false,
+};
+const HONDA_LAYOUT: Layout = Layout {
+    places: 11,
+    far: 40,
+    sky: Sky::Line(24),
+    rise: 8,
+    far_rise: None,
+    lines: &[
+        floor(24),
+        Run { lines: 16, first: 25, change: 1 },
+        Run { lines: 16, first: 40, change: 0 },
+        Run { lines: 5, first: 24, change: 0 },
+        Run { lines: 15, first: 25, change: 1 },
+        Run { lines: 92, first: 40, change: 0 },
+        Run { lines: i32::MAX, first: 39, change: -1 },
+    ],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    edge: 0,
+    // On the right the floor ends a bit before, in the corner that the original shows too.
+    ends: (328, 950),
+    ending: (Ending::Wall, Ending::Wall),
+    order: [2, 1, 0],
+    covers: false,
+    shakes: (true, true),
+    shines: true,
 };
 const GUILE_LAYOUT: Layout = Layout {
     places: 6,
@@ -271,6 +317,7 @@ const GUILE_LAYOUT: Layout = Layout {
     order: [0, 1, 2],
     covers: false,
     shakes: (true, true),
+    shines: false,
 };
 const ZANGIEF_LAYOUT: Layout = Layout {
     places: 3,
@@ -286,6 +333,7 @@ const ZANGIEF_LAYOUT: Layout = Layout {
     order: [2, 1, 0],
     covers: true,
     shakes: (true, false),
+    shines: false,
 };
 const BLANKA_LAYOUT: Layout = Layout {
     places: 17,
@@ -301,6 +349,7 @@ const BLANKA_LAYOUT: Layout = Layout {
     order: [0, 1, 2],
     covers: false,
     shakes: (false, true),
+    shines: false,
 };
 
 const KEN_LAYOUT: Layout = Layout {
@@ -317,6 +366,7 @@ const KEN_LAYOUT: Layout = Layout {
     order: [0, 1, 2],
     covers: false,
     shakes: (true, true),
+    shines: false,
 };
 const CHUN_LI_LAYOUT: Layout = Layout {
     places: 11,
@@ -332,6 +382,7 @@ const CHUN_LI_LAYOUT: Layout = Layout {
     order: [0, 2, 1],
     covers: false,
     shakes: (true, true),
+    shines: false,
 };
 const DHALSIM_LAYOUT: Layout = Layout {
     places: 3,
@@ -348,12 +399,14 @@ const DHALSIM_LAYOUT: Layout = Layout {
     order: [1, 2, 0],
     covers: false,
     shakes: (true, true),
+    shines: false,
 };
 
 /// See [`Layout`].
 pub(crate) fn layout(number: u32) -> &'static Layout {
     match number {
         RYU => &RYU_LAYOUT,
+        HONDA => &HONDA_LAYOUT,
         GUILE => &GUILE_LAYOUT,
         KEN => &KEN_LAYOUT,
         CHUN_LI => &CHUN_LI_LAYOUT,
@@ -367,8 +420,8 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
 struct Placed {
     index: u8,
     kind: Kind,
-    /// Looking to the right.
-    flipped: bool,
+    /// Looking to the right, except in those that fall, where it is how much.
+    flipped: u8,
     /// Which of the layers it goes with.
     layer: usize,
     depth: Depth,
@@ -395,7 +448,7 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
         Ok(Placed {
             index: raw[1],
             kind,
-            flipped: raw[3] != 0,
+            flipped: raw[3],
             layer: match raw[4] {
                 0 => 1,
                 2 => 0,
@@ -403,6 +456,10 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
             },
             depth: match order {
                 EFFECTS if matches!(kind, Kind::Prop(PROPS)) => Depth::Effects,
+                // It falls in front of the players if it breaks nearer than they are.
+                EFFECTS if kind == Kind::Drop && word(10) - i16::from(raw[3]) < Fighter::GROUND => {
+                    Depth::Effects
+                }
                 FRONT => Depth::Front,
                 _ => Depth::Back,
             },
@@ -411,6 +468,33 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
         })
     };
     (list + 2..).step_by(OBJECT_BYTES as usize).take(count).map(read).collect()
+}
+
+/// Something that falls: which of its kind it is, how much, and from how high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DropPlace {
+    pub index: u8,
+    pub falls: i16,
+    pub height: i16,
+}
+
+/// Where the water of a stage is, and what falls in it.
+pub(crate) fn bath(
+    program: &Program,
+    number: u32,
+) -> Result<((i16, i16), Vec<DropPlace>), DataError> {
+    let mut water = (0, 0);
+    let mut drops = Vec::new();
+    for Placed { index, kind, flipped, position, .. } in placed(program, number)? {
+        match kind {
+            Kind::Water => water = position,
+            Kind::Drop => {
+                drops.push(DropPlace { index, falls: flipped.into(), height: position.1 });
+            }
+            _ => {}
+        }
+    }
+    Ok((water, drops))
 }
 
 /// What breaks.
@@ -428,7 +512,7 @@ pub(crate) type CratePlace = (Breakable, (i16, i16), bool);
 pub(crate) fn crates(program: &Program, number: u32) -> Result<Vec<CratePlace>, DataError> {
     let objects = placed(program, number)?.into_iter();
     let crates = objects.filter_map(|object| match object.kind {
-        Kind::Breakable(kind) => Some((kind, object.position, object.flipped)),
+        Kind::Breakable(kind) => Some((kind, object.position, object.flipped != 0)),
         _ => None,
     });
     Ok(crates.collect())
@@ -455,8 +539,12 @@ struct Prop {
     /// Moves with this line of the second layer, counted from the bottom. Zero for none.
     line: u16,
     depth: Depth,
-    /// The [ship](crate::fight::Shown::ship).
-    ship: bool,
+    /// Something with a pose of the fight.
+    other: Option<Other>,
+    /// Which one of the [drops](crate::fight::Shown::drops) it is.
+    drop: Option<usize>,
+    /// Its palette changes after somebody wins: the steps left, and which one it has.
+    lights: Option<Lights>,
     /// It starts a bit to a side, at random, and how much.
     at_random: bool,
     shift: i16,
@@ -465,6 +553,63 @@ struct Prop {
     lift: i16,
     /// Near enough to the screen to be drawn.
     near: bool,
+}
+
+/// The third layer of E. Honda's stage, where the sun shines after somebody wins (`0x82F78`): a pair of palettes
+/// takes the colors of another two in turns, first those and then the next ones.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Shining {
+    steps: u32,
+}
+
+impl Shining {
+    const STEPS: u32 = 5;
+    /// The palette that changes, and those that it takes.
+    const PALETTES: [(usize, [usize; 2]); 2] = [(0x0F, [0x0B, 0x0C]), (0x1F, [0x1B, 0x1C])];
+
+    fn step(&mut self, palettes: &mut [[Rgb; 16]]) {
+        if self.steps.is_multiple_of(Self::STEPS) {
+            let turn = (self.steps / Self::STEPS % 2) as usize;
+            for (to, from) in Self::PALETTES {
+                palettes[to] = palettes[from[turn]];
+            }
+        }
+        self.steps += 1;
+    }
+}
+
+/// See [`Prop::other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Other {
+    Ship,
+    Water,
+}
+
+/// How the palette of a sign changes (`0xFB38`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Lights {
+    /// Nothing before it starts.
+    palette: Option<u16>,
+    steps: u8,
+    next: usize,
+}
+
+impl Lights {
+    const STEPS: u8 = 10;
+    const PALETTES: [u16; 8] = [0x1F, 0x1E, 0x1F, 0x1D, 0x1F, 0x1E, 0x1F, 0x1D];
+
+    fn step(&mut self) {
+        if self.palette.is_none() {
+            (self.palette, self.steps) = (Some(Self::PALETTES[0]), Self::STEPS);
+            return;
+        }
+        self.steps -= 1;
+        if self.steps == 0 {
+            self.steps = Self::STEPS;
+            self.palette = Some(Self::PALETTES[self.next]);
+            self.next = (self.next + 1) % Self::PALETTES.len();
+        }
+    }
 }
 
 /// Somebody who watches the fight, made of tiles of a layer.
@@ -553,6 +698,8 @@ pub struct Stage {
     /// Those of the last step.
     performers: Vec<Performer>,
     cheering: bool,
+    /// Only if there is something that shines, since somebody won.
+    shining: Option<Shining>,
     camera: (i16, i16),
     /// Where the camera is for the lines of the second layer.
     line_camera: i16,
@@ -618,6 +765,7 @@ impl Stage {
             people: Vec::new(),
             performers: Vec::new(),
             cheering: false,
+            shining: None,
             camera,
             line_camera: camera.0,
             sky: (
@@ -641,6 +789,9 @@ impl Stage {
         };
         stage.read_objects(program, number)?;
         for i in (0..stage.people.len()).rev() {
+            if stage.people[i].animation.pose == 0 {
+                continue;
+            }
             stage.draw_person(program, i)?;
             // The time starts to count after the first step.
             stage.people[i].animation.timer += 1;
@@ -649,6 +800,7 @@ impl Stage {
     }
 
     fn read_objects(&mut self, program: &Program, number: u32) -> Result<(), DataError> {
+        let mut drops = 0;
         for object in placed(program, number)? {
             let Placed { index, position, layer, line, depth, .. } = object;
             let person = |pose, cheering, faster| {
@@ -672,22 +824,36 @@ impl Stage {
                     }
                     self.people.push(one);
                 }
+                Kind::Cheerer(pose) => {
+                    let mut one = person(pose, Some(pose), false)?;
+                    one.animation = Animation::default();
+                    self.people.push(one);
+                }
                 Kind::Alone(pose) => self.people.push(person(pose, None, true)?),
-                Kind::Prop(_) | Kind::Ship => {
-                    let (pose, ship) = match object.kind {
+                Kind::Prop(_) | Kind::Ship | Kind::Drop | Kind::Water => {
+                    let (pose, other) = match object.kind {
                         Kind::Prop(poses) => {
-                            (Pose::read(program, entry(program, poses, index)?)?, false)
+                            (Pose::read(program, entry(program, poses, index)?)?, None)
                         }
-                        _ => (Pose::default(), true),
+                        Kind::Ship => (Pose::default(), Some(Other::Ship)),
+                        Kind::Water => (Pose::default(), Some(Other::Water)),
+                        _ => (Pose::default(), None),
                     };
+                    // They fall on the line where they start.
+                    let line = if object.kind == Kind::Drop { position.1 as u16 } else { line };
                     let at_random = object.kind == Kind::Prop(THINGS) && index == THING_AT_RANDOM;
+                    let drop = (object.kind == Kind::Drop).then_some(drops);
+                    drops += usize::from(drop.is_some());
                     self.props.push(Prop {
                         pose,
                         position,
                         layer,
                         line,
                         depth,
-                        ship,
+                        other,
+                        drop,
+                        lights: (object.kind == Kind::Prop(PROPS) && index == PROP_LIGHTS)
+                            .then(Lights::default),
                         at_random,
                         shift: 0,
                         rises: object.kind == Kind::Prop(PROPS) && index == PROP_RISES,
@@ -710,16 +876,24 @@ impl Stage {
         camera: (i16, i16),
         quake: bool,
         cheering: bool,
-        Shown { performers, shifts, ship, camera_y }: Shown,
+        Shown { performers, shifts, ship, water, drops, camera_y }: Shown,
     ) -> Result<(), DataError> {
         let starts = cheering && !self.cheering;
         self.cheering |= cheering;
+        if let Some(shining) = &mut self.shining {
+            shining.step(&mut self.palettes[2]);
+        } else if starts && self.layout.shines {
+            self.shining = Some(Shining::default());
+        }
         // The last ones go first, and some share a piece of the drawing.
         for i in (0..self.people.len()).rev() {
             let Person { cheering, faster, .. } = self.people[i];
             if starts && let Some(first) = cheering {
                 self.people[i].animation = Animation::start(program, first)?;
                 self.draw_person(program, i)?;
+                continue;
+            }
+            if self.people[i].animation.pose == 0 {
                 continue;
             }
             for _ in 0..if faster && self.cheering { 2 } else { 1 } {
@@ -746,15 +920,43 @@ impl Stage {
                 self.props[i].lift = camera_y / 2;
             }
             let ((x, _), camera) = self.place(&self.props[i]);
-            // The ship, if it is there, is always drawn.
-            self.props[i].near = match (self.props[i].ship, ship) {
-                (false, _) => (-0x40..=0x1C0).contains(&(x - camera.0)),
-                (true, None) => false,
-                (true, Some(pose)) => {
+            let near = (-0x40..=0x1C0).contains(&(x - camera.0));
+            // The ship and the water, if they are there, are always drawn.
+            let pose = match self.props[i].other {
+                None => None,
+                Some(Other::Ship) => Some(ship),
+                Some(Other::Water) => Some(water.and_then(Water::pose)),
+            };
+            self.props[i].near = match pose {
+                None => near,
+                Some(None) => false,
+                Some(Some(pose)) => {
                     self.props[i].pose = *pose;
                     true
                 }
             };
+            if let Some(drop) = self.props[i].drop {
+                match drops.get(drop).and_then(Droplet::shown) {
+                    Some((pose, height)) => {
+                        self.props[i].pose = *pose;
+                        self.props[i].position.1 = height;
+                    }
+                    None => self.props[i].near = false,
+                }
+            }
+            if self.cheering
+                && let Some(lights) = &mut self.props[i].lights
+            {
+                lights.step();
+            }
+        }
+        let water = water.and_then(Water::drawn);
+        let bath = self.props.iter().find(|prop| prop.other == Some(Other::Water));
+        if let (Some(drawing), Some(&Prop { position, .. })) = (water, bath)
+            && self.is_near(position, false)
+        {
+            let at = WATER + u32::from(word(program, WATER + u32::from(drawing))?);
+            self.draw_tiles(program, position, false, (at, WATER_SIDES, false))?;
         }
         if camera.0 != self.camera.0 {
             self.goes_right = camera.0 > self.camera.0;
@@ -824,15 +1026,18 @@ impl Stage {
         }
     }
 
+    /// Whether something is near enough to the screen to draw its tiles (`0x47FC`).
+    fn is_near(&self, position: (i16, i16), far: bool) -> bool {
+        let camera = if far { self.far } else { self.camera };
+        let from_edge = |at: i16, camera: i16| at.wrapping_sub(camera).wrapping_add(0x80) as u16;
+        from_edge(position.0, camera.0) <= 0x280 && from_edge(position.1, camera.1) <= 0x200
+    }
+
     /// Draws the new pose of somebody, unless they are far from the screen, so they can come in with
     /// an older one.
     fn draw_person(&mut self, program: &Program, index: usize) -> Result<(), DataError> {
         let Person { position, far, always, animation, .. } = self.people[index];
-        let camera = if far { self.far } else { self.camera };
-        let from_edge = |at: i16, camera: i16| at.wrapping_sub(camera).wrapping_add(0x80) as u16;
-        let near =
-            from_edge(position.0, camera.0) <= 0x280 && from_edge(position.1, camera.1) <= 0x200;
-        if animation.changed && (always || near) {
+        if animation.changed && (always || self.is_near(position, far)) {
             self.draw_pose(program, position, far, animation.pose)?;
         }
         Ok(())
@@ -846,15 +1051,26 @@ impl Stage {
         far: bool,
         address: u32,
     ) -> Result<(), DataError> {
+        let at = long(program, address + 4)?;
+        let sides = (word(program, at)?, word(program, at + 2)?);
+        let own_attributes = word(program, at + 4)? != 0;
+        self.draw_tiles(program, position, far, (at + 6, sides, own_attributes))
+    }
+
+    /// Draws a list of tiles, with so many columns and rows, and with its attributes or with those that
+    /// are there.
+    fn draw_tiles(
+        &mut self,
+        program: &Program,
+        position: (i16, i16),
+        far: bool,
+        (mut at, (columns, rows), own_attributes): (u32, (u16, u16), bool),
+    ) -> Result<(), DataError> {
         let (layer, codes) =
             if far { (&mut self.layers[2], FAR_CODES) } else { (&mut self.layers[1], NEAR_CODES) };
         // In the layers, y grows downwards.
         let column = position.0 as u16 as usize / layer.side();
         let row = usize::from(!(position.1 as u16)) % layer.height() / layer.side();
-        let mut at = long(program, address + 4)?;
-        let (columns, rows) = (word(program, at)?, word(program, at + 2)?);
-        let own_attributes = word(program, at + 4)? != 0;
-        at += 6;
         for x in 0..usize::from(columns) {
             for y in 0..usize::from(rows) {
                 let code = word(program, at)?;
@@ -938,7 +1154,11 @@ impl Stage {
         if self.hidden == 0 {
             let (at, camera) = self.place(prop);
             let sprite = Sprite::read(program, prop.pose.sprite)?;
-            let placement = Placement { wide, ..Placement::screen(at, camera) };
+            let placement = Placement {
+                wide,
+                palette: prop.lights.and_then(|lights| lights.palette),
+                ..Placement::screen(at, camera)
+            };
             list.push(sprite.draw(&prop.pose, &placement));
         }
         Ok(())
@@ -949,7 +1169,7 @@ impl Stage {
     /// the drawing ends.
     pub fn wide_left(&self) -> i32 {
         let camera = i32::from(self.camera.0);
-        let wall = FLOOR_MIDDLE - 1 - self.layout.lines[0].lines;
+        let wall = FLOOR_MIDDLE - WALL;
         let moves = |ending| match ending {
             Ending::Floor => [self.line(wall), self.line(FLOOR_END - 1)],
             Ending::Wall => [self.line(wall); 2],
@@ -1058,6 +1278,7 @@ impl Stage {
     /// is only seen in slow motion, and only the comparison with the original needs it.
     pub fn show_later(&mut self, people: &Self, lines: &Self) {
         self.layers.clone_from(&people.layers);
+        self.palettes.clone_from(&people.palettes);
         self.line_camera = lines.turns[(lines.turn + 2) % 4];
     }
 
@@ -1173,6 +1394,35 @@ mod tests {
         assert_eq!(stage.state().people, [(PEOPLE_CHEERING + 0x200, 9)]);
         stage.step(&program, (0x1C0, 0), false, false, Shown::default()).unwrap();
         assert_eq!(stage.state().people[0].1, 8, "they do not stop");
+    }
+
+    #[test]
+    fn the_sun_shines_in_turns() {
+        let mut palettes: Vec<_> = (0..32).map(|i| [[i; 3]; 16]).collect();
+        let mut shining = Shining::default();
+        let colors: Vec<_> = (0..11)
+            .map(|_| {
+                shining.step(&mut palettes);
+                (palettes[0x0F][0][0], palettes[0x1F][0][0])
+            })
+            .collect();
+        let (first, second) = ((0x0B, 0x1B), (0x0C, 0x1C));
+        assert_eq!(colors[..5], [first; 5]);
+        assert_eq!(colors[5..10], [second; 5]);
+        assert_eq!(colors[10], first);
+    }
+
+    #[test]
+    fn a_sign_changes_its_colors() {
+        let mut lights = Lights::default();
+        let palettes: Vec<_> = (0..60)
+            .map(|_| {
+                lights.step();
+                lights.palette.unwrap()
+            })
+            .collect();
+        assert_eq!([0, 10, 20, 30, 40].map(|i| palettes[i]), [0x1F, 0x1F, 0x1E, 0x1F, 0x1D]);
+        assert_eq!((palettes[19], palettes[29]), (0x1F, 0x1E));
     }
 
     #[test]
