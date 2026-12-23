@@ -302,6 +302,7 @@ pub(super) fn bump(
     program: &Program,
     (at, (area, effect)): (Anchor, (CollisionBox, AttackEffect)),
     victim: &mut Fighter,
+    always: Option<u8>,
 ) -> Result<Option<Blow>, DataError> {
     let boxes = BoxTable::for_character(program, victim.character.index)?;
     let blow = blow(program, (at, area), (victim.anchor(), boxes, &victim.pose))?;
@@ -312,7 +313,7 @@ pub(super) fn bump(
         victim.health -= 1;
         victim.blocked = false;
         victim.next_impact = Impact {
-            reaction: reaction(&effect, part, victim),
+            reaction: always.unwrap_or_else(|| reaction(&effect, part, victim)),
             strength: effect.strength,
             special: is_special(&effect, victim),
         };

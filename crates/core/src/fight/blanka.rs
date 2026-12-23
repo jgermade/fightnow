@@ -182,7 +182,7 @@ impl Fighter {
             }
             6 => {
                 let edge = if self.faces_right { Wall::Right } else { Wall::Left };
-                if self.wall == Some(edge) {
+                if self.edge() == Some(edge) {
                     return self.end_roll(world, opponent);
                 }
                 if world.contact.touching {

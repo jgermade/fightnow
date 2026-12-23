@@ -147,9 +147,10 @@ with Ryu against Ken.)*
 - [x] Remaining characters, one at a time, each validated, with their stages and music. (Guile and
       Blanka are done, and their stages. Zangief and Dhalsim are done, and their stages. Chun-Li is done, and her
       stage. E. Honda is done, and his stage, and those of Ryu and Ken.)
-- [ ] Bosses, AI and bonus stages. (The bosses and the AI are done, and one player can choose an opponent. See
+- [x] Bosses, AI and bonus stages. (The bosses and the AI are done, and one player can choose an opponent. See
       the [record](../../RECORD/2026-12-23.one-player.completed.md). The list of opponents is done too, see its
-      [record](../../RECORD/2026-12-23.opponents.completed.md). The bonus stages are not.)
+      [record](../../RECORD/2026-12-23.opponents.completed.md). And so are the bonus stages, see
+      theirs: [record](../../RECORD/2026-12-23.bonus-stages.completed.md).)
 - [ ] Title, character select, map, continue and endings.
 - [ ] Training mode and rollback netcode.
 
@@ -220,4 +221,4 @@ Added on 2026-12-22 from the first research pass
 
 The wider field of view of phase 5 is done as a view of the same fight, and Guile,
 Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well, and so are the four bosses, which only the computer plays with, and
-theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. Next: the bonus stages, the other screens and the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. Next: the other screens and the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.

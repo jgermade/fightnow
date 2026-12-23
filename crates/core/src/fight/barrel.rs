@@ -449,7 +449,9 @@ impl Barrel {
             return Ok(());
         };
         for fighter in fighters.iter_mut().filter(|one| !one.absent && one.shelter == 0) {
-            if let Some(Blow { at, .. }) = hit::bump(program, (self.anchor(), attack), fighter)? {
+            if let Some(Blow { at, .. }) =
+                hit::bump(program, (self.anchor(), attack), fighter, None)?
+            {
                 fighter.shelter = SHELTER;
                 around.sounds.push(orders::RUN_OVER);
                 let (kind, player) = (attack.1.strength, fighter.player.into());

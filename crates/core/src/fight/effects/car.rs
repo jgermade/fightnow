@@ -141,7 +141,7 @@ impl Effect {
         Ok(())
     }
 
-    fn fall(&mut self, velocity: &mut (i16, i16), pull: (i16, i16)) {
+    pub(super) fn fall(&mut self, velocity: &mut (i16, i16), pull: (i16, i16)) {
         velocity.0 -= pull.0;
         velocity.1 -= pull.1;
         self.x += i32::from(velocity.0) << 8;

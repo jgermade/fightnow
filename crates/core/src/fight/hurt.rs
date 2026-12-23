@@ -415,7 +415,7 @@ impl Fighter {
         let push = i16::from(push);
         let (push, edge) =
             if self.hit_to_right { (push, Wall::Right) } else { (-push, Wall::Left) };
-        if self.wall == Some(edge) && !self.hit_from_far {
+        if self.edge() == Some(edge) && !self.hit_from_far {
             opponent.move_pixels(-push);
         } else {
             self.move_pixels(push);
@@ -618,7 +618,7 @@ impl Fighter {
             }
             4 => {
                 self.move_in_air();
-                if self.wall.is_some() {
+                if self.edge().is_some() {
                     self.velocity.0 = 0;
                 }
                 if self.touches_ground() {
@@ -640,7 +640,7 @@ impl Fighter {
                 self.velocity.0 = if (speed < 0) == (self.velocity.0 < 0) { speed } else { 0 };
                 self.x += i32::from(self.velocity.0) << 8;
                 self.advance_pose(program)?;
-                return Ok(self.velocity.0 == 0 || self.wall.is_some());
+                return Ok(self.velocity.0 == 0 || self.edge().is_some());
             }
         }
         Ok(false)
@@ -675,7 +675,7 @@ impl Fighter {
 
     /// Stops at the edge of the screen, only once. Returns true when it does.
     fn bounce_on_wall(&mut self) -> bool {
-        let stops = self.wall.is_some() && !self.wall_hit;
+        let stops = self.edge().is_some() && !self.wall_hit;
         if stops {
             self.wall_pause = 12;
             self.velocity = (0, self.velocity.1.min(0));
@@ -695,7 +695,7 @@ impl Fighter {
         }
         self.recoil += 1;
         let push = i16::from(push);
-        match self.wall {
+        match self.edge() {
             _ if self.hit_from_far => {}
             Some(Wall::Left) if self.thrown_left => opponent.move_pixels(push),
             Some(Wall::Right) if !self.thrown_left => opponent.move_pixels(-push),

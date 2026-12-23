@@ -7,7 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
-    fight::{BrokenBarrels, Droplet, Fighter, Performer, Quake, Seen, Shown, Water},
+    fight::{BrokenBarrels, Droplet, DrumPose, Fighter, Performer, Quake, Seen, Shown, Water},
     palette::{self, Rgb},
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
@@ -156,6 +156,13 @@ const TEMPLE_SCARED: (u8, u32) = (3, 0x1_06CC);
 /// columns and rows.
 const BROKEN_LAMPS: u32 = 0x1_A95E;
 const BROKEN_LAMP: (u32, (u16, u16), bool) = (0x1_AA3A, (8, 17), true);
+/// The drums that are on the floor of the last bonus stage (`0x26DFE`): where they are, their tiles by how they are,
+/// from each side, and the columns and rows of each one.
+const DRUM_PLACES: u32 = 0x2_6DFE;
+const DRUM_TILES: [u32; 2] = [0x2_6E0A, 0x2_6E12];
+const DRUM_SIDES: (u16, u16) = (2, 3);
+/// The people who are there.
+const LAST_CROWD: u32 = 0xE810;
 /// The prop with an animation in the stage of Sagat.
 const TORCH: u32 = 0x1_2450;
 /// Set in the last pose of an animation. The address of the next one follows.
@@ -341,6 +348,8 @@ impl Layout {
 
 /// Farther than any view, where there is floor everywhere.
 const NO_ENDS: (i32, i32) = (0, 1024 + 256);
+/// The bonus stages are only as wide as the screen of the original.
+const BONUS_ENDS: (i32, i32) = (0, SCREEN.0 as i32);
 
 const RYU_LAYOUT: Layout = Layout {
     places: 3,
@@ -562,10 +571,10 @@ const CAR_LAYOUT: Layout = Layout {
     sky: Sky::Still,
     rise: 8,
     far_rise: None,
-    lines: &[floor(24), wall(40)],
-    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    lines: &[wall(0)],
+    below: 0,
     edge: 0,
-    ends: NO_ENDS,
+    ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
     order: [2, 1, 0],
     covers: false,
@@ -578,10 +587,10 @@ const BARRELS_LAYOUT: Layout = Layout {
     sky: Sky::Still,
     rise: 8,
     far_rise: None,
-    lines: &[floor(24), wall(40)],
-    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    lines: &[wall(0)],
+    below: 0,
     edge: 0,
-    ends: NO_ENDS,
+    ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
     order: [2, 1, 0],
     covers: false,
@@ -594,10 +603,10 @@ const DRUMS_LAYOUT: Layout = Layout {
     sky: Sky::Wind,
     rise: 8,
     far_rise: None,
-    lines: &[floor(24), wall(40)],
-    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    lines: &[wall(0)],
+    below: 0,
     edge: 0,
-    ends: NO_ENDS,
+    ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
     order: [0, 1, 2],
     covers: false,
@@ -1002,6 +1011,8 @@ pub struct Stage {
     before_quake: ([i32; 2], i16),
     /// See [`Shown::wreck`].
     wrecked: bool,
+    /// See [`Shown::drums`].
+    drums: [Option<DrumPose>; 3],
     /// The barrels that each player had broken, and how long that blinks.
     barrels: ([u8; 2], [u8; 2]),
     /// Steps before the sky starts to move.
@@ -1071,6 +1082,7 @@ impl Stage {
             quake: 0,
             before_quake: ([0; 2], 0),
             wrecked: false,
+            drums: [None; 3],
             barrels: ([0; 2], [0; 2]),
             calm: if first_round { 0 } else { CALM },
             risen: false,
@@ -1150,7 +1162,10 @@ impl Stage {
                     one.animation = Animation::default();
                     self.people.push(one);
                 }
-                Kind::Alone(pose) => self.people.push(person(pose, None, true)?),
+                Kind::Alone(poses) => {
+                    let pose = if index == 0 { poses } else { LAST_CROWD };
+                    self.people.push(person(pose, None, true)?);
+                }
                 Kind::Prop(_)
                 | Kind::Board
                 | Kind::Ship
@@ -1263,6 +1278,7 @@ impl Stage {
             camera_y,
             wreck,
             broken_barrels,
+            drums,
         }: Shown,
     ) -> Result<(), DataError> {
         let starts = cheering && !self.cheering;
@@ -1314,6 +1330,14 @@ impl Stage {
             }
             if let Some(y) = one.sky_y {
                 self.sky.1 = i32::from(y) << 16;
+            }
+        }
+        for (number, now) in drums.into_iter().enumerate() {
+            if let Some(now) = now
+                && self.drums[number] != Some(now)
+            {
+                self.drums[number] = Some(now);
+                self.draw_drum(program, number, now)?;
             }
         }
         if wreck && !self.wrecked {
@@ -1485,6 +1509,20 @@ impl Stage {
         self.draw_tiles(program, position, 1 + usize::from(far), (at + 6, sides, own_attributes))
     }
 
+    /// Draws one of the drums that are on the floor (`0x26DBA`).
+    fn draw_drum(
+        &mut self,
+        program: &Program,
+        number: usize,
+        pose: DrumPose,
+    ) -> Result<(), DataError> {
+        let place = DRUM_PLACES + 4 * number as u32;
+        let position = (word(program, place)? as i16, word(program, place + 2)? as i16);
+        let table = DRUM_TILES[usize::from(pose.faces_right)];
+        let tiles = entry(program, table, pose.mark)?;
+        self.draw_tiles(program, position, 2, (tiles, DRUM_SIDES, true))
+    }
+
     /// Draws a list of tiles, with so many columns and rows, and with its attributes or with those that
     /// are there.
     fn draw_tiles(
@@ -1596,6 +1634,9 @@ impl Stage {
     /// screen is in the middle, except near the ends of the stage: there the view stops where
     /// the drawing ends.
     pub fn wide_left(&self) -> i32 {
+        if self.is_narrow() {
+            return (SCREEN.0 as i32 - WIDE_SCREEN.0 as i32) / 2;
+        }
         let camera = i32::from(self.camera.0);
         let wall = FLOOR_MIDDLE - WALL;
         let moves = |ending| match ending {
@@ -1609,6 +1650,11 @@ impl Stage {
         let last = self.layout.ends.1 - camera - right[0].max(right[1]);
         let (extra, wide) = ((WIDE_SCREEN.0 - SCREEN.0) as i32, WIDE_SCREEN.0 as i32);
         (-extra / 2).min(last - wide).max(first)
+    }
+
+    /// Whether there is nothing at the sides of what the original shows.
+    pub fn is_narrow(&self) -> bool {
+        self.layout.ends == BONUS_ENDS
     }
 
     /// Whether the earthquake has the ground out of its place.

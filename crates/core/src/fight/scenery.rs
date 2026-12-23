@@ -60,6 +60,17 @@ pub struct Shown<'a> {
     pub wreck: bool,
     /// For the board of the barrels.
     pub broken_barrels: Option<BrokenBarrels>,
+    /// The drums that are on the floor.
+    pub drums: [Option<DrumPose>; 3],
+}
+
+/// How one of the drums that are part of the drawing of the stage is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrumPose {
+    /// How broken.
+    pub mark: u8,
+    /// It is seen from the other side.
+    pub faces_right: bool,
 }
 
 /// What the board of the barrels shows.

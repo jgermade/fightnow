@@ -5,8 +5,8 @@ use crate::{
     DataError,
     checksum::crc32,
     fight::{
-        BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, Fight, GUILE, HONDA, KEN, RYU, Rank,
-        SAGAT, VEGA, ZANGIEF, input, score,
+        self, BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, Fight, GUILE, HONDA, KEN, RYU,
+        Rank, SAGAT, VEGA, ZANGIEF, input, score,
     },
     hud::{Hud, Record},
     ladder::Ladder,
@@ -129,7 +129,11 @@ impl Match {
     fn start(self, program: &Program, rng: Rng, rank: Option<Rank>) -> Result<Fight, DataError> {
         // It does not change the numbers that follow.
         let set = rng.clone().next() % SCRIPT_SETS;
-        let mut fight = Fight::new(self.players, self.stage, rng);
+        let mut fight = if fight::is_bonus(self.stage) {
+            Fight::new_bonus(self.players[0], self.stage, rng)
+        } else {
+            Fight::new(self.players, self.stage, rng)
+        };
         if let Some(level) = self.computer {
             fight.play_alone(rank.map_or_else(|| Rank::new(program, level), Ok)?, set);
         }
@@ -140,6 +144,17 @@ impl Match {
 impl Default for Match {
     fn default() -> Self {
         Self { players: [RYU, KEN], stage: STAGES[0], computer: None, everyone: false }
+    }
+}
+
+/// The bonus stage that comes after winning a fight, if any (`0x3CEA`): with those that have been played, the opponents
+/// that have been beaten, and the last one of them.
+fn next_bonus(played: usize, beaten: usize, last: u8) -> Option<u32> {
+    match played {
+        0 => (beaten == 3).then_some(stage::CAR),
+        1 => (beaten == 6).then_some(stage::BARRELS),
+        2 => (last == VEGA.index).then_some(stage::DRUMS),
+        _ => None,
     }
 }
 
@@ -171,6 +186,8 @@ pub struct Game {
     playing: Match,
     /// Who is still left to beat.
     ladder: Option<Ladder>,
+    /// How many bonus stages have been played.
+    bonuses: usize,
     /// The fight that is going on.
     current: Match,
     fight: Fight,
@@ -210,6 +227,7 @@ impl Game {
             palettes,
             playing,
             ladder,
+            bonuses: 0,
             current,
             fight,
             stage,
@@ -232,7 +250,7 @@ impl Game {
         self.hud = Hud::new(program, Record::new(program)?, &fight)?;
         self.palettes = palette::sprites(program, current.stage)?;
         self.stage = Stage::new(program, current.stage, true, fight.camera.x)?;
-        (self.playing, self.ladder, self.current) = (playing, ladder, current);
+        (self.playing, self.ladder, self.bonuses, self.current) = (playing, ladder, 0, current);
         (self.fight, self.frames, self.ended) = (fight, 0, 0);
         orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
         self.orders.push(orders::music(program, current.stage)?);
@@ -288,23 +306,34 @@ impl Game {
         let program = &self.rom.program;
         let mut record = self.hud.record().next_round();
         let clock = self.fight.clock;
-        let is_over = self.fight.wins.contains(&ROUNDS_TO_WIN);
-        let won = is_over.then_some(self.fight.wins[0] == ROUNDS_TO_WIN);
+        let was_bonus = self.fight.is_bonus();
+        let is_over = was_bonus || self.fight.wins.contains(&ROUNDS_TO_WIN);
+        let won = is_over.then_some(was_bonus || self.fight.wins[0] == ROUNDS_TO_WIN);
         let mut rank = self.fight.next_rank(program, won)?;
         self.fight = if let Some(won) = won {
-            record = record.next_fight();
             let mut score = self.fight.fighters[0].score;
+            let mut bonus = None;
+            record = record.next_fight();
             if !won {
                 score::add(&mut score, CONTINUED);
-            } else if let Some(ladder) = self.ladder {
+            } else if let Some(ladder) = self.ladder.filter(|_| !was_bonus) {
+                let last = ladder.opponent();
                 self.ladder = ladder.next();
-                if self.ladder.is_none() {
+                if let Some(ladder) = self.ladder {
+                    bonus = next_bonus(self.bonuses, ladder.beaten(), last);
+                } else {
                     // There is no ending yet: another game starts.
                     self.ladder = self.playing.ladder(program, &mut self.fight.rng)?;
-                    (score, rank) = (0, None);
+                    (score, rank, self.bonuses) = (0, None, 0);
                     record = record.next_game();
                 }
-                self.current = self.playing.against(self.ladder);
+            }
+            self.current = self.playing.against(self.ladder);
+            if let Some(stage) = bonus {
+                self.bonuses += 1;
+                self.current.stage = stage;
+                // It does not count as another fight.
+                record.battle -= 1;
             }
             self.palettes = palette::sprites(program, self.current.stage)?;
             let mut next = self.current.start(program, self.fight.rng, rank)?;
@@ -397,6 +426,10 @@ impl Game {
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % width, i / width);
             let column = left + x as i32;
+            if stage.is_narrow() && !(0..SCREEN.0 as i32).contains(&column) {
+                pixel.copy_from_slice(&[0, 0, 0, 255]);
+                continue;
+            }
             let sprite =
                 |(palette, pen): (u8, u8)| self.palettes[usize::from(palette)][usize::from(pen)];
             let color = stage
@@ -470,14 +503,17 @@ mod tests {
     /// Lets the time of the current fight end until it is over, always with the same winner.
     fn finish(game: &mut Game, winner: usize) {
         let battle = game.hud.record().battle;
-        let ladder = game.ladder;
+        let (ladder, bonus) = (game.ladder, game.fight.is_bonus());
         for _ in 0..8000 {
             let has_time = game.fight.time_left() > 1 && game.fight.outcome().is_none();
             if has_time && !game.hud.is_waiting() && game.frames > 200 {
                 game.fight.end_soon(winner);
             }
             game.step(0).unwrap();
-            if game.hud.record().battle != battle || game.ladder != ladder {
+            if game.hud.record().battle != battle
+                || game.ladder != ladder
+                || game.fight.is_bonus() != bonus
+            {
                 return;
             }
         }
@@ -496,6 +532,7 @@ mod tests {
         let score = |game: &Game| game.fight.fighters[0].score;
         let points = |game: &Game| game.fight.rank().unwrap().points();
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+        let mut bonuses = Vec::new();
         for beaten in 0..Ladder::LENGTH {
             let ladder = game.ladder.unwrap();
             let opponent = game.fight.fighters[1].character;
@@ -513,11 +550,22 @@ mod tests {
             let before = score(&game);
             finish(&mut game, 0);
             game.draw(View::Original, &mut picture).unwrap();
+            if game.fight.is_bonus() {
+                bonuses.push((beaten + 1, game.fight.stage));
+                assert_eq!(game.fight.fighters[0].character, KEN);
+                let before = (score(&game), points(&game), game.hud.record().battle);
+                // Nobody touches anything.
+                finish(&mut game, 0);
+                assert!(!game.fight.is_bonus());
+                assert_eq!((score(&game), points(&game)), (before.0, before.1));
+                assert_eq!(game.hud.record().battle, before.2 + 1);
+            }
             if beaten + 1 < Ladder::LENGTH {
                 assert!(score(&game) > before);
             }
         }
         assert_eq!(met[7..], [BALROG, VEGA, SAGAT, BISON]);
+        assert_eq!(bonuses, [(3, stage::CAR), (6, stage::BARRELS), (9, stage::DRUMS)]);
         met[..7].sort_by_key(|one| one.index);
         assert_eq!(met[..7], [RYU, HONDA, BLANKA, GUILE, CHUN_LI, ZANGIEF, DHALSIM]);
         // Another game.

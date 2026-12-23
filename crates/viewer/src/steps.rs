@@ -378,6 +378,16 @@ fn rank_difference(rank: Option<Rank>, row: &Row) -> Result<Option<String>, Stri
     Ok((ours != expected).then(|| format!("rank is {ours:?}, expected {expected:?}")))
 }
 
+/// What is compared of a drum.
+fn drum(text: &str) -> String {
+    let mut fields: Vec<_> = text.split(':').take(6).collect();
+    // Once it is broken, what it was doing stays there.
+    if fields[1].starts_with("0204") {
+        fields[1] = "020400";
+    }
+    fields.join(":")
+}
+
 /// Compares what there is in a bonus stage: the time, and the car.
 fn bonus_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
     let theirs = row.text("bonus").unwrap_or_default();
@@ -411,6 +421,15 @@ fn bonus_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> 
         };
         ours += &format!(" {}", one.describe());
         expected += &format!(" {}:{}:{}:{}:{}", state, fields[2], fields[3], fields[4], fields[5]);
+    }
+    // Here only what is broken stays there.
+    let drums = parts.clone().filter(|text| text.starts_with("5.") && !text.contains(":000000:"));
+    let mut drums: Vec<_> = drums.map(drum).collect();
+    let mut now = fight.describe_drums();
+    now.retain(|text| !text.is_empty());
+    if now != drums {
+        now.append(&mut drums);
+        return Ok(Some(format!("the drums are {}", now.join(" "))));
     }
     if let (Some(car), Some(text)) = (fight.car(), parts.find(|text| text.starts_with("6.0:"))) {
         let fields: Vec<_> = text.split(':').collect();

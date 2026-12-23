@@ -2,7 +2,7 @@
 # Replays input scripts in MAME and compares the stage, sprites, boxes and pictures with our core.
 #
 # Usage: tools/compare_graphics.sh [INPUTS...]    (default: every script in tools/mame/inputs
-# but bonus-*, which only the steps check, and rounds-* and cpu-*, which go on after a round: there the game runs late and then does several steps
+# but rounds-* and cpu-*, which go on after a round: there the game runs late and then does several steps
 # in one frame, and between rounds the picture fades)
 # The trace of each script takes some hundred MB in dumps/ and is deleted if it matches.
 set -euo pipefail
@@ -10,13 +10,15 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 rom=$(realpath "${ROM_DIR:-$root/roms}/sf2.zip")
 shopt -s extglob
-[[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/!(rounds-*|cpu-*|bonus-*).txt
+[[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/!(rounds-*|cpu-*).txt
 cargo build --quiet --release --manifest-path "$root/Cargo.toml"
 
 compare() {
   local inputs=$1 frames out
   # Each script says in its header how many frames it needs.
   frames=$(sed -n 's/.*un at least \([0-9]*\) frames.*/\1/p' "$inputs")
+  # After a bonus stage the picture fades.
+  [[ $inputs != */bonus-* ]] || frames=3300
   out=$root/dumps/graphics-$(basename "$inputs" .txt).csv
   FN_FROM=1811 FN_TRACE=1811-$frames FN_BOXES=1 \
     "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out" &&

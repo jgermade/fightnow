@@ -4,14 +4,16 @@ use super::{
     Buttons, Camera, Car, Character, Fight, Fighter, Outcome, RYU,
     barrel::{self, Barrel, Barrels},
     car::Around,
+    drums::{self, Drums},
     input, score,
 };
 use crate::{DataError, rng::Rng, rom::Program, sound::orders, stage};
+use alloc::{string::String, vec::Vec};
 
 /// What an absent opponent counts from (`0x28708`): both sides of the car.
 const CAR_SIDES: (i16, i16) = (0x90, 0xF0);
 const CAR_MIDDLE: i16 = 0xB0;
-/// And among the drums, where nothing is near by itself (`0x286FA`).
+/// And in the others, when there is nothing near (`0x286FA`).
 const FAR: i16 = 0x200;
 
 /// The room that each character takes with the car and the drums, which is less than usual (`0x341E`).
@@ -30,6 +32,7 @@ pub(crate) struct Bonus {
     /// Read in the first step.
     car: Option<Car>,
     pub barrels: Option<Barrels>,
+    pub drums: Option<Drums>,
 }
 
 /// Whether a stage is one of these.
@@ -40,7 +43,8 @@ pub fn is_bonus(number: u32) -> bool {
 impl Bonus {
     pub fn new(stage: u32) -> Self {
         let barrels = (stage == stage::BARRELS).then(Barrels::new);
-        Self { perfect: false, points: [0; 2], car: None, barrels }
+        let drums = (stage == stage::DRUMS).then(Drums::new);
+        Self { perfect: false, points: [0; 2], car: None, barrels, drums }
     }
 }
 
@@ -53,6 +57,17 @@ impl Fight {
     /// The barrels, in theirs.
     pub fn barrels(&self) -> impl DoubleEndedIterator<Item = &Barrel> {
         self.bonus.iter().filter_map(|bonus| bonus.barrels.as_ref()).flat_map(Barrels::iter)
+    }
+
+    /// What is drawn of the drums and of their flames, in theirs.
+    pub(crate) fn drums(&self) -> impl Iterator<Item = drums::Shown<'_>> {
+        self.bonus.iter().filter_map(|bonus| bonus.drums.as_ref()).flat_map(Drums::shown)
+    }
+
+    /// The state of the drums, for the checks.
+    pub fn describe_drums(&self) -> Vec<String> {
+        let drums = self.bonus.as_ref().and_then(|bonus| bonus.drums.as_ref());
+        drums.map(Drums::describe).unwrap_or_default()
     }
 
     /// What is different in the players.
@@ -102,14 +117,19 @@ impl Fight {
             let ends = barrels.count == 0 && !self.time.ended;
             self.time.ended |= ends;
             ends && barrels.broken.iter().sum::<u8>() == barrel::ALL
+        } else if let Some(drums) = &mut bonus.drums {
+            drums.step(fighters, projectiles, &mut self.distance, &mut around)?
         } else {
             false
         };
         if perfect {
             bonus.perfect = true;
-            // The barrels are only counted, and nothing falls.
+            // The barrels are only counted.
             if self.stage != stage::BARRELS {
                 self.sounds.push(orders::PERFECT);
+            }
+            // Only the car falls.
+            if self.stage == stage::CAR {
                 super::start_quake(&mut self.quake, &mut self.effects);
             }
         }
@@ -177,6 +197,7 @@ impl Fight {
                     .as_ref()
                     .and_then(|bonus| bonus.barrels.as_ref())
                     .map_or(FAR, |all| all.distance(i)),
+                // Each one that is near changes it later.
                 _ => FAR,
             };
         }

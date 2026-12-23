@@ -61,6 +61,10 @@ pub(crate) const HURRICANE_KICK: u16 = 0x6B;
 pub(crate) const BLOCKED: u16 = 0x72;
 /// A hit on something that breaks.
 pub(crate) const BREAK: u16 = 0x33;
+/// Something hits a drum, or it falls.
+pub(crate) const DRUM: u16 = 0x3B;
+/// A drum that rolls hits somebody.
+pub(crate) const BURNS: u16 = 0x2D;
 /// A barrel hits somebody.
 pub(crate) const RUN_OVER: u16 = 0x2C;
 /// One that breaks.

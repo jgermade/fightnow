@@ -4,6 +4,7 @@
 use super::{
     Fighter,
     effects::{BLOCKED, Effect, Effects},
+    fighter::Wall,
     hit::{self, Anchor, Blow},
     score,
 };
@@ -307,7 +308,7 @@ impl Car {
 
     /// Whether somebody stands on it. Otherwise they are pushed out of it (`0x257F2`).
     fn holds(&self, fighter: &mut Fighter, rises: bool) -> bool {
-        (fighter.held, fighter.pushed) = (false, false);
+        (fighter.held, fighter.pushed) = (false, None);
         fighter.shadow_hidden = false;
         let room = fighter.half_width() + HALF_WIDTH;
         let distance = self.position.0 - fighter.pixel_x();
@@ -322,7 +323,8 @@ impl Car {
         }
         if depth > push.abs() || depth > DEEP || rises {
             fighter.move_pixels(push);
-            fighter.pushed = push != 0;
+            let side = if push < 0 { Wall::Left } else { Wall::Right };
+            fighter.pushed = (push != 0).then_some(side);
             return false;
         }
         fighter.set_pixel_y(self.position.1 + TOP);
@@ -585,7 +587,7 @@ mod tests {
         game.fighters[0].set_pixel_y(Fighter::GROUND);
         game.fighters[0].first_y = game.fighters[0].y;
         game.step(None);
-        assert!(!game.fighters[0].held && game.fighters[0].pushed);
+        assert!(!game.fighters[0].held && game.fighters[0].pushed.is_some());
         let distance = (game.fighters[0].pixel_x() - PLACE.0).abs();
         assert_eq!((distance, game.car.carries), (game.fighters[0].half_width() + HALF_WIDTH, 0));
     }

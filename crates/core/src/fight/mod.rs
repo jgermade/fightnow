@@ -16,6 +16,7 @@ mod chun_li;
 mod cpu;
 mod crates;
 mod dhalsim;
+mod drums;
 pub(crate) mod effects;
 mod elephants;
 mod fighter;
@@ -53,7 +54,7 @@ pub use fighter::{
 pub use motion::Motion;
 pub use projectile::Projectile;
 use scenery::Scenery;
-pub use scenery::{BrokenBarrels, Performer, Shown};
+pub use scenery::{BrokenBarrels, DrumPose, Performer, Shown};
 pub use special::{Special, SpecialPhase};
 
 use effects::{Effects, Kind, Surroundings};
@@ -513,7 +514,9 @@ impl Fight {
             clock: self.clock.wrapping_sub(1),
         });
         let camera_y = self.stage_camera_y;
-        Shown { camera_y, broken, noticed, wreck, broken_barrels, ..shown }
+        let drums = self.bonus.as_ref().and_then(|bonus| bonus.drums.as_ref());
+        let drums = drums.map(|all| all.on_floor()).unwrap_or_default();
+        Shown { camera_y, broken, noticed, wreck, broken_barrels, drums, ..shown }
     }
 
     /// The projectiles in the air.
@@ -846,7 +849,9 @@ impl Fight {
             return Ok(());
         }
         if self.bonus.is_some() {
-            self.face_stick(buttons);
+            if !self.waiting {
+                self.face_stick(buttons);
+            }
             self.measure_bonus();
             return Ok(());
         }

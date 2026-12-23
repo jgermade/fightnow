@@ -421,11 +421,13 @@ pub struct Fighter {
     pub(super) narrow: Option<i16>,
     /// Nobody is there, in a bonus stage.
     pub(crate) absent: bool,
-    /// The car holds them, and it did when they came down on it.
+    /// The car or a drum holds them, and it did when they came down on it.
     pub(super) held: bool,
     pub(super) held_before: bool,
     /// It pushes them away.
-    pub(super) pushed: bool,
+    pub(super) pushed: Option<Wall>,
+    /// There is a drum over them, which does not let them jump.
+    pub(super) covered: bool,
     /// It is not seen over the car.
     pub(crate) shadow_hidden: bool,
     /// Steps in which nothing of a bonus stage can hurt them.
@@ -571,7 +573,8 @@ impl Fighter {
             absent: false,
             held: false,
             held_before: false,
-            pushed: false,
+            pushed: None,
+            covered: false,
             shadow_hidden: false,
             shelter: 0,
             shadow_x: 0,
@@ -693,6 +696,11 @@ impl Fighter {
         if self.faces_right { -value } else { value }
     }
 
+    /// What does not let them go on: an edge of the screen, or something of a bonus stage.
+    pub(super) fn edge(&self) -> Option<Wall> {
+        self.wall.or(self.pushed)
+    }
+
     /// Draws a random number from time to time while the player does not walk (`0x28750`).
     pub(super) fn count_standing_still(
         &mut self,
@@ -703,8 +711,7 @@ impl Fighter {
         let down = held & input::DOWN != 0;
         let up = held & input::UP != 0;
         let sideways = held & (input::LEFT | input::RIGHT) != 0;
-        if self.pixel_y() != Self::GROUND
-            || (!down && (up || (sideways && self.wall.is_none() && !self.pushed)))
+        if self.pixel_y() != Self::GROUND || (!down && (up || (sideways && self.edge().is_none())))
         {
             (self.still_timer, self.stands_still) = (0, false);
             return Ok(());
@@ -871,12 +878,15 @@ impl Fighter {
         } else if self.act_standing(world, opponent)? {
             return Ok(());
         }
-        if core::mem::take(&mut self.held_before) {
-            self.held_before = self.held;
-            if !self.held {
-                // They walked out of the car (`0x2AA62`).
+        if self.held_before && self.held {
+            // Something of a bonus stage still holds them.
+        } else {
+            self.held_before = false;
+            if self.pixel_y() > Self::GROUND {
+                // They walked out of it (`0x2AA62`).
                 return self.drop_down(world);
             }
+            self.set_pixel_y(Self::GROUND);
         }
         if self.direction != self.shown_direction {
             self.shown_direction = self.direction;
@@ -902,7 +912,7 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         if self.attack_standing(world, opponent)? {
             return Ok(true);
-        } else if world.up() {
+        } else if world.up() && !self.covered {
             self.jump(world)?;
             return Ok(true);
         }
@@ -1108,7 +1118,7 @@ impl Fighter {
         } else {
             self.attack_standing(world, opponent)?
         };
-        if !attacks && world.up() { self.jump(world) } else { Ok(()) }
+        if !attacks && world.up() && !self.covered { self.jump(world) } else { Ok(()) }
     }
 
     /// Prepares a jump (`0x2D008`).

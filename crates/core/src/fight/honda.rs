@@ -180,7 +180,7 @@ impl Fighter {
             }
             4 => {
                 let edge = if self.faces_right { Wall::Right } else { Wall::Left };
-                if self.wall == Some(edge) {
+                if self.edge() == Some(edge) {
                     self.numbered.phase = 8;
                 } else if world.contact.touching {
                     self.rebound_from_headbutt();

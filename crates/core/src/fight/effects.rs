@@ -7,6 +7,7 @@ mod debris;
 
 mod barrel;
 pub(super) mod car;
+pub(super) mod drum;
 use super::{Camera, Fighter, State, word};
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders::Asked};
 use alloc::vec::Vec;
@@ -149,6 +150,9 @@ pub(super) enum Kind {
     CarShake(car::Shake),
     /// See [`barrel`].
     BarrelPiece(barrel::BarrelPiece),
+    /// See [`drum`].
+    DrumPiece(drum::DrumPiece),
+    Embers(drum::Embers),
     /// 0 to 2 for the strength of the hit, or one of the constants.
     Spark(u8),
     /// From the head (0) or from the body (2 and 3), with the steps left and where the player
@@ -510,6 +514,8 @@ impl Effect {
             (_, Kind::BarrelPiece(one)) => {
                 self.step_barrel_piece(one, program, (clock, camera), rng)?;
             }
+            (_, Kind::DrumPiece(one)) => self.step_drum_piece(one, program, rng)?,
+            (_, Kind::Embers(one)) => self.step_embers(one, program)?,
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),
             (Phase::New, Kind::Spark(kind)) => {

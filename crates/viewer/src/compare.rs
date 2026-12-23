@@ -15,7 +15,7 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::{Droplet, Fight, Fighter, Performer, Shown, Walker, Water},
+    fight::{self, Droplet, DrumPose, Fight, Fighter, Performer, Shown, Walker, Water},
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -27,6 +27,7 @@ use fightnow_core::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    ops::RangeInclusive,
 };
 
 const PLAYERS: [(&str, u32); 2] = [("player 1", 0xFF_83C6), ("player 2", 0xFF_86C6)];
@@ -196,7 +197,10 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
             compare_palettes(source, &palettes, &mut report);
             compare_picture(rom, (&stage, &shown), source, frame, &mut report);
         }
-        compare_stage_objects(rom, &stages[i], frame, &mut report)?;
+        // The board of the barrels counts what the trace does not have. The steps check it.
+        if number != stage::BARRELS {
+            compare_stage_objects(rom, &stages[i], frame, &mut report)?;
+        }
         for (name, address) in PLAYERS {
             let player = match player(rom, frame, address)? {
                 Ok(player) => player,
@@ -230,6 +234,9 @@ const STEPS_BEFORE_CLOCK: usize = 159;
 const FIRST_SECOND: usize = 40;
 const SECOND: usize = 30;
 
+/// The frame before the first step of a bonus stage, in every script that starts with one.
+const BONUS_START: u32 = 1370;
+
 /// Steps from the start of the fight to the first frame. The clock can still be waiting there, so
 /// it is counted back from the first change of the clock.
 fn first_steps(frames: &[Frame]) -> usize {
@@ -254,6 +261,9 @@ const fn stage_object(place: u32) -> u32 {
 const TREES: [(u32, i16); 2] = [(55, 781), (54, 463)];
 /// The dancers of Balrog's stage.
 const WALKERS: [u32; 2] = [stage_object(57), stage_object(56)];
+/// The things that can be hit, and the kind of the drums.
+const OBJECTS: RangeInclusive<u32> = 0xFF_998A..=0xFF_A4CA;
+const DRUM: u8 = 5;
 /// The kind of who breaks the lamps in that of M. Bison.
 const LAMP: u8 = 0x18;
 /// The kind of his cape, and whether he has it on.
@@ -280,6 +290,17 @@ fn performers(rom: &RomSet, number: u32, frame: &Frame) -> Result<Vec<Performer>
     elephants.map(performer).collect()
 }
 
+/// How the drums that are on the floor are. Once they are gone, it does not change.
+fn read_drums(frame: &Frame, drums: &mut [Option<DrumPose>; 3]) {
+    for at in OBJECTS.step_by(0xC0).filter(|&at| frame.u8(at) != 0 && frame.u8(at + KIND) == DRUM) {
+        let number = usize::from(frame.u8(at + KIND + 1));
+        if let Some(one) = number.checked_sub(3).and_then(|number| drums.get_mut(number)) {
+            let (mark, faces_right) = (frame.u8(at + 0x15), frame.u8(at + 0x12) != 0);
+            *one = Some(DrumPose { mark, faces_right });
+        }
+    }
+}
+
 /// The stage at the end of each frame. Before the first one, only what does not depend on the
 /// camera has moved.
 fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
@@ -288,6 +309,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let players = PLAYERS.map(|(_, address)| first.u8(address + 0x291).into());
     let camera = Match::choose(players, number, Some(0))
         .map_or(448, |playing| Fight::new(playing.players, number, Rng::POWER_ON).camera.x);
+    let camera = if fight::is_bonus(number) { 0 } else { camera };
     let mut stage = Stage::new(&rom.program, number, true, camera)?;
     let still = stage.state().far;
     let mut stages = Vec::new();
@@ -295,6 +317,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let mut changed = false;
     let mut broken_before = [false; 2];
     let mut last_poses = Vec::new();
+    let mut drums = [None; 3];
     for frame in frames {
         let step = frame.u8(STEP);
         let steps = if matches!(number, stage::BLANKA | stage::RYU) {
@@ -302,7 +325,11 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
             // when the counter has already changed.
             (frame.u32(SKY) as i32 - stage.state().sky_x).max(0) as usize / WIND
         } else {
-            last_step.map_or_else(|| first_steps(frames), |last| step.wrapping_sub(last).into())
+            let first = || match fight::is_bonus(number) {
+                true => (first.number() - BONUS_START) as usize,
+                false => first_steps(frames),
+            };
+            last_step.map_or_else(first, |last| step.wrapping_sub(last).into())
         };
         let mut performers = performers(rom, number, frame)?;
         let shifts = match number {
@@ -355,6 +382,9 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                 }
             }
         }
+        if number == stage::DRUMS {
+            read_drums(frame, &mut drums);
+        }
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
@@ -370,6 +400,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                     camera_y: 2 * lift,
                     wreck: false,
                     broken_barrels: None,
+                    drums,
                     water: water.as_ref(),
                     drops: &drops,
                     walkers: &walkers,
@@ -533,6 +564,10 @@ fn compare_shadow(
     list: &[Object],
     report: &mut Report,
 ) -> Result<(), DataError> {
+    // Those who climb on something have no shadow there. The steps check it.
+    if [stage::CAR, stage::DRUMS].contains(&frame.u16(STAGE).into()) {
+        return Ok(());
+    }
     let Some(shadow) = pose.shadow(&rom.program)? else { return Ok(()) };
     let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
     let placement = Placement {

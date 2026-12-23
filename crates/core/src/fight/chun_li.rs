@@ -503,7 +503,9 @@ impl Fighter {
             self.chun_li.wall_wait -= 1;
             return Ok(());
         }
-        let (Some(wall), true) = (self.wall, self.pixel_y() >= WALL_HEIGHT) else { return Ok(()) };
+        let (Some(wall), true) = (self.edge(), self.pixel_y() >= WALL_HEIGHT) else {
+            return Ok(());
+        };
         let away = if wall == Wall::Right { input::LEFT } else { input::RIGHT };
         let asks = self.cpu.plays || world.buttons.held & away != 0;
         if self.velocity.0 == 0 || !asks {

@@ -130,6 +130,17 @@ impl Scene {
                 Ok(())
             })
         };
+        // The drums and their flames.
+        let drums = |list: &mut Vec<Drawn>, layer| {
+            let mut all = fight.drums().filter(|one| one.layer == layer && (one.near || wide));
+            all.try_for_each(|one| {
+                let sprite = Sprite::read(program, one.pose.sprite)?;
+                let at = Placement::screen(one.at, (camera.x, camera.y));
+                let placement = Placement { flip: one.faces_right.into(), wide, ..at };
+                list.push(sprite.draw(one.pose, &placement));
+                Ok(())
+            })
+        };
         let mut back = Vec::new();
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
@@ -166,6 +177,9 @@ impl Scene {
         back.extend(props(Depth::Thrower)?);
         effects(&mut back, Layer::Back, 0..STAGE_END)?;
         barrels(&mut back, false)?;
+        for layer in [4, 2, 0] {
+            drums(&mut back, layer)?;
+        }
         if let Some(car) = fight.car().filter(|car| car.is_visible()) {
             let sprite = Sprite::read(program, car.pose.sprite)?;
             let at = Placement::screen(car.position(), (camera.x, camera.y));

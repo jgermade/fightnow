@@ -236,7 +236,7 @@ impl Fighter {
             self.turn(world, opponent)?;
         } else if kind == Attack::Standing && world.down() {
             self.crouch(world, opponent)?;
-        } else if world.up() {
+        } else if world.up() && !self.covered {
             self.jump(world)?;
         } else if kind == Attack::Crouching && !world.down() {
             self.rise(world, opponent)?;
