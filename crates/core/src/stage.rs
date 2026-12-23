@@ -815,6 +815,17 @@ struct Prop {
     timer: Option<u16>,
 }
 
+impl Prop {
+    /// In *Champion Edition*, the digits of each player are seen in half of the steps until the end (`0x1A420`
+    /// there). Whether this one is not seen now.
+    fn is_other_digit(&self, program: &Program, barrels: Option<BrokenBarrels>) -> bool {
+        let (Some(Other::Digit(number)), Some(barrels)) = (self.other, barrels) else {
+            return false;
+        };
+        program.is_champion() && !barrels.ended && barrels.clock % 2 != number / 2 % 2
+    }
+}
+
 /// A palette of a layer that takes the colors of others of the same one in turns (`0x82F78`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cycle {
@@ -1397,7 +1408,7 @@ impl Stage {
                 Some(Other::Water) => Some(water.and_then(Water::pose)),
             };
             self.props[i].near = match pose {
-                None => near,
+                None => near && !self.props[i].is_other_digit(program, broken_barrels),
                 Some(None) => false,
                 Some(Some(pose)) => {
                     self.props[i].pose = *pose;

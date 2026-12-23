@@ -521,6 +521,7 @@ impl Fight {
             broken: all.broken,
             jumped: all.jumped,
             clock: self.clock.wrapping_sub(1),
+            ended: self.ended,
         });
         let camera_y = self.stage_camera_y;
         let drums = self.bonus.as_ref().and_then(|bonus| bonus.drums.as_ref());
@@ -713,6 +714,15 @@ impl Fight {
     pub fn prepare(&mut self, program: &Program) {
         if core::mem::replace(&mut self.prepared, true) || !program.is_champion() {
             return;
+        }
+        // It took one of the props of a stage, and two of another one.
+        let left = match self.stage {
+            stage::BARRELS => 1,
+            stage::SAGAT => 2,
+            _ => 0,
+        };
+        for _ in 0..left {
+            self.effects.leave_place(self.effects.free().len() as u8);
         }
         for (owner, fighter) in self.fighters.iter().enumerate() {
             if fighter.character == fighter::HONDA {

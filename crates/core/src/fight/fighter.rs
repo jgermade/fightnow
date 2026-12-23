@@ -880,7 +880,10 @@ impl Fighter {
             return Ok(false);
         }
         self.cancel_timer = 0;
-        world.contact.face(self, opponent);
+        if world.perfect.is_none() {
+            // In the bonus stages the stick decides (`0x2FF0` there).
+            world.contact.face(self, opponent);
+        }
         if !core::mem::take(&mut self.recovers) {
             return Ok(false);
         }

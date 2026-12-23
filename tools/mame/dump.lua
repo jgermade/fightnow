@@ -327,7 +327,7 @@ if os.getenv("FN_STEPS") == "1" then
     -- hit, with their kind, index, state, place, health, pose, time left, and what the car or a barrel keeps.
     local bonus = ""
     if mem:read_u8(ram(0xFF89E0)) ~= 0 then
-      local list = { string.format("%x:%x:%d:%d", mem:read_u16(ram(0xFF8ACE)), mem:read_u8(0xFF0AB9), mem:read_u8(ram(0xFF8AD5)),
+      local list = { string.format("%x:%x:%d:%d", mem:read_u16(ram(0xFF8ACE)), mem:read_u8(code(0xFF0AB9, 0xFF0ABD)), mem:read_u8(ram(0xFF8AD5)),
         mem:read_u8(ram(0xFF8AE6))) }
       for object = ram(0xFF998A), ram(0xFFA4CA), 0xC0 do
         if mem:read_u8(object) ~= 0 then

@@ -228,8 +228,8 @@ impl Bonus {
 
     /// Advances one step what counts.
     pub fn step(&mut self, program: &Program, fight: &mut Fight) -> Result<(), DataError> {
-        // Here the noise follows the frames, which are one ahead of the steps.
-        let clock = fight.clock.wrapping_add(2);
+        // Here the noise follows the frames, which are ahead of the steps. How much depends on the variant.
+        let clock = fight.clock.wrapping_add(if program.is_champion() { 0 } else { 2 });
         let Some(counting) = &mut self.counting else { return Ok(()) };
         counting.age = counting.age.saturating_add(1);
         if counting.age == 1 {

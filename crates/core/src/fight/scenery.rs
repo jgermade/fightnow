@@ -82,6 +82,8 @@ pub struct BrokenBarrels {
     pub jumped: bool,
     /// The digits blink with it.
     pub clock: u8,
+    /// The stage has ended.
+    pub ended: bool,
 }
 
 /// See the [module](self).
