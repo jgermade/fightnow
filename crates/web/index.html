@@ -2,123 +2,188 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14206b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>fightnow</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
-    padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
+  :root { color-scheme: dark; --panel: #14206b; --deep: #0b1445; --light: #f5f6ff; --soft: #b9c2f5;
+    --mark: #ffd21f; --punch: #2f7bff; --kick: #e5304a; --ratio: calc(4 / 3);
+    --top: env(safe-area-inset-top, 0px); --right: env(safe-area-inset-right, 0px);
+    --bottom: env(safe-area-inset-bottom, 0px); --left: env(safe-area-inset-left, 0px); }
   /* The arcade monitor shows the 384x224 pixels as 4:3. The 512 of the wide view are 16:9. */
-  :root { --ratio: calc(4 / 3); }
   .wide { --ratio: calc(16 / 9); }
-  canvas { width: min(100vw - 2rem, 576px * var(--ratio), max(20rem, (100vh - 27rem) * var(--ratio)));
-    justify-self: center; aspect-ratio: var(--ratio); image-rendering: pixelated;
-    background: #000; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; overflow: hidden; background: #000; color: var(--light);
+    font: 600 1.05rem/1.4 "Avenir Next Condensed", "Roboto Condensed", sans-serif-condensed,
+      "Arial Narrow", "Liberation Sans Narrow", system-ui, sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
   a { color: inherit; }
-  h1 { margin: 0; font-size: 1.5rem; }
-  p { margin: 0; max-width: 768px; }
-  table { justify-self: start; border-spacing: 1.5rem 0; margin-left: -1.5rem; }
-  th { text-align: left; font-weight: 600; }
-  fieldset { justify-self: start; border: 0; margin: 0; padding: 0; }
-  legend { float: left; margin-right: 1rem; font-weight: 600; }
-  #volume { display: flex; align-items: center; gap: 1rem; font-weight: 600; }
-  td { white-space: nowrap; }
-  button { font: inherit; color: inherit; background: #2a2c32; border: 1px solid #4a4d57;
-    border-radius: 4px; padding: .1rem .5rem; cursor: pointer; }
-  td button { min-width: 2rem; margin: .15rem .2rem .15rem 0; }
-  button:hover { border-color: #a5a9b4; }
-  fieldset label { margin-right: 1rem; }
-  @media (max-width: 34rem) {
-    body { grid-template-columns: minmax(0, 1fr); }
-    canvas { width: 100%; }
-    table, tbody, tr { display: block; margin: 0; }
-    thead { display: none; }
-    tr { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-bottom: .8rem; }
-    #controls th { width: 100%; }
-    td button { min-width: 2.4rem; min-height: 2.2rem; }
-  }
-  #restart { justify-self: start; }
-  #play { justify-self: start; padding: .5rem 1rem; }
-  .arcade .fight { display: none; }
-  #stage { display: contents; }
+  p, h1, h2, h3 { margin: 0; }
+  :focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; }
+  .name { font-size: clamp(3.5rem, min(15vw, 24vh), 9rem); line-height: .85;
+    padding-bottom: .15em; font-weight: 900; font-style: italic;
+    letter-spacing: -.04em; }
+
+  /* The game. */
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; user-select: none;
+    -webkit-user-select: none; -webkit-touch-callout: none; }
+  canvas { width: min(100vw, 100dvh * var(--ratio)); aspect-ratio: var(--ratio);
+    image-rendering: pixelated; background: #000; }
+  .round { position: absolute; top: calc(var(--top) + .5rem); width: 2.75rem; height: 2.75rem;
+    padding: 0; border: 0; border-radius: 50%; background: #0b1445b0; font-size: 1.2rem; }
+  #open-menu { right: calc(var(--right) + .5rem); }
+  #fullscreen { right: calc(var(--right) + 3.75rem); }
+  .idle:not(.touch) .round { opacity: 0; }
+  .idle:not(.touch) #stage { cursor: none; }
+  #start { position: absolute; left: 50%; translate: -50%; bottom: calc(var(--bottom) + 3vh);
+    padding: .6rem 1.6rem; border: 0; border-radius: 2rem; background: var(--mark); color: #000;
+    font-weight: 800; }
+
+  /* The controls on the screen. */
   #touch { display: none; }
-  /* With the controls on the screen, the game uses all of it. */
-  .touch { overflow: hidden; }
-  .touch #stage { display: grid; position: fixed; inset: 0; z-index: 1; background: #000;
-    place-items: start center; touch-action: none; user-select: none; -webkit-user-select: none;
-    -webkit-touch-callout: none; }
-  .touch canvas { width: min(100vw, 100dvh * var(--ratio));
-    margin-top: calc(env(safe-area-inset-top) + 3rem); }
-  .touch #touch { display: contents; --button: min(15vw, 4.2rem); }
-  #pad, #attacks { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 12vh);
-    touch-action: none; }
-  #pad { left: calc(env(safe-area-inset-left) + 3vw); width: calc(var(--button) * 2.7);
-    aspect-ratio: 1; border-radius: 50%; background: #ffffff1c; border: 2px solid #ffffff40;
-    box-sizing: border-box; }
+  .touch #touch { display: contents; --button: min(16vw, 4.6rem); }
+  .touch #stage { touch-action: none; place-items: start center; }
+  .touch canvas { margin-top: calc(var(--top) + 3.75rem); }
+  #pad, #attacks { position: absolute; bottom: calc(var(--bottom) + 14vh); touch-action: none; }
+  #pad { left: calc(var(--left) + 3vw); width: calc(var(--button) * 2.6); aspect-ratio: 1;
+    border-radius: 50%; background: #b9c2f526; }
   /* A cross: each arm has its arrow. Diagonals light two. */
   #pad i { position: absolute; width: 30%; height: 30%; display: grid; place-items: center;
-    background: #4a4d57b0; color: #eceef2; font: 600 1.3rem/1 system-ui, sans-serif;
-    pointer-events: none; }
-  #pad i:nth-child(1) { right: 5%; top: 35%;
-    border-radius: 0 .5rem .5rem 0; }
-  #pad i:nth-child(2) { left: 5%; top: 35%;
-    border-radius: .5rem 0 0 .5rem; }
+    background: #5563b8c0; font: 600 1.3rem/1 system-ui, sans-serif; pointer-events: none; }
+  #pad i:nth-child(1) { right: 5%; top: 35%; border-radius: 0 .5rem .5rem 0; }
+  #pad i:nth-child(2) { left: 5%; top: 35%; border-radius: .5rem 0 0 .5rem; }
   #pad i:nth-child(3) { left: 35%; bottom: 5%; border-radius: 0 0 .5rem .5rem; }
   #pad i:nth-child(4) { left: 35%; top: 5%; border-radius: .5rem .5rem 0 0; }
   #pad::after { content: ""; position: absolute; left: 35%; top: 35%; width: 30%; height: 30%;
-    background: #4a4d57b0; pointer-events: none; }
-  #pad i.held { background: #ffffffb0; color: #17181b; }
-  #attacks { right: calc(env(safe-area-inset-right) + 3vw); display: grid; gap: .4rem;
+    background: #5563b8c0; pointer-events: none; }
+  #attacks { right: calc(var(--right) + 3vw); display: grid; gap: .4rem;
     grid-template-columns: repeat(3, var(--button)); }
-  #attacks button { width: var(--button); height: var(--button); padding: 0; border-radius: 50%;
-    border: 2px solid #ffffff59; background: #2f6fd070; font-weight: 600; pointer-events: none; }
-  #attacks button:nth-child(n + 4) { background: #c7453870; }
-  #attacks button.held { background: #ffffff8c; }
-  #start { position: absolute; left: 50%; translate: -50%; padding: .5rem 1.5rem; font-weight: 600;
-    bottom: calc(env(safe-area-inset-bottom) + 2vh); background: #2a2c32b0; }
-  #screen-buttons { position: absolute; top: calc(env(safe-area-inset-top) + .3rem);
-    right: calc(env(safe-area-inset-right) + .5rem); display: flex; gap: .5rem; }
-  #screen-buttons button { min-width: 2.4rem; min-height: 2.4rem; background: #2a2c32b0; }
+  #attacks button { width: var(--button); height: var(--button); padding: 0; border: 0;
+    border-radius: 50%; background: #2f7bffa0; font-weight: 800; pointer-events: none; }
+  #attacks button:nth-child(n + 4) { background: #e5304aa0; }
+  #pad i.held, #attacks button.held { background: var(--mark); color: #000; }
   @media (orientation: landscape) {
+    .touch #stage { place-items: center; }
     .touch canvas { margin-top: 0; }
-    .touch #touch { --button: min(17vh, 9vw, 4.2rem); }
-    #pad, #attacks { bottom: calc(env(safe-area-inset-bottom) + 6vh); }
+    .touch #touch { --button: min(18vh, 9.5vw, 4.6rem); }
+    .touch #pad, .touch #attacks { bottom: calc(var(--bottom) + 7vh); }
   }
-  #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
+
+  /* Before the game. */
+  #welcome { position: fixed; inset: 0; overflow: auto; display: grid; place-content: safe center;
+    justify-items: start; gap: 1.6rem; box-sizing: border-box; background: var(--panel);
+    padding: calc(var(--top) + 1.5rem) calc(var(--right) + 1.5rem) calc(var(--bottom) + 1.5rem)
+      calc(var(--left) + 1.5rem); }
+  #welcome p { max-width: 34rem; }
+  #welcome.over { background: var(--punch); }
+  .actions { display: flex; flex-wrap: wrap; gap: .8rem; }
+  .big { padding: .8rem 1.8rem; border: 0; border-radius: .5rem; background: var(--mark); color: #000;
+    font-size: 1.4rem; font-weight: 800; }
+  .quiet { padding: .8rem 1.2rem; border: 0; border-radius: .5rem; background: var(--deep); }
+  #message { color: var(--mark); white-space: pre-wrap; }
+  .small { color: var(--soft); font-weight: 400; font-size: .95rem; }
+  /* The panel of a machine, with the keys that are for each thing. It answers to them. */
+  #machine { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2.4rem; }
+  #machine div { display: grid; grid-template-columns: repeat(3, 3.2rem); gap: .5rem; }
+  #machine kbd { height: 3.2rem; display: grid; place-items: center; border-radius: 50%;
+    background: var(--deep); font: inherit; font-weight: 800; font-size: 1.2rem; }
+  #machine .sticks kbd { border-radius: .5rem; }
+  #machine .sticks kbd:first-child { grid-column: 2; }
+  #machine .sticks kbd:nth-child(2) { grid-column: 1; }
+  #machine .buttons kbd { background: var(--punch); }
+  #machine .buttons kbd:nth-child(n + 4) { background: var(--kick); }
+  #machine kbd.held { background: var(--mark) !important; color: #000; }
+  .touch #machine, .touch .for-keys { display: none; }
+
+  /* The menu, over the game. */
+  #menu { position: fixed; inset: 0; background: #000a; }
+  #sheet { box-sizing: border-box; width: min(100%, 34rem); height: 100%; overflow: auto;
+    background: var(--panel); overscroll-behavior: contain; scroll-padding: 4rem 0;
+    padding: calc(var(--top) + 1.5rem) calc(1rem + var(--right)) calc(var(--bottom) + 1.5rem)
+      calc(1rem + var(--left)); }
+  #sheet h2 { font-size: 2.4rem; line-height: 1; font-weight: 900; font-style: italic;
+    padding: 0 .8rem .8rem; }
+  #sheet h3 { font-size: 1.05rem; color: var(--soft); padding: 1.2rem .8rem .2rem; }
+  #sheet p { padding: .4rem .8rem; }
+  .row { box-sizing: border-box; width: 100%; min-height: 2.9rem; display: flex; align-items: center;
+    justify-content: space-between; gap: 1rem; padding: .3rem .8rem; border: 0; border-radius: .3rem;
+    background: none; text-align: left; font-size: 1.2rem; }
+  .row select, .row input[type=range] { max-width: 62%; border: 0; border-radius: .3rem;
+    background: var(--deep); padding: .35rem .6rem; font-size: 1.05rem; }
+  .row input[type=range] { padding: 0; width: 45%; accent-color: var(--mark); }
+  .row input[type=checkbox] { width: 1.5rem; height: 1.5rem; accent-color: var(--mark); }
+  .row select:disabled { opacity: .6; }
+  /* What is chosen is a bar, as in the menus of the machines. */
+  .row:focus, .row:focus-within { background: var(--mark); color: #000; outline: 0; }
+  .row:focus-within select { color: var(--light); }
+  .row :focus-visible { outline: 0; }
+  @media (hover: hover) { .row:hover:not(:focus, :focus-within) { background: #ffffff1c; } }
+  .arcade .fight { display: none; }
+  .keys { display: grid; gap: .5rem; padding: .3rem .8rem; }
+  .keys span { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+  .keys b { width: 5.2rem; }
+  .keys button { min-width: 2.9rem; min-height: 2.6rem; border: 0; border-radius: .3rem;
+    background: var(--deep); }
+  .keys button:focus { background: var(--mark); color: #000; outline: 0; }
+  .moves { padding: .5rem .8rem; border-radius: .3rem; }
+  .moves:focus { background: var(--deep); outline: 0; }
+  #sheet .moves h3 { padding: 0; color: var(--light); }
+  .moves dl { margin: .2rem 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: .15rem 1rem; }
+  .moves dt { font-weight: 400; } .moves dd { margin: 0; }
 </style>
-<h1>fightnow</h1>
-<p>An early prototype: Ryu, Ken, Guile, Chun-Li, Blanka, E. Honda, Zangief and Dhalsim, with all their
-  moves and their stages, and the four bosses as opponents that the computer plays.
-  To play you need your own ROM set of
-  <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
-  <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
-  browser.</p>
-<label>ROM set: <input type="file" id="file" accept=".zip"></label>
-<button id="play" hidden>Play with the controls on the screen</button>
-<div id="stage">
-  <canvas id="canvas" width="384" height="224"></canvas>
+<body class="arcade">
+<main id="stage">
+  <canvas id="canvas" width="384" height="224" aria-label="The game"></canvas>
   <div id="touch">
     <!-- In the order of ACTIONS. The last sign makes them letters and not emoji. -->
     <div id="pad"><i>▶&#xFE0E;</i><i>◀&#xFE0E;</i><i>▼&#xFE0E;</i><i>▲&#xFE0E;</i></div>
     <div id="attacks"></div>
-    <button id="start" hidden>START</button>
-    <div id="screen-buttons">
-      <button id="fullscreen" aria-label="Full screen" hidden>⛶</button>
-      <button id="leave" aria-label="Pause and go to the settings">☰</button>
-    </div>
   </div>
-</div>
-<label>Game <select id="game">
-  <option value="arcade" selected>The arcade, from the title</option>
-  <option value="fight">Choose who fights here</option>
-</select></label>
-<button id="restart">Start again</button>
-<fieldset id="mode">
-  <legend>Players</legend>
-  <label><input type="radio" name="players" value="1" checked> One, against the computer</label>
-  <label><input type="radio" name="players" value="2"> Two</label>
-</fieldset>
-<!-- The values are the numbers of the original. -->
-<label class="fight">Player 1 <select id="player-1">
+  <button id="start" hidden></button>
+  <button id="fullscreen" class="round" aria-label="Full screen" hidden>⛶</button>
+  <button id="open-menu" class="round" aria-label="Pause and open the menu" hidden>☰</button>
+</main>
+
+<section id="welcome">
+  <h1 class="name">fightnow</h1>
+  <p id="intro">Play <em>Street Fighter II: The World Warrior</em> in your browser. The game needs your own copy
+    of the arcade ROM set: the zip file that MAME calls <code>sf2</code> (World 910522).</p>
+  <div class="actions">
+    <button id="play" class="big" hidden>Play</button>
+    <button id="choose" class="big">Choose the zip file</button>
+  </div>
+  <p id="message" role="alert"></p>
+  <div id="machine" class="for-keys" aria-hidden="true">
+    <div class="sticks"></div>
+    <div class="buttons"></div>
+  </div>
+  <p class="for-keys">Punches are blue and kicks are red, from weak to strong. Enter starts, and Escape opens the
+    menu. A gamepad works too.</p>
+  <p class="small">The file is never sent anywhere. It is kept in this browser for the next time, and you can
+    remove it from the menu.</p>
+  <input type="file" id="file" accept=".zip" hidden>
+</section>
+
+<section id="menu" role="dialog" aria-modal="true" aria-label="Menu" hidden>
+<div id="sheet">
+  <div class="page" id="main">
+    <h2>Pause</h2>
+    <button class="row" id="resume">Go on playing</button>
+    <button class="row" id="restart">Start again</button>
+    <h3>Who plays</h3>
+    <label class="row">Game <select id="game">
+      <option value="arcade" selected>Arcade</option>
+      <option value="fight">Single fight</option>
+    </select></label>
+    <label class="row">Players <select id="players">
+      <option value="1" selected>One</option>
+      <option value="2">Two</option>
+    </select></label>
+    <!-- The values are the numbers of the original. -->
+    <label class="row fight">Player 1 <select id="player-1">
   <option value="0" selected>Ryu</option>
   <option value="4">Ken</option>
   <option value="3">Guile</option>
@@ -128,7 +193,7 @@
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
 </select></label>
-<label class="fight"><span id="opponent">Computer</span> <select id="player-2">
+    <label class="row fight"><span id="opponent">Computer</span> <select id="player-2">
   <option value="0">Ryu</option>
   <option value="12" selected>Everyone, as in the arcade</option>
   <option value="4">Ken</option>
@@ -143,7 +208,7 @@
   <option value="9">Sagat</option>
   <option value="8">M. Bison</option>
 </select></label>
-<label id="level-label">Level of the computer <select id="level">
+    <label class="row" id="level-label">Level <select id="level">
   <option value="0">0, the easiest</option>
   <option>1</option>
   <option>2</option>
@@ -153,7 +218,7 @@
   <option>6</option>
   <option value="7">7, the hardest</option>
 </select></label>
-<label class="fight">Stage <select id="place">
+    <label class="row fight">Stage <select id="place">
   <option value="0">Ryu's</option>
   <option value="1">E. Honda's</option>
   <option value="2" selected>Blanka's</option>
@@ -168,49 +233,37 @@
   <option value="8">M. Bison's</option>
   <option value="12" hidden>That of each opponent</option>
 </select></label>
-<label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
-  the same</label>
-<label id="volume">Volume <input type="range" min="0" max="100" value="100"></label>
-<table>
-  <thead><tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr></thead>
-  <tbody id="controls"></tbody>
-</table>
-<p><span id="help" role="status"></span> <button id="reset">Default controls</button></p>
-<p>To start, <kbd>1</kbd> or <kbd>Enter</kbd> for the first player, and <kbd>2</kbd> for the second one
-  if there are two; or the start button of a gamepad. The same to go on playing after losing.</p>
-<p>Hold away from the opponent to block. To throw, press left or right and a medium or strong
-  button when close.</p>
-<p>Special moves, facing right: ↓ ↘ → and punch for a fireball, → ↓ ↘ and punch for a dragon
-  punch, and ↓ ↙ ← and kick for a hurricane kick. Facing left, the other way around.</p>
-<p>Guile's are different: hold ← for a second, then → and punch for a sonic boom, and hold ↓ for a
-  second, then ↑ and kick for a flash kick.</p>
-<p>Blanka's too: hold ← for a second, then → and punch to roll, and press a punch many times for
-  electricity. Close to the opponent, → or ← and a strong punch is a bite, and a medium one a
-  headbutt.</p>
-<p>E. Honda's: hold ← for a second, then → and punch for a flying headbutt, and press a punch many
-  times for a hundred slaps. Close to the opponent, → or ← and a medium punch, a strong punch or a
-  strong kick are holds.</p>
-<p>Chun-Li's: hold ↓ for a second, then ↑ and kick for a spinning kick, and press a kick many times
-  for a lightning kick. Close to the opponent, → or ← and a medium or strong punch throws, also in
-  the air. In the air, ↓ and a medium kick jumps on the opponent, and close to the edge of the
-  screen the opposite direction jumps off it.</p>
-<p>Zangief's: close to the opponent, turn the stick all the way around and press a punch for a
-  piledriver. The three punches at the same time turn him with his arms open. Close to the opponent, →
-  or ← and any medium or strong button are holds, and so are, with ↓, a medium or strong punch.</p>
-<p>Dhalsim's: ↓ ↘ → and punch is a fire that flies; ← ↙ ↓ ↘ → and punch, one that stays at his mouth. The
-  strong buttons at the highest part of a jump turn him into a drill. ↓ and kick slides.</p>
-<p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
-  player with more health wins the round.</p>
-<p>Alone, the opponents come one after another, as in the arcade: the other seven in one of four orders,
-  Balrog, Vega, Sagat and M. Bison. If you lose, you fight the same one again, and you can change your
-  character. You can also choose here a single opponent.</p>
-<p>The computer plays better or worse depending on its level and on how the fights go, as in the
-  arcade.</p>
-<p>On a phone or a tablet, the controls are on the screen, and they are for the first player.</p>
-<p>A gamepad is found when you press one of its buttons.</p>
-<p>The music chip is emulated with a translation of ymfm, by Aaron Giles
-  (<a href="LICENSE-ymfm.txt">license</a>).</p>
-<p id="status" role="status">Choose the ROM set to start.</p>
+    <h3>Screen and sound</h3>
+    <label class="row">Volume <input type="range" id="volume" min="0" max="100" step="5" value="100"></label>
+    <label class="row">Wide view <input type="checkbox" id="wide"></label>
+    <button class="row" id="fullscreen-row" hidden>Full screen</button>
+    <h3>Help</h3>
+    <button class="row" data-page="controls-page">Controls</button>
+    <button class="row" data-page="moves-page">Moves</button>
+    <h3>ROM set</h3>
+    <button class="row" id="change-rom">Choose another file</button>
+    <button class="row" id="forget-rom">Remove it from this browser</button>
+    <p id="status" class="small"></p>
+    <p class="small">The music chip is emulated with a translation of ymfm, by Aaron Giles
+      (<a href="LICENSE-ymfm.txt">license</a>).</p>
+  </div>
+  <div class="page" id="controls-page" hidden>
+    <h2>Controls</h2>
+    <button class="row" data-page="main">Back</button>
+    <p id="help" role="status"></p>
+    <div id="controls"></div>
+    <button class="row" id="reset">Default controls</button>
+    <p class="small">Enter or 1 starts for the first player, and 2 for the second one. On a gamepad, the start
+      button; during a fight it opens the menu. A gamepad is found when you press one of its buttons.</p>
+  </div>
+  <div class="page" id="moves-page" hidden>
+    <h2>Moves</h2>
+    <button class="row" data-page="main">Back</button>
+    <p>Facing right. Facing left, the other way around.</p>
+    <div id="moves"></div>
+  </div>
+</div>
+</section>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
 const FRAME_MS = 167680 / 1e4;
@@ -249,7 +302,8 @@ let controls = kept("controls", value => sameShape(value.keys, DEFAULTS.keys, "s
   && sameShape(value.pads, DEFAULTS.pads, "number"), DEFAULTS);
 
 const canvas = document.getElementById("canvas"), context = canvas.getContext("2d");
-const status = document.getElementById("status");
+const byId = id => document.getElementById(id);
+const status = byId("status"), message = byId("message");
 const { instance: { exports: core } } =
   await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
 const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, length);
@@ -267,6 +321,8 @@ const SETUPS = {
 const game = document.getElementById("game");
 game.value = kept("game", value => value === "fight", "arcade");
 const isArcade = () => game.value === "arcade";
+const players = byId("players");
+players.value = kept("players", value => value === "2", "1");
 const choices = ["player-1", "player-2", "place", "level"].map(id => document.getElementById(id));
 const fighters = choices.slice(0, 2);
 for (const choice of choices) {
@@ -276,8 +332,7 @@ for (const choice of choices) {
 if (fighters[0].value === fighters[1].value) {
   for (const choice of fighters) choice.value = [...choice.options].find(o => o.defaultSelected).value;
 }
-const mode = document.getElementById("mode");
-const alone = () => mode.querySelector(":checked").value === "1";
+const alone = () => players.value === "1";
 // Only the computer has the bosses, or is everyone, one after another. They are not among the options of
 // player 1.
 const isBoss = option => ![...fighters[0].options].some(({ value }) => value === option.value);
@@ -289,7 +344,7 @@ function choosePlayers() {
   if (!alone() && isBoss(second.selectedOptions[0] ?? { value: "" })) second.value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
   document.getElementById("level-label").hidden = !alone() && !isArcade();
-  document.documentElement.classList.toggle("arcade", isArcade());
+  document.body.classList.toggle("arcade", isArcade());
 }
 // A boss does not leave his stage, which has his number.
 const place = choices[2];
@@ -314,9 +369,8 @@ for (const choice of choices) {
     keep(choice.id, choice.value);
     for (const one of fighters) keep(one.id, one.value);
     showPlace();
-    choice.blur(); // the arrows are for playing
-    changeMatch();
     showControls();
+    showChanges();
   });
 }
 const NOBODY = 0xFF; // it is not a level of the computer
@@ -325,8 +379,12 @@ const setMatch = () => {
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
 };
-function changeMatch() {
-  if (!setMatch()) { status.textContent = failure(); running = false; }
+// The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
+const chosenMatch = () => [game.value, players.value, ...(isArcade() ? choices.slice(3) : choices)
+  .map(choice => typeof choice === "string" ? choice : choice.value)].join();
+let playing = chosenMatch();
+function showChanges() {
+  byId("resume").textContent = playing === chosenMatch() ? "Go on playing" : "Play with the changes";
 }
 setMatch();
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
@@ -354,25 +412,39 @@ function showControls() {
   // Unless they do something else.
   bindings = { Digit1: START, Enter: START, NumpadEnter: START,
     ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
-  document.getElementById("controls").replaceChildren(...SETUPS[setup].map(([player, kind, set]) => {
-    const row = document.createElement("tr"), name = document.createElement("th");
-    name.textContent = (isArcade() ? `Player ${player + 1}` : fighters[player].selectedOptions[0].text) + (kind === "pads" ? ", gamepad" : "");
-    row.append(name, ...COLUMNS.map(actions => {
-      const cell = document.createElement("td");
-      if (kind === "pads" && actions[0] < FIRST_ATTACK) cell.textContent = "Stick or pad";
-      else cell.append(...actions.map(action => {
+  byId("controls").replaceChildren(...SETUPS[setup].flatMap(([player, kind, set]) => {
+    const title = document.createElement("h3"), all = document.createElement("div");
+    title.textContent = (isArcade() ? `Player ${player + 1}` : fighters[player].selectedOptions[0].text) +
+      (kind === "pads" ? ", gamepad" : "");
+    all.className = "keys";
+    all.append(...COLUMNS.map((actions, i) => {
+      const line = document.createElement("span"), what = document.createElement("b");
+      what.textContent = ["Move", "Punches", "Kicks"][i];
+      line.append(what);
+      if (kind === "pads" && actions[0] < FIRST_ATTACK) line.append("Stick or pad");
+      else line.append(...actions.map(action => {
         const button = document.createElement("button");
         const code = controls[kind][set][kind === "pads" ? action - FIRST_ATTACK : action];
         button.textContent = label(kind, code);
         button.setAttribute("aria-label",
-          `${name.textContent}, ${NAMES[action]}: ${button.textContent}`);
+          `${title.textContent}, ${NAMES[action]}: ${button.textContent}`);
+        button.dataset.place = [kind, set, action];
         button.addEventListener("click", () => startWaiting(button, kind, set, action));
         return button;
       }));
-      return cell;
+      return line;
     }));
-    return row;
+    return [title, all];
   }));
+  // The panel of the first screen has those of who plays alone.
+  const keycap = action => {
+    const cap = document.createElement("kbd");
+    cap.textContent = label("keys", controls.keys[0][action]);
+    cap.dataset.code = controls.keys[0][action];
+    return cap;
+  };
+  document.querySelector("#machine .sticks").replaceChildren(...[3, 1, 2, 0].map(keycap));
+  document.querySelector("#machine .buttons").replaceChildren(...[4, 5, 6, 7, 8, 9].map(keycap));
 }
 
 // Changing a key or a button: the game stops until it is pressed.
@@ -385,7 +457,6 @@ function stopWaiting() {
 function startWaiting(button, kind, set, action) {
   const again = waiting?.button === button;
   stopWaiting();
-  button.blur();
   if (again) return;
   waiting = { button, text: button.textContent, kind, set, action, held: heldButtons() };
   button.textContent = "?";
@@ -415,34 +486,25 @@ function change(code) {
   controls[kind][set][place] = code;
   keep("controls", controls);
   showControls();
+  document.querySelector(`[data-place="${[kind, set, action]}"]`)?.focus();
 }
 document.getElementById("reset").addEventListener("click", event => {
-  event.target.blur();
   controls = structuredClone(DEFAULTS);
   keep("controls", controls);
   showControls();
 });
 
-mode.addEventListener("change", () => {
-  choosePlayers();
-  showPlace();
-  chosen = fighters.map(choice => choice.value);
-  changeMatch();
-  choose();
-});
-document.getElementById("restart").addEventListener("click", event => {
-  event.target.blur();
-  if (!core.restart()) { status.textContent = failure(); running = false; }
-});
-game.addEventListener("change", () => {
-  keep("game", game.value);
-  game.blur();
-  choosePlayers();
-  changeMatch();
-  showControls();
-});
-// Even if it was already chosen: with the focus there, the arrows would change it.
-mode.addEventListener("click", event => { event.target.blur(); });
+for (const choice of [players, game]) {
+  choice.addEventListener("change", () => {
+    keep(choice.id, choice.value);
+    choosePlayers();
+    showPlace();
+    chosen = fighters.map(choice => choice.value);
+    choose();
+    showControls();
+    showChanges();
+  });
+}
 addEventListener("gamepadconnected", choose);
 addEventListener("gamepaddisconnected", choose);
 choose(); // The browser may remember the choice when the page is loaded again.
@@ -453,22 +515,29 @@ addEventListener("keydown", event => {
     else if (waiting.kind === "keys" && event.code) change(event.code);
     return;
   }
-  if (event.target.closest?.("input")) return; // choosing the players
-  if (event.key === "Enter" && event.target.closest?.("button, select")) return;
-  if (bindings[event.code] && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!menu.hidden) { useMenu(event); return; }
+  light(event.code, true);
+  if (!running) return; // the first screen has its own buttons
+  if (event.code === "Escape") {
+    event.preventDefault();
+    if (!event.repeat) openMenu();
+  } else if (bindings[event.code]) {
+    useTouch(false);
     if (!event.repeat) keys |= bindings[event.code];
     event.preventDefault();
   }
 });
-addEventListener("keyup", event => { keys &= ~(bindings[event.code] ?? 0); });
+const light = (code, on) => document.querySelectorAll("#machine kbd").forEach(cap => {
+  if (cap.dataset.code === code) cap.classList.toggle("held", on);
+});
+addEventListener("keyup", event => { light(event.code, false); keys &= ~(bindings[event.code] ?? 0); });
 addEventListener("blur", () => { keys = 0; });
 
 // The controls on the screen are for the first player.
-const page = document.documentElement, pad = document.getElementById("pad");
+const page = document.body, pad = document.getElementById("pad");
 const attacks = document.getElementById("attacks");
-const playButton = document.getElementById("play");
 const byFinger = new Map(); // what each finger holds
-let away = false; // the game waits, because the settings are open
 for (const [i, name] of ["LP", "MP", "HP", "LK", "MK", "HK"].entries()) {
   const button = document.createElement("button");
   button.textContent = name;
@@ -522,31 +591,44 @@ document.getElementById("stage").addEventListener("contextmenu", event => {
   if (page.classList.contains("touch")) event.preventDefault();
 });
 function useTouch(on) {
+  if (page.classList.contains("touch") === on) return;
   page.classList.toggle("touch", on);
-  away = !on;
   byFinger.clear();
   showFingers();
 }
-playButton.addEventListener("click", () => useTouch(true));
-document.getElementById("leave").addEventListener("click", () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  useTouch(false);
-});
+if (matchMedia("(pointer: coarse)").matches) useTouch(true);
+addEventListener("pointerdown", event => { if (event.pointerType === "touch") useTouch(true); }, true);
 const start = document.getElementById("start");
-let startHeld = 0;
-start.addEventListener("pointerdown", event => { event.preventDefault(); startHeld = START; });
+let startHeld = 0, startFrames = 0; // the frames are for a very short touch
+start.addEventListener("pointerdown", event => { event.preventDefault(); startHeld = START; startFrames = 3; });
+start.addEventListener("click", event => { if (event.detail === 0) startFrames = 3; });
+function showStart() {
+  start.hidden = !core.waits_for_start();
+  if (start.hidden) startHeld = 0;
+  const text = page.classList.contains("touch") ? "Start"
+    : { one: "Press Enter to start", keyboard: "Press 1 or 2 to start" }[setup]
+      ?? "Press 1, or start on the gamepad";
+  if (start.textContent !== text) start.textContent = text;
+}
 for (const kind of ["pointerup", "pointercancel", "pointerleave"]) {
   start.addEventListener(kind, () => { startHeld = 0; });
 }
-const fullscreen = document.getElementById("fullscreen");
-fullscreen.hidden = !document.fullscreenEnabled;
-fullscreen.addEventListener("click", () => {
+function changeFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
-  else page.requestFullscreen().catch(() => {}); // it is played the same without it
-});
+  else document.documentElement.requestFullscreen().catch(() => {}); // it is played the same without it
+}
+for (const id of ["fullscreen", "fullscreen-row"]) byId(id).addEventListener("click", changeFullscreen);
+byId("fullscreen-row").hidden = !document.fullscreenEnabled;
 
+// What was held when the menu was closed does nothing until it is released.
+let stale = 0;
 function inputs() {
-  let held = keys | heldByFingers() | startHeld;
+  const held = heldNow();
+  stale &= held;
+  return held & ~stale;
+}
+function heldNow() {
+  let held = keys | heldByFingers() | startHeld | (startFrames > 0 ? START : 0);
   const devices = SETUPS[setup].filter(([, kind]) => kind === "pads");
   for (const [i, pad] of gamepads().slice(0, 2).entries()) {
     const [player, , set] = devices[i] ?? devices[0] ?? [];
@@ -564,7 +646,7 @@ function inputs() {
 }
 
 // The browser only lets a page make noise after the user does something in it.
-const volume = document.querySelector("#volume input");
+const volume = byId("volume");
 volume.value = kept("volume", value => typeof value === "number", 100);
 let speaker, gain;
 async function openSpeaker() {
@@ -589,7 +671,6 @@ for (const kind of ["keydown", "pointerdown", "pointerup"]) addEventListener(kin
 volume.addEventListener("input", () => { if (gain) gain.gain.value = volume.value / 100; });
 volume.addEventListener("change", () => {
   keep("volume", volume.valueAsNumber);
-  volume.blur(); // the arrows are for playing
 });
 
 const wide = document.getElementById("wide");
@@ -597,59 +678,277 @@ wide.checked = kept("wide", value => typeof value === "boolean", false);
 function useView() {
   // This also erases the canvas, until the next frame.
   canvas.width = core.set_wide(wide.checked ? 1 : 0);
-  page.classList.toggle("wide", wide.checked);
+  document.documentElement.classList.toggle("wide", wide.checked);
 }
 useView();
 wide.addEventListener("change", () => {
   keep("wide", wide.checked);
-  wide.blur();
   useView();
 });
 
+// The menu. It is used with a mouse or a finger, with the keyboard, and with a gamepad.
+const menu = byId("menu"), sheet = byId("sheet"), welcome = byId("welcome");
+function openMenu() {
+  if (!running || !menu.hidden) return;
+  menu.hidden = false;
+  keys = startHeld = startFrames = 0;
+  byFinger.clear();
+  showFingers();
+  const opponent = core.opponent();
+  status.textContent = opponent ? `Opponent ${opponent} of 11.` : "";
+  status.hidden = !opponent;
+  showChanges();
+  openPage("main");
+}
+function closeMenu() {
+  stopWaiting();
+  menu.hidden = true;
+  document.activeElement?.blur();
+  stale = heldNow();
+  if (playing === chosenMatch()) return;
+  // In the arcade the number of players only counts from the title on.
+  if (!setMatch() || !core.restart()) { fail(); return; }
+  playing = chosenMatch();
+}
+function openPage(id, from) {
+  stopWaiting();
+  for (const one of document.querySelectorAll(".page")) one.hidden = one.id !== id;
+  sheet.scrollTop = 0;
+  (from ? byId(id).querySelector(`[data-page="${from}"]`) : null ?? places()[0]).focus();
+}
+const openedPage = () => document.querySelector(".page:not([hidden])").id;
+const back = () => openedPage() === "main" ? closeMenu() : openPage("main", openedPage());
+for (const button of document.querySelectorAll("[data-page]")) {
+  button.addEventListener("click", () =>
+    button.dataset.page === "main" ? back() : openPage(button.dataset.page));
+}
+// Everything that can be chosen in the page.
+function places() {
+  return [...byId(openedPage()).querySelectorAll("button, select, input, a, [tabindex]")]
+    .filter(one => !one.disabled && one.offsetParent);
+}
+// The nearest one in this direction, or the next value of a list.
+function go(x, y) {
+  const now = document.activeElement;
+  if (x && now.matches("select")) {
+    const options = [...now.options].filter(option => !option.disabled && !option.hidden);
+    const at = options.indexOf(now.selectedOptions[0]);
+    now.value = options[(at + x + options.length) % options.length].value;
+    now.dispatchEvent(new Event("change"));
+    return;
+  }
+  if (x && now.matches("[type=range]")) {
+    x > 0 ? now.stepUp() : now.stepDown();
+    now.dispatchEvent(new Event("input"));
+    now.dispatchEvent(new Event("change"));
+    return;
+  }
+  const all = places(), center = one => {
+    const box = (one.closest(".row") ?? one).getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+  };
+  if (!all.includes(now)) { all[0].focus(); return; }
+  const [left, top] = center(now);
+  const far = one => {
+    const [dx, dy] = center(one).map((at, i) => at - [left, top][i]);
+    const along = dx * x + dy * y, aside = Math.abs(dx * y) + Math.abs(dy * x);
+    return along < 4 ? Infinity : x ? along + (aside < 4 ? 0 : Infinity) : along + aside / 1e3;
+  };
+  const best = all.filter(one => one !== now && far(one) < Infinity)
+    .sort((a, b) => far(a) - far(b))[0] ?? (y ? all.at(y > 0 ? 0 : -1) : now);
+  best.focus();
+  best.scrollIntoView({ block: "nearest" });
+}
+function useMenu(event) {
+  const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.code];
+  if (way) go(...way);
+  else if (event.code === "Escape") { if (!event.repeat) back(); }
+  else if (event.code === "Enter" && document.activeElement.matches("select, input")) accept();
+  else return;
+  event.preventDefault();
+}
+function accept() {
+  const now = document.activeElement;
+  if (now.matches("select")) go(1, 0);
+  else if (!now.matches("[type=range]")) now.click();
+}
+menu.addEventListener("click", event => { if (event.target === menu) closeMenu(); });
+byId("resume").addEventListener("click", closeMenu);
+byId("restart").addEventListener("click", () => {
+  playing = undefined;
+  closeMenu();
+});
+byId("open-menu").addEventListener("click", openMenu);
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) openMenu(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) openMenu(); });
+
+// What a gamepad does out of the fights. Its directions repeat while they are held.
+const MENU_BUTTONS = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, start: 9 };
+const REPEAT_AFTER = 400, REPEAT_EACH = 120; // milliseconds
+let padHeld = {};
+function watchMenuPads(now) {
+  const held = {};
+  for (const { buttons, axes: [x = 0, y = 0] } of gamepads()) {
+    for (const [name, i] of Object.entries(MENU_BUTTONS)) held[name] ||= buttons[i]?.pressed;
+    held.left ||= x < -.5; held.right ||= x > .5; held.up ||= y < -.5; held.down ||= y > .5;
+  }
+  for (const [name, on] of Object.entries(held)) {
+    if (!on) { delete padHeld[name]; continue; }
+    const again = name in { up: 0, down: 0, left: 0, right: 0 } && now >= padHeld[name];
+    if (name in padHeld && !again) continue;
+    padHeld[name] = now + (again ? REPEAT_EACH : REPEAT_AFTER);
+    if (!waiting) usePad(name);
+  }
+}
+function usePad(name) {
+  if (!welcome.hidden) {
+    if (["accept", "start"].includes(name) && !byId("play").hidden) byId("play").click();
+  } else if (menu.hidden) {
+    if (name === "start" && !core.waits_for_start()) openMenu();
+  } else if (name === "accept") accept();
+  else if (name === "back") back();
+  else if (name === "start") closeMenu();
+  else go(...{ up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[name]);
+}
+
+// The buttons over the game are only seen when the mouse moves.
+let resting;
+function wakeMouse() {
+  page.classList.remove("idle");
+  clearTimeout(resting);
+  resting = setTimeout(() => page.classList.add("idle"), 2000);
+}
+addEventListener("pointermove", wakeMouse);
+
+const MOVES = {
+  Everyone: { Block: "hold away from the opponent",
+    Throw: "close, ← or → and a medium or strong button" },
+  "Ryu and Ken": { Fireball: "↓ ↘ → punch", "Dragon punch": "→ ↓ ↘ punch",
+    "Hurricane kick": "↓ ↙ ← kick" },
+  Guile: { "Sonic boom": "hold ←, then → punch", "Flash kick": "hold ↓, then ↑ kick" },
+  "Chun-Li": { "Spinning kick": "hold ↓, then ↑ kick", "Lightning kick": "a kick, many times",
+    "Air throw": "in the air, ← or → and a medium or strong punch",
+    "Jump on the opponent": "in the air, ↓ and medium kick",
+    "Jump off the edge": "in the air at the edge, the opposite direction" },
+  "E. Honda": { Headbutt: "hold ←, then → punch", "Hundred slaps": "a punch, many times",
+    Holds: "close, ← or → and medium or strong punch, or strong kick" },
+  Blanka: { Roll: "hold ←, then → punch", Electricity: "a punch, many times",
+    Bite: "close, ← or → and strong punch", Headbutt: "close, ← or → and medium punch" },
+  Zangief: { Piledriver: "close, turn the stick all the way around, punch",
+    "Spinning arms": "the three punches together",
+    Holds: "close, a direction but ↑ and a medium or strong button" },
+  Dhalsim: { "Fire that flies": "↓ ↘ → punch", "Fire that stays": "← ↙ ↓ ↘ → punch",
+    Drill: "strong button at the top of a jump", Slide: "↓ and kick" },
+};
+byId("moves").append(...Object.entries(MOVES).map(([who, list]) => {
+  const all = document.createElement("div"), name = document.createElement("h3");
+  const table = document.createElement("dl");
+  all.className = "moves";
+  all.tabIndex = 0;
+  name.textContent = who;
+  for (const [move, how] of Object.entries(list)) {
+    const what = document.createElement("dt"), keys = document.createElement("dd");
+    [what.textContent, keys.textContent] = [move, how];
+    table.append(what, keys);
+  }
+  all.append(name, table);
+  return all;
+}));
+
 let before = 0, pending = 0, running = false;
-let frames = 0, busy = 0, since = 0;
+function fail(text = failure()) {
+  running = false;
+  menu.hidden = true;
+  welcome.hidden = false;
+  message.textContent = text;
+}
 function tick(now) {
-  if (!running) return;
-  if (waiting || away) { before = now; requestAnimationFrame(tick); return; }
+  requestAnimationFrame(tick);
+  watchMenuPads(now);
   // After a pause, such as a hidden tab, go on from where it was.
   pending = Math.min(pending + now - before, 4 * FRAME_MS);
   before = now;
-  const began = performance.now();
+  if (!running || !menu.hidden) { pending = 0; return; }
   let drawn = false;
-  for (; pending >= FRAME_MS; pending -= FRAME_MS, frames++, drawn = true) {
-    if (!core.frame(inputs())) { status.textContent = failure(); running = false; return; }
+  for (; pending >= FRAME_MS; pending -= FRAME_MS, drawn = true) {
+    if (!core.frame(inputs())) { fail(); return; }
+    startFrames--;
     play();
   }
-  start.hidden = !core.waits_for_start();
-  if (start.hidden) startHeld = 0;
-  if (drawn) context.putImageData(new ImageData(
+  if (!drawn) return;
+  showStart();
+  context.putImageData(new ImageData(
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
-  busy += performance.now() - began;
-  if (now - since >= 1000) {
-    const opponent = core.opponent();
-    status.textContent = (opponent ? `Opponent ${opponent} of 11. ` : "") + `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +
-      `${(busy / frames).toFixed(2)} ms each`;
-    frames = busy = 0; since = now;
-  }
-  requestAnimationFrame(tick);
 }
+requestAnimationFrame(tick);
 
-document.getElementById("file").addEventListener("change", async event => {
-  const file = event.target.files[0];
+// The ROM set stays in the browser, if it lets us, and never leaves it.
+function storage(mode, use) {
+  return new Promise((done, failed) => {
+    const opening = indexedDB.open("fightnow", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("files");
+    opening.onerror = () => failed(opening.error);
+    opening.onsuccess = () => {
+      const work = opening.result.transaction("files", mode);
+      const request = use(work.objectStore("files"));
+      work.oncomplete = () => { opening.result.close(); done(request.result); };
+      work.onabort = () => { opening.result.close(); failed(work.error); };
+    };
+  });
+}
+let rom;
+function showRom() {
+  byId("play").hidden = !rom;
+  byId("intro").hidden = !!rom;
+  byId("choose").className = rom ? "quiet" : "big";
+  byId("choose").textContent = rom ? "Choose another file" : "Choose the zip file";
+}
+function begin() {
+  openSpeaker();
+  message.textContent = "";
+  const at = core.upload_buffer(rom.length);
+  bytes(at, rom.length).set(rom);
+  if (!core.load_rom(Date.now() & 0xFFFF)) { rom = undefined; showRom(); fail(); return false; }
+  welcome.hidden = true;
+  menu.hidden = true;
+  byId("open-menu").hidden = false;
+  byId("fullscreen").hidden = !document.fullscreenEnabled;
+  document.activeElement?.blur();
+  running = true;
+  stale = heldNow();
+  wakeMouse();
+  return true;
+}
+async function openFile(file) {
   if (!file) return;
   openSpeaker();
-  running = false;
-  const data = new Uint8Array(await file.arrayBuffer());
-  const at = core.upload_buffer(data.length);
-  bytes(at, data.length).set(data);
-  if (!core.load_rom(Date.now() & 0xFFFF)) { status.textContent = failure(); return; }
-  event.target.blur();
-  playButton.hidden = navigator.maxTouchPoints === 0;
-  away = false;
-  if (matchMedia("(pointer: coarse)").matches) useTouch(true);
-  requestAnimationFrame(now => {
-    before = since = now; pending = frames = busy = 0; running = true; tick(now);
-  });
+  rom = new Uint8Array(await file.arrayBuffer());
+  // It can be played the same if the browser does not keep it.
+  if (begin()) storage("readwrite", files => files.put(rom, "rom")).then(showRom, showRom);
+}
+byId("play").addEventListener("click", begin);
+const chooseFile = () => byId("file").click();
+byId("choose").addEventListener("click", chooseFile);
+byId("change-rom").addEventListener("click", chooseFile);
+byId("file").addEventListener("change", event => {
+  openFile(event.target.files[0]);
+  event.target.value = ""; // the same one can be chosen again
 });
+byId("forget-rom").addEventListener("click", async () => {
+  try { await storage("readwrite", files => files.delete("rom")); } catch {}
+  rom = undefined;
+  showRom();
+  fail("The file is not in this browser any more.");
+});
+addEventListener("dragover", event => { event.preventDefault(); welcome.classList.add("over"); });
+addEventListener("dragleave", () => welcome.classList.remove("over"));
+addEventListener("drop", event => {
+  event.preventDefault();
+  welcome.classList.remove("over");
+  openFile(event.dataTransfer.files[0]);
+});
+try { rom = await storage("readonly", files => files.get("rom")); } catch {}
+showRom();
+if (rom) byId("play").focus();
 </script>
 </html>
