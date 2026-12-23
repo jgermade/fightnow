@@ -1,22 +1,25 @@
-# Plan: moddable engine for four Street Fighter games
+# Plan: moddable engine for three Street Fighter games
 
 Replaces the plan of [2026-12-22](../2026-12-22/overview.md). What changed: fightnow will play
-four games and not one (phases 7 to 9), and phase 4 is done. *Champion Edition* was added later on the same day.
+three games and not one, the first one with two variants (phases 7 to 9), and phase 4 is done.
+*Champion Edition* was added later on the same day.
 
 ## Goal
 
-Reimplement the engines of four arcade games with faithful behavior, and open them to mods
+Reimplement the engines of three arcade games with faithful behavior, and open them to mods
 (widescreen among others). The user supplies their ROM sets; graphics, music and game data are
 read from them. The repository contains nothing from Capcom.
 
-| Order | Game | MAME set | Board |
-|---|---|---|---|
-| 1 | *Street Fighter II: The World Warrior* | `sf2` (World 910522) | CPS1 |
-| 2 | *Street Fighter II': Champion Edition* | `sf2ceea` (World 920313), which is the one that the user has | CPS1 |
-| 3 | *Super Street Fighter II* | `ssf2r1` (World 930911), which is the one that the user has | CPS2 |
-| 4 | *Street Fighter Alpha 3* | `sfa3`, `sfa3u` | CPS2 |
+| Order | Game | Variant | MAME set | Board |
+|---|---|---|---|---|
+| 1 | *Street Fighter II* | *The World Warrior* | `sf2` (World 910522) | CPS1 |
+| 1 | *Street Fighter II* | *Champion Edition* | `sf2ceea` (World 920313), which is the one that the user has | CPS1 |
+| 2 | *Super Street Fighter II* | | `ssf2r1` (World 930911), which is the one that the user has | CPS2 |
+| 3 | *Street Fighter Alpha 3* | | `sfa3`, `sfa3u` | CPS2 |
 
-*Champion Edition* goes right after the first game: chosen by the user on 2026-12-23.
+**Three games, one with two variants:** decided by the user on 2026-12-23. *Champion Edition* is not another game but a variant of
+the first one: the same engine, which gets from each variant its data and the few things that it does in another way. The set
+that the user supplies tells which one is played. It is done right after *The World Warrior*.
 
 **Closed one at a time:** decided by the user on 2026-12-23. Work on the next game can start before
 when it is convenient, for example because they share some logic; the record of that work says why.
@@ -65,8 +68,8 @@ gantt
     Phase 4 Minimal game        :p4, after p3, 14d
     Phase 5 Widescreen and mods :p5, after p4, 14d
     Phase 6 Content and extras  :p6, after p5, 14d
-    section Other games
     Phase 7 Champion Edition         :p7, after p6, 14d
+    section Other games
     Phase 8 Super Street Fighter II  :p8, after p7, 14d
     Phase 9 Street Fighter Alpha 3   :p9, after p8, 14d
 ```
@@ -150,18 +153,18 @@ with Ryu against Ken.)*
 - [ ] Title, character select, map, continue and endings.
 - [ ] Training mode and rollback netcode.
 
-**Done when:** the first game is closed: everything that the arcade has can be played, from the
+**Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the
 title to the endings. (Training mode and netcode are not in the arcade; whether they are needed
 to close it is open decision 5.)
 
-### 7. *Street Fighter II': Champion Edition*
+### 7. *Champion Edition*, the second variant
 
-- [ ] Read its set, and tell which game a set is.
-- [ ] Separate what is common to the games from what is only of the first one: above all the addresses of the tables,
-      which are all different, and what the program does in another way.
+- [ ] Read its set, and tell which variant a set is.
+- [ ] Separate what is common to both variants from what is only of one: above all the addresses of the tables,
+      which change, and what the program does in another way.
 - [ ] Balrog, Vega, Sagat and M. Bison as characters of the players, and both players with the same character.
 - [ ] What it changes in the attacks, the computer, the stages, the music and the screens, compared with MAME as in the
-      first one.
+      first variant.
 
 **Needs:** the set of the user, which is there. MAME calls it `sf2ceea`, although the file is called `sf2ce.zip`. First measurements of what it shares with the first game are in the
 [record](../../RECORD/2026-12-23.champion-edition.WIP.md).
@@ -170,6 +173,7 @@ to close it is open decision 5.)
 
 - [ ] CPS2: decrypt the program with the key of the set, and read its graphics.
 - [ ] QSound: the sound chip of the board, which is not that of CPS1.
+- [ ] Separate what is common to the games from what is only of the first one.
 - [ ] What the game changes and adds, compared with MAME as in the first one.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
@@ -209,8 +213,8 @@ Added on 2026-12-22 from the first research pass
 3. **SDL3 only on the desktop?** Closed on 2026-12-22 by the user: yes, with a thin page over
    browser APIs on the web.
 4. **Project license.** Needed before accepting any GPL-2.0 code.
-5. **What closes the first game?** Whether it needs the training mode and the netcode, or they
-   can wait until the four games are done.
+5. **What closes the first variant?** Whether it needs the training mode and the netcode, or they
+   can wait until the three games are done.
 
 ## Next step
 
