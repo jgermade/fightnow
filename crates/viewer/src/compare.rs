@@ -15,8 +15,10 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::Fighter,
+    fight::{Fight, Fighter},
+    game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
+    rng::Rng,
     rom::RomSet,
     sprite::{Placement, Sprite},
     stage::{self, Stage},
@@ -220,7 +222,12 @@ fn first_steps(frames: &[Frame]) -> usize {
 /// The stage at the end of each frame. Before the first one, only what does not depend on the
 /// camera has moved.
 fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
-    let mut stage = Stage::new(&rom.program, number, true, 448)?;
+    let Some(first) = frames.first() else { return Ok(Vec::new()) };
+    // The camera starts in another place if they are not as wide.
+    let players = PLAYERS.map(|(_, address)| first.u8(address + 0x291).into());
+    let camera = Match::choose(players, number)
+        .map_or(448, |playing| Fight::new(playing.players, number, Rng::POWER_ON).camera.x);
+    let mut stage = Stage::new(&rom.program, number, true, camera)?;
     let still = stage.state().far;
     let mut stages = Vec::new();
     let mut last_step = None;

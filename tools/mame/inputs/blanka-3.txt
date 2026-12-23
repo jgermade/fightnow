@@ -1,4 +1,4 @@
-# Ryu (1P) vs. Blanka (2P): random throws and bites, until a knockout. Run at least 3600 frames.
+# Ryu (1P) vs. Blanka (2P): random throws and bites, until a knockout. Run at least 3440 frames.
 stage 2
 700 705 coin1
 720 725 coin1
@@ -175,17 +175,7 @@ stage 2
 3356 3357 p1_lk
 3378 3413 p1_right
 3398 3399 p1_mp
-3417 3450 p1_right
 3432 3436 p1_mk
-3456 3466 p1_left
-3462 3464 p1_mp
-3468 3470 p1_hp
-3473 3492 p1_up
-3473 3492 p1_right
-3476 3479 p1_hp
-3498 3536 p1_right
-3514 3516 p1_hk
-3520 3522 p1_lk
 1703 1736 p2_left
 1743 1751 p2_left
 1747 1748 p2_hp
@@ -323,7 +313,3 @@ stage 2
 3422 3435 p2_up
 3422 3435 p2_left
 3429 3430 p2_lk
-3441 3515 p2_down
-3441 3515 p2_left
-3520 3522 p2_right
-3526 3532 p2_hp
