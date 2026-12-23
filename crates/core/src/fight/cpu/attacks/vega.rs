@@ -188,7 +188,7 @@ impl Fighter {
     }
 
     /// The pose is the last one, for these moves.
-    fn has_stopped(&self) -> bool {
+    pub(super) fn has_stopped(&self) -> bool {
         self.pose.flags >> 8 != 0
     }
 

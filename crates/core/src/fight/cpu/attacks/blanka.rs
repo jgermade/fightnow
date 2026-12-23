@@ -124,7 +124,7 @@ impl Fighter {
     }
 
     /// The electricity (`0x35916`).
-    fn electricity_cpu(
+    pub(super) fn electricity_cpu(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,

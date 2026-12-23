@@ -35,7 +35,7 @@ const THROW_PAUSE: u8 = 12;
 /// With the damage of a throw: it has other points if it is the last hit.
 pub(super) const SCORES_MORE: u8 = 0x80;
 /// The kick that jumps forward, in *Champion Edition*, and the steps on the ground after it.
-const HOP_KICK: u8 = 5;
+pub(super) const HOP_KICK: u8 = 5;
 const HOP_REST: u8 = 7;
 
 /// Steps from the start of an attack in which a special move can replace it.
@@ -380,9 +380,7 @@ impl Fighter {
         if !started {
             self.state = State::Attack { kind, started: true };
             if hops {
-                self.velocity = (self.mirrored(-0x400), 0x600);
-                self.deceleration = (0, 0x80);
-                (self.airborne, self.hop) = (true, 0);
+                self.start_hop();
             }
             return self.show(program, action, self.variant);
         } else if hops {
@@ -423,10 +421,24 @@ impl Fighter {
     }
 
     /// The kick that jumps, in *Champion Edition* (`0x4013C` there).
-    fn advance_hop(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+    pub(super) fn start_hop(&mut self) {
+        self.velocity = (self.mirrored(-0x400), 0x600);
+        self.deceleration = (0, 0x80);
+        (self.airborne, self.hop) = (true, 0);
+    }
+
+    pub(super) fn advance_hop(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         if self.hop > 0 {
             self.hop -= 1;
-            return if self.hop == 0 { self.start_standing(world, opponent) } else { Ok(()) };
+            return match self.hop {
+                0 if self.cpu.plays => self.end_cpu_attack(world, opponent),
+                0 => self.start_standing(world, opponent),
+                _ => Ok(()),
+            };
         }
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
@@ -675,7 +687,7 @@ impl Fighter {
         opponent: &mut Fighter,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
-        let new = world.program.is_champion() && !self.cpu.plays;
+        let new = world.program.is_champion();
         let state = |phase| State::Special { kind: Special::FlashKick, phase };
         if phase == SpecialPhase::Start {
             self.state = state(if new { SpecialPhase::Aim } else { SpecialPhase::Rise });

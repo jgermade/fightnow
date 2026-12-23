@@ -36,15 +36,29 @@ const AIR_ATTACKS: Table = Table(0x9_8026);
 /// Steps of the guards that end on their own.
 const GUARD_STEPS: Table = Table(0x2_9230);
 
+/// The tables that both variants have.
+pub(super) mod table {
+    use super::Table;
+    pub const SCRIPTS: Table = super::SCRIPTS;
+    pub const REACTIONS: Table = super::REACTIONS;
+    pub const SAVING_HEALTH: Table = super::SAVING_HEALTH;
+    pub const LUCKY_CHANGES: Table = super::LUCKY_CHANGES;
+    pub const START_AGAIN: Table = super::START_AGAIN;
+    pub const DISTANCE_WAITS: Table = super::DISTANCE_WAITS;
+    pub const GAPS: Table = super::GAPS;
+    pub const RANDOM_GAPS: Table = super::RANDOM_GAPS;
+    pub const GUARD_STEPS: Table = super::GUARD_STEPS;
+}
+
 /// Attacks to the left of this point throw to the right.
 const LEFT_SIDE: i16 = 0x280;
 const GROUND: u16 = Fighter::GROUND as u16;
 /// More orders than this in a step without any time would never end.
-const MAX_ORDERS: u32 = 1000;
+pub(super) const MAX_ORDERS: u32 = 1000;
 
 /// The controls of a script, by their byte. The others are the ends of the parts that some of them
 /// skip.
-mod control {
+pub(super) mod control {
     pub const START: u8 = 0x80;
     pub const ATTACK: u8 = 0x82;
     pub const WAIT: u8 = 0x84;
@@ -68,6 +82,9 @@ mod control {
     pub const IGNORE_HITS: u8 = 0xB4;
     pub const IF_STILL: u8 = 0xB6;
     pub const LAST: u8 = 0xB8;
+    /// Only in *Champion Edition*, as the next one, which turns a chance on or off.
+    pub const IF_FAR_OR_LOW: u8 = 0xBA;
+    pub const ENABLE: u8 = 0xBE;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -88,7 +105,7 @@ pub(super) enum Order {
 
 impl Order {
     /// The order of a byte, and how many follow it. Some waits have one more.
-    fn read(byte: u8) -> Option<(Self, usize)> {
+    pub fn read(byte: u8) -> Option<(Self, usize)> {
         Some(match byte {
             0 => (Self::Wait, 1),
             2 => (Self::Walk, 1),
@@ -127,18 +144,30 @@ struct Saved {
 
 /// A script and the next byte of it. The first one says how to go on after a cut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Reader {
+pub(super) struct Reader {
     start: u32,
-    next: u16,
+    pub next: u16,
     after_a_cut: u8,
 }
 
 impl Reader {
-    fn new(program: &Program, start: u32) -> Result<Self, DataError> {
+    pub fn new(program: &Program, start: u32) -> Result<Self, DataError> {
         Ok(Self { start, next: 1, after_a_cut: byte(program, start)? })
     }
 
-    fn read(&mut self, program: &Program) -> Result<u8, DataError> {
+    /// The detours of *Champion Edition* start with another byte if they go on without a reason.
+    pub fn with_mark(program: &Program, start: u32) -> Result<(Self, bool), DataError> {
+        let marked = byte(program, start + 1)? & 1 != 0;
+        let mut reader = Self::new(program, start)?;
+        reader.next += u16::from(marked);
+        Ok((reader, marked))
+    }
+
+    pub fn error(&self) -> DataError {
+        DataError { address: self.start + u32::from(self.next) }
+    }
+
+    pub fn read(&mut self, program: &Program) -> Result<u8, DataError> {
         let read = byte(program, self.start + u32::from(self.next))?;
         self.next += 1;
         Ok(read)
@@ -182,27 +211,31 @@ impl Reader {
 /// Where the computer is in its scripts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Script {
-    mode: Mode,
+    pub mode: Mode,
     /// For waiting and for attacking, of a tier.
-    readers: [Reader; 2],
-    tier: u8,
-    reaction: Reader,
+    pub readers: [Reader; 2],
+    pub tier: u8,
+    pub reaction: Reader,
     /// It follows the script of a reaction.
     pub is_reacting: bool,
+    /// The same for a chance, and whether a reaction goes on after the threat. Only in *Champion
+    /// Edition*.
+    pub takes_chance: bool,
+    pub lasts: bool,
     /// The kind of attack to which it reacts.
     pub threat: u8,
     saved: Saved,
     pub order: Order,
-    values: [u8; 4],
-    is_loaded: bool,
+    pub values: [u8; 4],
+    pub is_loaded: bool,
     /// Part of the order.
-    phase: u8,
+    pub phase: u8,
     /// The script for waiting goes on from the same place.
     keeps_place: bool,
 }
 
 /// What came of reading a script.
-enum Read {
+pub(super) enum Read {
     Order,
     /// An order of the other script.
     OtherMode,
@@ -211,12 +244,27 @@ enum Read {
 }
 
 impl Script {
-    fn reader(&mut self) -> &mut Reader {
+    pub fn reader(&mut self) -> &mut Reader {
         match self.mode {
-            _ if self.is_reacting => &mut self.reaction,
+            _ if self.has_detour() => &mut self.reaction,
             Mode::Waiting => &mut self.readers[0],
             Mode::Attacking => &mut self.readers[1],
         }
+    }
+
+    /// It follows a script that is not one of its own.
+    pub fn has_detour(&self) -> bool {
+        self.is_reacting || self.takes_chance
+    }
+
+    /// The next order has to be read.
+    pub fn reload(&mut self) {
+        (self.is_loaded, self.phase) = (false, 0);
+    }
+
+    /// Starts its own script again.
+    pub fn restart(&mut self) {
+        self.readers[usize::from(self.mode == Mode::Attacking)].next = 1;
     }
 
     /// See [`Reader`].
@@ -255,14 +303,16 @@ pub(super) struct Plan {
     pub walk: u8,
     pub crouches: bool,
     /// It crouches to attack as the opponent does.
-    copies_crouch: bool,
+    pub copies_crouch: bool,
     pub guards: bool,
     pub guards_low: bool,
+    /// From the first moment. In *Champion Edition* it can go down later.
+    pub starts_low: bool,
     /// Only while the attack goes on, and not for some steps.
-    guards_long: bool,
+    pub guards_long: bool,
     /// Vega flips away instead.
     pub flips: bool,
-    guard_steps: u8,
+    pub guard_steps: u8,
     pub jumps: bool,
     /// Relative to where it looks: forward, back or straight up.
     pub jump: u8,
@@ -280,11 +330,11 @@ pub(super) struct Plan {
     pub attacks: bool,
     /// An attack goes on, so it does not react to others.
     pub is_busy: bool,
-    steps: u8,
-    distance: u16,
-    height: u16,
-    target: i16,
-    gap: i16,
+    pub steps: u8,
+    pub distance: u16,
+    pub height: u16,
+    pub target: i16,
+    pub gap: i16,
 }
 
 /// An attack.
@@ -299,6 +349,8 @@ pub(super) struct Asked {
     pub is_special: bool,
     /// How long a special move lasts.
     pub steps: u8,
+    /// The number of a combination.
+    pub combination: u8,
     /// How many times it can start again.
     pub repeats: bool,
     pub times: u8,
@@ -322,7 +374,7 @@ impl Plan {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Progress {
+pub(super) enum Progress {
     /// The order goes on in the next step.
     Going,
     Done,
@@ -468,7 +520,12 @@ impl Fighter {
         }
     }
 
-    fn load(&mut self, program: &Program, order: Order, count: usize) -> Result<(), DataError> {
+    pub(super) fn load(
+        &mut self,
+        program: &Program,
+        order: Order,
+        count: usize,
+    ) -> Result<(), DataError> {
         self.cpu.script.order = order;
         let first = self.cpu.script.reader().read(program)?;
         self.cpu.script.values[0] = first;
@@ -624,6 +681,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if let Some(turn) = self.cpu.turn.take() {
+            return self.change_mind(world, turn);
+        }
         let script = &mut self.cpu.script;
         script.threat = self.cpu.sight.threat;
         if !script.is_reacting {
@@ -663,7 +723,7 @@ impl Fighter {
         Ok(())
     }
 
-    fn follow_order(
+    pub(super) fn follow_order(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -683,9 +743,10 @@ impl Fighter {
     }
 
     /// Somebody waits for too long near it, so it leaves the order to attack (`0x29B94`).
-    fn pounce_or(&mut self, progress: Progress) -> Progress {
+    pub(super) fn pounce_or(&mut self, progress: Progress) -> Progress {
         let script = &mut self.cpu.script;
-        let pounces = !script.is_reacting && script.mode == Mode::Waiting && self.cpu.sight.pounces;
+        let pounces =
+            !script.has_detour() && script.mode == Mode::Waiting && self.cpu.sight.pounces;
         if progress == Progress::Done || !pounces {
             return progress;
         }
@@ -770,15 +831,20 @@ impl Fighter {
     }
 
     /// Whether it cannot or does not have to walk any more.
-    fn walk_on(&self, world: &World) -> Progress {
+    pub(super) fn walk_on(&self, world: &World) -> Progress {
         let plan = &self.cpu.plan;
         let arrives = (self.pixel_x() - plan.target + 4) as u16 <= 8;
+        if arrives { Progress::Done } else { self.walk_until_stopped(world) }
+    }
+
+    pub(super) fn walk_until_stopped(&self, world: &World) -> Progress {
+        let plan = &self.cpu.plan;
         let stops = match self.wall {
             Some(Wall::Left) => plan.walk == 0,
             Some(Wall::Right) => plan.walk == 1,
             None => false,
         };
-        if arrives || world.contact.touching || stops { Progress::Done } else { Progress::Going }
+        if world.contact.touching || stops { Progress::Done } else { Progress::Going }
     }
 
     /// Walks up to a distance from the opponent (`0x28D2E`).
@@ -828,7 +894,9 @@ impl Fighter {
                 }
                 return Ok(Progress::Going);
             }
-            _ if self.airborne => return Ok(Progress::Going),
+            _ if self.airborne || self.rests_after_drill(world.program) => {
+                return Ok(Progress::Going);
+            }
             _ => {
                 self.cpu.plan.jumps = false;
                 return Ok(Progress::Done);
@@ -861,7 +929,7 @@ impl Fighter {
     }
 
     /// Attacks (`0x2904C`, `0x2911A`).
-    fn order_attack(&mut self, opponent: &Fighter) -> Result<Progress, DataError> {
+    pub(super) fn order_attack(&mut self, opponent: &Fighter) -> Result<Progress, DataError> {
         if self.cpu.script.phase != 0 {
             let attacks = self.cpu.plan.attacks;
             return Ok(if attacks { Progress::Going } else { Progress::Done });
@@ -869,7 +937,7 @@ impl Fighter {
         self.cpu.script.phase = 2;
         let to_right = self.is_at_left_side();
         let is_reacting = self.cpu.script.is_reacting;
-        let [first, second, third, _] = self.cpu.script.values;
+        let [first, second, third, fourth] = self.cpu.script.values;
         let plan = &mut self.cpu.plan;
         plan.attacks = true;
         if !is_reacting && plan.copies_crouch {
@@ -895,6 +963,7 @@ impl Fighter {
             attack.is_special = true;
             attack.kind = value & 0xF;
             (attack.strength, attack.steps) = (second, third);
+            attack.combination = fourth;
         }
         plan.attack = attack;
         Ok(Progress::Going)
@@ -914,6 +983,7 @@ impl Fighter {
                 self.cpu.plan.guards = true;
                 self.cpu.plan.guards_long = value & 0x80 != 0;
                 self.cpu.plan.guards_low = value & 0x7F != LOW;
+                self.cpu.plan.starts_low = self.cpu.plan.guards_low;
                 self.cpu.plan.flips = value & 0x7F == LOW
                     && self.character.style == crate::fight::fighter::Style::Vega;
                 self.cpu.plan.guard_steps =
@@ -932,9 +1002,13 @@ impl Fighter {
         Ok(Progress::Done)
     }
 
-    fn keeps_guarding(&mut self, world: &World, opponent: &Fighter) -> bool {
+    pub(super) fn keeps_guarding(&mut self, world: &World, opponent: &Fighter) -> bool {
         if !self.cpu.plan.guards_long {
-            let from_projectile = is_one_of(self.cpu.script.threat, FROM_PROJECTILES);
+            let from_projectile = if world.program.is_champion() {
+                self.reacts_to_projectile()
+            } else {
+                is_one_of(self.cpu.script.threat, FROM_PROJECTILES)
+            };
             let projectile = world.projectiles.of(opponent.player).filter(|_| from_projectile);
             if projectile.map_or(opponent.pose.ends_guard, |one| one.pose.ends_guard) {
                 return false;
@@ -952,7 +1026,7 @@ impl Fighter {
 }
 
 /// The controls that only end the script of a reaction.
-fn is_only_for_scripts(control: u8) -> bool {
+pub(super) fn is_only_for_scripts(control: u8) -> bool {
     matches!(
         control,
         control::START..=control::ATTACK_OR_WAIT

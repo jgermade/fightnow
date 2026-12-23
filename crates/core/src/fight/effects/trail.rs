@@ -7,13 +7,15 @@ use crate::{DataError, rom::Program};
 /// These addresses are of *Champion Edition*, because the other variant does not have them.
 const POSES: u32 = 0x2_FC54;
 const DUST_POSES: u32 = 0x2_E71A;
-const DUST_POSE: u8 = 0;
 /// Between which poses he slaps.
 const SLAPS: core::ops::RangeInclusive<u32> = 0x5_2B1E..=0x5_2D6A;
 /// Steps between two clouds of dust, where they start, ahead of him, and their speed.
 const STEPS: u8 = 16;
 const DUST_START: (i16, i16) = (0x2A, -0xA);
 const DUST_SPEED: (i16, i16) = (0xA0, 0x100);
+/// The same for the clouds of a rush.
+const LOW_DUST_START: (i16, i16) = (0, -0x12);
+const LOW_DUST_SPEED: (i16, i16) = (0xA0, 0x180);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::fight) struct Trail {
@@ -62,30 +64,35 @@ impl Effect {
         Ok(())
     }
 
+    /// A cloud behind somebody who runs. All of them go to the same side.
+    pub(in crate::fight) fn rush_dust(owner: usize, at: (i16, i16), faces_right: bool) -> Self {
+        Self::new(Kind::TrailDust { to_right: true, low: true }, owner, at, faces_right)
+    }
+
     /// The cloud that starts in this step.
     pub(super) fn raises_dust(&self, fighter: &Fighter) -> Option<Self> {
         let Kind::Trail(Trail { steps: 0, .. }) = self.kind else { return None };
         let to_right = fighter.numbered.slides.filter(|_| slaps(fighter))?;
         let at = (self.pixel_x(), self.pixel_y());
-        Some(Self::new(Kind::TrailDust { to_right }, self.owner, at, self.faces_right))
+        Some(Self::new(Kind::TrailDust { to_right, low: false }, self.owner, at, self.faces_right))
     }
 
     pub(super) fn step_trail_dust(
         &mut self,
         program: &Program,
-        to_right: bool,
+        (to_right, low): (bool, bool),
         seen: bool,
     ) -> Result<(), DataError> {
         if self.phase == Phase::New {
             self.phase = Phase::Moving;
-            let (ahead, up) = DUST_START;
+            let (ahead, up) = if low { LOW_DUST_START } else { DUST_START };
             self.move_pixels((if self.faces_right { ahead } else { -ahead }, up));
-            return self.show(program, DUST_POSES, DUST_POSE);
+            return self.show(program, DUST_POSES, low.into());
         } else if self.pose.flags & 0xFF != 0 {
             self.phase = Phase::Ending;
             return Ok(());
         }
-        let (x, y) = DUST_SPEED;
+        let (x, y) = if low { LOW_DUST_SPEED } else { DUST_SPEED };
         self.x += i32::from(if to_right { -x } else { x }) << 8;
         self.y += i32::from(y) << 8;
         self.visible = seen;

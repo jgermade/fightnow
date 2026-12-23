@@ -51,6 +51,10 @@ pub(super) struct Boss {
     pub falls: bool,
     /// What he does after it.
     pub leap: Leap,
+    /// The opponent looked to the right then.
+    pub stomped_right: bool,
+    /// Steps to the next cloud of dust of a rush.
+    pub dust: u8,
     /// Speed of a tiger uppercut, with 16 fractional bits.
     pub speed: (i32, i32),
     /// Vega has reached his wall, and has not dived yet.
@@ -156,7 +160,7 @@ impl Fighter {
         if self.character.style != Style::Vega || self.boss.claw_lost {
             return Ok(None);
         }
-        let address = self.pose.address + 0x16;
+        let address = self.pose.address + if program.is_champion() { 0x15 } else { 0x16 };
         let number = program.u8(address).ok_or(DataError { address })?;
         if number == 0 {
             return Ok(None);

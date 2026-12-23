@@ -5,6 +5,7 @@
 //! It has its own version of what a player can do from each state.
 
 mod attacks;
+mod champion;
 mod moves;
 mod script;
 mod sight;
@@ -16,6 +17,8 @@ use crate::{
     rng::Rng,
     rom::{Program, Table},
 };
+pub(super) use champion::Chance;
+use champion::{Chances, Turn};
 use script::{Plan, Script};
 use sight::Sight;
 
@@ -49,6 +52,16 @@ pub(super) struct Cpu {
     sight: Sight,
     script: Script,
     plan: Plan,
+    chances: Chances,
+    combination: Option<attacks::combination::Combination>,
+    /// The one that there is after the last hit.
+    pub last_chance: Chance,
+    /// What it is about to do because of what it sees.
+    turn: Option<Turn>,
+    /// It changed its mind, so it does something else in the same step.
+    thinks_again: bool,
+    /// It takes the scripts for after losing a round.
+    insists: bool,
     /// It has already chosen a reaction in this step.
     has_reacted: bool,
     /// Nothing hits it nor holds it while it follows an order.
@@ -88,6 +101,11 @@ impl Cpu {
     /// The same one, before a round.
     pub fn for_next_round(&self) -> Self {
         Self { plays: self.plays, difficulty: self.difficulty, set: self.set, ..Self::default() }
+    }
+
+    /// How the last rounds went. It matters since it first moves.
+    pub fn remember(&mut self, round: u8, won: bool) {
+        self.insists = champion::insists(round, won);
     }
 }
 
@@ -172,7 +190,13 @@ impl Fighter {
                 return self.wait_as_boss(world);
             }
             self.cpu.sight.attention = sight::Attention::Slow;
-            self.read_scripts(world)?;
+            if world.program.is_champion() {
+                let insists = core::mem::take(&mut self.cpu.insists);
+                self.read_own_scripts(world)?;
+                self.cpu.insists = insists;
+            } else {
+                self.read_scripts(world)?;
+            }
             let reach = world.program.at(AIR_REACH) + 4 * u32::from(self.character.index);
             self.cpu.plan.air_reach =
                 (word(world.program, reach)?, word(world.program, reach + 2)?);
@@ -183,6 +207,10 @@ impl Fighter {
         if self.grip == Grip::Held {
             self.forget_stun();
             return self.follow_holder(world, opponent);
+        }
+        if world.program.is_champion() {
+            self.look_around(world, opponent)?;
+            return self.think_and_act_as_champion(world, opponent);
         }
         self.look(world, opponent)?;
         if !matches!(self.state, State::Hurt(_) | State::Thrown(_)) {
@@ -236,7 +264,10 @@ impl Fighter {
     }
 
     /// Something else cut what it was doing (`0x292EC`).
-    fn drop_order(&mut self, world: &mut World) -> Result<(), DataError> {
+    fn drop_order(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
+        if world.program.is_champion() {
+            return self.drop_own_order(world, opponent);
+        }
         self.cpu.sight.stop_waiting();
         self.cpu.plan.stop();
         self.cpu.plan.air_attack = false;
@@ -256,9 +287,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        self.drop_order(world)?;
+        self.drop_order(world, opponent)?;
         self.prepare_standing(world, opponent)?;
-        self.think_and_act(world, opponent)
+        self.go_on(world, opponent)
     }
 
     /// Goes on crouching after something else (`0x2A0D0`).
@@ -267,9 +298,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        self.drop_order(world)?;
+        self.drop_order(world, opponent)?;
         self.prepare_crouching(world, opponent)?;
-        self.think_and_act(world, opponent)
+        self.go_on(world, opponent)
     }
 
     /// Goes on after falling on its feet (`0x2A1BC`).
@@ -278,9 +309,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        self.drop_order(world)?;
+        self.drop_order(world, opponent)?;
         self.prepare_landing(world, opponent)?;
-        self.think_and_act(world, opponent)
+        self.go_on(world, opponent)
     }
 
     /// Goes on guarding after a blocked hit (`0x2A154`).
@@ -289,9 +320,25 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        self.drop_order(world)?;
+        self.drop_order(world, opponent)?;
         self.state = State::Guard { crouching: self.pose.crouched, ending: false };
+        if world.program.is_champion() {
+            self.cpu.thinks_again = true;
+            return self.takes_last_chance(world).map(drop);
+        }
         self.think_and_act(world, opponent)
+    }
+
+    /// Thinks after something else, and moves.
+    fn go_on(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        if !world.program.is_champion() {
+            return self.think_and_act(world, opponent);
+        }
+        self.cpu.thinks_again = true;
+        if self.takes_last_chance(world)? {
+            return Ok(());
+        }
+        self.move_cpu(world, opponent)
     }
 
     fn think_and_act(
@@ -306,6 +353,11 @@ impl Fighter {
 
     /// Does what its state asks for (`0x29E78`).
     fn act(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        self.act_once(world, opponent)?;
+        self.finish_act(world, opponent)
+    }
+
+    fn act_once(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         match self.state {
             State::Hurt(phase) => self.advance_hurt(world, opponent, phase)?,
             State::Thrown(phase) => self.advance_thrown(world, opponent, phase)?,
@@ -320,6 +372,10 @@ impl Fighter {
             }
             _ => self.move_cpu(world, opponent)?,
         }
+        Ok(())
+    }
+
+    fn finish_act(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
         if matches!(self.state, State::Defeated(_)) {
             return Ok(());
         }

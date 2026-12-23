@@ -224,6 +224,7 @@ pub(super) enum Kind {
     Trail(trail::Trail),
     TrailDust {
         to_right: bool,
+        low: bool,
     },
     /// Steps before it starts, for those who slide.
     Dust {
@@ -551,9 +552,9 @@ impl Effect {
             (_, Kind::DrumPiece(one)) => self.step_drum_piece(one, program, rng)?,
             (_, Kind::Embers(one)) => self.step_embers(one, program)?,
             (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
-            (_, Kind::TrailDust { to_right }) => {
+            (_, Kind::TrailDust { to_right, low }) => {
                 let odd = !(clock ^ place_number).is_multiple_of(2);
-                self.step_trail_dust(program, to_right, odd)?;
+                self.step_trail_dust(program, (to_right, low), odd)?;
             }
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),

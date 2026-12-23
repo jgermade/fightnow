@@ -58,7 +58,7 @@ const LUCKY_RAPID: u16 = 0x1FF;
 const CANCEL_STEPS: u8 = 5;
 
 /// The most steps that a hold takes, and the pause each time that it hurts.
-const HOLD_STEPS: u8 = 0x82;
+const HOLD_STEPS: u16 = 0x82;
 const HOLD_PAUSE: u8 = 12;
 /// The efforts of the opponent to get away and of who holds to hurt again, and their random
 /// changes.
@@ -91,6 +91,8 @@ pub(super) struct Numbered {
     /// The attack has hit somebody.
     pub has_hit: bool,
     pub timer: u8,
+    /// Steps left of a hold.
+    pub hold: u16,
     pub sound_timer: u8,
     /// See [`EFFORTS`]. The last one is where their own starts again.
     pub efforts: (i16, i16),
@@ -128,6 +130,7 @@ impl Default for Numbered {
             repeats: false,
             has_hit: false,
             timer: 0,
+            hold: 0,
             sound_timer: 0,
             efforts: (0, 0),
             own_effort: 0,
@@ -493,16 +496,26 @@ impl Fighter {
 
     /// Starts to hold the opponent for a while (`0x3B00`).
     pub(super) fn start_hold(&mut self, world: &mut World) -> Result<(), DataError> {
+        self.start_hold_for(world, EFFORTS.1, HOLD_STEPS)
+    }
+
+    /// The same with another effort, and for some steps.
+    pub(super) fn start_hold_for(
+        &mut self,
+        world: &mut World,
+        own: i16,
+        steps: u16,
+    ) -> Result<(), DataError> {
         let mut effort = |start, changes: Table| -> Result<i16, DataError> {
             let change =
                 byte(world.program, world.program.at(changes) + u32::from(world.rng.next() % 32))?;
             Ok(start + i16::from(change as i8))
         };
         let theirs = effort(EFFORTS.0, EFFORT_CHANGES.0)?;
-        let own = effort(EFFORTS.1, EFFORT_CHANGES.1)?;
+        let own = effort(own, EFFORT_CHANGES.1)?;
         (self.numbered.efforts, self.numbered.own_effort) = ((theirs, own), own);
         self.numbered.has_hurt = false;
-        self.numbered.timer = HOLD_STEPS;
+        self.numbered.hold = steps;
         Ok(())
     }
 
@@ -513,8 +526,8 @@ impl Fighter {
         world: &mut World,
         opponent: &Fighter,
     ) -> Result<bool, DataError> {
-        self.numbered.timer -= 1;
-        if self.numbered.timer == 0 || world.outcome.is_some() {
+        self.numbered.hold -= 1;
+        if self.numbered.hold == 0 || world.outcome.is_some() {
             return Ok(false);
         }
         self.numbered.efforts.0 -= if opponent.cpu.plays {

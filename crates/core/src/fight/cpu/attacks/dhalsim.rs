@@ -15,6 +15,10 @@ use crate::{
 
 const DRILL: u8 = 5;
 
+/// In *Champion Edition*, the variant and the height that it needs.
+const NEW_DRILL: u8 = 6;
+const NEW_DRILL_HEIGHT: i16 = 0x68;
+
 impl Fighter {
     pub(super) fn dhalsim_cpu(
         &mut self,
@@ -47,6 +51,8 @@ impl Fighter {
             self.start_dhalsim_special(kind);
             return self.advance_fire(world, opponent, kind, SpecialPhase::Start);
         } else if asked.near
+            // In *Champion Edition* it looks for the reach where there is none, and nobody is so far (`0x49AD2` there).
+            && !program.is_champion()
             && kind == Attack::Standing
             && !self.kick
             && strength > 0
@@ -85,7 +91,12 @@ impl Fighter {
     pub(super) fn dhalsim_cpu_in_air(&mut self, world: &mut World) -> Result<(), DataError> {
         let asked = self.cpu.plan.attack;
         (self.kick, self.strength) = (asked.kind != 0, asked.strength / 2);
-        if self.strength == 2 {
+        if world.program.is_champion() {
+            if self.strength == 2 && self.drill_cpu(world)? {
+                return Ok(());
+            }
+            self.variant = 2 * self.strength + u8::from(self.velocity.0 != 0);
+        } else if self.strength == 2 {
             if self.drill_cpu(world)? {
                 return Ok(());
             }
@@ -103,13 +114,20 @@ impl Fighter {
     /// Goes down like a drill, if he is at the highest part of the jump (`0x33290`). Returns
     /// whether he does.
     pub(in crate::fight::cpu) fn drill_cpu(&mut self, world: &World) -> Result<bool, DataError> {
-        if !(-DRILL_LIMIT..DRILL_LIMIT).contains(&self.velocity.1) {
+        let new = world.program.is_champion();
+        let can_drill = if new {
+            self.pixel_y() >= NEW_DRILL_HEIGHT
+        } else {
+            (-DRILL_LIMIT..DRILL_LIMIT).contains(&self.velocity.1)
+        };
+        if !can_drill {
             return Ok(false);
         }
         self.kick = self.cpu.plan.attack.kind != 0;
-        self.variant = DRILL;
+        self.variant = if new { NEW_DRILL } else { DRILL };
+        self.hop = 0;
         self.start_attack(Attack::Stomp);
-        self.show(world.program, self.jump_action(), DRILL)?;
+        self.show(world.program, self.jump_action(), self.variant)?;
         Ok(true)
     }
 }

@@ -134,7 +134,7 @@ impl Fighter {
         self.show_entry(program, action, variant).map(drop)
     }
 
-    fn advance_bison_throw(
+    pub(super) fn advance_bison_throw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -144,7 +144,8 @@ impl Fighter {
         match phase {
             ThrowPhase::Hold if self.pose_mark() != 0 => {
                 self.state = state(ThrowPhase::Fall);
-                self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal)
+                let damage = if world.program.is_champion() { 0x0D } else { THROW_DAMAGE };
+                self.release(world, opponent, !self.faces_right, damage, Toss::Normal)
             }
             ThrowPhase::End if self.animation_ended() => {
                 self.forget_attack();
@@ -318,7 +319,7 @@ impl Fighter {
     }
 
     /// `0x36EBC`
-    fn fly_to_stomp(&mut self) {
+    pub(super) fn fly_to_stomp(&mut self) {
         self.keep_moving();
         let pull = i32::from(self.boss.pull) << 8;
         if self.boss.falls {
@@ -333,7 +334,7 @@ impl Fighter {
         }
     }
 
-    fn stop_at_wall(&mut self) {
+    pub(super) fn stop_at_wall(&mut self) {
         if self.wall.is_some() {
             self.velocity.0 = 0;
         }

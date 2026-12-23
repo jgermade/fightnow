@@ -1,7 +1,9 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, barrel, effects,
+    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, barrel,
+    cpu::Chance,
+    effects,
     fighter::{Action, Style, Wall},
     hit::reaction,
     input, word,
@@ -466,6 +468,8 @@ impl Fighter {
             self.untouchable = false;
             self.shaking = 0;
             self.recovers = true;
+            let guards = self.pose.guard != 0;
+            self.cpu.last_chance = if guards { Chance::GUARDED } else { Chance::HIT };
             return if self.pose.guard != 0 && self.cpu.plays {
                 self.resume_guard(world, opponent)
             } else if self.pose.guard != 0 {
@@ -554,6 +558,7 @@ impl Fighter {
             self.draw_unthrowable(world)?;
             self.shelter = barrel::SHELTER;
             self.untouchable = false;
+            self.cpu.last_chance = Chance::RISEN;
             return self.land_on_feet(world, opponent);
         }
         self.state = State::Hurt(HurtPhase::Down);
@@ -826,6 +831,7 @@ impl Fighter {
             return Ok(());
         }
         self.recovers = true;
+        self.cpu.last_chance = Chance::RISEN;
         self.start_standing(world, opponent)
     }
 
@@ -877,6 +883,7 @@ impl Fighter {
         }
         self.dizzy = false;
         self.recovers = true;
+        self.cpu.last_chance = Chance::RISEN;
         self.start_standing(world, opponent)
     }
 }

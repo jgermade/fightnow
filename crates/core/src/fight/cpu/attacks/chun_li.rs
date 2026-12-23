@@ -46,7 +46,11 @@ impl Fighter {
                 }
             }
             _ => {
-                if self.strength == 0 && self.pose_mark() != 0 && self.repeats(world, opponent)? {
+                // One of them does not start again in *Champion Edition*.
+                let is_new = world.program.is_champion();
+                let can_repeat =
+                    self.strength == 0 && !(is_new && kind == Attack::Crouching && !self.kick);
+                if can_repeat && self.pose_mark() != 0 && self.repeats(world, opponent)? {
                     if self.leave_repeated(world, opponent)? {
                         return Ok(());
                     }
@@ -77,6 +81,10 @@ impl Fighter {
             self.chun_li.timer = asked.steps as i8;
             self.show_entry(program, 2 * action as u16, variant)?;
             if self.kick {
+                if program.is_champion() {
+                    // It checks that nobody has changed the program, but only sometimes (`0x4892E` there).
+                    world.rng.next();
+                }
                 return Ok(());
             }
             world.sounds.push(SPIN_SHOUT);
@@ -126,6 +134,14 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.chun_li.phase != 0 {
+            // Only in *Champion Edition* there is something after it.
+            return if self.pose.flags >> 8 == 0x80 {
+                self.finish_attack(world, opponent)
+            } else {
+                self.advance_pose(world.program)
+            };
+        }
         if self.animation_ended() {
             world.sounds.push(THROW_SOUND);
         }
@@ -133,6 +149,9 @@ impl Fighter {
             self.chun_li.timer = self.chun_li.timer.wrapping_sub(1);
         }
         if world.outcome.is_some() || self.chun_li.timer == 0 {
+            if world.program.is_champion() {
+                return self.end_lightning(world);
+            }
             return self.finish_attack(world, opponent);
         }
         self.advance_pose(world.program)
@@ -219,7 +238,9 @@ impl Fighter {
         if self.numbered.has_hit {
             self.state = State::Jump(JumpPhase::Air);
             self.attacking = false;
-            self.timer = 1;
+            if !world.program.is_champion() {
+                self.timer = 1;
+            }
             self.cpu.plan.air_attack = false;
             self.cpu.plan.air_wait = STOMP_WAIT;
             let speed = self.velocity.0;
@@ -236,7 +257,7 @@ impl Fighter {
         if self.velocity.1 < 0 && self.touches_ground() {
             self.cpu.plan.jumps = false;
             return self.land_from_attack(world, opponent);
-        } else if self.animation_ended() {
+        } else if self.animation_ended() && !world.program.is_champion() {
             return Ok(());
         }
         self.advance_pose(world.program)

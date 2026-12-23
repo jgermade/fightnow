@@ -200,7 +200,9 @@ impl Projectile {
         if self.shot == (Shot::Tiger { low: true }) {
             self.y += i32::from(LOW_TIGER) << 16;
         }
-        self.show(program, self.strength)?;
+        // The low one has its own animations in *Champion Edition*.
+        let is_new_low = program.is_champion() && self.shot == Shot::Tiger { low: true };
+        self.show(program, self.strength + if is_new_low { 3 } else { 0 })?;
         self.red = self.shot == Shot::Fireball && rng.next() == 0;
         Ok(())
     }

@@ -15,6 +15,8 @@ const REACTION_WAITS: Table = Table(0x2_9CCE);
 /// When it attacks on seeing the opponent near, and otherwise, how many steps it does not.
 const POUNCES: Table = Table(0x9_863E);
 const RESTS: Table = Table(0x2_9C32);
+/// Always the same in *Champion Edition*.
+const REST: u8 = 0x1E;
 /// Closer than this, everything is dangerous.
 const VERY_NEAR: i16 = 0x10;
 const NEAR: i16 = 0x40;
@@ -134,6 +136,8 @@ impl Fighter {
     ) -> Result<Option<u8>, DataError> {
         if !matches!(kind, JUMP_ATTACK | LONG_JUMP_ATTACK) {
             return Ok(Some(kind));
+        } else if world.program.is_champion() {
+            return Ok(Some(if leaves_screen(world, opponent) { AWAY } else { kind }));
         } else if !opponent.airborne {
             return Ok(None);
         }
@@ -190,7 +194,11 @@ impl Fighter {
                     self.cpu.sight.pounces = true;
                 } else {
                     self.cpu.sight.stop_waiting();
-                    self.cpu.sight.rest = draw(world.program, world.rng, world.program.at(RESTS))?;
+                    self.cpu.sight.rest = if world.program.is_champion() {
+                        REST
+                    } else {
+                        draw(world.program, world.rng, world.program.at(RESTS))?
+                    };
                 }
             }
         }
@@ -198,7 +206,11 @@ impl Fighter {
     }
 
     /// Whether the attack that it sees is new, so it has to choose how to react (`0x29DAC`).
-    pub(super) fn has_to_react(&mut self) -> bool {
+    pub(super) fn has_to_react(&mut self, world: &World) -> bool {
+        if world.program.is_champion() {
+            self.cpu.turn = self.choose_turn();
+            return self.cpu.turn.is_some();
+        }
         let cpu = &mut self.cpu;
         let reacts = !cpu.has_reacted
             && !cpu.plan.is_busy
@@ -211,14 +223,34 @@ impl Fighter {
         reacts
     }
 
+    fn sees_only_projectile(&self, world: &World) -> bool {
+        if world.program.is_champion() {
+            self.reacts_to_projectile()
+        } else {
+            self.cpu.script.reacts_to_projectile()
+        }
+    }
+
     /// The projectile of the opponent is nearer than them.
     pub(super) fn distance_to_danger(&self, world: &World, opponent: &Fighter) -> i16 {
         let distance = world.distance;
         match world.projectiles.of(opponent.player) {
-            Some(projectile) if self.cpu.script.reacts_to_projectile() => {
+            Some(projectile) if self.sees_only_projectile(world) => {
                 (projectile.pixel_x() - self.pixel_x()).abs().min(distance)
             }
             _ => distance,
         }
     }
+}
+
+/// Whether somebody jumps out of the screen from near its edge. Only in *Champion Edition*, where
+/// the others stay as dangerous (`0x3C1F4`).
+fn leaves_screen(world: &World, opponent: &Fighter) -> bool {
+    let place = (opponent.pixel_x() - world.camera_x) as u16;
+    let goes_out = if place < MIDDLE.0 as u16 {
+        opponent.velocity.0 < 0
+    } else {
+        place >= MIDDLE.0 as u16 + MIDDLE.1 && opponent.velocity.0 >= 0
+    };
+    opponent.airborne && goes_out && place >= world.opponent_distance as u16
 }

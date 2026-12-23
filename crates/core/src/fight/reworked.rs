@@ -13,7 +13,7 @@ use crate::rom::Table;
 use crate::{DataError, sound::orders};
 
 /// The same for everything that both hold with.
-const AREA: Area = [-32, 53, 32, 16];
+pub(super) const AREA: Area = [-32, 53, 32, 16];
 /// How many steps can pass from the end of the charge to the opposite direction, one of 32.
 const RELEASE_WAITS: Table = Table(0x3_1596);
 /// How many presses the slaps need. The electricity needs one more.
@@ -24,21 +24,21 @@ const PRESS_WAITS: [u8; 3] = [15, 12, 9];
 /// strength makes it start again.
 const RAPID_STEPS: u8 = 15;
 const RAPID_LEFT: [u8; 3] = [0, 3, 6];
-const RUSH_SPEEDS: [i16; 3] = [0x600, 0x800, 0xA00];
+pub(super) const RUSH_SPEEDS: [i16; 3] = [0x600, 0x800, 0xA00];
 /// By strength.
-const ROLL_STEPS: [u8; 3] = [25, 25, 60];
+pub(super) const ROLL_STEPS: [u8; 3] = [25, 25, 60];
 const HEADBUTT_STEPS: [u8; 2] = [10, 40];
-const ROLL_SOUND: u16 = 0x6D;
-const HEADBUTT_SOUND: u16 = 0x6C;
+pub(super) const ROLL_SOUND: u16 = 0x6D;
+pub(super) const HEADBUTT_SOUND: u16 = 0x6C;
 const ELECTRICITY_SOUND: u16 = 0x87;
 const ELECTRICITY_SOUND_STEPS: u8 = 8;
 /// How much Honda can move while he slaps, ahead and back.
 const SLAP_SPEEDS: (i32, i32) = (0x1_2000, 0xC000);
 
-const OICHO: u8 = 3;
-const OICHO_DAMAGE: u8 = 13;
+pub(super) const OICHO: u8 = 3;
+pub(super) const OICHO_DAMAGE: u8 = 13;
 /// Variants of the attacks that hold: Blanka's bite, and the hug and the knees of Honda.
-const BITE: u8 = 7;
+pub(super) const BITE: u8 = 7;
 /// How Blanka jumps back after biting.
 const BITE_LEAP: ((i16, i16), i16) = ((0x180, 0x600), 0xA0);
 
@@ -48,7 +48,7 @@ const SECOND_POSE: [u16; 3] = [0x1044, 0xEFBB, 0xAAAA];
 
 /// Actions that are not at the same place as those of Ryu.
 #[derive(Clone, Copy)]
-enum ReworkedAction {
+pub(super) enum ReworkedAction {
     /// Two variants.
     Victory = 38,
     /// Of Blanka: the bite, and how it ends. Of Honda: the slaps by strength, and how each ends.
@@ -58,14 +58,14 @@ enum ReworkedAction {
 }
 
 /// Honda has the slaps where Blanka has the bite.
-const SLAPS: ReworkedAction = ReworkedAction::Bite;
+pub(super) const SLAPS: ReworkedAction = ReworkedAction::Bite;
 
 impl Fighter {
-    fn is_blanka(&self) -> bool {
+    pub(super) fn is_blanka(&self) -> bool {
         self.character.style == Style::Blanka
     }
 
-    fn show_reworked(
+    pub(super) fn show_reworked(
         &mut self,
         world: &World,
         action: ReworkedAction,
@@ -209,7 +209,7 @@ impl Fighter {
     }
 
     /// Blanka's bite (`0x3F200`). After it he jumps back.
-    fn advance_new_bite(
+    pub(super) fn advance_new_bite(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -271,7 +271,7 @@ impl Fighter {
     }
 
     /// Honda's hug and knees (`0x3E72A`), which go on until the opponent gets away.
-    fn advance_new_hug(
+    pub(super) fn advance_new_hug(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,

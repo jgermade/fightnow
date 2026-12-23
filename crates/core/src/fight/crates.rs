@@ -250,8 +250,10 @@ impl Crate {
                     let Some(place) = effects.take_place() else { break };
                     effects.put(place, Effect::plank(number, self.position));
                 }
-                self.pose = Pose::read(program, program.at(self.make.broken))?;
-                self.timer = self.pose.duration;
+                if !vanishes {
+                    self.pose = Pose::read(program, program.at(self.make.broken))?;
+                    self.timer = self.pose.duration;
+                }
             }
             Phase::Hit(left) => self.phase = Phase::Hit(left - 1),
             Phase::Broken if gone => {}
@@ -362,6 +364,15 @@ mod tests {
         let shown = (&mut rng, &mut effects, &mut Asked::default());
         one.step(&program, (stage::KEN, 448), &mut fighters, shown).unwrap();
         assert_eq!((one.pose.duration, one.phase), (1 + look, Phase::Whole));
+        // Breaking, it is seen as it was for one more step, and then it is gone.
+        one.phase = Phase::Hit(0);
+        let places = effects.free().len();
+        for seen in [true, false] {
+            let shown = (&mut rng, &mut effects, &mut Asked::default());
+            one.step(&program, (stage::KEN, 448), &mut fighters, shown).unwrap();
+            assert_eq!((one.pose.duration, one.is_visible(true)), (1 + look, seen));
+            assert_eq!(effects.free().len(), places - 2);
+        }
     }
 
     #[test]

@@ -113,10 +113,10 @@ impl Fighter {
             return self.start_turn(world, opponent);
         } else if self.cpu.plan.crouches {
             return self.start_crouch(world, opponent);
-        } else if self.has_to_react() {
+        } else if self.has_to_react(world) {
             return self.react(world, opponent);
         } else if self.cpu.plan.attacks {
-            self.start_asked(false);
+            self.start_asked(world, false);
             return Ok(());
         } else if self.cpu.plan.jumps {
             return self.start_jump(world);
@@ -138,9 +138,11 @@ impl Fighter {
     }
 
     /// Attacks in the next step, if nothing else happens (`0x2AA3C`).
-    fn start_asked(&mut self, crouching: bool) {
+    fn start_asked(&mut self, world: &World, crouching: bool) {
         self.start_attack(if crouching { Attack::Crouching } else { Attack::Standing });
         self.cpu.plan.is_busy = true;
+        // Or in this one.
+        self.cpu.thinks_again = world.program.is_champion();
     }
 
     /// What it can do from any pose standing, if it does not react to an attack. Returns true if
@@ -150,10 +152,10 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.has_to_react() {
+        if self.has_to_react(world) {
             self.react(world, opponent)?;
         } else if self.cpu.plan.attacks {
-            self.start_asked(false);
+            self.start_asked(world, false);
         } else if self.cpu.plan.jumps {
             self.start_jump(world)?;
         } else if self.cpu.plan.guards {
@@ -170,10 +172,10 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.has_to_react() {
+        if self.has_to_react(world) {
             self.react(world, opponent)?;
         } else if self.cpu.plan.attacks {
-            self.start_asked(true);
+            self.start_asked(world, true);
         } else if self.cpu.plan.guards {
             self.start_guard(world)?;
         } else {
@@ -232,8 +234,11 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        if self.has_to_react() {
+        if self.has_to_react(world) {
             return self.react(world, opponent);
+        } else if self.cpu.plan.attacks && world.program.is_champion() {
+            self.start_asked(world, true);
+            return Ok(());
         } else if self.cpu.plan.guards {
             return self.start_guard(world);
         }
@@ -249,8 +254,11 @@ impl Fighter {
     ) -> Result<(), DataError> {
         self.faces_right = self.opponent_at_right;
         let crouching = self.cpu.plan.crouches;
-        if self.has_to_react() {
+        if self.has_to_react(world) {
             return self.react(world, opponent);
+        } else if self.cpu.plan.attacks && world.program.is_champion() {
+            self.start_asked(world, crouching);
+            return Ok(());
         } else if !crouching && self.cpu.plan.jumps {
             return self.start_jump(world);
         } else if self.cpu.plan.guards {
@@ -299,7 +307,7 @@ impl Fighter {
         if self.cpu.plan.flips {
             return self.start_flips(world);
         }
-        let low = self.cpu.plan.guards_low;
+        let low = self.cpu.plan.starts_low;
         self.state = State::Guard { crouching: false, ending: low };
         self.show(world.program, if low { Action::GuardLow } else { Action::Guard }, 0)
     }
@@ -326,7 +334,7 @@ impl Fighter {
             } else {
                 self.stand_again(world, opponent)
             };
-        } else if self.has_to_react() {
+        } else if self.has_to_react(world) {
             return self.react(world, opponent);
         }
         let guards = self.cpu.plan.guards;
@@ -342,7 +350,8 @@ impl Fighter {
             self.continue_as(program, action)?;
         }
         if self.cpu.plan.attacks {
-            self.start_asked(low);
+            let low = if world.program.is_champion() { self.cpu.plan.crouches } else { low };
+            self.start_asked(world, low);
         } else if self.cpu.plan.jumps {
             return self.start_jump(world);
         }

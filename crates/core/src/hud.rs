@@ -816,7 +816,10 @@ impl Hud {
                     } else {
                         fight.fighters[usize::from(winner)].character.index.into()
                     };
-                    let pose = Pose::read(program, entry(program, program.at(WINNERS), text)?)?;
+                    // In *Champion Edition* there are more names before those texts.
+                    let more = if text >= YOU_WIN && program.is_champion() { 4 } else { 0 };
+                    let pose =
+                        Pose::read(program, entry(program, program.at(WINNERS), text + more)?)?;
                     let place = fight.take_place().unwrap_or_default();
                     fight.sounds.push(orders::FADE);
                     self.winner =
@@ -1023,7 +1026,11 @@ impl Hud {
         let Some(winner) = self.winner.as_ref().filter(|winner| winner.steps > 1) else {
             return Ok(None);
         };
-        let palette = winner.blink.then_some(if winner.lost { LOSE_BLINK } else { BLINK });
+        let palette = winner.blink.then_some(if winner.lost && !program.is_champion() {
+            LOSE_BLINK
+        } else {
+            BLINK
+        });
         let placement = Placement { palette, ..Placement::screen(WINNER_AT, (0, 0)) };
         let sprite = Sprite::read(program, winner.pose.sprite)?;
         Ok(Some((winner.place, sprite.draw(&winner.pose, &placement))))

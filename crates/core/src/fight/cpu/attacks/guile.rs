@@ -6,7 +6,7 @@ use crate::{
     fight::{
         Attack, Special, SpecialPhase, State, ThrowPhase,
         fighter::{Action, GuileAction},
-        guile::{CLOSE_KICK, CLOSE_PUNCH, SIDE_KICK, THROW_AREA},
+        guile::{CLOSE_KICK, CLOSE_PUNCH, HOP_KICK, SIDE_KICK, THROW_AREA},
     },
     sound::orders,
 };
@@ -33,6 +33,9 @@ impl Fighter {
             _ => {}
         }
         let crouching = kind == Attack::Crouching;
+        if !crouching && self.kick && self.variant == HOP_KICK && world.program.is_champion() {
+            return self.advance_hop(world, opponent);
+        }
         let mark = self.pose_mark();
         if crouching && self.kick && self.variant > 0 && mark > 0 {
             world.sounds.push(orders::SWING + if mark == 1 { 1 } else { 2 });
@@ -60,7 +63,7 @@ impl Fighter {
         (self.kick, self.strength) = (asked.kind != 0, asked.strength / 2);
         if asked.is_special && (self.kick || world.projectiles.of(self.player).is_none()) {
             self.special_strength = self.strength;
-            return self.start_guile_special(world);
+            return self.start_guile_special(world, opponent);
         }
         let mut kind = kind;
         let strength = usize::from(self.strength);
@@ -75,6 +78,7 @@ impl Fighter {
             (_, true) => {
                 self.variant = match self.strength {
                     0 => 0,
+                    1 if aims && program.is_champion() => HOP_KICK,
                     _ if aims && near(SIDE_KICK) => 4 + self.strength,
                     _ => 2 * self.strength - u8::from(near(CLOSE_KICK)),
                 };
@@ -87,7 +91,8 @@ impl Fighter {
                     self.faces_right = (self.strength == 1) != asked.to_right;
                     5 + self.strength
                 } else {
-                    2 * self.strength + u8::from(!near(CLOSE_PUNCH))
+                    let only = strength == 0 && program.is_champion();
+                    2 * self.strength + u8::from(!only && !near(CLOSE_PUNCH))
                 };
                 Action::Punch
             }
@@ -98,11 +103,21 @@ impl Fighter {
             world.sounds.push(orders::SWING + u16::from(self.strength));
         }
         self.state = State::Attack { kind, started: true };
+        if kind == Attack::Standing && self.variant == HOP_KICK && program.is_champion() {
+            self.start_hop();
+        }
         self.show(program, action, self.variant)?;
         self.advance_pose(program)
     }
 
-    fn start_guile_special(&mut self, world: &mut World) -> Result<(), DataError> {
+    fn start_guile_special(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.kick && world.program.is_champion() {
+            return self.advance_flash_kick(world, opponent, SpecialPhase::Start);
+        }
         if self.kick {
             let (kind, phase) = (Special::FlashKick, SpecialPhase::Prepare);
             self.state = State::Special { kind, phase };

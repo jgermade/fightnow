@@ -901,7 +901,7 @@ impl Fighter {
         self.advance_pose(program)
     }
 
-    fn end_lightning(&mut self, world: &World) -> Result<(), DataError> {
+    pub(super) fn end_lightning(&mut self, world: &World) -> Result<(), DataError> {
         self.chun_li.phase = 4;
         let own = if world.program.is_champion() { self.chun_li.strength } else { 0 };
         self.show_entry(world.program, 2 * ChunLiAction::Lightning as u16, 3 + own).map(drop)

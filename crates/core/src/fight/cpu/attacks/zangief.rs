@@ -7,8 +7,8 @@ use crate::{
         Attack, Special, SpecialPhase, State, ThrowPhase,
         fighter::Action,
         zangief::{
-            AREA, CLAW_DISTANCE, KICK_THROW_DISTANCE, LARIAT_STEPS, SHOUT, SIDE_SHOUT,
-            THROW_DISTANCE,
+            AREA, CLAW_DISTANCE, KICK_THROW_DISTANCE, LARIAT_STEPS, PILEDRIVER_AREA, SHOUT,
+            SIDE_SHOUT, THROW_DISTANCE,
         },
     },
     sound::orders,
@@ -53,7 +53,9 @@ impl Fighter {
                 world.sounds.push(SHOUT);
                 self.tally.special();
                 return self.show(world.program, Action::Punch, LARIAT);
-            } else if !self.grab(opponent, world.program, AREA, false)? {
+            }
+            let area = if world.program.is_champion() { PILEDRIVER_AREA } else { AREA };
+            if !self.grab(opponent, world.program, area, false)? {
                 return self.end_zangief_attack(world, opponent);
             }
             let kind = Special::Piledriver;

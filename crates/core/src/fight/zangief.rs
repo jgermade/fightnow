@@ -29,7 +29,7 @@ const CANCEL_STEPS: u8 = 5;
 /// Which of 32 random numbers make a lariat out of any punch. The others, a piledriver.
 const LUCKY_LARIAT: u32 = 0x2284_4224;
 
-const PILEDRIVER_AREA: Area = [-47, 56, 64, 63];
+pub(super) const PILEDRIVER_AREA: Area = [-47, 56, 64, 63];
 /// The same for all the other holds.
 pub(super) const AREA: Area = [-37, 53, 37, 16];
 /// Distances up to which he throws, and up to which he claws. Those of the kicks, and the ones up to
@@ -47,7 +47,7 @@ const PILEDRIVER_DAMAGE: u8 = 16;
 /// The first time, and the others.
 const CLAW_DAMAGE: [u8; 2] = [5, 10];
 /// The most steps of each claw: with a medium and a strong punch, and the same crouching.
-const CLAW_STEPS: [u8; 4] = [180, 150, 180, 180];
+const CLAW_STEPS: [u16; 4] = [180, 150, 180, 180];
 /// Its spark, where, from his feet, and its sound.
 const CLAW_SPARKS: [(u8, (i16, i16), u16); 4] =
     [(1, (-85, 85), 0x46), (2, (-42, 82), 0x2C), (1, (-79, 72), 0x47), (2, (-79, 72), 0x47)];
@@ -575,7 +575,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if !started {
             self.start_hold(world)?;
-            self.numbered.timer = CLAW_STEPS[number];
+            self.numbered.hold = CLAW_STEPS[number];
             return self.show(world.program, action, self.variant);
         }
         if !self.keeps_holding(world, opponent)? {
@@ -773,7 +773,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         let action = 2 * ZangiefAction::Piledriver as u16;
-        let new = program.is_champion() && !self.cpu.plays;
+        let new = program.is_champion();
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
@@ -791,7 +791,9 @@ impl Fighter {
                     if new {
                         self.leap(CHAMPION_PILEDRIVER, self.zangief.to_right);
                         self.deceleration.1 = CHAMPION_GRAVITIES[0];
-                        return self.advance_pose(program);
+                        if !self.cpu.plays {
+                            return self.advance_pose(program);
+                        }
                     }
                 }
                 if leaps && self.cpu.plays {
@@ -830,7 +832,8 @@ impl Fighter {
                 self.zangief.phase = 4;
                 let spark = (self.zangief.strength, (0, 0));
                 if new {
-                    let damage = PILEDRIVER_DAMAGE | SCORES_MORE;
+                    let more = if self.cpu.plays { 0 } else { SCORES_MORE };
+                    let damage = PILEDRIVER_DAMAGE | more;
                     self.slam(world, opponent, damage, Toss::Highest, spark)?;
                     self.leap(CHAMPION_REBOUND, !self.faces_right);
                     self.deceleration.1 = CHAMPION_GRAVITIES[2];

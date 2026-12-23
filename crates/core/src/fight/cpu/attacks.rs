@@ -4,13 +4,17 @@
 mod balrog;
 mod bison;
 mod blanka;
+mod bosses;
 mod chun_li;
+pub(super) mod combination;
 mod dhalsim;
 mod guile;
 mod honda;
 mod numbered;
+mod reworked;
 mod ryu;
 mod sagat;
+mod tyrants;
 mod vega;
 mod zangief;
 
@@ -33,14 +37,36 @@ impl Fighter {
         kind: Attack,
         started: bool,
     ) -> Result<(), DataError> {
+        let started = if self.advance_combination(world, opponent, kind, started)? {
+            return Ok(());
+        } else {
+            matches!(self.state, State::Attack { started: true, .. })
+        };
         // Vega and M. Bison look at the pause of a hit on their own.
         let style = self.character.style;
+        let is_reworked = style.is_numbered() && world.program.is_champion();
         let waits = started && style.is_numbered()
             || !matches!(style, Style::Blanka | Style::Honda | Style::Vega | Style::Bison);
         if waits && self.hitstop > 0 {
             self.hitstop -= 1;
-            self.feel_hit();
-            return Ok(());
+            // The special moves of two of them in *Champion Edition* go on right then.
+            let resumes = is_reworked && self.cpu.plan.attack.is_special && self.hitstop == 0;
+            if !resumes {
+                self.feel_hit();
+                return Ok(());
+            }
+        }
+        if is_reworked {
+            return self.reworked_cpu(world, opponent, kind, started);
+        }
+        if world.program.is_champion() {
+            match style {
+                Style::Balrog => return self.new_balrog_cpu(world, opponent, kind, started),
+                Style::Bison => return self.new_bison_cpu(world, opponent, kind, started),
+                Style::Sagat => return self.new_sagat_cpu(world, opponent, kind, started),
+                Style::Vega => return self.new_vega_cpu(world, opponent, kind, started),
+                _ => {}
+            }
         }
         match style {
             Style::Balrog => self.balrog_cpu(world, opponent, kind, started),
@@ -63,7 +89,15 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        let is_new = world.program.is_champion();
         match self.character.style {
+            Style::Balrog if is_new => self.new_balrog_in_air(world),
+            Style::Bison if is_new => self.new_bison_in_air(world),
+            Style::Sagat if is_new => self.new_sagat_in_air(world),
+            Style::Vega if is_new => self.new_vega_in_air(world, opponent),
+            Style::Blanka | Style::Honda if world.program.is_champion() => {
+                self.reworked_cpu_in_air(world)
+            }
             Style::Blanka | Style::Honda => {
                 let button = self.asked_button();
                 self.start_button_in_air(world, button)

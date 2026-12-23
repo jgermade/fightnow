@@ -94,7 +94,7 @@ impl Fighter {
     }
 
     /// `0x3718A`
-    fn advance_uppercut(
+    pub(super) fn advance_uppercut(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,

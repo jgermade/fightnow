@@ -4,7 +4,7 @@
 use super::{
     Attack, Fighter, Special, SpecialPhase, State, World,
     attack::Area,
-    fighter::{Action, ThrowPhase},
+    fighter::{Action, Style, ThrowPhase},
     hit,
     hurt::Toss,
     input,
@@ -55,7 +55,7 @@ const CHAMPION_DRILLS: [(i16, i16); 2] = [(0x5FF, -0x22B), (0x566, -0x327)];
 const DRILL_REST: u8 = 7;
 
 pub(super) const HOLD_AREA: Area = [-32, 53, 32, 16];
-const HOLD_STEPS: u8 = 180;
+const HOLD_STEPS: u16 = 180;
 /// How much longer than usual the opponent needs to get away.
 const HOLD_EFFORT: i16 = 2;
 /// Entries of the table of damage: for the first time and the others, and for the throw.
@@ -421,7 +421,8 @@ impl Fighter {
         self.y += i32::from(y) << 8;
         if self.touches_ground() {
             world.sounds.push(orders::LAND);
-            if new && !self.cpu.plays {
+            if new {
+                self.cpu.stop_jumping();
                 (self.airborne, self.attacking, self.hop) = (false, false, DRILL_REST);
                 return self.show(world.program, Action::Land, 0);
             }
@@ -430,6 +431,11 @@ impl Fighter {
             return self.finish_on_feet(world, opponent);
         }
         self.advance_pose(world.program)
+    }
+
+    /// He has just landed from it. Only in *Champion Edition* he stops then.
+    pub(super) fn rests_after_drill(&self, program: &Program) -> bool {
+        program.is_champion() && self.character.style == Style::Dhalsim && self.hop > 0
     }
 
     /// Hits the head of the opponent until they get away (`0x2D788`).
@@ -443,7 +449,7 @@ impl Fighter {
         if !started {
             self.start_hold(world)?;
             self.numbered.efforts.0 += HOLD_EFFORT;
-            self.numbered.timer = HOLD_STEPS;
+            self.numbered.hold = HOLD_STEPS;
             return self.show_entry(world.program, action, self.variant).map(drop);
         }
         if !self.keeps_holding(world, opponent)? {

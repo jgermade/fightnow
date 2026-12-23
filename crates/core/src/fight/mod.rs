@@ -355,6 +355,8 @@ pub struct Fight {
     pub clock: u8,
     /// Rounds won by each player, with this one if it has ended.
     pub wins: [u8; 2],
+    /// How many rounds came before, with those that nobody won.
+    round: u8,
     /// The players cannot move yet. The stick movements that they start already count.
     pub waiting: bool,
     /// What there is instead of an opponent.
@@ -425,6 +427,7 @@ impl Fight {
             rng,
             clock: 0,
             wins: [0; 2],
+            round: 0,
             waiting: false,
             bonus: bonus::is_bonus(stage).then(|| Bonus::new(stage)),
             entrance: Entrance::Waiting,
@@ -479,9 +482,12 @@ impl Fight {
         };
         next.camera.x = MIDDLE;
         next.rest_camera();
-        for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
+        next.round = self.round.saturating_add(1);
+        for (index, fighter) in next.fighters.iter_mut().enumerate() {
+            let last = &self.fighters[index];
             fighter.score = last.score;
             fighter.cpu = last.cpu.for_next_round();
+            fighter.cpu.remember(next.round, next.wins[index] > 0);
         }
         next
     }
