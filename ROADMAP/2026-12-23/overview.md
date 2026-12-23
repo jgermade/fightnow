@@ -15,8 +15,9 @@ read from them. The repository contains nothing from Capcom.
 | 2 | *Super Street Fighter II* | `ssf2r1` (World 930911), which is the one that the user has | CPS2 |
 | 3 | *Street Fighter Alpha 3* | `sfa3`, `sfa3u` | CPS2 |
 
-**One at a time:** decided by the user on 2026-12-23. Nothing is started of a game until the one
-before is closed. That *Super* goes before *Alpha 3* is a proposal, because it is much closer to
+**Closed one at a time:** decided by the user on 2026-12-23. Work on the next game can start before
+when it is convenient, for example because they share some logic; the record of that work says why.
+That *Super* goes before *Alpha 3* is a proposal, because it is much closer to
 what is already done; the user has not chosen the order of those two.
 
 ## Principles
@@ -169,7 +170,7 @@ two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
 | Locating and understanding the ROM tables | Phases 0 and 1 before writing physics |
 | Subtle behavior divergences | Comparator in local CI, with the ROM outside the repository |
 | CPU AI is a lot of work | Prioritize player versus player |
-| Excessive scope | One game at a time, and one character at a time |
+| Excessive scope | Games are closed one at a time, and so are characters. Starting the next game early needs a reason |
 | *Added:* the keys of the CPS2 sets are data of the user, like the ROM | Read them from the set. They never go in the repository |
 | Capcom claim | Own name, no assets or logos, no monetization (reduces the risk, does not remove it) |
 | *Added:* the original slows down with 68000 load, which a reimplementation does not model | Compare step by step (open decision 2, closed). No slowdown seen so far in Ryu vs. Ken |
