@@ -270,7 +270,7 @@ fn compare_picture(
             let drawn = layer.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1);
             let color = match drawn {
                 Some((palette, pen)) => palettes[palette as usize][pen as usize],
-                None => stage.pixel(&rom.graphics, x, y).unwrap_or_default(),
+                None => stage.pixel(&rom.graphics, x as i32, y).unwrap_or_default(),
             };
             report.stage_pixels += usize::from(drawn.is_none());
             report.sprite_pixels += usize::from(drawn.is_some());
@@ -375,7 +375,7 @@ fn compare_image(
     picture: &Frame,
     report: &mut Report,
 ) -> Result<(), DataError> {
-    let Placement { x, y, flip, shift, palette } = player.placement;
+    let Placement { x, y, flip, shift, palette, .. } = player.placement;
     if flip & 2 != 0 || palette.is_some() {
         *report.skipped.entry("image changed by the game").or_default() += 1;
         return Ok(());

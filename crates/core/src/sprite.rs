@@ -41,6 +41,8 @@ pub struct Placement {
     pub shift: i16,
     /// Replaces the palette of the sprite.
     pub palette: Option<u16>,
+    /// Keeps the parts to the sides of the 512 pixels of the hardware, for a wider view.
+    pub wide: bool,
 }
 
 impl Placement {
@@ -192,7 +194,7 @@ impl Sprite {
                 attributes: attributes ^ part.attributes,
             })
             // Objects out of the 512 pixels of the hardware are dropped, not wrapped.
-            .filter(|object| object.x < 0x200)
+            .filter(|object| placement.wide || object.x < 0x200)
             .collect()
     }
 }

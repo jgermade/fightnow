@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use fightnow_core::{
-    game::{Game, SCREEN},
+    game::{Game, View},
     rom::RomSet,
     sound::SAMPLE_RATE,
 };
@@ -13,6 +13,7 @@ use std::cell::RefCell;
 struct State {
     upload: Vec<u8>,
     game: Option<Game>,
+    view: View,
     picture: Vec<u8>,
     sound: Vec<i16>,
     error: String,
@@ -54,10 +55,12 @@ pub extern "C" fn load_rom() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn frame(inputs: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
-        state.picture.resize(SCREEN.0 * SCREEN.1 * 4, 0);
+        let (width, height) = state.view.size();
+        state.picture.resize(width * height * 4, 0);
         let result = match &mut state.game {
             Some(game) => {
-                let result = game.step(inputs).and_then(|()| game.draw(&mut state.picture));
+                let result =
+                    game.step(inputs).and_then(|()| game.draw(state.view, &mut state.picture));
                 state.sound = game.take_samples();
                 result
             }
@@ -67,7 +70,16 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Where the last picture is: 384 x 224 pixels in RGBA.
+/// Chooses the wide view, or the original one with a zero, and returns how many columns it has.
+#[unsafe(no_mangle)]
+pub extern "C" fn set_wide(wide: u32) -> usize {
+    STATE.with_borrow_mut(|state| {
+        state.view = if wide == 0 { View::Original } else { View::Wide };
+        state.view.size().0
+    })
+}
+
+/// Where the last picture is, in RGBA: 224 rows, with the columns of [`set_wide`].
 #[unsafe(no_mangle)]
 pub extern "C" fn picture() -> *const u8 {
     STATE.with_borrow(|state| state.picture.as_ptr())

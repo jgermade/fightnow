@@ -12,13 +12,21 @@ pub struct Settings {
     pub volume: u32,
     /// Uses the whole screen.
     pub fullscreen: bool,
+    /// Shows more of the stage to the sides, as 16:9.
+    pub wide: bool,
     /// The last ROM set that worked.
     pub rom: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { controls: Controls::default(), volume: 100, fullscreen: false, rom: None }
+        Self {
+            controls: Controls::default(),
+            volume: 100,
+            fullscreen: false,
+            wide: false,
+            rom: None,
+        }
     }
 }
 
@@ -31,6 +39,7 @@ impl Settings {
                 "volume" => {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
+                "wide" => settings.wide = value == "1",
                 "fullscreen" => settings.fullscreen = value == "1",
                 "rom" => settings.rom = Some(value.into()),
                 _ => settings.controls.load(name, value),
@@ -44,6 +53,7 @@ impl Settings {
         let mut lines = self.controls.save();
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
+        lines.push(("wide".into(), u32::from(self.wide).to_string()));
         if let Some(rom) = self.rom.as_ref().and_then(|path| path.to_str()) {
             lines.push(("rom".into(), rom.into()));
         }
@@ -65,6 +75,7 @@ mod tests {
         settings.controls.set_key(2, 5, Scancode::Comma);
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
+        settings.wide = true;
         settings.rom = Some("/some place/a=b.zip".into());
         assert_eq!(Settings::read(&settings.write()), settings);
     }

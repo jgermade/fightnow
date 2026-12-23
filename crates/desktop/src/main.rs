@@ -10,7 +10,7 @@ mod sound;
 use controls::PadButton;
 use fightnow_core::{
     fight::input,
-    game::{Game, SCREEN},
+    game::{Game, View},
     rom::RomSet,
 };
 use menu::{Menu, Press, Request};
@@ -44,7 +44,7 @@ const LONGEST_DELAY: Duration = FRAME.saturating_mul(4);
 /// How far a stick has to go, of 32,767.
 const STICK: i16 = 16_384;
 const TRIGGER: i16 = 8_192;
-/// The arcade monitor shows the 384x224 pixels as 4:3.
+/// The arcade monitor shows its pixels as 4:3.
 const WINDOW: (u32, u32) = (1152, 864);
 
 const TEXT: Color = Color::RGB(200, 204, 214);
@@ -231,6 +231,10 @@ impl App {
         self.menu.press(press, &mut self.settings, self.gamepads.len())
     }
 
+    fn view(&self) -> View {
+        if self.settings.wide { View::Wide } else { View::Original }
+    }
+
     fn draw(
         &self,
         canvas: &mut WindowCanvas,
@@ -242,9 +246,12 @@ impl App {
         let (width, height) = canvas.output_size()?;
         let (width, height) = (width as f32, height as f32);
         if self.game.is_some() {
-            texture.update(None, picture, SCREEN.0 * 4)?;
-            let scale = (width / 4.0).min(height / 3.0);
-            let (w, h) = (scale * 4.0, scale * 3.0);
+            let columns = self.view().size().0;
+            texture.update(None, picture, columns * 4)?;
+            // Both views have pixels of the same shape.
+            let ratio = columns as f32 / View::Original.size().0 as f32 * 4.0 / 3.0;
+            let h = height.min(width / ratio);
+            let w = h * ratio;
             let place = FRect::new((width - w) / 2.0, (height - h) / 2.0, w, h);
             canvas.copy(texture, None, place)?;
         }
@@ -289,10 +296,13 @@ fn run() -> Result<(), Failure> {
         .build()?;
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
-    let (width, height) = (SCREEN.0 as u32, SCREEN.1 as u32);
-    let mut texture = creator.create_texture_streaming(PixelFormat::RGBA32, width, height)?;
-    texture.set_scale_mode(ScaleMode::Nearest);
-    let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+    let screen = |view: View| -> Result<_, Failure> {
+        let (width, height) = view.size();
+        let (columns, rows) = (width as u32, height as u32);
+        let mut texture = creator.create_texture_streaming(PixelFormat::RGBA32, columns, rows)?;
+        texture.set_scale_mode(ScaleMode::Nearest);
+        Ok((texture, vec![0; width * height * 4]))
+    };
 
     let mut app = App::new();
     // The game can be played without sound.
@@ -312,6 +322,8 @@ fn run() -> Result<(), Failure> {
         }
     }
 
+    let mut view = app.view();
+    let (mut texture, mut picture) = screen(view)?;
     let mut events = sdl.event_pump()?;
     let (send_path, chosen_path) = mpsc::channel();
     let mut fullscreen = false;
@@ -393,7 +405,11 @@ fn run() -> Result<(), Failure> {
         }
         // With the sound, the game goes a bit faster or slower to keep up with it.
         let frame = speaker.as_ref().map_or(FRAME, |speaker| speaker.pace(FRAME));
-        let mut changed = false;
+        let mut changed = view != app.view();
+        if changed {
+            view = app.view();
+            (texture, picture) = screen(view)?;
+        }
         while pending >= frame {
             pending -= frame;
             let inputs = app.inputs(&events);
@@ -411,7 +427,7 @@ fn run() -> Result<(), Failure> {
             }
         }
         if let Some(game) = app.game.as_ref().filter(|_| changed) {
-            game.draw(&mut picture)?;
+            game.draw(view, &mut picture)?;
         }
         app.draw(&mut canvas, &mut texture, &picture)?;
         // Some systems do not wait for the monitor, for example with the window hidden.

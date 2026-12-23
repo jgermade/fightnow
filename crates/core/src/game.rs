@@ -15,7 +15,7 @@ use crate::{
         orders::{self, Queue},
     },
     stage::{self, Stage},
-    video::{ObjectLayer, SCREEN_ORIGIN},
+    video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
 };
 
 use alloc::{vec, vec::Vec};
@@ -38,6 +38,26 @@ const SILENCE_DELAY: u32 = 44;
 const FULL_LIGHT: u32 = 15;
 /// Frames that each level lasts while the screen fades.
 const FADE_STEP: u32 = 2;
+
+/// What is seen of the fight. It does not change what happens in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    /// What the arcade shows.
+    #[default]
+    Original,
+    /// More of the stage to the sides, for a 16:9 screen.
+    Wide,
+}
+
+impl View {
+    /// Pixels of its picture. They are not square: those of the original view fill a 4:3 screen.
+    pub fn size(self) -> (usize, usize) {
+        match self {
+            Self::Original => SCREEN,
+            Self::Wide => WIDE_SCREEN,
+        }
+    }
+}
 
 /// The game, from the first round on.
 pub struct Game {
@@ -154,20 +174,32 @@ impl Game {
         &self.fight
     }
 
-    /// Draws the frame as RGBA.
-    pub fn draw(&self, picture: &mut [u8]) -> Result<(), DataError> {
+    /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
+    pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
         let Some(light) = self.light() else {
             picture.chunks_exact_mut(4).for_each(|pixel| pixel.copy_from_slice(&[0, 0, 0, 255]));
             return Ok(());
         };
         let faded = |channel: u8| (u32::from(channel) * (15 + 2 * light) / 45) as u8;
-        let scene = Scene::new(&self.rom.program, &self.fight, &self.stage, &self.hud)?;
-        let layer = ObjectLayer::new(&self.rom.graphics, &scene.objects());
+        let Self { rom, fight, stage, hud, .. } = self;
+        let (left, layer, origin) = match view {
+            View::Original => {
+                let scene = Scene::new(&rom.program, fight, stage, hud)?;
+                (0, ObjectLayer::new(&rom.graphics, &scene.objects()), SCREEN_ORIGIN.0)
+            }
+            View::Wide => {
+                let left = stage.wide_left();
+                let scene = Scene::wide(&rom.program, fight, stage, hud, left)?;
+                let first = left as i16 + SCREEN_ORIGIN.0 as i16;
+                (left, ObjectLayer::wide(&rom.graphics, &scene.objects(), first), 0)
+            }
+        };
+        let width = view.size().0;
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
-            let (x, y) = (i % SCREEN.0, i / SCREEN.0);
-            let color = match layer.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1) {
+            let (x, y) = (i % width, i / width);
+            let color = match layer.get(x + origin, y + SCREEN_ORIGIN.1) {
                 Some((palette, pen)) => Some(self.palettes[usize::from(palette)][usize::from(pen)]),
-                None => self.stage.pixel(&self.rom.graphics, x, y),
+                None => stage.pixel(&rom.graphics, left + x as i32, y),
             };
             let [red, green, blue] = color.unwrap_or_default().map(faded);
             pixel.copy_from_slice(&[red, green, blue, 255]);
@@ -210,7 +242,7 @@ impl Game {
             let inputs = u32::from(one) | u32::from(two) << SECOND_PLAYER;
             for _ in 0..frames {
                 self.step(inputs)?;
-                self.draw(&mut picture)?;
+                self.draw(View::Original, &mut picture)?;
                 checksums.extend(crc32(&picture).to_le_bytes());
                 checksums.extend(self.take_samples().into_iter().flat_map(i16::to_le_bytes));
             }

@@ -47,16 +47,18 @@ enum Item {
     Controls,
     Volume,
     Fullscreen,
+    Wide,
     Rom,
     Quit,
 }
 
-const ITEMS: [Item; 7] = [
+const ITEMS: [Item; 8] = [
     Item::Play,
     Item::Players,
     Item::Controls,
     Item::Volume,
     Item::Fullscreen,
+    Item::Wide,
     Item::Rom,
     Item::Quit,
 ];
@@ -141,6 +143,7 @@ impl Menu {
             (Press::Back, _) | (Press::Accept, Item::Play) => return Some(Request::Play),
             (_, Item::Players) => settings.controls.two ^= true,
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
+            (_, Item::Wide) => settings.wide ^= true,
             (Press::Left, Item::Volume) => {
                 settings.volume = settings.volume.saturating_sub(VOLUME_STEP);
             }
@@ -200,12 +203,14 @@ impl Menu {
                 Item::Volume => format!("Volume: {}", settings.volume),
                 Item::Fullscreen if settings.fullscreen => "Full screen: yes".into(),
                 Item::Fullscreen => "Full screen: no".into(),
+                Item::Wide if settings.wide => "Wide view: yes (16:9)".into(),
+                Item::Wide => "Wide view: no (as in the arcade)".into(),
                 Item::Rom => "Choose the ROM set".into(),
                 Item::Quit => "Quit".into(),
             };
             put(2, 5 + 2 * i, text, i == self.row);
         }
-        for (y, line) in (20..24).zip(wrap(&self.message, SIZE.0 - 4)) {
+        for (y, line) in (21..24).zip(wrap(&self.message, SIZE.0 - 4)) {
             put(2, y, line, false);
         }
         put(2, 25, "Arrows and Enter: change. Escape: play".into(), false);

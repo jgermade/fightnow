@@ -129,7 +129,8 @@ with Ryu against Ken.)*
 
 ### 5. Widescreen and mods
 
-- [ ] **Visual:** wider field of view, original game limits.
+- [x] **Visual:** wider field of view, original game limits. (See the
+      [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
 - [ ] Define the mod format and, optionally, user-supplied audio tracks.

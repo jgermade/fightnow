@@ -7,9 +7,11 @@
   :root { color-scheme: dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1rem;
     padding: 1rem; background: #17181b; color: #eceef2; font: 15px/1.5 system-ui, sans-serif; }
-  /* The arcade monitor shows the 384x224 pixels as 4:3. */
-  canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 27rem) * 4 / 3));
-    justify-self: center; aspect-ratio: 4 / 3; image-rendering: pixelated;
+  /* The arcade monitor shows the 384x224 pixels as 4:3. The 512 of the wide view are 16:9. */
+  :root { --ratio: calc(4 / 3); }
+  .wide { --ratio: calc(16 / 9); }
+  canvas { width: min(100vw - 2rem, 576px * var(--ratio), max(20rem, (100vh - 27rem) * var(--ratio)));
+    justify-self: center; aspect-ratio: var(--ratio); image-rendering: pixelated;
     background: #000; }
   a { color: inherit; }
   h1 { margin: 0; font-size: 1.5rem; }
@@ -42,7 +44,7 @@
   .touch #stage { display: grid; position: fixed; inset: 0; z-index: 1; background: #000;
     place-items: start center; touch-action: none; user-select: none; -webkit-user-select: none;
     -webkit-touch-callout: none; }
-  .touch canvas { width: min(100vw, 100dvh * 4 / 3);
+  .touch canvas { width: min(100vw, 100dvh * var(--ratio));
     margin-top: calc(env(safe-area-inset-top) + 3rem); }
   .touch #touch { display: contents; --button: min(15vw, 4.2rem); }
   #pad, #attacks { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 12vh);
@@ -104,6 +106,8 @@
   <label><input type="radio" name="players" value="1" checked> One</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
+<label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
+  the same</label>
 <label id="volume">Volume <input type="range" min="0" max="100" value="100"></label>
 <table>
   <thead><tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr></thead>
@@ -157,7 +161,7 @@ const sameShape = (value, model, type) => value.length === model.length && value
 let controls = kept("controls", value => sameShape(value.keys, DEFAULTS.keys, "string")
   && sameShape(value.pads, DEFAULTS.pads, "number"), DEFAULTS);
 
-const context = document.getElementById("canvas").getContext("2d");
+const canvas = document.getElementById("canvas"), context = canvas.getContext("2d");
 const status = document.getElementById("status");
 const { instance: { exports: core } } =
   await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
@@ -409,6 +413,20 @@ volume.addEventListener("change", () => {
   volume.blur(); // the arrows are for playing
 });
 
+const wide = document.getElementById("wide");
+wide.checked = kept("wide", value => typeof value === "boolean", false);
+function useView() {
+  // This also erases the canvas, until the next frame.
+  canvas.width = core.set_wide(wide.checked ? 1 : 0);
+  page.classList.toggle("wide", wide.checked);
+}
+useView();
+wide.addEventListener("change", () => {
+  keep("wide", wide.checked);
+  wide.blur();
+  useView();
+});
+
 let before = 0, pending = 0, running = false;
 let frames = 0, busy = 0, since = 0;
 function tick(now) {
@@ -423,7 +441,8 @@ function tick(now) {
     if (!core.frame(inputs())) { status.textContent = failure(); running = false; return; }
     play();
   }
-  if (drawn) context.putImageData(new ImageData(bytes(core.picture(), 384 * 224 * 4), 384), 0, 0);
+  if (drawn) context.putImageData(new ImageData(
+    bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
   busy += performance.now() - start;
   if (now - since >= 1000) {
     status.textContent = `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +

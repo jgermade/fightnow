@@ -7,7 +7,7 @@ use crate::{
     rom::Program,
     sprite::{Placement, Sprite},
     stage::Stage,
-    video::Object,
+    video::{Object, SCREEN, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -33,24 +33,60 @@ impl Scene {
         stage: &Stage,
         hud: &Hud,
     ) -> Result<Self, DataError> {
-        let mut front = hud.messages(program)?;
+        Self::build(program, (fight, stage, hud), None)
+    }
+
+    /// The same for a wide view that starts in this column of the original screen. The fight does
+    /// not change. What has a fixed place in the screen is in the middle of the view.
+    pub fn wide(
+        program: &Program,
+        fight: &Fight,
+        stage: &Stage,
+        hud: &Hud,
+        left: i32,
+    ) -> Result<Self, DataError> {
+        Self::build(program, (fight, stage, hud), Some(left))
+    }
+
+    fn build(
+        program: &Program,
+        (fight, stage, hud): (&Fight, &Stage, &Hud),
+        left: Option<i32>,
+    ) -> Result<Self, DataError> {
+        let wide = left.is_some();
+        let margin = (WIDE_SCREEN.0 - SCREEN.0) as i32 / 2;
+        let shift = left.map_or(0, |left| left + margin) as i16;
+        let fixed = |object: Object| Object { x: object.x.wrapping_add_signed(shift), ..object };
+        let fixed_all = |list: Vec<Object>| list.into_iter().map(fixed);
+        let props = |in_front| {
+            if wide {
+                stage.wide_objects(program, in_front)
+            } else {
+                stage.objects(program, in_front)
+            }
+        };
+        let mut front: Vec<_> = fixed_all(hud.messages(program)?).collect();
         let camera = &fight.camera;
         // The marks of the points and what the stage has in front are together.
-        let tallies = hud.tallies(program)?;
+        let tallies: Vec<(u8, Vec<_>)> = hud
+            .tallies(program)?
+            .into_iter()
+            .map(|(place, list)| (place, fixed_all(list).collect()))
+            .collect();
         let over = |place: u8| place >= STAGE_PLACES.end;
         front.extend(tallies.iter().filter(|(place, _)| over(*place)).flat_map(|(_, it)| it));
-        front.extend(stage.objects(program, true)?);
+        front.extend(props(true)?);
         front.extend(tallies.iter().filter(|(place, _)| !over(*place)).flat_map(|(_, it)| it));
 
         let effects = |list: &mut Vec<Object>, layer, places: Range<u8>| {
             let effects = fight.effects().rev();
             let mut effects =
                 effects.filter(|(place, effect)| effect.layer() == layer && places.contains(place));
-            effects.try_for_each(|(_, effect)| draw_effect(program, effect, camera, list))
+            effects.try_for_each(|(_, effect)| draw_effect(program, effect, (camera, wide), list))
         };
         if let Some((place, winner)) = hud.winner(program)? {
             effects(&mut front, Layer::Front, place..u8::MAX)?;
-            front.extend(winner);
+            front.extend(fixed_all(winner));
             effects(&mut front, Layer::Front, 0..place)?;
         } else {
             effects(&mut front, Layer::Front, 0..u8::MAX)?;
@@ -63,6 +99,7 @@ impl Scene {
             let placement = Placement {
                 flip: projectile.faces_right.into(),
                 palette: projectile.red.then_some(RED_FIREBALL),
+                wide,
                 ..Placement::screen(at, (camera.x, camera.y))
             };
             back.extend(sprite.compose(&projectile.pose, &placement));
@@ -74,14 +111,15 @@ impl Scene {
             // When the ground shakes, those in the air do not.
             let shake = if fighter.airborne { fight.shake_height() } else { 0 };
             let camera = Camera { y: camera.y - shake, ..*camera };
-            draw_fighter(program, fighter, &camera, &mut back)?;
+            draw_fighter(program, fighter, (&camera, wide), &mut back)?;
         }
         for fighter in &fight.fighters {
-            draw_shadow(program, fighter, camera, &mut back)?;
+            draw_shadow(program, fighter, (camera, wide), &mut back)?;
         }
         effects(&mut back, Layer::Back, 0..u8::MAX)?;
-        back.extend(stage.objects(program, false)?);
-        let board = hud.board().iter().filter(|object| object.code != 0).copied().collect();
+        back.extend(props(false)?);
+        let board = hud.board().iter().filter(|object| object.code != 0);
+        let board = board.copied().map(fixed).collect();
         Ok(Self { board, front, back })
     }
 
@@ -97,13 +135,14 @@ impl Scene {
 fn draw_fighter(
     program: &Program,
     fighter: &Fighter,
-    camera: &Camera,
+    (camera, wide): (&Camera, bool),
     list: &mut Vec<Object>,
 ) -> Result<(), DataError> {
     let sprite = Sprite::read(program, fighter.pose.sprite)?;
     let at = (fighter.drawn_x(), fighter.pixel_y());
     let placement = Placement {
         flip: fighter.faces_right.into(),
+        wide,
         ..Placement::screen(at, (camera.x, camera.y))
     };
     list.extend(sprite.compose(&fighter.pose, &placement));
@@ -113,13 +152,14 @@ fn draw_fighter(
 fn draw_shadow(
     program: &Program,
     fighter: &Fighter,
-    camera: &Camera,
+    (camera, wide): (&Camera, bool),
     list: &mut Vec<Object>,
 ) -> Result<(), DataError> {
     let Some(shadow) = fighter.pose.shadow(program)? else { return Ok(()) };
     let sprite = Sprite::read(program, shadow.sprite)?;
     let placement = Placement {
         flip: fighter.faces_right.into(),
+        wide,
         ..Placement::screen((fighter.pixel_x(), Fighter::GROUND), (camera.x, camera.y))
     };
     list.extend(sprite.compose(&shadow, &placement));
@@ -129,7 +169,7 @@ fn draw_shadow(
 fn draw_effect(
     program: &Program,
     effect: &Effect,
-    camera: &Camera,
+    (camera, wide): (&Camera, bool),
     list: &mut Vec<Object>,
 ) -> Result<(), DataError> {
     let Some(pose) = effect.pose() else { return Ok(()) };
@@ -137,6 +177,7 @@ fn draw_effect(
     let placement = Placement {
         flip: effect.faces_right().into(),
         palette: effect.palette(),
+        wide,
         ..Placement::screen((effect.pixel_x(), effect.pixel_y()), (camera.x, camera.y))
     };
     list.extend(sprite.compose(pose, &placement));

@@ -11,7 +11,7 @@ use crate::{
     palette::{self, Rgb},
     rom::Program,
     sprite::{Placement, Sprite},
-    video::{Object, SCREEN_ORIGIN, Tile, TileLayer},
+    video::{Object, SCREEN, SCREEN_ORIGIN, Tile, TileLayer, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
 
@@ -47,6 +47,9 @@ const FLOOR: (i32, i32) = (960, 1008);
 const FLOOR_MIDDLE: i32 = 984;
 const LINES_TO_FAR: i32 = 24;
 const LINES_TO_WALL: i32 = 40;
+/// Columns of the second layer with floor, by stage: from the first one, up to the last one after
+/// going around. The original camera never shows the others. Measured in the pages.
+const FLOOR_ENDS: (i32, i32) = (192, 1024 + 64);
 /// The tables of the original have this added to each line.
 const LINE_ORIGIN: i32 = 0xC0;
 
@@ -328,16 +331,52 @@ impl Stage {
     pub fn objects(&self, program: &Program, in_front: bool) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
         for prop in self.props.iter().filter(|prop| prop.in_front == in_front && prop.near) {
-            if self.hidden > 0 {
-                break;
-            }
-            let (at, camera) = self.place(prop);
-            let sprite = Sprite::read(program, prop.pose.sprite)?;
-            let parts = sprite.compose(&prop.pose, &Placement::screen(at, camera));
-            // The others would come back at the opposite side.
-            objects.extend(parts.into_iter().filter(|part| part.x < 0x200));
+            self.draw_prop(program, prop, false, &mut objects)?;
         }
         Ok(objects)
+    }
+
+    /// The same for a wide view, with those that the original does not draw because they are out
+    /// of its screen.
+    pub fn wide_objects(
+        &self,
+        program: &Program,
+        in_front: bool,
+    ) -> Result<Vec<Object>, DataError> {
+        let mut objects = Vec::new();
+        for prop in self.props.iter().filter(|prop| prop.in_front == in_front) {
+            self.draw_prop(program, prop, true, &mut objects)?;
+        }
+        Ok(objects)
+    }
+
+    fn draw_prop(
+        &self,
+        program: &Program,
+        prop: &Prop,
+        wide: bool,
+        list: &mut Vec<Object>,
+    ) -> Result<(), DataError> {
+        if self.hidden == 0 {
+            let (at, camera) = self.place(prop);
+            let sprite = Sprite::read(program, prop.pose.sprite)?;
+            list.extend(
+                sprite.compose(&prop.pose, &Placement { wide, ..Placement::screen(at, camera) }),
+            );
+        }
+        Ok(())
+    }
+
+    /// Column of the original screen where a wide view starts, which is negative. The original
+    /// screen is in the middle, except near the ends of the stage: there the view stops where
+    /// the floor ends.
+    pub fn wide_left(&self) -> i32 {
+        let camera = i32::from(self.camera.0);
+        let ends = [FLOOR.0, FLOOR.1 - 1].map(|line| self.line(line));
+        let first = FLOOR_ENDS.0 - camera - ends[0].min(ends[1]);
+        let last = FLOOR_ENDS.1 - camera - ends[0].max(ends[1]);
+        let (extra, wide) = ((WIDE_SCREEN.0 - SCREEN.0) as i32, WIDE_SCREEN.0 as i32);
+        (-extra / 2).min(last - wide).max(first)
     }
 
     /// The sky goes up half as much as the camera (`0x83932`). An earthquake (`0x1DB56`) moves the
@@ -370,9 +409,10 @@ impl Stage {
         ((x, y), if prop.far { self.far } else { self.camera })
     }
 
-    /// Color of a pixel of the screen, without the sprites. `None` where nothing is drawn.
-    pub fn pixel(&self, graphics: &[u8], x: usize, y: usize) -> Option<Rgb> {
-        let (column, row) = (x as i32, (y + SCREEN_ORIGIN.1) as i32);
+    /// Color of a pixel of the screen, without the sprites. `None` where nothing is drawn. The
+    /// columns out of the screen are those of a wider view.
+    pub fn pixel(&self, graphics: &[u8], x: i32, y: usize) -> Option<Rgb> {
+        let (column, row) = (x, (y + SCREEN_ORIGIN.1) as i32);
         let [sky, near, far] = &self.layers;
         let at = |layer: usize, (palette, pen): (u8, u8)| {
             self.palettes[layer][usize::from(palette)][usize::from(pen)]

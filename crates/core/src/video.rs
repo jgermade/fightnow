@@ -4,6 +4,9 @@ use alloc::{vec, vec::Vec};
 
 /// Visible size of the arcade screen.
 pub const SCREEN: (usize, usize) = (384, 224);
+/// The size of a [wide view](crate::scene::Scene::wide): with the pixels of the arcade monitor,
+/// which are not square, it is 16:9.
+pub const WIDE_SCREEN: (usize, usize) = (512, 224);
 /// Object coordinates of the top left corner of the screen.
 pub const SCREEN_ORIGIN: (usize, usize) = (64, 16);
 /// Side of a sprite tile in pixels.
@@ -73,6 +76,9 @@ impl Object {
 /// The 512x512 area that objects are drawn on.
 pub struct ObjectLayer {
     pixels: Vec<u16>,
+    /// Object coordinate of the first column, if it is not that of the hardware. Then nothing
+    /// comes back at the opposite side.
+    left: Option<i16>,
 }
 
 impl ObjectLayer {
@@ -82,7 +88,17 @@ impl ObjectLayer {
 
     /// Draws a list of objects. The first ones end up in front.
     pub fn new(graphics: &[u8], objects: &[Object]) -> Self {
-        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE] };
+        Self::with_left(graphics, objects, None)
+    }
+
+    /// The same for a wider view, which starts in any object coordinate. Those that do not fit
+    /// in the 9 bits of the hardware are negative or go on to the right.
+    pub fn wide(graphics: &[u8], objects: &[Object], left: i16) -> Self {
+        Self::with_left(graphics, objects, Some(left))
+    }
+
+    fn with_left(graphics: &[u8], objects: &[Object], left: Option<i16>) -> Self {
+        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE], left };
         for &object in objects.iter().rev() {
             layer.draw(graphics, object);
         }
@@ -107,7 +123,11 @@ impl ObjectLayer {
                 let code = (object.code & !0xF | (object.code + source_column) & 0xF)
                     .wrapping_add(source_row << 4);
                 if let Some(pens) = sprite_tile(graphics, code) {
-                    let x = usize::from(object.x.wrapping_add(column * 16) & 0x1FF);
+                    let x = object.x.wrapping_add(column * 16);
+                    let x = match self.left {
+                        Some(left) => i32::from(x as i16) - i32::from(left),
+                        None => i32::from(x & 0x1FF),
+                    };
                     let y = usize::from(object.y.wrapping_add(row * 16) & 0x1FF);
                     self.draw_tile(&pens, (x, y), object.attributes);
                 }
@@ -115,12 +135,7 @@ impl ObjectLayer {
         }
     }
 
-    fn draw_tile(
-        &mut self,
-        pens: &[u8; TILE * TILE],
-        (left, top): (usize, usize),
-        attributes: u16,
-    ) {
+    fn draw_tile(&mut self, pens: &[u8; TILE * TILE], (left, top): (i32, usize), attributes: u16) {
         for (i, &pen) in pens.iter().enumerate().filter(|&(_, &pen)| pen != TRANSPARENT_PEN) {
             let (mut x, mut y) = (i % TILE, i / TILE);
             if attributes & FLIP_X != 0 {
@@ -129,7 +144,8 @@ impl ObjectLayer {
             if attributes & FLIP_Y != 0 {
                 y = TILE - 1 - y;
             }
-            let (x, y) = (left + x, top + y);
+            let Ok(x) = usize::try_from(left + x as i32) else { continue };
+            let y = top + y;
             if x < Self::SIZE && y < Self::SIZE {
                 self.pixels[y * Self::SIZE + x] = (attributes & 0x1F) << 4 | u16::from(pen);
             }
@@ -296,6 +312,17 @@ mod tests {
         assert_eq!(corners(0x1100), [1, 2, 3, 4]);
         assert_eq!(corners(0x1100 | FLIP_X), [2, 1, 4, 3]);
         assert_eq!(corners(0x1100 | FLIP_Y), [3, 4, 1, 2]);
+    }
+
+    #[test]
+    fn nothing_wraps_in_a_wide_view() {
+        let objects = [object(0xFFF8, 0, 0, 0x100), object(516, 0, 0, 0)];
+        let layer = ObjectLayer::wide(&flat_tiles(&[1, 1]), &objects, -4);
+        // From -8 to 24, cut at -4, and from 516 on, which is out.
+        assert!(layer.get(0, 0).is_some() && layer.get(27, 0).is_some());
+        assert!(layer.get(28, 0).is_none() && layer.get(511, 0).is_none());
+        let layer = ObjectLayer::wide(&flat_tiles(&[1, 1]), &objects, 10);
+        assert!(layer.get(505, 0).is_none() && layer.get(506, 0).is_some());
     }
 
     #[test]
