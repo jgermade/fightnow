@@ -5,6 +5,8 @@
 
 mod debris;
 
+mod barrel;
+pub(super) mod car;
 use super::{Camera, Fighter, State, word};
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders::Asked};
 use alloc::vec::Vec;
@@ -141,6 +143,12 @@ enum Phase {
 pub(super) enum Kind {
     /// See [`debris`].
     Debris(debris::Debris),
+    /// See [`car`].
+    Scrap(car::Scrap),
+    CarPart(car::Part),
+    CarShake(car::Shake),
+    /// See [`barrel`].
+    BarrelPiece(barrel::BarrelPiece),
     /// 0 to 2 for the strength of the hit, or one of the constants.
     Spark(u8),
     /// From the head (0) or from the body (2 and 3), with the steps left and where the player
@@ -497,6 +505,13 @@ impl Effect {
             (_, Kind::Debris(debris)) => {
                 return self.step_debris(debris, place_number, around, (rng, sounds));
             }
+            (_, Kind::Scrap(one)) => self.step_scrap(one, program, rng)?,
+            (_, Kind::CarPart(one)) => self.step_car_part(one, program, clock, rng)?,
+            (_, Kind::BarrelPiece(one)) => {
+                self.step_barrel_piece(one, program, (clock, camera), rng)?;
+            }
+            // See [`Effects::step`].
+            (_, Kind::CarShake(_)) => return Ok(true),
             (Phase::New, Kind::Spark(kind)) => {
                 let start = SPARK_STARTS + u32::from(rng.next() & 0xC);
                 let start = [start, start + 2].map(|at| word(program, at));
@@ -789,16 +804,20 @@ impl Effect {
         Ok(true)
     }
 
+    fn is_near(&self, camera: &Camera) -> bool {
+        (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
+            && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y))
+    }
+
     fn hide_if_far(&mut self, camera: &Camera) {
-        self.visible &= (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
-            && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
+        self.visible &= self.is_near(camera);
     }
 }
 
 /// The places of what the stage has over the background end here.
 pub(crate) const STAGE_END: u8 = 58;
 
-const EVERY_PLACE: usize = STAGE_END as usize + 1;
+const EVERY_PLACE: usize = STAGE_END as usize + 2;
 
 /// All of them, each one with a place in memory (`0x2370`). The places say in which order they
 /// go and are drawn. The one that was freed last is used first.
@@ -813,6 +832,9 @@ pub(super) struct Effects {
     /// Steps left until what is in each place is not seen in one, if it blinks. What jumps from a
     /// head only does it after something else has left a number there: from 0 it takes 256.
     blinks: [u8; EVERY_PLACE],
+    /// See [`take_push`](Self::take_push).
+    push: (i16, i16),
+    car_is_still: bool,
 }
 
 /// What effects can look at.
@@ -829,13 +851,16 @@ pub(super) struct Surroundings<'a> {
 
 impl Effects {
     /// The free places when a fight starts. The stage and the health bars have the others, and `ROUND`
-    /// the one of [`STAGE_END`].
-    pub fn new(stage: u8) -> Self {
+    /// the one of [`STAGE_END`]. Without health bars there is another one.
+    pub fn new(stage: u8, has_bars: bool) -> Self {
+        let end = STAGE_END + u8::from(!has_bars);
         Self {
             placed: Vec::new(),
-            free: (0..STAGE_END - stage).collect(),
+            free: (0..end - stage).collect(),
             fractions: [(0, 0); EVERY_PLACE],
             blinks: [0; EVERY_PLACE],
+            push: (0, 0),
+            car_is_still: false,
         }
     }
 
@@ -874,6 +899,12 @@ impl Effects {
         if let Some(place) = self.take_place() {
             self.put(place, effect);
         }
+    }
+
+    /// The position of what is in a place, with 16 fractional bits.
+    pub fn position_mut(&mut self, place: u8) -> Option<(&mut i32, &mut i32)> {
+        let (_, effect) = self.placed.iter_mut().find(|(other, _)| *other == place)?;
+        Some((&mut effect.x, &mut effect.y))
     }
 
     /// Ends what is in a place, in its next step.
@@ -924,7 +955,16 @@ impl Effects {
             let (place, effect) = &mut self.placed[next];
             let place = *place;
             let moves = effect.phase == Phase::Moving;
-            let stays = {
+            let stays = if let (Kind::CarShake(shake), false) =
+                (effect.kind, effect.phase == Phase::Ending)
+            {
+                let starts = effect.phase == Phase::New && self.car_is_still;
+                if !starts {
+                    let (right, down) = effect.step_car_shake(shake, around.program)?;
+                    self.push = (self.push.0 + right, self.push.1 + down);
+                }
+                !starts
+            } else {
                 let blink = &mut self.blinks[usize::from(place)];
                 effect.step(place, around, (rng, sounds), blink)?
             };
@@ -1026,7 +1066,7 @@ mod tests {
         let program = program();
         let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         for (kind, palette) in [(0, Some(0xE)), (BLOCKED, None)] {
-            let mut effects = Effects::new(17);
+            let mut effects = Effects::new(17, true);
             effects.leave_place(STAGE_END);
             effects.push(Effect::spark(kind, 1, (600, 100), true));
             let mut seen = Vec::new();
@@ -1037,7 +1077,7 @@ mod tests {
             assert_eq!(seen, [None, at, at, None, None]);
         }
         // Too far to be seen.
-        let mut effects = Effects::new(17);
+        let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
         effects.push(Effect::spark(0, 1, (600, 100), true));
         assert!((0..4).all(|_| step(&mut effects, &program, &fighters, 0).is_none()));
@@ -1047,7 +1087,7 @@ mod tests {
     fn dust_follows_who_slides_after_a_while() {
         let program = program();
         let mut fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
-        let mut effects = Effects::new(17);
+        let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
         effects.push(Effect::slide_dust(0, &fighters[1]));
         for _ in 0..SLIDE_TIMES[0] {
@@ -1063,7 +1103,7 @@ mod tests {
         let program = program();
         let mut fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         fighters[0].slows_down = true;
-        let mut effects = Effects::new(17);
+        let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
         let places = |effects: &Effects| effects.iter().map(|(at, _)| at).collect::<Vec<_>>();
         for owner in [0, 1, 0] {
@@ -1103,7 +1143,7 @@ mod tests {
         put(SPLINTERS + 0x20, &[0xFFFF]);
         let program = Program::new(data);
         let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
-        let mut effects = Effects::new(17);
+        let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
         effects.push(Effect::splinter(0, (600, 50), false));
         let mut seen = Vec::new();
@@ -1137,7 +1177,7 @@ mod tests {
         }
         let program = Program::new(data);
         let fighters = Fight::new([fighter::TEST; 2], stage::RYU, Rng::POWER_ON).fighters;
-        let mut effects = Effects::new(3);
+        let mut effects = Effects::new(3, true);
         effects.push(Effect::plank(1, (600, 50)));
         assert_eq!(step(&mut effects, &program, &fighters, 448), None);
         let seen: Vec<_> = core::iter::from_fn(|| {
@@ -1156,7 +1196,7 @@ mod tests {
         let program = program();
         let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         let seen = |pose, blink| {
-            let mut effects = Effects::new(17);
+            let mut effects = Effects::new(17, true);
             effects.leave_place(STAGE_END);
             effects.blinks.fill(blink);
             effects.push(Effect::piece(pose, &fighters[0]));
@@ -1170,7 +1210,7 @@ mod tests {
 
     #[test]
     fn a_place_keeps_the_fractions_of_the_last_one() {
-        let mut effects = Effects::new(17);
+        let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
         effects.fractions[58] = (0x8000, 0x4000);
         effects.push(Effect::splinter(0, (600, 50), false));

@@ -115,7 +115,8 @@ mod tests {
             shaking: false,
             in_bath: false,
         };
-        let (mut street, mut rng, mut effects) = (Street::new(), Rng::POWER_ON, Effects::new(11));
+        let (mut street, mut rng, mut effects) =
+            (Street::new(), Rng::POWER_ON, Effects::new(11, true));
         let mut step = |clock: u8, effects: &mut Effects| {
             effects.step(0..u8::MAX, &around(clock), (&mut rng, &mut Asked::default())).unwrap();
             street.step(&program, &mut rng, effects).unwrap();

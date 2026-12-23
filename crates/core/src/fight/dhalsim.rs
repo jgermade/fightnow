@@ -62,8 +62,8 @@ const SOUND_WAIT: u16 = 10;
 /// Steps that he stays still after a fire.
 const RECOVERY: u8 = 0x28;
 
-/// Poses after winning one and two rounds: which of 32 random numbers choose the first one.
-const FIRST_POSE: [u32; 2] = [0x1088, 0xEF77];
+/// Poses after winning one and two rounds, and in a bonus stage: which of 32 random numbers choose the first one.
+const FIRST_POSE: [u32; 3] = [0x1088, 0xEF77, u32::MAX];
 /// Steps until the pose.
 const VICTORY_WAIT: u8 = 60;
 /// How he goes up and down in the second one: 32 speeds, 4 bytes each.

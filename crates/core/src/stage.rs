@@ -7,7 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
-    fight::{Droplet, Fighter, Performer, Quake, Seen, Shown, Water},
+    fight::{BrokenBarrels, Droplet, Fighter, Performer, Quake, Seen, Shown, Water},
     palette::{self, Rgb},
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
@@ -35,6 +35,12 @@ pub const DHALSIM: u32 = 7;
 pub const BISON: u32 = 8;
 /// See [`BLANKA`].
 pub const SAGAT: u32 = 9;
+/// The bonus stage of the car.
+pub const CAR: u32 = 12;
+/// The one of the barrels that fall.
+pub const BARRELS: u32 = 13;
+/// The one of the drums in flames.
+pub const DRUMS: u32 = 14;
 /// See [`BLANKA`].
 pub const BALROG: u32 = 10;
 /// See [`BLANKA`].
@@ -108,7 +114,7 @@ const STREET_ALWAYS: u32 = 0x1_1CA4;
 const THINGS: u32 = 0x1_E0E6;
 const THING_AT_RANDOM: u8 = 5;
 /// What each kind of object is. The first number is the list where the original keeps it.
-const KINDS: [((u8, u8), Kind); 25] = [
+const KINDS: [((u8, u8), Kind); 29] = [
     ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Cheering::Poses(PEOPLE_CHEERING, 9) }),
     ((8, 0x15), Kind::Person { poses: STREET_PEOPLE, cheering: Cheering::Poses(0x1_1CD4, 4) }),
     ((8, 0x00), Kind::Person { poses: 0x1_0330, cheering: Cheering::Never }),
@@ -134,6 +140,11 @@ const KINDS: [((u8, u8), Kind); 25] = [
     ((6, 0x02), Kind::Breakable(Breakable::Sign)),
     ((6, 0x01), Kind::Breakable(Breakable::Barrels)),
     ((6, 0x07), Kind::Breakable(Breakable::Crate)),
+    // Those of the bonus stages.
+    ((6, 0x06), Kind::Fight),
+    ((4, 0x05), Kind::Fight),
+    ((8, 0x16), Kind::Board),
+    ((8, 0x42), Kind::Fight),
 ];
 /// Those in the stage of Balrog, where two of them go somewhere else when somebody wins (`0xE732`).
 pub(crate) const CASINO_PEOPLE: u32 = 0xE720;
@@ -197,6 +208,8 @@ enum Kind {
     Prop(u32),
     /// Somebody who is only there after somebody wins.
     Cheerer(u32),
+    /// What there is around the barrels: the first two are [people](BARREL_PEOPLE), and the others are props.
+    Board,
     /// The first one of these is somebody with only these poses, and the next one is a [prop](TORCH)
     /// that moves.
     Torch(u32),
@@ -214,6 +227,22 @@ enum Kind {
     /// [`Scenery`](crate::fight::Scenery).
     Fight,
 }
+
+/// Those who are with the barrels, and the one who throws them, who starts again with each one that jumps
+/// (`0x12828`).
+const BARREL_PEOPLE: u32 = 0x1_29A6;
+const THROWER: (u8, u32) = (2, 0x1_2C44);
+/// The digits of what each player has broken: their index, their poses, where they are and their palette.
+const DIGIT: u8 = 3;
+const DIGITS: u32 = 0x1_2D34;
+const DIGITS_X: [i16; 4] = [0x30, 0x50, 0x138, 0x158];
+const DIGITS_Y: i16 = 0xA4;
+const DIGIT_PALETTE: u16 = 0x1D;
+/// They blink with this one after a change, and for how long. Each digit takes one.
+const DIGIT_BLINK: u16 = 6;
+const DIGIT_STEPS: u8 = 0x3C;
+/// The board.
+const BOARD: u32 = 0x1_2F64;
 
 /// How the first layer moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -526,6 +555,56 @@ const VEGA_LAYOUT: Layout = Layout {
     shines: false,
 };
 
+/// The camera does not move to the sides in these.
+const CAR_LAYOUT: Layout = Layout {
+    places: 0,
+    far: 0,
+    sky: Sky::Still,
+    rise: 8,
+    far_rise: None,
+    lines: &[floor(24), wall(40)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    edge: 0,
+    ends: NO_ENDS,
+    ending: (Ending::Floor, Ending::Floor),
+    order: [2, 1, 0],
+    covers: false,
+    shakes: (true, true),
+    shines: false,
+};
+const BARRELS_LAYOUT: Layout = Layout {
+    places: 8,
+    far: 0,
+    sky: Sky::Still,
+    rise: 8,
+    far_rise: None,
+    lines: &[floor(24), wall(40)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    edge: 0,
+    ends: NO_ENDS,
+    ending: (Ending::Floor, Ending::Floor),
+    order: [2, 1, 0],
+    covers: false,
+    shakes: (true, true),
+    shines: false,
+};
+const DRUMS_LAYOUT: Layout = Layout {
+    places: 2,
+    far: 0,
+    sky: Sky::Wind,
+    rise: 8,
+    far_rise: None,
+    lines: &[floor(24), wall(40)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    edge: 0,
+    ends: NO_ENDS,
+    ending: (Ending::Floor, Ending::Floor),
+    order: [0, 1, 2],
+    covers: false,
+    shakes: (true, true),
+    shines: false,
+};
+
 /// How much something that goes with a line of the second layer, counted like that of a [`Prop`], is moved to
 /// the left of its place. The fight only needs it for what can be hit.
 pub(crate) fn line_of(
@@ -554,6 +633,9 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
         SAGAT => &SAGAT_LAYOUT,
         BALROG => &BALROG_LAYOUT,
         VEGA => &VEGA_LAYOUT,
+        CAR => &CAR_LAYOUT,
+        BARRELS => &BARRELS_LAYOUT,
+        DRUMS => &DRUMS_LAYOUT,
         _ => &BLANKA_LAYOUT,
     }
 }
@@ -569,6 +651,8 @@ struct Placed {
     depth: Depth,
     line: u16,
     position: (i16, i16),
+    /// Which one of those with the same index it is, in some of them.
+    number: u8,
 }
 
 fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
@@ -597,6 +681,8 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
                 _ => 2,
             },
             depth: match order {
+                _ if kind == Kind::Board && raw[1] == THROWER.0 => Depth::Thrower,
+                _ if kind == Kind::Board => Depth::Back,
                 EFFECTS if matches!(kind, Kind::Prop(PROPS) | Kind::Torch(_)) => Depth::Effects,
                 // It falls in front of the players if it breaks nearer than they are.
                 EFFECTS if kind == Kind::Drop && word(10) - i16::from(raw[3]) < Fighter::GROUND => {
@@ -606,7 +692,11 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
                 _ => Depth::Back,
             },
             line: word(6) as u16,
-            position: (word(8), word(10)),
+            position: match kind {
+                Kind::Board if raw[1] == DIGIT => (DIGITS_X[usize::from(raw[5] % 4)], DIGITS_Y),
+                _ => (word(8), word(10)),
+            },
+            number: raw[5],
         })
     };
     (list + 2..).step_by(OBJECT_BYTES as usize).take(count).map(read).collect()
@@ -672,6 +762,8 @@ pub enum Depth {
     Front,
     /// The players, among what is in front of them.
     Effects,
+    /// Those barrels that have not jumped.
+    Thrower,
     /// Only the layers.
     Back,
 }
@@ -702,6 +794,8 @@ struct Prop {
     near: bool,
     /// Looking to the right.
     faces_right: bool,
+    /// It has its other palette.
+    blinks: bool,
     /// Steps until its next pose, if it moves.
     timer: Option<u16>,
 }
@@ -767,6 +861,10 @@ enum Other {
     Water,
     /// One of the [walkers](crate::fight::Shown::walkers).
     Walker(usize),
+    /// Who throws the barrels.
+    Thrower,
+    /// A digit of the board of the barrels.
+    Digit(u8),
 }
 
 /// How the palette of a sign changes (`0xFB38`).
@@ -902,6 +1000,10 @@ pub struct Stage {
     /// moved them.
     quake: u8,
     before_quake: ([i32; 2], i16),
+    /// See [`Shown::wreck`].
+    wrecked: bool,
+    /// The barrels that each player had broken, and how long that blinks.
+    barrels: ([u8; 2], [u8; 2]),
     /// Steps before the sky starts to move.
     calm: u8,
     /// The sky of [`Sky::Rising`] has got there.
@@ -968,6 +1070,8 @@ impl Stage {
             level: camera.1,
             quake: 0,
             before_quake: ([0; 2], 0),
+            wrecked: false,
+            barrels: ([0; 2], [0; 2]),
             calm: if first_round { 0 } else { CALM },
             risen: false,
             hidden: HIDDEN,
@@ -1013,6 +1117,9 @@ impl Stage {
                 })
             };
             match object.kind {
+                Kind::Board if index < THROWER.0 => {
+                    self.people.push(person(entry(program, BARREL_PEOPLE, index)?, None, false)?);
+                }
                 Kind::Person { poses, cheering } => {
                     let first = match cheering {
                         Cheering::Poses(table, count) if index < count => {
@@ -1044,7 +1151,12 @@ impl Stage {
                     self.people.push(one);
                 }
                 Kind::Alone(pose) => self.people.push(person(pose, None, true)?),
-                Kind::Prop(_) | Kind::Ship | Kind::Drop | Kind::Water | Kind::Torch(_) => {
+                Kind::Prop(_)
+                | Kind::Board
+                | Kind::Ship
+                | Kind::Drop
+                | Kind::Water
+                | Kind::Torch(_) => {
                     let walks = object.kind == Kind::Prop(PROPS) && index == PROP_WALKS;
                     let (pose, other) = match object.kind {
                         Kind::Prop(poses) if walks => {
@@ -1052,6 +1164,14 @@ impl Stage {
                             (pose, Some(Other::Walker(object.flipped.into())))
                         }
                         Kind::Torch(_) => (Pose::read(program, TORCH)?, None),
+                        Kind::Board if index == THROWER.0 => {
+                            (Pose::read(program, THROWER.1)?, Some(Other::Thrower))
+                        }
+                        Kind::Board if index == DIGIT => {
+                            let pose = Pose::read(program, entry(program, DIGITS, 0)?)?;
+                            (pose, Some(Other::Digit(object.number)))
+                        }
+                        Kind::Board => (Pose::read(program, BOARD)?, None),
                         Kind::Prop(poses) => {
                             (Pose::read(program, entry(program, poses, index)?)?, None)
                         }
@@ -1080,11 +1200,44 @@ impl Stage {
                         lift: 0,
                         near: true,
                         faces_right: false,
-                        timer: matches!(object.kind, Kind::Torch(_)).then(|| pose.duration + 1),
+                        blinks: false,
+                        timer: (matches!(object.kind, Kind::Torch(_))
+                            || other == Some(Other::Thrower))
+                        .then(|| pose.duration + 1),
                     });
                 }
                 Kind::Breakable(_) | Kind::Fight => {}
             }
+        }
+        Ok(())
+    }
+
+    /// One of the props that depend on the barrels.
+    fn follow_barrels(
+        &mut self,
+        program: &Program,
+        i: usize,
+        barrels: BrokenBarrels,
+    ) -> Result<(), DataError> {
+        let (before, blink) = &mut self.barrels;
+        let prop = &mut self.props[i];
+        match prop.other {
+            Some(Other::Thrower) if barrels.jumped => {
+                prop.pose = Pose::read(program, THROWER.1)?;
+                prop.timer = Some(prop.pose.duration);
+            }
+            Some(Other::Digit(number)) => {
+                let player = usize::from(number / 2 % 2);
+                let count = barrels.broken[player];
+                if before[player] != count {
+                    (before[player], blink[player]) = (count, DIGIT_STEPS);
+                }
+                prop.blinks = blink[player] > 0 && barrels.clock & 2 == 0;
+                blink[player] = blink[player].saturating_sub(1);
+                let digit = if number.is_multiple_of(2) { count / 10 } else { count % 10 };
+                prop.pose = Pose::read(program, entry(program, DIGITS, digit)?)?;
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -1098,7 +1251,19 @@ impl Stage {
         camera: (i16, i16),
         quake: bool,
         cheering: bool,
-        Shown { performers, shifts, ship, water, drops, walkers, broken, noticed, camera_y }: Shown,
+        Shown {
+            performers,
+            shifts,
+            ship,
+            water,
+            drops,
+            walkers,
+            broken,
+            noticed,
+            camera_y,
+            wreck,
+            broken_barrels,
+        }: Shown,
     ) -> Result<(), DataError> {
         let starts = cheering && !self.cheering;
         self.cheering |= cheering;
@@ -1151,6 +1316,10 @@ impl Stage {
                 self.sky.1 = i32::from(y) << 16;
             }
         }
+        if wreck && !self.wrecked {
+            self.wrecked = true;
+            self.sky.1 = WRECK << 16;
+        }
         self.performers.clear();
         self.performers.extend_from_slice(performers);
         for (prop, shift) in self.props.iter_mut().filter(|prop| prop.at_random).zip(shifts) {
@@ -1168,6 +1337,9 @@ impl Stage {
                 self.props[i].position.0 = walker.pixel_x();
                 self.props[i].faces_right = walker.faces_right;
             }
+            if let Some(barrels) = broken_barrels {
+                self.follow_barrels(program, i, barrels)?;
+            }
             let ((x, _), camera) = self.place(&self.props[i]);
             let near = (-0x40..=0x1C0).contains(&(x - camera.0));
             // The ship and the water, if they are there, are always drawn.
@@ -1179,7 +1351,7 @@ impl Stage {
                 }
             }
             let pose = match self.props[i].other {
-                None | Some(Other::Walker(_)) => None,
+                None | Some(Other::Walker(_) | Other::Thrower | Other::Digit(_)) => None,
                 Some(Other::Ship) => Some(ship),
                 Some(Other::Water) => Some(water.and_then(Water::pose)),
             };
@@ -1398,10 +1570,17 @@ impl Stage {
         wide: bool,
         list: &mut Vec<Drawn>,
     ) -> Result<(), DataError> {
-        if self.hidden == 0 {
+        // Around the barrels, only the digits wait.
+        let waits = self.number != BARRELS || matches!(prop.other, Some(Other::Digit(_)));
+        if self.hidden == 0 || !waits {
             let (at, camera) = self.place(prop);
             let sprite = Sprite::read(program, prop.pose.sprite)?;
-            let second = (prop.other == Some(Other::Walker(1))).then_some(WALKER_PALETTE);
+            let second = match prop.other {
+                Some(Other::Walker(1)) => Some(WALKER_PALETTE),
+                Some(Other::Digit(_)) if prop.blinks => Some(DIGIT_BLINK),
+                Some(Other::Digit(_)) => Some(DIGIT_PALETTE),
+                _ => None,
+            };
             let placement = Placement {
                 wide,
                 palette: prop.lights.and_then(|lights| lights.palette).or(second),
@@ -1560,6 +1739,9 @@ fn page(program: &Program, number: u32, layer: usize, index: usize) -> Result<u3
     let list = long(program, PAGES[layer] + 4 * number)?;
     word(program, list + 2 * index as u32).map(u32::from)
 }
+
+/// Height of the first layer that shows what is left of the car.
+const WRECK: i32 = 0x100;
 
 /// The first layer (`0x84236`).
 fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {

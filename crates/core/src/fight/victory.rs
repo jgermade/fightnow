@@ -13,14 +13,15 @@ use crate::DataError;
 const STAND: u8 = 5;
 const WAIT: u8 = 40;
 /// Which of 16 random numbers choose the second pose, after one and two rounds won.
-const SECOND_POSE: [u16; 2] = [0x1082, 0xEF7D];
+const SECOND_POSE: [u16; 3] = [0x1082, 0xEF7D, 0xAAAA];
 
 impl Fighter {
     /// Starts to celebrate if the round is over (`0x2CD9E`). Returns true if it is.
     pub(super) fn celebrate(&mut self, world: &World) -> Result<bool, DataError> {
         let Some(outcome) = world.outcome else { return Ok(false) };
         self.dizzy = false;
-        self.state = if outcome == Outcome::Winner(self.player) {
+        let won = world.perfect.unwrap_or(outcome == Outcome::Winner(self.player));
+        self.state = if won {
             State::Victory(VictoryPhase::Start)
         } else {
             State::Regret(VictoryPhase::Start)
@@ -41,7 +42,10 @@ impl Fighter {
         let chun_li = self.character.style == Style::ChunLi;
         let numbered = self.character.style.is_numbered();
         let boss = self.character.style.is_boss() && self.character.style != Style::Sagat;
-        let wins = usize::from(world.wins.clamp(1, 2) - 1);
+        let wins = match world.perfect {
+            Some(_) => 2,
+            None => usize::from(world.wins.clamp(1, 2) - 1),
+        };
         let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
             VictoryPhase::Start => {
@@ -121,8 +125,12 @@ impl Fighter {
                 self.show(world.program, Action::Victory, second as u8)?;
                 VictoryPhase::Pose
             }
-            // After a draw they do not move.
-            VictoryPhase::Pose if world.outcome == Some(Outcome::Draw) => return Ok(()),
+            // After a draw they do not move, and those who regret in a bonus stage do not either.
+            VictoryPhase::Pose
+                if world.outcome == Some(Outcome::Draw) || world.perfect == Some(false) =>
+            {
+                return Ok(());
+            }
             VictoryPhase::Pose if chun_li && !regrets => {
                 let mark = self.pose_mark();
                 if self.scene_ended && (1..0x80).contains(&mark) {

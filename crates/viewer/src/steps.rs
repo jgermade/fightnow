@@ -378,6 +378,59 @@ fn rank_difference(rank: Option<Rank>, row: &Row) -> Result<Option<String>, Stri
     Ok((ours != expected).then(|| format!("rank is {ours:?}, expected {expected:?}")))
 }
 
+/// Compares what there is in a bonus stage: the time, and the car.
+fn bonus_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
+    let theirs = row.text("bonus").unwrap_or_default();
+    let mut parts = theirs.split(' ');
+    let state = parts.next().unwrap_or_default();
+    if !fight.is_bonus() || state.is_empty() {
+        return Ok(None);
+    }
+    let time: Vec<_> = state.split(':').collect();
+    let (seconds, frames) = fight.time_and_frames();
+    let frames = if fight.is_time_over() { 0 } else { frames };
+    let digits = u32::from(seconds / 10 * 16 + seconds % 10);
+    let (over, perfect) = (fight.is_time_over() as u8, fight.is_perfect() as u8);
+    // The barrels are counted instead of the time.
+    let (now, theirs) = if fight.stage == stage::BARRELS {
+        // Nobody has thrown any yet.
+        (if fight.barrels().next().is_some() { digits } else { 0 }, time[1])
+    } else {
+        (digits << 8 | u32::from(frames), time[0])
+    };
+    let mut ours = format!("{now:x} {over} {perfect}");
+    let mut expected = format!("{theirs} {} {}", time[2], time[3]);
+    // They are listed from the last one.
+    let barrels = parts.clone().filter(|text| text.starts_with("9."));
+    for (one, text) in fight.barrels().rev().zip(barrels) {
+        let fields: Vec<_> = text.split(':').collect();
+        // Once they are broken or gone, what they were doing stays there.
+        let state = match &fields[1][..2] {
+            "02" => fields[1].to_owned(),
+            other => format!("{other}0000"),
+        };
+        ours += &format!(" {}", one.describe());
+        expected += &format!(" {}:{}:{}:{}:{}", state, fields[2], fields[3], fields[4], fields[5]);
+    }
+    if let (Some(car), Some(text)) = (fight.car(), parts.find(|text| text.starts_with("6.0:"))) {
+        let fields: Vec<_> = text.split(':').collect();
+        let whole = |field: &str| field.split('.').next().unwrap_or_default().to_owned();
+        let ((x, y), [left, right]) = (car.position(), car.resistance());
+        let [left, right] = [left, right].map(|side| format!("{side:04x}"));
+        ours += &format!(" at {x},{y} {:x} {left} {right}", car.pose.address);
+        let numbers = &fields[7];
+        expected += &format!(
+            " at {},{} {} {} {}",
+            whole(fields[2]),
+            whole(fields[3]),
+            fields[5],
+            &numbers[..4],
+            &numbers[8..12]
+        );
+    }
+    Ok((ours != expected).then(|| format!("bonus is {ours}, expected {expected}")))
+}
+
 /// Plays the rounds of a dump, each one until the winner has celebrated. Returns a summary, or
 /// the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
@@ -396,6 +449,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut steps = 0;
     let mut times = [0; DOING.len()];
     let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
+    let mut is_bonus = false;
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
@@ -407,6 +461,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             // Between rounds.
             if let Some(mut fight) = fight.take() {
                 wins = fight.wins;
+                is_bonus = fight.is_bonus();
                 scores = [0, 1].map(|i: usize| fight.fighters[i].score);
                 if let Some(hud) = &hud {
                     record = Some(hud.record().next_round());
@@ -414,8 +469,8 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 late += u32::from(ended_by_time(&fight));
                 rank = fight.next_rank(program, None).map_err(|e| at(e.to_string()))?;
             }
-            // The next fight is against the computer.
-            if wins.contains(&ROUNDS_TO_WIN) {
+            // The next fight is another one, and there is only one round in a bonus stage.
+            if wins.contains(&ROUNDS_TO_WIN) || is_bonus {
                 break;
             }
             continue;
@@ -435,6 +490,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 }
                 let mut found = differences(ours, &row).map_err(at)?;
                 found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
+                found.extend(bonus_difference(ours, &row).map_err(at)?);
                 let sounds: Vec<_> =
                     ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
                 let expected = row.text("sounds").map_err(at)?;

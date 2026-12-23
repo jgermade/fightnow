@@ -216,7 +216,7 @@ mod tests {
     fn the_elephants_trumpet_at_random_and_then_cheer() {
         let program = program();
         let mut elephants = Elephants::new(&program).unwrap();
-        let (mut rng, mut effects) = (Rng::POWER_ON, Effects::new(3));
+        let (mut rng, mut effects) = (Rng::POWER_ON, Effects::new(3, true));
         let mut sounds = Asked::default();
         let mut step = |elephants: &mut Elephants, cheering| {
             let shown = (&mut rng, &mut effects, &mut sounds);

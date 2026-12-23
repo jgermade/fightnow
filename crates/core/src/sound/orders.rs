@@ -59,6 +59,14 @@ pub(crate) const DRAGON_PUNCH: u16 = 0x6A;
 pub(crate) const HURRICANE_KICK: u16 = 0x6B;
 /// A hit that is blocked.
 pub(crate) const BLOCKED: u16 = 0x72;
+/// A hit on something that breaks.
+pub(crate) const BREAK: u16 = 0x33;
+/// A barrel hits somebody.
+pub(crate) const RUN_OVER: u16 = 0x2C;
+/// One that breaks.
+pub(crate) const BROKEN: u16 = 0x32;
+/// What is left of the car falls.
+pub(crate) const HEAVY_FALL: u16 = 0x2A;
 /// Shout of a fireball.
 pub(crate) const FIREBALL: u16 = 0x74;
 /// What stops everything, before another round (`0x62CC`).

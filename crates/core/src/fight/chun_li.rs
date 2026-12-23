@@ -62,8 +62,8 @@ const SPIN_END: u8 = 12;
 const SPIN_FALL: (i16, i16) = (-0x400, -0x60);
 pub(super) const SPIN_SHOUT: u16 = 0x73;
 
-/// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
-const SECOND_POSE: [u16; 2] = [0x1044, 0xEFBB];
+/// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the second one.
+const SECOND_POSE: [u16; 3] = [0x1044, 0xEFBB, 0xAAAA];
 
 /// Actions that are not at the same place as those of Ryu.
 #[derive(Clone, Copy)]

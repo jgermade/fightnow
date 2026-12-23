@@ -91,7 +91,7 @@ impl Style {
 impl Fighter {
     /// How far from the edges of the screen it stays.
     pub(super) fn half_width(&self) -> i16 {
-        if self.boss.widened { WIDE } else { self.character.half_width }
+        if self.boss.widened { WIDE } else { self.narrow.unwrap_or(self.character.half_width) }
     }
 
     /// The computer waits for the fight (`0x28822`).
@@ -170,8 +170,9 @@ impl Fighter {
         wins: usize,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let mut second =
-            |numbers: [u32; 2], random: u8| numbers[wins] >> (world.rng.next() % random) & 1 != 0;
+        let mut second = |numbers: [u32; 2], random: u8| {
+            numbers[wins.min(1)] >> (world.rng.next() % random) & 1 != 0
+        };
         match self.character.style {
             Style::Bison => {
                 let second = second(BISON_SECOND, 16);
@@ -260,6 +261,7 @@ mod tests {
             clock: 0,
             slow_motion: fight.slow_motion,
             wins: 0,
+            perfect: None,
         };
         fight.fighters.iter_mut().for_each(|fighter| fighter.risk_claw(&mut world).unwrap());
     }

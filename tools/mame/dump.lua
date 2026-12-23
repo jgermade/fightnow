@@ -4,6 +4,7 @@
 -- Environment:
 --   FN_INPUTS  input script: lines of `FIRST LAST KEY`, frames inclusive, `#` comments.
 --              A line `stage N` puts a stage first in the list where the game takes them from
+--              A line `bonus N` starts with the bonus stage 12, 13 or 14 instead of a fight
 --   FN_OUT     CSV file to write
 --   FN_FRAMES  frames to run
 --   FN_FROM    first frame to dump (default 1)
@@ -51,12 +52,14 @@ local function frame_set(name)
 end
 
 local function load_inputs(path)
-  local events, line_no, stage = {}, 0, nil
+  local events, line_no, stage, bonus = {}, 0, nil, nil
   for line in io.lines(path) do
     line_no = line_no + 1
     line = line:gsub("#.*", "")
     if line:match("^stage %d+%s*$") then
       stage = tonumber(line:match("%d+"))
+    elseif line:match("^bonus 1[234]%s*$") then
+      bonus = tonumber(line:match("%d+"))
     elseif line:match("%S") then
       local first, last, key = line:match("^%s*(%d+)%s+(%d+)%s+(%S+)%s*$")
       assert(key and KEYS[key], path .. ":" .. line_no .. ": bad input line")
@@ -67,10 +70,10 @@ local function load_inputs(path)
       }
     end
   end
-  return events, stage
+  return events, stage, bonus
 end
 
-local events, first_stage = load_inputs(assert(os.getenv("FN_INPUTS"), "FN_INPUTS not set"))
+local events, first_stage, first_bonus = load_inputs(assert(os.getenv("FN_INPUTS"), "FN_INPUTS not set"))
 local out_path = assert(os.getenv("FN_OUT"), "FN_OUT not set")
 local out = assert(io.open(out_path, "w"))
 local frames = tonumber(os.getenv("FN_FRAMES"))
@@ -197,7 +200,7 @@ local function player_header(row)
 end
 -- The kinds of objects of the stages that are people.
 local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x06] = true, [0x07] = true, [0x08] = true,
-  [0x0A] = true, [0x0C] = true, [0x0D] = true, [0x14] = true, [0x15] = true }
+  [0x0A] = true, [0x0C] = true, [0x0D] = true, [0x14] = true, [0x15] = true, [0x16] = true }
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
@@ -214,6 +217,7 @@ if os.getenv("FN_STEPS") == "1" then
       "projectile_pose", "projectile_timer", "score", "computer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
   header[#header + 1] = "rank"
+  header[#header + 1] = "bonus"
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
@@ -245,7 +249,7 @@ if os.getenv("FN_STEPS") == "1" then
       local kind, index = mem:read_u8(object + 0x20), mem:read_u8(object + 0x21)
       -- That of the kind 7 without an index only tells the others what to do, and those of the kind 0x14
       -- with one are sprites.
-      local other = kind == 7 and index == 0 or kind == 0x14 and index ~= 0
+      local other = kind == 7 and index == 0 or kind == 0x14 and index ~= 0 or kind == 0x16 and index > 1
       if mem:read_u8(object) ~= 0 and PEOPLE[kind] and not other then
         people[#people + 1] =
           string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
@@ -297,6 +301,25 @@ if os.getenv("FN_STEPS") == "1" then
     end
     -- What the difficulty of the computer comes from.
     row[#row + 1] = string.format("%d:%d:%d", mem:read_u16(0xFF8A04), mem:read_u16(0xFF8A0A), mem:read_u16(0xFF8AD6))
+    -- In a bonus stage: the time or the barrels, if it has ended and if it was perfect, and the objects that can be
+    -- hit, with their kind, index, state, place, health, pose, time left, and what the car or a barrel keeps.
+    local bonus = ""
+    if mem:read_u8(0xFF89E0) ~= 0 then
+      local list = { string.format("%x:%x:%d:%d", mem:read_u16(0xFF8ACE), mem:read_u8(0xFF0AB9), mem:read_u8(0xFF8AD5),
+        mem:read_u8(0xFF8AE6)) }
+      for object = 0xFF998A, 0xFFA4CA, 0xC0 do
+        if mem:read_u8(object) ~= 0 then
+          list[#list + 1] = string.format("%x.%x:%06x:%d.%04x:%d.%04x:%d:%x:%d:%08x%08x%08x%08x%08x",
+            mem:read_u8(object + 0x20), mem:read_u8(object + 0x21), mem:read_u32(object + 2) >> 8,
+            mem:read_i16(object + 6), mem:read_u16(object + 8), mem:read_i16(object + 10), mem:read_u16(object + 12),
+            mem:read_i16(object + 0x2A), mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18),
+            mem:read_u32(object + 0x80), mem:read_u32(object + 0x84), mem:read_u32(object + 0x88),
+            mem:read_u32(object + 0x8C), mem:read_u32(object + 0x90))
+        end
+      end
+      bonus = table.concat(list, " ")
+    end
+    row[#row + 1] = bonus
     steps:write(table.concat(row, ","), "\n")
   end))
 end
@@ -316,6 +339,12 @@ local function on_frame()
   frame = frame + 1
   -- The list is ready since both players have started, and it is read before the fight.
   if first_stage and mem:read_u16(0xFF89CC) == 0 then mem:write_u16(0xFFDD7E, first_stage) end
+  -- The opponents that were beaten, those bonus stages that were played, and whether Vega was beaten.
+  if first_bonus and mem:read_u8(0xFF89E0) == 0 and mem:read_u16(0xFF89CC) == 0 then
+    mem:write_u8(0xFF89F9, ({ [12] = 3, [13] = 6, [14] = 0 })[first_bonus])
+    mem:write_u8(0xFF89FA, first_bonus - 12)
+    mem:write_u8(0xFF89F4, first_bonus == 14 and 1 or 0)
+  end
   if frame >= from then
     local row = {
       frame, mem:read_u8(0xFF801C),

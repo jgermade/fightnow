@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn the_water_comes_out_and_splashes() {
         let (program, mut rng) = (program(), Rng::POWER_ON);
-        let (mut water, mut effects) = (Water::default(), Effects::new(11));
+        let (mut water, mut effects) = (Water::default(), Effects::new(11, true));
         let free = effects.free().len();
         let mut drawn = Vec::new();
         for step in 0..60 {

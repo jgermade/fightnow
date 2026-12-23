@@ -299,7 +299,7 @@ mod tests {
         for fighter in &mut fighters {
             fighter.pose.boxes[BoxKind::Push as usize] = 1;
         }
-        let (mut rng, mut effects) = (Rng::POWER_ON, Effects::new(6));
+        let (mut rng, mut effects) = (Rng::POWER_ON, Effects::new(6, true));
         let mut sounds = Asked::default();
         let mut step = |one: &mut Crate, fighters: &mut _| {
             let shown = (&mut rng, &mut effects, &mut sounds);
@@ -333,7 +333,7 @@ mod tests {
         for (step, (camera_x, seen)) in
             [(448, false), (448, true), (0, false)].into_iter().enumerate()
         {
-            let mut effects = Effects::new(6);
+            let mut effects = Effects::new(6, true);
             let shown = (&mut { Rng::POWER_ON }, &mut effects, &mut Asked::default());
             one.step(&program, (stage::GUILE, camera_x), &mut fighters, shown).unwrap();
             assert_eq!((one.is_visible(false), one.is_visible(true)), (seen, step > 0));

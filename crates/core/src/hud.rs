@@ -4,6 +4,9 @@
 //! It is all sprites. Most of them have a fixed place in the object list, where the original
 //! writes them only when they change.
 
+mod bonus;
+
+use self::bonus::Bonus;
 use crate::{
     DataError,
     animation::Pose,
@@ -11,6 +14,7 @@ use crate::{
     rom::Program,
     sound::orders::{self, Asked},
     sprite::{Drawn, Placement, Sprite},
+    stage,
     video::Object,
 };
 use alloc::{vec, vec::Vec};
@@ -93,6 +97,11 @@ const LAST_ROUND: u8 = 9;
 const FIGHT: u32 = 0x1_B036;
 const BANNER_AT: (i16, i16) = (0xC0, 0x90);
 const CLOSED: i16 = -16;
+/// Poses of `BONUS STAGE` and of `START!` (`0x1AE88`).
+const BONUS_STAGE: u32 = 0x1_B01A;
+const START: u32 = 0x1_B052;
+/// The letters of the first one start this far.
+const APART: i16 = 0x40;
 /// Poses of the winners, by character, and of what is said to who plays alone (`0x227D8`).
 const WINNERS: u32 = 0x2_28AE;
 const YOU_WIN: u32 = 8;
@@ -305,9 +314,22 @@ struct Banner {
 enum BannerPhase {
     New,
     Round,
-    Opening { fight: bool },
-    Waiting { fight: bool, steps: u8 },
+    Opening {
+        fight: bool,
+    },
+    Waiting {
+        fight: bool,
+        steps: u8,
+    },
     Closing,
+    /// `BONUS STAGE`, and then `START!`.
+    Bonus {
+        steps: u8,
+    },
+    BonusClosing,
+    Start {
+        steps: u8,
+    },
     Ending,
 }
 
@@ -317,12 +339,40 @@ impl Banner {
         &mut self,
         program: &Program,
         board: &mut Board,
-        battle: u32,
-        round: u8,
+        (battle, round, bonus): (u32, u8, bool),
         sounds: &mut Asked,
     ) -> Result<bool, DataError> {
         let last = round >= LAST_ROUND;
         self.phase = match self.phase {
+            BannerPhase::New if bonus => BannerPhase::Round,
+            BannerPhase::Round if bonus => {
+                self.pose = Some(Pose::read(program, BONUS_STAGE)?);
+                self.spread = APART;
+                BannerPhase::Bonus { steps: 120 }
+            }
+            BannerPhase::Bonus { steps } => {
+                self.spread = (self.spread - 1).max(0);
+                match steps {
+                    1 => BannerPhase::BonusClosing,
+                    _ => BannerPhase::Bonus { steps: steps - 1 },
+                }
+            }
+            BannerPhase::BonusClosing => {
+                self.spread -= 1;
+                if self.spread == CLOSED {
+                    self.pose = Some(Pose::read(program, START)?);
+                    BannerPhase::Start { steps: 110 }
+                } else {
+                    self.phase
+                }
+            }
+            BannerPhase::Start { steps } => {
+                self.spread = (self.spread + 1).min(0);
+                match steps {
+                    1 => BannerPhase::Ending,
+                    _ => BannerPhase::Start { steps: steps - 1 },
+                }
+            }
             BannerPhase::New => {
                 board.small_text(program, BATTLE)?;
                 let (place, x, y) = BATTLE_AT;
@@ -441,15 +491,27 @@ struct Blink {
 }
 
 impl Blink {
-    /// It starts below this time.
+    /// It starts below this time, or this one in a bonus stage.
     const TIME: u8 = 15;
+    const BONUS_TIME: u8 = 10;
+    /// The barrels left, where they are counted.
+    const BARRELS: u8 = 6;
 
     fn frame(&mut self, fight: &Fight) {
+        let limit = match fight.stage {
+            stage::BARRELS => Self::BARRELS,
+            _ if fight.is_bonus() => Self::BONUS_TIME,
+            _ => Self::TIME,
+        };
         if fight.is_time_over() || fight.outcome().is_some() {
             self.changed = false;
         } else {
-            let last = self.time.replace(fight.time_left());
-            if last.is_none_or(|time| time >= Self::TIME) {
+            let mut last = self.time.replace(fight.time_left());
+            if fight.stage == stage::BARRELS {
+                // They are counted after the clock would have been.
+                last = self.time;
+            }
+            if last.is_none_or(|time| time >= limit) {
                 return;
             }
             if self.frames > 1 {
@@ -571,6 +633,8 @@ pub struct Hud {
     /// The points are going to the score.
     counting: bool,
     ending: Ending,
+    /// In a bonus stage.
+    bonus: Option<Bonus>,
 }
 
 impl Hud {
@@ -595,13 +659,17 @@ impl Hud {
             heard: 0,
             counting: false,
             ending: Ending::None,
+            bonus: fight.is_bonus().then(Bonus::new),
         };
-        for player in 0..2 {
+        for player in 0..if fight.is_bonus() { 1 } else { 2 } {
             // The computer has no score.
             if fight.fighters[player].computer().is_none() {
                 hud.board.medium_text(program, PLAYERS[player])?;
             }
             hud.board.name(program, player, fight.fighters[player].character.index)?;
+            if fight.is_bonus() {
+                continue;
+            }
             let flip = if player == 0 { FLIPPED } else { 0 };
             let end = (BAR_ENDS_X[player], BARS_Y);
             hud.board.put(BAR_ENDS[player], end, BAR_END, BAR | flip);
@@ -625,21 +693,30 @@ impl Hud {
         }
         self.blink.frame(fight);
         self.update(program, fight)?;
-        if fight.has_ended() {
-            self.advance_ending(program, fight)?;
+        if !fight.has_ended() {
+            return Ok(());
         }
-        Ok(())
+        if let Some(bonus) = &mut self.bonus {
+            bonus.advance_ending(program, &mut self.board, fight)
+        } else {
+            self.advance_ending(program, fight)
+        }
     }
 
     fn update(&mut self, program: &Program, fight: &Fight) -> Result<(), DataError> {
         let mut leads = false;
         for (player, fighter) in fight.fighters.iter().enumerate() {
+            if self.bonus.is_some() && player > 0 {
+                break;
+            }
             let position = (SCORES_X[player], SCORES_Y);
             let font = (SCORE_DIGITS, 12);
             if fighter.computer().is_none() {
                 self.board.number(SCORES[player], position, fighter.score, 7, font, false);
             }
-            self.board.bar(program, player, self.health[player])?;
+            if self.bonus.is_none() {
+                self.board.bar(program, player, self.health[player])?;
+            }
             self.record.best = self.record.best.max(fighter.score);
             leads |= fighter.score == self.record.best;
         }
@@ -651,6 +728,9 @@ impl Hud {
         }
         let time = fight.time_left().into();
         self.board.number(CLOCK, (CLOCK_X, CLOCK_Y), time, 2, (LARGE_DIGITS, 16), true);
+        if let Some(bonus) = &mut self.bonus {
+            bonus.update(program, &mut self.board, fight)?;
+        }
         if self.blink.changed {
             self.board.places[CLOCK..RECORD_NAME].iter_mut().for_each(|it| it.attributes = BLINK);
         }
@@ -745,6 +825,7 @@ impl Hud {
     /// Goes on, after a step of the fight.
     pub fn step(&mut self, program: &Program, fight: &mut Fight) -> Result<(), DataError> {
         match &mut self.sign {
+            _ if fight.is_bonus() => {}
             None => {
                 let pose = Pose::read(program, SIGN)?;
                 self.sign = Some(Sign { timer: pose.duration, pose, phase: SignPhase::Still });
@@ -756,7 +837,12 @@ impl Hud {
         let waiting = self.is_waiting();
         if let Some(banner) = &mut self.banner {
             let Record { battle, round, .. } = self.record;
-            if !banner.step(program, &mut self.board, battle, round, &mut fight.sounds)? {
+            if !banner.step(
+                program,
+                &mut self.board,
+                (battle, round, fight.is_bonus()),
+                &mut fight.sounds,
+            )? {
                 self.banner = None;
             } else if banner.announced {
                 fight.announce();
@@ -764,6 +850,9 @@ impl Hud {
         }
         if waiting && !self.is_waiting() {
             fight.leave_first_place();
+        }
+        if let Some(bonus) = &mut self.bonus {
+            return bonus.step(program, fight);
         }
         if let Some(winner) = &mut self.winner {
             if let 0 | 10 = winner.steps {
@@ -833,12 +922,15 @@ impl Hud {
 
     /// The winner has got all the points: the next round can start.
     pub fn has_ended(&self) -> bool {
-        self.ending == Ending::Done
+        self.bonus.as_ref().map_or(self.ending == Ending::Done, Bonus::has_ended)
     }
 
     /// The points are being counted. The original does not wait for the screen while somebody
     /// holds a button.
     pub fn can_hurry(&self) -> bool {
+        if let Some(bonus) = &self.bonus {
+            return bonus.can_hurry();
+        }
         matches!(
             self.ending,
             Ending::Before { .. } | Ending::Tally(_) | Ending::Counting | Ending::After(_)
@@ -847,7 +939,7 @@ impl Hud {
 
     /// The points are going to the score. The original can take some steps to add them.
     pub fn is_counting(&self) -> bool {
-        self.ending == Ending::Counting
+        self.bonus.as_ref().map_or(self.ending == Ending::Counting, Bonus::is_counting)
     }
 
     /// What has changed in this round.
@@ -889,6 +981,9 @@ impl Hud {
     /// The points of the winner, with the same kind of places. The last ones go in front.
     pub fn tallies(&self, program: &Program) -> Result<Vec<(u8, Drawn)>, DataError> {
         let mut tallies = Vec::new();
+        if let Some(bonus) = &self.bonus {
+            tallies.extend(bonus.prize(program)?);
+        }
         for tally in self.tallies.iter().rev().filter(|tally| tally.steps > 1) {
             let shown = tally.shown;
             let mut codes = vec![LARGE_DIGITS; if shown == 0 { 1 } else { 2 }];

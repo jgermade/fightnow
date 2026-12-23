@@ -368,6 +368,8 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                     shifts: &shifts,
                     ship: ship.as_ref(),
                     camera_y: 2 * lift,
+                    wreck: false,
+                    broken_barrels: None,
                     water: water.as_ref(),
                     drops: &drops,
                     walkers: &walkers,

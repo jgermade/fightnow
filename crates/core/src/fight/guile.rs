@@ -42,8 +42,8 @@ pub(super) const CLOSE_KICK: [u16; 3] = [0, 0x26, 0x28];
 /// The same for the two kicks that need a direction.
 pub(super) const SIDE_KICK: [u16; 3] = [0, 0x33, 0x47];
 
-/// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
-pub(super) const SECOND_POSE: [u16; 2] = [0x1110, 0xEEEF];
+/// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the second one.
+pub(super) const SECOND_POSE: [u16; 3] = [0x1110, 0xEEEF, 0xAAAA];
 
 /// How far a player is in a move that charges.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

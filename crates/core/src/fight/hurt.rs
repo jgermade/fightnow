@@ -1,13 +1,15 @@
 //! What happens to a player after a hit: recoil, falls and dizziness.
 
 use super::{
-    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, effects,
+    DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, barrel, effects,
     fighter::{Action, Style, Wall},
     hit::reaction,
     input, word,
 };
 use crate::{DataError, rom::Program, sound::orders};
 
+/// How long nothing of a bonus stage hurts who gets up.
+const DOWN_SHELTER: u8 = 0x3C;
 /// Action of each reaction, 2 bytes each.
 const REACTION_ACTIONS: u32 = 0x2_B53A;
 /// Displacements of a recoil on the ground: offsets for each strength.
@@ -484,6 +486,7 @@ impl Fighter {
         }
         if in_air {
             self.draw_unthrowable(world)?;
+            self.shelter = barrel::SHELTER;
             self.untouchable = false;
             return self.land_on_feet(world, opponent);
         }
@@ -721,6 +724,7 @@ impl Fighter {
             return Ok(());
         }
         self.state = state(HurtPhase::GetUp);
+        self.shelter = DOWN_SHELTER;
         self.show(world.program, Action::GetUp, 0)
     }
 

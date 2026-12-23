@@ -118,6 +118,18 @@ impl Scene {
             }
         }
 
+        let barrels = |list: &mut Vec<Drawn>, in_front| {
+            let mut all = fight.barrels().filter(|one| one.is_visible(wide));
+            all.try_for_each(|one| {
+                if one.in_front == in_front {
+                    let sprite = Sprite::read(program, one.pose.sprite)?;
+                    let at = Placement::screen(one.position(), (camera.x, camera.y));
+                    let placement = Placement { flip: one.faces_right().into(), wide, ..at };
+                    list.push(sprite.draw(&one.pose, &placement));
+                }
+                Ok(())
+            })
+        };
         let mut back = Vec::new();
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
@@ -134,6 +146,9 @@ impl Scene {
         for player in order {
             effects(&mut back, Layer::Player(player), 0..u8::MAX)?;
             let fighter = &fight.fighters[player];
+            if fighter.absent {
+                continue;
+            }
             // When the ground shakes, those in the air do not.
             let shake = |airborne| if airborne { fight.shake_height() } else { 0 };
             let (x, y) =
@@ -142,10 +157,20 @@ impl Scene {
             draw_claw(program, fighter, (from(fighter.has_claw_in_air()), wide), &mut back)?;
             draw_fighter(program, fighter, (from(fighter.airborne), wide), &mut back)?;
         }
-        for fighter in &fight.fighters {
-            draw_shadow(program, fighter, (camera, wide), &mut back)?;
+        barrels(&mut back, true)?;
+        for fighter in fight.fighters.iter().filter(|one| !one.absent && !one.shadow_hidden) {
+            let x = if fight.is_bonus() { fighter.shadow_x } else { fighter.pixel_x() };
+            draw_shadow(program, (fighter, x), (camera, wide), &mut back)?;
         }
-        effects(&mut back, Layer::Back, 0..u8::MAX)?;
+        effects(&mut back, Layer::Back, STAGE_END..u8::MAX)?;
+        back.extend(props(Depth::Thrower)?);
+        effects(&mut back, Layer::Back, 0..STAGE_END)?;
+        barrels(&mut back, false)?;
+        if let Some(car) = fight.car().filter(|car| car.is_visible()) {
+            let sprite = Sprite::read(program, car.pose.sprite)?;
+            let at = Placement::screen(car.position(), (camera.x, camera.y));
+            back.push(sprite.draw(&car.pose, &Placement { wide, ..at }));
+        }
         for one in fight.crates().rev().filter(|one| one.is_visible(wide)) {
             let (x, y) = one.position();
             let x = match one.line() {
@@ -229,7 +254,7 @@ fn draw_claw(
 
 fn draw_shadow(
     program: &Program,
-    fighter: &Fighter,
+    (fighter, x): (&Fighter, i16),
     (camera, wide): (&Camera, bool),
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
@@ -238,7 +263,7 @@ fn draw_shadow(
     let placement = Placement {
         flip: fighter.faces_right.into(),
         wide,
-        ..Placement::screen((fighter.pixel_x(), Fighter::GROUND), (camera.x, camera.y))
+        ..Placement::screen((x, Fighter::GROUND), (camera.x, camera.y))
     };
     list.push(sprite.draw(&shadow, &placement));
     Ok(())

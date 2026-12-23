@@ -70,7 +70,7 @@ mod tests {
             shaking: false,
             in_bath: false,
         };
-        let (mut bats, mut effects, mut rng) = (Bats::New, Effects::new(3), Rng::POWER_ON);
+        let (mut bats, mut effects, mut rng) = (Bats::New, Effects::new(3, true), Rng::POWER_ON);
         let mut heights = Vec::new();
         let mut most = 0;
         for _ in 0..3000 {

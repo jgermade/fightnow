@@ -417,6 +417,21 @@ pub struct Fighter {
     pub(super) lost_with_hit: bool,
     /// Without that pause, because it was a throw.
     pub(super) grip_ended: bool,
+    /// The room that they take in some of the bonus stages, by character.
+    pub(super) narrow: Option<i16>,
+    /// Nobody is there, in a bonus stage.
+    pub(crate) absent: bool,
+    /// The car holds them, and it did when they came down on it.
+    pub(super) held: bool,
+    pub(super) held_before: bool,
+    /// It pushes them away.
+    pub(super) pushed: bool,
+    /// It is not seen over the car.
+    pub(crate) shadow_hidden: bool,
+    /// Steps in which nothing of a bonus stage can hurt them.
+    pub(super) shelter: u8,
+    /// Where the shadow is in a bonus stage, whose things push the player after it is placed.
+    pub(crate) shadow_x: i16,
     /// Their part of the scene after a round is over.
     pub(super) scene_ended: bool,
     /// Number of the attack that is hitting the player, or 0. Each one hits once.
@@ -552,6 +567,14 @@ impl Fighter {
             slows_down: false,
             lost_with_hit: false,
             grip_ended: false,
+            narrow: None,
+            absent: false,
+            held: false,
+            held_before: false,
+            pushed: false,
+            shadow_hidden: false,
+            shelter: 0,
+            shadow_x: 0,
             scene_ended: false,
             hit_by: 0,
             hitstop: 0,
@@ -680,7 +703,9 @@ impl Fighter {
         let down = held & input::DOWN != 0;
         let up = held & input::UP != 0;
         let sideways = held & (input::LEFT | input::RIGHT) != 0;
-        if self.pixel_y() != Self::GROUND || (!down && (up || (sideways && self.wall.is_none()))) {
+        if self.pixel_y() != Self::GROUND
+            || (!down && (up || (sideways && self.wall.is_none() && !self.pushed)))
+        {
             (self.still_timer, self.stands_still) = (0, false);
             return Ok(());
         }
@@ -845,6 +870,13 @@ impl Fighter {
             return self.crouch(world, opponent);
         } else if self.act_standing(world, opponent)? {
             return Ok(());
+        }
+        if core::mem::take(&mut self.held_before) {
+            self.held_before = self.held;
+            if !self.held {
+                // They walked out of the car (`0x2AA62`).
+                return self.drop_down(world);
+            }
         }
         if self.direction != self.shown_direction {
             self.shown_direction = self.direction;
@@ -1117,6 +1149,7 @@ impl Fighter {
                 if self.pose_mark() == 0 {
                     self.state = State::Jump(JumpPhase::Air);
                     self.airborne = true;
+                    self.held_before = false;
                 }
                 Ok(())
             }
@@ -1219,6 +1252,10 @@ impl Fighter {
 
     /// Stops a fall at the ground. Only the whole part of the height is corrected.
     pub(super) fn touches_ground(&mut self) -> bool {
+        if self.held {
+            self.held_before = true;
+            return true;
+        }
         let touches = self.pixel_y() < Self::GROUND;
         if touches {
             self.set_pixel_y(Self::GROUND);

@@ -278,6 +278,7 @@ impl Fighter {
         };
         let boxes = &opponent.pose.boxes[..=BoxKind::Weak as usize];
         if self.throw_wait > 0
+            || opponent.absent
             || !ready(self)
             || !ready(opponent)
             || matches!(opponent.state, State::Thrown(_))

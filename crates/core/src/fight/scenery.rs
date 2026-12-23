@@ -56,6 +56,21 @@ pub struct Shown<'a> {
     pub noticed: [bool; 2],
     /// How high the camera was in the turn of the stage.
     pub camera_y: i16,
+    /// The car is a wreck, and the first layer shows what is left of it.
+    pub wreck: bool,
+    /// For the board of the barrels.
+    pub broken_barrels: Option<BrokenBarrels>,
+}
+
+/// What the board of the barrels shows.
+#[derive(Debug, Clone, Copy)]
+pub struct BrokenBarrels {
+    /// Those that each player has broken.
+    pub broken: [u8; 2],
+    /// One has jumped from the shelf.
+    pub jumped: bool,
+    /// The digits blink with it.
+    pub clock: u8,
 }
 
 /// See the [module](self).

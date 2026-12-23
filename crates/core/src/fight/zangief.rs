@@ -62,8 +62,8 @@ const HIGHEST_SOUND: u16 = 0x27;
 pub(super) const SIDE_SHOUT: u16 = 0x46;
 pub(super) const SHOUT: u16 = 0x47;
 
-/// Poses after winning one and two rounds: which of 16 random numbers choose the first one.
-const FIRST_POSE: [u16; 2] = [0x1044, 0xEFBB];
+/// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the first one.
+const FIRST_POSE: [u16; 3] = [0x1044, 0xEFBB, 0x5555];
 
 /// Actions that are not at the same place as those of Ryu.
 #[derive(Clone, Copy)]

@@ -13,6 +13,8 @@ const STEPS: u8 = 0xF0;
 const BY_TIME: u16 = 3;
 const BY_THROW: u16 = 2;
 const HIGHEST: u16 = 0xFF;
+/// For breaking everything in a bonus stage.
+const PRAISE: u16 = 8;
 
 /// What is looked at after a round: how much each count is worth, up to a number of them.
 const PRESSES: (u32, u32, u16) = (0x4220, 0x3D, 4);
@@ -254,6 +256,11 @@ impl Fight {
         self.rank
     }
 
+    /// Who breaks everything in a bonus stage plays well (`0x4482`).
+    pub(crate) fn praise(&mut self, program: &Program) -> Result<(), DataError> {
+        self.rank.as_mut().map_or(Ok(()), |rank| rank.up(program, PRAISE))
+    }
+
     /// To go on from another round, or for the comparison with the original.
     pub fn rank_mut(&mut self) -> Option<&mut Rank> {
         self.rank.as_mut()
@@ -269,6 +276,10 @@ impl Fight {
         let (Some(mut rank), Some(outcome)) = (self.rank, self.outcome) else {
             return Ok(self.rank);
         };
+        // The bonus stages do not say how well anybody fights (`0x42B2`).
+        if self.bonus.is_some() {
+            return Ok(Some(rank));
+        }
         rank.end_round(program, self, outcome)?;
         match won {
             Some(true) => rank.beat(program, &mut self.rng)?,
@@ -283,6 +294,7 @@ impl Fight {
         if let Some(rank) = &mut self.rank
             && !self.ended
             && !self.waiting
+            && self.bonus.is_none()
         {
             rank.advance(program)?;
         }
@@ -298,6 +310,7 @@ impl Fight {
         if let Some(rank) = &mut self.rank
             && !self.ended
             && !self.waiting
+            && self.bonus.is_none()
         {
             rank.presses = rank.presses.saturating_add(pressed.into());
         }
@@ -305,7 +318,7 @@ impl Fight {
 
     /// Adds what both have done to the rank, and tells it to the computer.
     pub(super) fn update_rank(&mut self, program: &Program) -> Result<(), DataError> {
-        let Some(rank) = &mut self.rank else {
+        let Some(rank) = self.rank.as_mut().filter(|_| self.bonus.is_none()) else {
             self.fighters.iter_mut().for_each(|fighter| fighter.tally = Tally::default());
             return Ok(());
         };

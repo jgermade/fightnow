@@ -60,8 +60,8 @@ const HOLD_PAUSE: u8 = 12;
 const EFFORTS: (i16, i16) = (0x23, 0x0C);
 const EFFORT_CHANGES: (u32, u32) = (0x3B36, 0x3B56);
 
-/// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
-const SECOND_POSE: [u16; 2] = [0x0007, 0xFFF8];
+/// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the second one.
+const SECOND_POSE: [u16; 3] = [0x0007, 0xFFF8, 0x00FF];
 
 /// What the original keeps for these moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

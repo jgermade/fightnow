@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     DataError,
+    animation::Pose,
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
     rom::Program,
@@ -47,7 +48,7 @@ const PULLS: u8 = 0x17;
 /// Steps after an electric shock, or a hit like it, without another one.
 const SHOCK_WAIT: u8 = 18;
 /// Pause of a hit for both players.
-const HITSTOP: u8 = 14;
+pub(super) const HITSTOP: u8 = 14;
 /// Reduces the damage when there is little health left.
 const LAST_HEALTH: u32 = 0x9_390C;
 /// Which guards stop each attack.
@@ -237,6 +238,86 @@ pub(super) fn test_projectile(
         victim: victim.player.into(),
         slows_down: victim.slows_down,
     }))
+}
+
+/// The attack of a pose, if it has one.
+pub(super) fn attack_of(
+    program: &Program,
+    boxes: BoxTable,
+    pose: &Pose,
+) -> Result<Option<(CollisionBox, AttackEffect)>, DataError> {
+    let index = pose.boxes[BoxKind::Attack as usize];
+    Ok(boxes.get(program, BoxKind::Attack, index)?.zip(boxes.attack(program, index)?))
+}
+
+/// Where an attack touches something.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Blow {
+    /// The box: head, body or legs.
+    pub part: u8,
+    /// The point between both boxes.
+    pub at: (i16, i16),
+}
+
+/// Tests an attack against something that is not a player (`0x7E23A`).
+pub(super) fn blow(
+    program: &Program,
+    attack: (Anchor, CollisionBox),
+    (at, boxes, pose): (Anchor, BoxTable, &Pose),
+) -> Result<Option<Blow>, DataError> {
+    let own = |kind: BoxKind| boxes.get(program, kind, pose.boxes[kind as usize]);
+    let own = [own(BoxKind::Head)?, own(BoxKind::Body)?, own(BoxKind::Legs)?];
+    let touch = |own: Option<CollisionBox>| {
+        own.and_then(|own| overlap(attack, (at, own))).map(|(_, y)| y.abs())
+    };
+    let Some(part) = place(own.map(touch)) else { return Ok(None) };
+    let (one, two) = (center(attack), own[usize::from(part)].map(|own| center((at, own))));
+    let two = two.unwrap_or(one);
+    let at = (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1));
+    Ok(Some(Blow { part, at }))
+}
+
+/// The same, but only the first time that each attack touches it. `last` is its number.
+pub(super) fn first_blow(
+    program: &Program,
+    last: &mut u8,
+    (at, attack): (Anchor, Option<(CollisionBox, AttackEffect)>),
+    target: (Anchor, BoxTable, &Pose),
+) -> Result<Option<(Blow, AttackEffect)>, DataError> {
+    let Some((area, effect)) = attack else {
+        *last = 0;
+        return Ok(None);
+    };
+    if effect.id == *last {
+        return Ok(None);
+    }
+    let blow = blow(program, (at, area), target)?;
+    *last = if blow.is_some() { effect.id } else { 0 };
+    Ok(blow.map(|blow| (blow, effect)))
+}
+
+/// Tests something that is not a player against one, without guards or random numbers (`0x7D6BE`).
+/// Returns where it touches.
+pub(super) fn bump(
+    program: &Program,
+    (at, (area, effect)): (Anchor, (CollisionBox, AttackEffect)),
+    victim: &mut Fighter,
+) -> Result<Option<Blow>, DataError> {
+    let boxes = BoxTable::for_character(program, victim.character.index)?;
+    let blow = blow(program, (at, area), (victim.anchor(), boxes, &victim.pose))?;
+    if let Some(Blow { part, .. }) = blow {
+        victim.hitstop = HITSTOP;
+        victim.hit_to_right = at.faces_right;
+        victim.hit_from_far = true;
+        victim.health -= 1;
+        victim.blocked = false;
+        victim.next_impact = Impact {
+            reaction: reaction(&effect, part, victim),
+            strength: effect.strength,
+            special: is_special(&effect, victim),
+        };
+    }
+    Ok(blow)
 }
 
 /// What the damage depends on, of who hits.

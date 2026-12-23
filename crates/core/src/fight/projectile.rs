@@ -10,7 +10,7 @@ use super::{
 use crate::{
     DataError,
     animation::Pose,
-    boxes::{BoxKind, BoxTable},
+    boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
     rom::Program,
     sound::orders::Asked,
@@ -156,6 +156,19 @@ impl Projectile {
         }
     }
 
+    /// Its attack.
+    pub(super) fn attack(
+        &self,
+        program: &Program,
+    ) -> Result<Option<(CollisionBox, AttackEffect)>, DataError> {
+        hit::attack_of(program, BoxTable::at(self.shape().boxes), &self.pose)
+    }
+
+    /// It has hit something that is not a player.
+    pub(super) fn end(&mut self) {
+        self.stop = Some(Stop::Hit);
+    }
+
     /// What is seen where it ends.
     pub(super) fn spark(&self) -> u8 {
         if matches!(self.shot, Shot::Fire | Shot::Flame | Shot::Tiger { .. }) {
@@ -283,6 +296,10 @@ impl Projectiles {
         self.iter().find(|one| one.owner == player && one.phase != Phase::Gone)
     }
 
+    pub fn of_mut(&mut self, player: u8) -> Option<&mut Projectile> {
+        self.places.iter_mut().flatten().find(|one| one.owner == player && one.is_flying())
+    }
+
     pub fn throw(&mut self, owner: &Fighter) {
         let guile = owner.character.style == Style::Guile;
         self.shoot(owner, if guile { Shot::SonicBoom } else { Shot::Fireball });
@@ -336,6 +353,7 @@ impl Projectiles {
                             (one.stop, other.stop) = (Some(Stop::Clash), Some(Stop::Clash));
                         }
                     } else if !throwing
+                        && !fighters[usize::from(opponent)].absent
                         && let Some(hit) =
                             one.hits(program, &mut fighters[usize::from(opponent)], rng)?
                     {

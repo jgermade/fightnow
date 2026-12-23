@@ -4,10 +4,13 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+mod barrel;
 mod bath;
 mod bats;
 mod blanka;
+mod bonus;
 mod bosses;
+mod car;
 mod casino;
 mod chun_li;
 mod cpu;
@@ -34,6 +37,9 @@ mod victory;
 mod zangief;
 
 pub use bath::{Droplet, Water};
+use bonus::Bonus;
+pub use bonus::is_bonus;
+pub use car::Car;
 pub use casino::Walker;
 pub use cpu::Skill;
 pub use crates::Crate;
@@ -47,7 +53,7 @@ pub use fighter::{
 pub use motion::Motion;
 pub use projectile::Projectile;
 use scenery::Scenery;
-pub use scenery::{Performer, Shown};
+pub use scenery::{BrokenBarrels, Performer, Shown};
 pub use special::{Special, SpecialPhase};
 
 use effects::{Effects, Kind, Surroundings};
@@ -159,6 +165,8 @@ struct World<'a> {
     slow_motion: SlowMotion,
     /// See [`Fight::wins`].
     wins: u8,
+    /// In a bonus stage, whether everything was broken.
+    perfect: Option<bool>,
 }
 
 /// What M. Bison does with his cape before the fight.
@@ -194,16 +202,20 @@ impl World<'_> {
 
     /// Somebody falls with all their weight (`0x1DB30`).
     fn shake_ground(&mut self) {
-        if self.quake.is_none()
-            && let Some(place) = self.effects.take_place()
-        {
-            *self.quake = Some(Quake::default());
-            self.effects.put(place, Effect::hidden(Kind::Quake, 0));
-        }
+        start_quake(self.quake, self.effects);
     }
 
     fn sideways(&self) -> bool {
         self.buttons.held & (input::LEFT | input::RIGHT) != 0
+    }
+}
+
+fn start_quake(quake: &mut Option<Quake>, effects: &mut Effects) {
+    if quake.is_none()
+        && let Some(place) = effects.take_place()
+    {
+        *quake = Some(Quake::default());
+        effects.put(place, Effect::hidden(Kind::Quake, 0));
     }
 }
 
@@ -292,13 +304,15 @@ impl Clock {
     /// The first second is longer than the others. None of them is a real one.
     const START: Self = Self { seconds: 99, frames: 40, ended: false };
     const FRAMES: u8 = 30;
+    /// In the bonus stages all are like the first one (`0x7FE0`).
+    const BONUS: Self = Self { seconds: 40, frames: 40, ended: false };
 
-    fn advance(&mut self) {
+    fn advance(&mut self, frames: u8) {
         self.frames -= 1;
         if self.frames > 0 {
             return;
         }
-        self.frames = Self::FRAMES;
+        self.frames = frames;
         if self.seconds == 0 {
             self.ended = true;
         } else {
@@ -335,6 +349,8 @@ pub struct Fight {
     pub wins: [u8; 2],
     /// The players cannot move yet. The stick movements that they start already count.
     pub waiting: bool,
+    /// What there is instead of an opponent.
+    bonus: Option<Bonus>,
     entrance: Entrance,
     /// See [`Fight::has_blue_flames`].
     blue_flames: bool,
@@ -401,10 +417,16 @@ impl Fight {
             clock: 0,
             wins: [0; 2],
             waiting: false,
+            bonus: bonus::is_bonus(stage).then(|| Bonus::new(stage)),
             entrance: Entrance::Waiting,
             blue_flames: false,
             rank: None,
-            time: Clock::START,
+            time: match stage {
+                // There it counts them.
+                stage::BARRELS => Clock { seconds: barrel::ALL, ..Clock::BONUS },
+                _ if bonus::is_bonus(stage) => Clock::BONUS,
+                _ => Clock::START,
+            },
             outcome: None,
             ended: false,
             shaken: false,
@@ -415,7 +437,7 @@ impl Fight {
             contact: Contact::default(),
             camera_rest: 0,
             hold: 0,
-            effects: Effects::new(places),
+            effects: Effects::new(places, !bonus::is_bonus(stage)),
             stage,
             crates: None,
             scenery: None,
@@ -427,7 +449,11 @@ impl Fight {
             sounds: Asked::default(),
         };
         fight.fighters[1].player = 1;
-        fight.measure();
+        if fight.bonus.is_some() {
+            fight.prepare_bonus();
+        } else {
+            fight.measure();
+        }
         fight
     }
 
@@ -479,7 +505,15 @@ impl Fight {
     pub fn shown(&self) -> Shown<'_> {
         let shown = self.scenery.as_ref().map(Scenery::shown).unwrap_or_default();
         let [broken, noticed] = self.effects.broken_lamps();
-        Shown { camera_y: self.stage_camera_y, broken, noticed, ..shown }
+        let wreck = self.stage == stage::CAR && self.is_perfect();
+        let barrels = self.bonus.as_ref().and_then(|bonus| bonus.barrels.as_ref());
+        let broken_barrels = barrels.map(|all| BrokenBarrels {
+            broken: all.broken,
+            jumped: all.jumped,
+            clock: self.clock.wrapping_sub(1),
+        });
+        let camera_y = self.stage_camera_y;
+        Shown { camera_y, broken, noticed, wreck, broken_barrels, ..shown }
     }
 
     /// The projectiles in the air.
@@ -529,10 +563,19 @@ impl Fight {
     pub fn starts_step(&mut self) -> bool {
         if self.outcome.is_none() {
             if !self.waiting {
-                self.time.advance();
-                self.decide();
+                if self.bonus.is_some() {
+                    if self.stage != stage::BARRELS {
+                        self.time.advance(Clock::BONUS.frames);
+                    }
+                    self.decide_bonus();
+                } else {
+                    self.time.advance(Clock::FRAMES);
+                    self.decide();
+                }
             }
-        } else if !self.ended && self.fighters.iter().all(|fighter| fighter.scene_ended) {
+        } else if !self.ended
+            && self.fighters.iter().all(|fighter| fighter.scene_ended || fighter.absent)
+        {
             // This frame has a step, even in slow motion (`0x8040`).
             self.ended = true;
             return true;
@@ -573,6 +616,11 @@ impl Fight {
         self.time.seconds
     }
 
+    /// The same, with the frames until the next second.
+    pub fn time_and_frames(&self) -> (u8, u8) {
+        (self.time.seconds, self.time.frames)
+    }
+
     /// The round ended because the time did.
     pub fn is_time_over(&self) -> bool {
         self.time.ended
@@ -602,9 +650,18 @@ impl Fight {
         Some(place)
     }
 
+    /// Moves what took a place, with 16 fractional bits, and returns where it is. A place keeps the fraction
+    /// of who had it before.
+    pub(crate) fn move_text(&mut self, place: u8, (x, y): (i32, i32)) -> (i16, i16) {
+        let Some(at) = self.effects.position_mut(place) else { return (0, 0) };
+        *at.0 += x;
+        *at.1 += y;
+        ((*at.0 >> 16) as i16, (*at.1 >> 16) as i16)
+    }
+
     /// `ROUND` leaves the first place, which it took before the stage.
     pub(crate) fn leave_first_place(&mut self) {
-        self.effects.leave_place(effects::STAGE_END);
+        self.effects.leave_place(effects::STAGE_END + u8::from(self.is_bonus()));
     }
 
     /// Leaves it, in the next step.
@@ -675,6 +732,7 @@ impl Fight {
             let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
             one.step(program, (self.stage, self.camera.x), &mut self.fighters, shown)?;
         }
+        self.step_bonus(program)?;
         self.clock = self.clock.wrapping_add(1);
         for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
             self.slow_motion.expected |= fighter.slows_down && !asked;
@@ -725,11 +783,11 @@ impl Fight {
         }
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
-        } else {
+        } else if self.stage != stage::CAR {
             self.camera.follow(&self.fighters, throwing || self.shaken);
         }
         self.health = [0, 1].map(|i| self.fighters[i].health);
-        if !throwing && !self.ended {
+        if !throwing && !self.ended && self.bonus.is_none() {
             let [one, two] = &mut self.fighters;
             if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {
                 self.sounds.push(hit.sound);
@@ -787,6 +845,11 @@ impl Fight {
             self.contact.touching = false;
             return Ok(());
         }
+        if self.bonus.is_some() {
+            self.face_stick(buttons);
+            self.measure_bonus();
+            return Ok(());
+        }
         self.update_order();
         self.contact.moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
         let [one, two] = &mut self.fighters;
@@ -802,6 +865,9 @@ impl Fight {
         buttons: [Buttons; 2],
         index: usize,
     ) -> Result<(), DataError> {
+        if self.fighters[index].absent {
+            return Ok(());
+        }
         let mut world = World {
             program,
             rng: &mut self.rng,
@@ -826,7 +892,16 @@ impl Fight {
             clock: self.clock,
             slow_motion: self.slow_motion,
             wins: self.wins[index],
+            perfect: self.bonus.as_ref().map(|bonus| bonus.perfect),
         };
+        if world.perfect.is_some() {
+            let fighter = &mut self.fighters[index];
+            fighter.shelter = fighter.shelter.saturating_sub(1);
+            if fighter.health != fighter.settled_health {
+                // Here it only says that something has hit them (`0x2ABC4`).
+                fighter.health = fighter.settled_health ^ 1;
+            }
+        }
         let [one, two] = &mut self.fighters;
         let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
         fighter.step(&mut world, opponent)?;
