@@ -64,6 +64,29 @@ pub(super) const LARGE_SPLINTERS: [LargeSplinter; 4] = [
     LargeSplinter { shape: 6, from: (-0x30, 0x10), speed: (0x300, 0x500), behind: true },
 ];
 
+/// The pieces of the signs of Ryu's stage (`0x11AC2`): how many they are, their poses, and lists of their velocity
+/// and of how far from the sign they start. They fall for some steps, and then blink for some more.
+pub(super) const PLANKS: u8 = 4;
+const PLANK_POSES: u32 = 0x1_1B9E;
+const PLANK_NUMBERS: [u32; 4] = [0x1_1B54, 0x1_1B5C, 0x1_1B64, 0x1_1B6C];
+const PLANK_STEPS: u8 = 25;
+const PLANK_BLINKS: u8 = 30;
+
+/// The bats of Ryu's stage (`0x110C8`): their poses, where they can start, and what they do: how many steps, how far
+/// down in each one, with 16 fractional bits, and the number of the pose.
+const BAT_POSES: u32 = 0x1_12BA;
+const BAT_STARTS: [u32; 2] = [0x1_1122, 0x1_1132];
+const BAT_LINE: u16 = 0xF;
+const BAT_MOVES: [(u8, i32, u8); 7] = [
+    (0x20, 0x4000, 0),
+    (0x10, 0x8000, 1),
+    (0x18, 0x1_0000, 2),
+    (0x80, 0, 3),
+    (0x10, -0x1_0000, 2),
+    (8, -0x1_0000, 1),
+    (0x10, -0x8000, 0),
+];
+
 /// One of them.
 pub(super) struct LargeSplinter {
     shape: u8,
@@ -137,6 +160,18 @@ pub(super) enum Kind {
     /// everything was when it was decided if they are seen.
     Rider {
         body: Option<u8>,
+        seen: Seen,
+    },
+    /// A piece of a sign, with the steps that it has left.
+    Plank {
+        number: u8,
+        velocity: (i16, i16),
+        steps: u8,
+    },
+    /// A bat, which does [these things](BAT_MOVES).
+    Bat {
+        does: u8,
+        steps: u8,
         seen: Seen,
     },
     /// Steps before it starts, for those who slide.
@@ -279,6 +314,18 @@ impl Effect {
         Self { layer: if behind { Layer::Stage } else { Layer::Front }, ..one }
     }
 
+    /// A piece of a sign.
+    pub(super) fn plank(number: u8, at: (i16, i16)) -> Self {
+        let kind = Kind::Plank { number, velocity: (0, 0), steps: 0 };
+        Self { layer: Layer::Stage, ..Self::new(kind, 0, at, false) }
+    }
+
+    /// A bat.
+    pub(super) fn bat() -> Self {
+        let kind = Kind::Bat { does: 0, steps: 0, seen: Seen::default() };
+        Self { layer: Layer::Stage, ..Self::new(kind, 0, (0, 0), false) }
+    }
+
     /// A bicycle, with the place of who is on it, or that somebody.
     pub(super) fn rider(body: Option<u8>, to_right: bool, palette: u16) -> Self {
         let kind = Kind::Rider { body, seen: Seen::default() };
@@ -288,7 +335,16 @@ impl Effect {
 
     /// If it is in a line of the floor, which one, and where it was in its last step.
     pub(crate) fn line(&self) -> Option<(u16, Seen)> {
-        if let Kind::Rider { seen, .. } = self.kind { Some((RIDER_LINE, seen)) } else { None }
+        match self.kind {
+            Kind::Rider { seen, .. } => Some((RIDER_LINE, seen)),
+            Kind::Bat { seen, .. } => Some((BAT_LINE, seen)),
+            _ => None,
+        }
+    }
+
+    /// It does not move when the ground shakes.
+    pub fn is_steady(&self) -> bool {
+        matches!(self.kind, Kind::Bat { .. })
     }
 
     /// Like the original, it keeps the fractions.
@@ -516,6 +572,57 @@ impl Effect {
                 self.kind = Kind::Splinter { number, velocity, floor, steps: steps - 1 };
                 self.visible = !(clock ^ place_number).is_multiple_of(2);
             }
+            (Phase::New, Kind::Plank { number, steps: 0, .. }) => {
+                self.show(program, PLANK_POSES, number)?;
+                self.kind = Kind::Plank { number, velocity: (0, 0), steps: 1 };
+            }
+            (Phase::New, Kind::Plank { number, .. }) => {
+                let of = PLANK_NUMBERS.map(|list| word(program, list + 2 * u32::from(number)));
+                let [speed_x, speed_y, x, y] = of;
+                self.move_pixels((x? as i16, y? as i16));
+                let velocity = (speed_x? as i16, speed_y? as i16);
+                self.kind = Kind::Plank { number, velocity, steps: PLANK_STEPS + PLANK_BLINKS };
+                self.phase = Phase::Moving;
+                self.visible = true;
+            }
+            (Phase::Moving, Kind::Plank { number, mut velocity, steps }) => {
+                let steps = steps - 1;
+                if steps == 0 {
+                    self.phase = Phase::Ending;
+                }
+                velocity.1 -= SPLINTER_GRAVITY;
+                self.x += i32::from(velocity.0) << 8;
+                self.y += i32::from(velocity.1) << 8;
+                self.kind = Kind::Plank { number, velocity, steps };
+                self.visible = steps > PLANK_BLINKS || steps.is_multiple_of(2);
+            }
+            (Phase::New, Kind::Bat { .. }) => {
+                let number = u32::from(rng.next() & 0x1E);
+                let at = BAT_STARTS.map(|list| word(program, list + number));
+                self.place_at((at[0]? as i16, at[1]? as i16));
+                self.show(program, BAT_POSES, BAT_MOVES[0].2)?;
+                self.kind = Kind::Bat { does: 0, steps: BAT_MOVES[0].0, seen: Seen::default() };
+                self.phase = Phase::Moving;
+            }
+            (Phase::Moving, Kind::Bat { mut does, steps, .. }) => {
+                let mut steps = steps - 1;
+                if steps > 0 {
+                    self.y -= BAT_MOVES[usize::from(does)].1;
+                    self.animate(program)?;
+                    self.visible = true;
+                } else {
+                    does += 1;
+                    if let Some(&(all, _, pose)) = BAT_MOVES.get(usize::from(does)) {
+                        steps = all;
+                        self.show(program, BAT_POSES, pose)?;
+                    } else {
+                        self.phase = Phase::Ending;
+                    }
+                }
+                let seen = Seen { x: self.pixel_x(), camera: camera.x };
+                self.kind = Kind::Bat { does, steps, seen };
+                return Ok(true);
+            }
             (Phase::New, Kind::Rider { body, .. }) => {
                 let start = if self.faces_right { RIDER_STARTS.0 } else { RIDER_STARTS.1 };
                 self.place_at((camera.x + start, RIDER_HEIGHT));
@@ -674,6 +781,18 @@ impl Effects {
     pub fn riders(&self) -> usize {
         let is_rider = |effect: &Effect| matches!(effect.kind, Kind::Rider { body: Some(_), .. });
         self.placed.iter().filter(|(_, effect)| is_rider(effect)).count()
+    }
+
+    /// Whether the ground shakes before the turn of the stage.
+    pub fn quakes_first(&self) -> bool {
+        let quakes =
+            |(place, effect): &(u8, Effect)| *place < STAGE_END && effect.kind == Kind::Quake;
+        self.placed.iter().any(quakes)
+    }
+
+    /// How many bats there are.
+    pub fn bats(&self) -> usize {
+        self.placed.iter().filter(|(_, effect)| matches!(effect.kind, Kind::Bat { .. })).count()
     }
 
     /// Advances one step what is in some of the places.
@@ -871,6 +990,29 @@ mod tests {
             step(&mut effects, &program, &fighters, 448);
         }
         assert!(effects.placed[0].1.pixel_x() > 600);
+    }
+
+    #[test]
+    fn a_plank_falls_and_then_blinks() {
+        let mut data = vec![0; 0x2_0000];
+        // The second one goes to the right and up, from 8 pixels to the right.
+        for (list, word) in PLANK_NUMBERS.into_iter().zip([0x100u16, 0x400, 8, 0]) {
+            data[list as usize + 2..][..2].copy_from_slice(&word.to_be_bytes());
+        }
+        let program = Program::new(data);
+        let fighters = Fight::new([fighter::TEST; 2], stage::RYU, Rng::POWER_ON).fighters;
+        let mut effects = Effects::new(3);
+        effects.push(Effect::plank(1, (600, 50)));
+        assert_eq!(step(&mut effects, &program, &fighters, 448), None);
+        let seen: Vec<_> = core::iter::from_fn(|| {
+            let seen = step(&mut effects, &program, &fighters, 448).map(|(x, ..)| x);
+            (!effects.placed.is_empty()).then_some(seen)
+        })
+        .collect();
+        assert_eq!(seen.len(), 1 + usize::from(PLANK_STEPS + PLANK_BLINKS));
+        let last = usize::from(PLANK_STEPS);
+        assert_eq!((seen[0], seen[last]), (Some(608), Some(608 + 25)));
+        assert_eq!(seen[last + 1..last + 4], [None, Some(608 + 27), None]);
     }
 
     #[test]

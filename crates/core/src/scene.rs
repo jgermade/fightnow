@@ -87,7 +87,8 @@ impl Scene {
                     Some((line, seen)) => stage.on_line(effect.pixel_x(), line, seen, wide),
                 };
                 let Some(x) = x else { return Ok(()) };
-                draw_effect(program, effect, x, (camera, wide), list)
+                let shake = if effect.is_steady() { fight.shake_height() } else { 0 };
+                draw_effect(program, effect, (x, effect.pixel_y() + shake), (camera, wide), list)
             })
         };
         let mut winner = hud.winner(program)?;
@@ -207,7 +208,7 @@ fn draw_shadow(
 fn draw_effect(
     program: &Program,
     effect: &Effect,
-    x: i16,
+    at: (i16, i16),
     (camera, wide): (&Camera, bool),
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
@@ -217,7 +218,7 @@ fn draw_effect(
         flip: effect.faces_right().into(),
         palette: effect.palette(),
         wide,
-        ..Placement::screen((x, effect.pixel_y()), (camera.x, camera.y))
+        ..Placement::screen(at, (camera.x, camera.y))
     };
     list.push(sprite.draw(pose, &placement));
     Ok(())

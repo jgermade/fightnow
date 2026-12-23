@@ -48,6 +48,8 @@ const CHEERING: u32 = 0xFF_8AE1;
 const ELEPHANTS: [u32; 4] = [0xFF_CBCA, 0xFF_CC8A, 0xFF_CD4A, 0xFF_CE0A];
 const KIND: u32 = 0x20;
 const ELEPHANT: u8 = 7;
+/// What goes up with the camera in Ryu's stage, and its place.
+const RISING: (u32, i16) = (0xFF_CF8A, 124);
 /// The ship of Ken's stage.
 const SHIP: u32 = 0xFF_C74A;
 /// The things of Chun-Li's stage with a place at random, and where they would be without it.
@@ -262,7 +264,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let mut last_step = None;
     for frame in frames {
         let step = frame.u8(STEP);
-        let steps = if number == stage::BLANKA {
+        let steps = if matches!(number, stage::BLANKA | stage::RYU) {
             // The wind moves the sky at the end of every step. A frame can be in the middle of one,
             // when the counter has already changed.
             (frame.u32(SKY) as i32 - stage.state().sky_x).max(0) as usize / WIND
@@ -278,6 +280,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
         }
         let ship = if number == stage::KEN { frame.u32(SHIP + 0x1A) } else { 0 };
         let ship = if ship == 0 { None } else { Some(Pose::read(&rom.program, ship)?) };
+        let lift = if number == stage::RYU { frame.i16(RISING.0 + 10) - RISING.1 } else { 0 };
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
@@ -286,7 +289,12 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                 camera,
                 frame.u8(QUAKE) != 0,
                 frame.u8(CHEERING) != 0,
-                Shown { performers: &performers, shifts: &shifts, ship: ship.as_ref() },
+                Shown {
+                    performers: &performers,
+                    shifts: &shifts,
+                    ship: ship.as_ref(),
+                    camera_y: 2 * lift,
+                },
             )?;
         }
         last_step = Some(step);

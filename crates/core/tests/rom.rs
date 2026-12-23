@@ -108,8 +108,8 @@ fn the_scene_goes_from_front_to_back() {
 #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
 fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
-    // The drawing itself lacks a pixel of the hut of Blanka.
-    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0, 0, 0, 0]) {
+    // The drawing itself lacks a pixel of the hut of Blanka, and some between two roofs of Ryu.
+    for (number, lacking) in STAGES.into_iter().zip([11, 1, 0, 0, 0, 0, 0]) {
         let mut stage = Stage::new(&rom.program, number, true, 448).unwrap();
         for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
             stage.step(&rom.program, (x, y), false, false, Shown::default()).unwrap();

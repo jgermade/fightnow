@@ -3,7 +3,7 @@
 
 use super::{
     Fighter,
-    effects::{Effect, Effects, LARGE_SPLINTERS},
+    effects::{Effect, Effects, LARGE_SPLINTERS, PLANKS},
     hit::{self, Anchor},
     score,
 };
@@ -28,6 +28,7 @@ struct Make {
     /// The pieces that jump, and whether there are also some [large ones](LARGE_SPLINTERS).
     pieces: usize,
     large: bool,
+    planks: u8,
     /// They fly like who breaks it, and not always to the left.
     follow: bool,
     sound: u16,
@@ -41,6 +42,7 @@ const CRATE: Make = Make {
     boxes: 0x2_798C,
     pieces: 20,
     large: false,
+    planks: 0,
     follow: false,
     sound: 0x32,
     last: 0x1C0,
@@ -51,9 +53,21 @@ const BARRELS: Make = Make {
     boxes: 0x2_5004,
     pieces: 18,
     large: true,
+    planks: 0,
     follow: true,
     sound: 0x33,
     last: 0x200,
+};
+const SIGN: Make = Make {
+    whole: 0x2_4F64,
+    broken: 0x2_4F80,
+    boxes: 0x2_5024,
+    pieces: 0,
+    large: false,
+    planks: PLANKS,
+    follow: false,
+    sound: 0x32,
+    last: 0x1C0,
 };
 /// How high the pieces start.
 const PIECES_HEIGHT: i16 = 0x2D;
@@ -118,6 +132,7 @@ impl Crate {
                 let make = match kind {
                     Breakable::Crate => &CRATE,
                     Breakable::Barrels => &BARRELS,
+                    Breakable::Sign => &SIGN,
                 };
                 Self::new(program, make, position, faces_right)
             })
@@ -178,6 +193,10 @@ impl Crate {
                     let Some(place) = effects.take_place() else { break };
                     effects
                         .put(place, Effect::large_splinter(number, self.position, self.to_right));
+                }
+                for number in (0..self.make.planks).rev() {
+                    let Some(place) = effects.take_place() else { break };
+                    effects.put(place, Effect::plank(number, self.position));
                 }
                 self.pose = Pose::read(program, self.make.broken)?;
                 self.timer = self.pose.duration;

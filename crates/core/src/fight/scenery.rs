@@ -4,7 +4,7 @@
 //!
 //! In the original it goes with the effects, after them.
 
-use super::{effects::Effects, elephants::Elephants, ship::Ship, street::Street};
+use super::{bats::Bats, effects::Effects, elephants::Elephants, ship::Ship, street::Street};
 use crate::{
     DataError,
     animation::Pose,
@@ -36,6 +36,8 @@ pub struct Shown<'a> {
     pub shifts: &'a [i16],
     /// The ship. The one of the original goes up and down as much as the flags of its pose.
     pub ship: Option<&'a Pose>,
+    /// How high the camera was in the turn of the stage.
+    pub camera_y: i16,
 }
 
 /// See the [module](self).
@@ -45,12 +47,14 @@ pub(super) enum Scenery {
     Elephants(Elephants),
     Street(Street),
     Ship(Ship),
+    Bats(Bats),
 }
 
 impl Scenery {
     /// That of a stage.
     pub fn new(program: &Program, number: u32) -> Result<Self, DataError> {
         Ok(match number {
+            stage::RYU => Self::Bats(Bats::New),
             stage::DHALSIM => Self::Elephants(Elephants::new(program)?),
             stage::KEN => Self::Ship(Ship::default()),
             stage::CHUN_LI => Self::Street(Street::new()),
@@ -69,13 +73,17 @@ impl Scenery {
             Self::Nothing => Ok(()),
             Self::Elephants(all) => all.step(program, cheering, (rng, effects, sounds)),
             Self::Street(street) => street.step(program, rng, effects),
+            Self::Bats(bats) => {
+                bats.step(rng, effects);
+                Ok(())
+            }
             Self::Ship(ship) => ship.step(program, rng),
         }
     }
 
     pub fn shown(&self) -> Shown<'_> {
         match self {
-            Self::Nothing => Shown::default(),
+            Self::Nothing | Self::Bats(_) => Shown::default(),
             Self::Elephants(all) => Shown { performers: &all.performers, ..Shown::default() },
             Self::Street(street) => Shown { shifts: &street.shifts, ..Shown::default() },
             Self::Ship(ship) => Shown { ship: ship.pose(), ..Shown::default() },

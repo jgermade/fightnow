@@ -4,6 +4,7 @@
 //! results. A [`Fight`] is one round, with the scene that follows it.
 
 mod attack;
+mod bats;
 mod blanka;
 mod chun_li;
 mod crates;
@@ -187,6 +188,28 @@ impl Quake {
     pub const HEIGHT: i16 = 3;
 }
 
+/// Shakes the camera when somebody falls with all their weight (`0x1DB56`). Returns true
+/// in the steps in which it is out of its place.
+fn shake(quake: &mut Option<Quake>, camera: &mut Camera) -> bool {
+    let Some(now) = quake else { return false };
+    // There cannot be another one until the step after the last one.
+    if now.steps > Quake::STEPS {
+        *quake = None;
+        return false;
+    }
+    let shakes = now.steps > 0 && now.steps < Quake::STEPS && now.steps % 2 == 0;
+    if now.steps > 0 && !shakes {
+        camera.y = now.camera_y;
+    } else {
+        now.camera_y = camera.y;
+    }
+    if shakes {
+        camera.y += Quake::HEIGHT;
+    }
+    now.steps += 1;
+    shakes
+}
+
 /// After a fireball hits, only one frame of every two has a step, and after the last hit of a
 /// round, one of every three (`0x1E024` and `0x805E`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -286,6 +309,8 @@ pub struct Fight {
     ended: bool,
     /// See [`shake_height`](Self::shake_height).
     shaken: bool,
+    /// See [`Shown::camera_y`].
+    stage_camera_y: i16,
     /// See [`health_before_hits`](Self::health_before_hits).
     health: [i16; 2],
     /// Distance from each player to the other in the last step that measured it.
@@ -342,6 +367,7 @@ impl Fight {
             outcome: None,
             ended: false,
             shaken: false,
+            stage_camera_y: 0,
             health: [Fighter::HEALTH; 2],
             distance: [0; 2],
             touching: false,
@@ -400,7 +426,8 @@ impl Fight {
 
     /// What the stage has that depends on the random numbers of the fight.
     pub fn shown(&self) -> Shown<'_> {
-        self.scenery.as_ref().map(Scenery::shown).unwrap_or_default()
+        let shown = self.scenery.as_ref().map(Scenery::shown).unwrap_or_default();
+        Shown { camera_y: self.stage_camera_y, ..shown }
     }
 
     /// The projectiles in the air.
@@ -589,15 +616,21 @@ impl Fight {
                 self.slow_motion.start(fighter.health < 0);
             }
         }
+        let camera = self.camera;
         let around = Surroundings {
             program,
             fighters: &self.fighters,
-            camera: &self.camera,
+            camera: &camera,
             clock: self.clock.wrapping_sub(1),
             shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
         };
         // What the stage does goes between the others and the place that `ROUND` had.
+        let quakes_first = self.effects.quakes_first();
         self.effects.step(0..effects::STAGE_END, &around, &mut self.rng)?;
+        if quakes_first {
+            self.shaken = shake(&mut self.quake, &mut self.camera);
+        }
+        self.stage_camera_y = self.camera.y;
         self.sounds.start_last();
         let cheering = self.has_celebration();
         let scenery = match &mut self.scenery {
@@ -607,7 +640,9 @@ impl Fight {
         let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
         scenery.step(program, cheering, shown)?;
         self.effects.step(effects::STAGE_END..u8::MAX, &around, &mut self.rng)?;
-        self.shaken = self.shake();
+        if !quakes_first {
+            self.shaken = shake(&mut self.quake, &mut self.camera);
+        }
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
         } else {
@@ -708,28 +743,6 @@ impl Fight {
         fighter.step(&mut world, opponent)?;
         fighter.keep_on_screen(opponent, self.camera.x, SCREEN_WIDTH);
         Ok(())
-    }
-
-    /// Shakes the camera when somebody falls with all their weight (`0x1DB56`). Returns true
-    /// in the steps in which it is out of its place.
-    fn shake(&mut self) -> bool {
-        let Some(quake) = &mut self.quake else { return false };
-        // There cannot be another one until the step after the last one.
-        if quake.steps > Quake::STEPS {
-            self.quake = None;
-            return false;
-        }
-        let shakes = quake.steps > 0 && quake.steps < Quake::STEPS && quake.steps % 2 == 0;
-        if quake.steps > 0 && !shakes {
-            self.camera.y = quake.camera_y;
-        } else {
-            quake.camera_y = self.camera.y;
-        }
-        if shakes {
-            self.camera.y += Quake::HEIGHT;
-        }
-        quake.steps += 1;
-        shakes
     }
 
     /// Who is throwing the opponent.
@@ -1283,7 +1296,7 @@ mod tests {
         fight.quake = Some(Quake::default());
         let heights: Vec<_> = (0..70)
             .map(|_| {
-                fight.shake();
+                shake(&mut fight.quake, &mut fight.camera);
                 fight.camera.y
             })
             .collect();
