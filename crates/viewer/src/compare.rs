@@ -21,7 +21,7 @@ use fightnow_core::{
     rng::Rng,
     rom::RomSet,
     sprite::{Placement, Sprite},
-    stage::{self, Animation, Stage},
+    stage::{self, Animation, Depth, Stage},
     video::{Object, ObjectLayer},
 };
 use std::{
@@ -48,6 +48,8 @@ const CHEERING: u32 = 0xFF_8AE1;
 const ELEPHANTS: [u32; 4] = [0xFF_CBCA, 0xFF_CC8A, 0xFF_CD4A, 0xFF_CE0A];
 const KIND: u32 = 0x20;
 const ELEPHANT: u8 = 7;
+/// The ship of Ken's stage.
+const SHIP: u32 = 0xFF_C74A;
 /// The things of Chun-Li's stage with a place at random, and where they would be without it.
 const SHIFTED: [(u32, i16); 2] = [(0xFF_C98A, 448), (0xFF_C8CA, 895)];
 const PICTURE_DELAY: usize = 3;
@@ -274,6 +276,8 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
         if last_step.is_none() {
             performers.iter_mut().for_each(|one| one.animation.changed = one.animation.pose != 0);
         }
+        let ship = if number == stage::KEN { frame.u32(SHIP + 0x1A) } else { 0 };
+        let ship = if ship == 0 { None } else { Some(Pose::read(&rom.program, ship)?) };
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
@@ -282,7 +286,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                 camera,
                 frame.u8(QUAKE) != 0,
                 frame.u8(CHEERING) != 0,
-                Shown { performers: &performers, shifts: &shifts },
+                Shown { performers: &performers, shifts: &shifts, ship: ship.as_ref() },
             )?;
         }
         last_step = Some(step);
@@ -291,9 +295,10 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     Ok(stages)
 }
 
-/// The game leaves out a sprite that does not fit in the 256 objects of the hardware. With the
-/// boxes, that can happen to the last ones, which are of the stage.
-const FULL_LIST: usize = 224;
+/// The game leaves out a whole sprite that does not fit in the 256 objects of the hardware, and counts
+/// some that are not in the list. With the boxes, that can happen to the last ones, which are of the
+/// stage. From this length on, it can be so.
+const LONG_LIST: usize = 200;
 
 /// Looks for the objects of the stage in the list the game wrote.
 fn compare_stage_objects(
@@ -308,24 +313,31 @@ fn compare_stage_objects(
         let left = usize::from(object.x) + 16 * usize::from(object.columns());
         usize::from(object.x) < right && left > SCREEN_ORIGIN.0
     };
-    for in_front in [true, false] {
+    for depth in [Depth::Front, Depth::Effects, Depth::Back] {
         // The game leaves out the ones that are far from the screen.
-        let ours = stage.objects(&rom.program, in_front)?;
-        let mut theirs = list.iter();
-        for object in ours.iter().filter(|object| seen(object)) {
-            if theirs.any(|other| other == object) {
-                report.stage_objects += 1;
-            } else if list.len() > FULL_LIST {
+        let mut place = 0;
+        for sprite in stage.sprites(&rom.program, depth, false)? {
+            let ours: Vec<_> = sprite.objects.iter().filter(|object| seen(object)).collect();
+            if !ours.is_empty()
+                && list.len() >= LONG_LIST
+                && !ours.iter().any(|object| list[place..].contains(object))
+            {
                 *report
                     .skipped
-                    .entry("objects of the stage without room in the list")
+                    .entry("sprites of the stage without room in the list")
                     .or_default() += 1;
-            } else {
-                report.mismatches.push(format!(
-                    "frame {}: {object:x?} of the stage is not in the object list",
-                    frame.number()
-                ));
-                break;
+                continue;
+            }
+            for object in ours {
+                let Some(next) = list[place..].iter().position(|other| other == object) else {
+                    report.mismatches.push(format!(
+                        "frame {}: {object:x?} of the stage is not in the object list",
+                        frame.number()
+                    ));
+                    return Ok(());
+                };
+                place += next + 1;
+                report.stage_objects += 1;
             }
         }
     }

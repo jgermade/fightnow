@@ -54,6 +54,24 @@ const SPLINTER_STEPS: u8 = 80;
 /// Which random numbers put a piece behind the stage.
 const SPLINTERS_BEHIND: u16 = 0x9249;
 
+/// The numbers of the pieces from this one on are those of [`LARGE_SPLINTERS`].
+const SMALL_SPLINTERS: u8 = 5;
+/// The pieces of the barrels that are always the same (`0x24C78` and `0x181BA`).
+pub(super) const LARGE_SPLINTERS: [LargeSplinter; 4] = [
+    LargeSplinter { shape: 5, from: (-0x10, 0x28), speed: (0x300, 0x580), behind: false },
+    LargeSplinter { shape: 6, from: (-0x10, 0), speed: (0x200, 0x400), behind: false },
+    LargeSplinter { shape: 5, from: (-0x30, 0x38), speed: (0x400, 0x680), behind: true },
+    LargeSplinter { shape: 6, from: (-0x30, 0x10), speed: (0x300, 0x500), behind: true },
+];
+
+/// One of them.
+pub(super) struct LargeSplinter {
+    shape: u8,
+    from: (i16, i16),
+    speed: (i16, i16),
+    behind: bool,
+}
+
 /// Something that is only seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
@@ -243,10 +261,22 @@ impl Effect {
         Self::new(kind, fighter.player.into(), start, false)
     }
 
-    /// A piece of a crate that breaks.
-    pub(super) fn splinter(number: u8, at: (i16, i16)) -> Self {
+    /// A piece of a crate that breaks, which flies to that side.
+    pub(super) fn splinter(number: u8, at: (i16, i16), to_right: bool) -> Self {
         let kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: SPLINTER_STEPS };
-        Self::new(kind, 0, at, false)
+        // They look to the other side.
+        Self::new(kind, 0, at, !to_right)
+    }
+
+    /// One of the four pieces of the barrels that are always the same.
+    pub(super) fn large_splinter(number: usize, at: (i16, i16), to_right: bool) -> Self {
+        let LargeSplinter { from, behind, .. } = LARGE_SPLINTERS[number];
+        let one = Self::splinter(
+            SMALL_SPLINTERS + number as u8,
+            (at.0 + from.0, at.1 + from.1),
+            to_right,
+        );
+        Self { layer: if behind { Layer::Stage } else { Layer::Front }, ..one }
     }
 
     /// A bicycle, with the place of who is on it, or that somebody.
@@ -447,20 +477,27 @@ impl Effect {
                 self.visible = true;
             }
             (Phase::New, Kind::Splinter { number, steps, .. }) if steps == SPLINTER_STEPS => {
-                if SPLINTERS_BEHIND >> (rng.next() % 16) & 1 != 0 {
+                let large = usize::from(number).checked_sub(SMALL_SPLINTERS.into());
+                if large.is_none() && SPLINTERS_BEHIND >> (rng.next() % 16) & 1 != 0 {
                     self.layer = Layer::Stage;
                 }
-                self.show(program, SPLINTERS, number)?;
+                let shape = large.map_or(number, |large| LARGE_SPLINTERS[large].shape);
+                self.show(program, SPLINTERS, shape)?;
                 self.kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: 0 };
             }
             (Phase::New, Kind::Splinter { number, .. }) => {
                 let mut draw = |list| draw(program, rng, list);
-                let speed = (draw(SPLINTER_SPEEDS[0])?, draw(SPLINTER_SPEEDS[1])?);
-                let start = (draw(SPLINTER_STARTS[0])?, draw(SPLINTER_STARTS[1])?);
+                let large = usize::from(number).checked_sub(SMALL_SPLINTERS.into());
+                let (speed, start) = match large {
+                    Some(large) => (LARGE_SPLINTERS[large].speed, (0, 0)),
+                    None => (
+                        (draw(SPLINTER_SPEEDS[0])?, draw(SPLINTER_SPEEDS[1])?),
+                        (draw(SPLINTER_STARTS[0])?, draw(SPLINTER_STARTS[1])?),
+                    ),
+                };
                 let floor = Fighter::GROUND + draw(SPLINTER_FLOORS)?;
                 self.move_pixels(start);
-                self.faces_right = true;
-                let velocity = (-speed.0, speed.1);
+                let velocity = (if self.faces_right { -speed.0 } else { speed.0 }, speed.1);
                 self.kind = Kind::Splinter { number, velocity, floor, steps: SPLINTER_STEPS };
                 self.phase = Phase::Moving;
                 self.visible = !(clock ^ place_number).is_multiple_of(2);
@@ -813,7 +850,7 @@ mod tests {
         let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         let mut effects = Effects::new(17);
         effects.leave_place(STAGE_END);
-        effects.push(Effect::splinter(0, (600, 50)));
+        effects.push(Effect::splinter(0, (600, 50), false));
         let mut seen = Vec::new();
         while !effects.placed.is_empty() {
             let (_, one) = &effects.placed[0];
@@ -828,6 +865,12 @@ mod tests {
         assert!(
             heights.iter().all(|y| *y >= Fighter::GROUND) && heights.contains(&Fighter::GROUND)
         );
+        // The other way.
+        effects.push(Effect::splinter(0, (600, 50), true));
+        for _ in 0..10 {
+            step(&mut effects, &program, &fighters, 448);
+        }
+        assert!(effects.placed[0].1.pixel_x() > 600);
     }
 
     #[test]
@@ -852,7 +895,7 @@ mod tests {
         let mut effects = Effects::new(17);
         effects.leave_place(STAGE_END);
         effects.fractions[58] = (0x8000, 0x4000);
-        effects.push(Effect::splinter(0, (600, 50)));
+        effects.push(Effect::splinter(0, (600, 50), false));
         let (place, one) = effects.iter().next().unwrap();
         assert_eq!((place, one.x, one.y), (58, 600 << 16 | 0x8000, 50 << 16 | 0x4000));
     }

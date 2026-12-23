@@ -21,6 +21,7 @@ mod projectile;
 mod push;
 mod scenery;
 pub(crate) mod score;
+mod ship;
 mod special;
 mod street;
 mod victory;

@@ -1,9 +1,9 @@
-//! The crates of Guile's stage (`0x2778E`). They break when somebody who has been thrown or
+//! The crates of Guile's stage (`0x2778E`), and the barrels of Ken's (`0x24BBE`). They break when somebody who has been thrown or
 //! knocked down flies into them. The rest of the time nobody touches them.
 
 use super::{
     Fighter,
-    effects::{Effect, Effects},
+    effects::{Effect, Effects, LARGE_SPLINTERS},
     hit::{self, Anchor},
     score,
 };
@@ -14,40 +14,74 @@ use crate::{
     rng::Rng,
     rom::Program,
     sound::orders::Asked,
-    stage,
+    stage::{self, Breakable},
 };
 use alloc::vec::Vec;
 
-const WHOLE: u32 = 0x2_786A;
-const BROKEN: u32 = 0x2_78CC;
-const BOXES: u32 = 0x2_798C;
-/// The pieces that jump, and how high they start.
-const PIECES: usize = 20;
+/// What the original has for each kind.
+#[derive(Debug, PartialEq, Eq)]
+struct Make {
+    /// The poses, and the boxes.
+    whole: u32,
+    broken: u32,
+    boxes: u32,
+    /// The pieces that jump, and whether there are also some [large ones](LARGE_SPLINTERS).
+    pieces: usize,
+    large: bool,
+    /// They fly like who breaks it, and not always to the left.
+    follow: bool,
+    sound: u16,
+    /// The farthest from the left of the screen where it is drawn.
+    last: i16,
+}
+
+const CRATE: Make = Make {
+    whole: 0x2_786A,
+    broken: 0x2_78CC,
+    boxes: 0x2_798C,
+    pieces: 20,
+    large: false,
+    follow: false,
+    sound: 0x32,
+    last: 0x1C0,
+};
+const BARRELS: Make = Make {
+    whole: 0x2_4E9E,
+    broken: 0x2_4EBA,
+    boxes: 0x2_5004,
+    pieces: 18,
+    large: true,
+    follow: true,
+    sound: 0x33,
+    last: 0x200,
+};
+/// How high the pieces start.
 const PIECES_HEIGHT: i16 = 0x2D;
 /// Which piece is each one, by a random number (`0x2784C`).
 const PIECE_KINDS: u32 = 0x2_784C;
 /// Steps that the crate takes to break. The player stops for the same time.
 const PAUSE: u8 = 6;
-const SOUND: u16 = 0x32;
 /// Entry of the table of points. Both players win them.
 const POINTS: u32 = 8;
 
 /// One of them. It stays there when it is broken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crate {
+    make: &'static Make,
     position: (i16, i16),
     faces_right: bool,
     phase: Phase,
     /// What is shown.
     pub pose: Pose,
     timer: u16,
-    /// Near enough to the screen to be drawn.
-    near: bool,
+    /// Where the pieces fly.
+    to_right: bool,
+    /// Near enough to the screen to be drawn. It is not known until its second step.
+    near: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// It is not seen until its second step.
     New,
     Whole,
     /// Steps left until it breaks.
@@ -56,16 +90,38 @@ enum Phase {
 }
 
 impl Crate {
-    fn new(program: &Program, position: (i16, i16), faces_right: bool) -> Result<Self, DataError> {
-        let pose = Pose::read(program, WHOLE)?;
+    fn new(
+        program: &Program,
+        make: &'static Make,
+        position: (i16, i16),
+        faces_right: bool,
+    ) -> Result<Self, DataError> {
+        let pose = Pose::read(program, make.whole)?;
         let timer = pose.duration;
-        Ok(Self { position, faces_right, phase: Phase::New, pose, timer, near: false })
+        Ok(Self {
+            make,
+            position,
+            faces_right,
+            phase: Phase::New,
+            pose,
+            timer,
+            to_right: false,
+            near: None,
+        })
     }
 
     /// Those of a stage.
     pub(super) fn all(program: &Program, number: u32) -> Result<Vec<Self>, DataError> {
         let crates = stage::crates(program, number)?.into_iter();
-        crates.map(|(position, faces_right)| Self::new(program, position, faces_right)).collect()
+        crates
+            .map(|(kind, position, faces_right)| {
+                let make = match kind {
+                    Breakable::Crate => &CRATE,
+                    Breakable::Barrels => &BARRELS,
+                };
+                Self::new(program, make, position, faces_right)
+            })
+            .collect()
     }
 
     /// Where it is.
@@ -80,7 +136,7 @@ impl Crate {
 
     /// Whether it is drawn. In a wide view, also out of the screen of the original.
     pub fn is_visible(&self, wide: bool) -> bool {
-        self.phase != Phase::New && (self.near || wide)
+        self.near.is_some_and(|near| near || wide)
     }
 
     /// Advances one step.
@@ -91,15 +147,17 @@ impl Crate {
         fighters: &mut [Fighter; 2],
         (rng, effects, sounds): (&mut Rng, &mut Effects, &mut Asked),
     ) -> Result<(), DataError> {
-        self.near = (-0x40..=0x1C0).contains(&(self.position.0 - camera_x));
+        self.near = (self.phase != Phase::New)
+            .then(|| (-0x40..=self.make.last).contains(&(self.position.0 - camera_x)));
         match self.phase {
             Phase::New => self.phase = Phase::Whole,
             Phase::Whole => {
                 for fighter in fighters.iter_mut().filter(|fighter| fighter.is_thrown_away()) {
                     if self.touches(program, fighter)? {
                         self.phase = Phase::Hit(PAUSE);
+                        self.to_right = self.make.follow && fighter.hit_to_right;
                         fighter.wall_pause = PAUSE;
-                        sounds.push(SOUND);
+                        sounds.push(self.make.sound);
                         let points = score::points(program, POINTS)?;
                         fighters.iter_mut().for_each(|fighter| fighter.given_points += points);
                         break;
@@ -108,15 +166,20 @@ impl Crate {
             }
             Phase::Hit(0) => {
                 self.phase = Phase::Broken;
-                for _ in 0..PIECES {
+                for _ in 0..self.make.pieces {
                     // Without a free place there are no more pieces, and no more numbers.
                     let Some(place) = effects.take_place() else { break };
                     let address = PIECE_KINDS + u32::from(rng.next() % 16);
                     let kind = program.u8(address).ok_or(DataError { address })?;
                     let at = (self.position.0, self.position.1 + PIECES_HEIGHT);
-                    effects.put(place, Effect::splinter(kind, at));
+                    effects.put(place, Effect::splinter(kind, at, self.to_right));
                 }
-                self.pose = Pose::read(program, BROKEN)?;
+                for number in 0..if self.make.large { LARGE_SPLINTERS.len() } else { 0 } {
+                    let Some(place) = effects.take_place() else { break };
+                    effects
+                        .put(place, Effect::large_splinter(number, self.position, self.to_right));
+                }
+                self.pose = Pose::read(program, self.make.broken)?;
                 self.timer = self.pose.duration;
             }
             Phase::Hit(left) => self.phase = Phase::Hit(left - 1),
@@ -133,7 +196,7 @@ impl Crate {
 
     fn touches(&self, program: &Program, fighter: &Fighter) -> Result<bool, DataError> {
         let index = |pose: &Pose| pose.boxes[BoxKind::Push as usize];
-        let own = BoxTable::at(BOXES).get(program, BoxKind::Push, index(&self.pose))?;
+        let own = BoxTable::at(self.make.boxes).get(program, BoxKind::Push, index(&self.pose))?;
         let theirs = BoxTable::for_character(program, fighter.character.index)?;
         let theirs = theirs.get(program, BoxKind::Push, index(&fighter.pose))?;
         let (Some(own), Some(theirs)) = (own, theirs) else { return Ok(false) };
@@ -158,11 +221,11 @@ mod tests {
             }
         };
         let push = 2 * BoxKind::Push as u32;
-        put(WHOLE, &[0xFFFF, 0x8000, 0, 0, 0, 0, 1]);
-        put(BROKEN, &[1, 0x8000]);
-        put(BROKEN + 24, &[2, 0x786A]);
-        put(BOXES + push, &[0x40]);
-        put(BOXES + 0x44, &[0, 0x0A0A]);
+        put(CRATE.whole, &[0xFFFF, 0x8000, 0, 0, 0, 0, 1]);
+        put(CRATE.broken, &[1, 0x8000]);
+        put(CRATE.broken + 24, &[2, 0x786A]);
+        put(CRATE.boxes + push, &[0x40]);
+        put(CRATE.boxes + 0x44, &[0, 0x0A0A]);
         put(crate::boxes::CHARACTERS + 8 * u32::from(fighter::TEST.index), &[0, 0x4000]);
         put(0x4000 + push, &[0x40]);
         put(0x4044, &[0, 0x0A0A]);
@@ -174,7 +237,7 @@ mod tests {
     #[test]
     fn it_breaks_when_somebody_flies_into_it() {
         let program = program();
-        let mut one = Crate::new(&program, (500, 40), false).unwrap();
+        let mut one = Crate::new(&program, &CRATE, (500, 40), false).unwrap();
         let mut fighters = [400, 485].map(|x| Fighter::ready(fighter::TEST, x, true));
         for fighter in &mut fighters {
             fighter.pose.boxes[BoxKind::Push as usize] = 1;
@@ -199,23 +262,24 @@ mod tests {
         for _ in 0..PAUSE {
             assert_eq!(step(&mut one, &mut fighters), 0);
         }
-        assert_eq!(step(&mut one, &mut fighters), PIECES);
-        assert_eq!(step(&mut one, &mut fighters), PIECES);
-        assert_eq!((one.phase, one.pose.address), (Phase::Broken, WHOLE));
+        assert_eq!(step(&mut one, &mut fighters), CRATE.pieces);
+        assert_eq!(step(&mut one, &mut fighters), CRATE.pieces);
+        assert_eq!((one.phase, one.pose.address), (Phase::Broken, CRATE.whole));
         assert_eq!(fighters[0].given_points, 1000);
     }
 
     #[test]
     fn it_is_drawn_when_it_is_near() {
         let program = program();
-        let mut one = Crate::new(&program, (500, 40), false).unwrap();
+        let mut one = Crate::new(&program, &CRATE, (500, 40), false).unwrap();
         let mut fighters = [400, 440].map(|x| Fighter::ready(fighter::TEST, x, true));
-        assert!(!one.is_visible(true));
-        for (camera_x, seen) in [(448, true), (0, false)] {
+        for (step, (camera_x, seen)) in
+            [(448, false), (448, true), (0, false)].into_iter().enumerate()
+        {
             let mut effects = Effects::new(6);
             let shown = (&mut { Rng::POWER_ON }, &mut effects, &mut Asked::default());
             one.step(&program, camera_x, &mut fighters, shown).unwrap();
-            assert_eq!((one.is_visible(false), one.is_visible(true)), (seen, true));
+            assert_eq!((one.is_visible(false), one.is_visible(true)), (seen, step > 0));
         }
     }
 }

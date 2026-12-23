@@ -10,7 +10,7 @@ use crate::{
     fight::{Fight, Fighter, Outcome, score},
     rom::Program,
     sound::orders::{self, Asked},
-    sprite::{Placement, Sprite},
+    sprite::{Drawn, Placement, Sprite},
     video::Object,
 };
 use alloc::{vec, vec::Vec};
@@ -808,33 +808,33 @@ impl Hud {
     }
 
     /// The sign, and `ROUND` and `FIGHT`. They go behind the board.
-    pub fn messages(&self, program: &Program) -> Result<Vec<Object>, DataError> {
-        let mut objects = Vec::new();
+    pub fn messages(&self, program: &Program) -> Result<Vec<Drawn>, DataError> {
+        let mut messages = Vec::new();
         let screen = |position| Placement::screen(position, (0, 0));
         if let Some(sign) = &self.sign {
             let sprite = Sprite::read(program, sign.pose.sprite)?;
-            objects.extend(sprite.compose(&sign.pose, &screen(SIGN_AT)));
+            messages.push(sprite.draw(&sign.pose, &screen(SIGN_AT)));
         }
         if let Some(Banner { pose: Some(pose), spread, .. }) = &self.banner {
             let sprite = Sprite::read(program, pose.sprite)?;
-            objects.extend(sprite.compose_spread(&screen(BANNER_AT), *spread));
+            messages.push(sprite.draw_spread(&screen(BANNER_AT), *spread));
         }
-        Ok(objects)
+        Ok(messages)
     }
 
     /// The name of the winner, with its place among the [effects](Fight::effects).
-    pub fn winner(&self, program: &Program) -> Result<Option<(u8, Vec<Object>)>, DataError> {
+    pub fn winner(&self, program: &Program) -> Result<Option<(u8, Drawn)>, DataError> {
         let Some(winner) = self.winner.as_ref().filter(|winner| winner.steps > 1) else {
             return Ok(None);
         };
         let palette = winner.blink.then_some(BLINK);
         let placement = Placement { palette, ..Placement::screen(WINNER_AT, (0, 0)) };
         let sprite = Sprite::read(program, winner.pose.sprite)?;
-        Ok(Some((winner.place, sprite.compose(&winner.pose, &placement))))
+        Ok(Some((winner.place, sprite.draw(&winner.pose, &placement))))
     }
 
     /// The points of the winner, with the same kind of places. The last ones go in front.
-    pub fn tallies(&self, program: &Program) -> Result<Vec<(u8, Vec<Object>)>, DataError> {
+    pub fn tallies(&self, program: &Program) -> Result<Vec<(u8, Drawn)>, DataError> {
         let mut tallies = Vec::new();
         for tally in self.tallies.iter().rev().filter(|tally| tally.steps > 1) {
             let shown = tally.shown;
@@ -847,7 +847,7 @@ impl Hud {
             codes.splice(0..0, vec![0; 5 - codes.len()]);
             let sprite = Sprite::from_codes(program, TEXT, TALLY_LAYOUT, &codes)?;
             let placement = Placement::screen((TALLY_X, TALLIES_Y[tally.kind]), (0, 0));
-            tallies.push((tally.place, sprite.compose(&Pose::default(), &placement)));
+            tallies.push((tally.place, sprite.draw(&Pose::default(), &placement)));
         }
         Ok(tallies)
     }
@@ -943,7 +943,7 @@ mod tests {
                 assert_eq!(codes(&hud.board()[70..]), [SMALL_FONT, SMALL_FONT + 1]);
             }
             // The first one is the sign.
-            widths.push(hud.messages(&program).unwrap().get(1).map(|object| object.x));
+            widths.push(hud.messages(&program).unwrap().get(1).map(|sprite| sprite.objects[0].x));
         }
         assert_eq!(steps, 1 + 1 + 9 + 70 + 16 + 9 + 50 + 2);
         assert_eq!(fight.take_sounds(), [orders::ROUND, orders::FIRST_ROUND, orders::FIGHT]);
@@ -1050,8 +1050,8 @@ mod tests {
         let tallies = hud.tallies(&program).unwrap();
         assert_eq!(tallies.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [39, 38, 37]);
         let zero = LARGE_DIGITS;
-        assert_eq!(codes(&tallies[0].1), [zero + 9, zero + 9, zero, zero]);
-        assert_eq!(codes(&tallies[2].1), [zero + 3, zero + 9, zero + 9, zero, zero]);
+        assert_eq!(codes(&tallies[0].1.objects), [zero + 9, zero + 9, zero, zero]);
+        assert_eq!(codes(&tallies[2].1.objects), [zero + 3, zero + 9, zero + 9, zero, zero]);
     }
 
     #[test]

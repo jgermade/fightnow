@@ -4,9 +4,10 @@
 //!
 //! In the original it goes with the effects, after them.
 
-use super::{effects::Effects, elephants::Elephants, street::Street};
+use super::{effects::Effects, elephants::Elephants, ship::Ship, street::Street};
 use crate::{
     DataError,
+    animation::Pose,
     rng::Rng,
     rom::Program,
     sound::orders::Asked,
@@ -33,6 +34,8 @@ pub struct Shown<'a> {
     pub performers: &'a [Performer],
     /// How far to the right the first props with a place at random are.
     pub shifts: &'a [i16],
+    /// The ship. The one of the original goes up and down as much as the flags of its pose.
+    pub ship: Option<&'a Pose>,
 }
 
 /// See the [module](self).
@@ -41,6 +44,7 @@ pub(super) enum Scenery {
     Nothing,
     Elephants(Elephants),
     Street(Street),
+    Ship(Ship),
 }
 
 impl Scenery {
@@ -48,6 +52,7 @@ impl Scenery {
     pub fn new(program: &Program, number: u32) -> Result<Self, DataError> {
         Ok(match number {
             stage::DHALSIM => Self::Elephants(Elephants::new(program)?),
+            stage::KEN => Self::Ship(Ship::default()),
             stage::CHUN_LI => Self::Street(Street::new()),
             _ => Self::Nothing,
         })
@@ -64,14 +69,16 @@ impl Scenery {
             Self::Nothing => Ok(()),
             Self::Elephants(all) => all.step(program, cheering, (rng, effects, sounds)),
             Self::Street(street) => street.step(program, rng, effects),
+            Self::Ship(ship) => ship.step(program, rng),
         }
     }
 
     pub fn shown(&self) -> Shown<'_> {
         match self {
             Self::Nothing => Shown::default(),
-            Self::Elephants(all) => Shown { performers: &all.performers, shifts: &[] },
-            Self::Street(street) => Shown { performers: &[], shifts: &street.shifts },
+            Self::Elephants(all) => Shown { performers: &all.performers, ..Shown::default() },
+            Self::Street(street) => Shown { shifts: &street.shifts, ..Shown::default() },
+            Self::Ship(ship) => Shown { ship: ship.pose(), ..Shown::default() },
         }
     }
 }

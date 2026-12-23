@@ -9,7 +9,7 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 *Super Street Fighter II* and *Street Fighter Alpha 3* come later.
 
-## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim in five stages, with their sound, for the desktop and the web)
+## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim in six stages, with their sound, for the desktop and the web)
 
 | Piece | Choice |
 |---|---|

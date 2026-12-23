@@ -12,7 +12,7 @@ use fightnow_core::{
     rom::RomSet,
     scene::Scene,
     sprite::{Placement, Sprite},
-    stage::{BLANKA, Stage},
+    stage::{BLANKA, Depth, Stage},
     video::ObjectLayer,
     zip::Zip,
 };
@@ -97,8 +97,8 @@ fn the_scene_goes_from_front_to_back() {
     }
     let scene = Scene::new(program, &fight, &stage, &hud).unwrap();
     assert!(scene.board.iter().all(|object| object.code != 0));
-    let props = [true, false].map(|front| stage.objects(program, front).unwrap());
-    assert!(scene.front.starts_with(&hud.messages(program).unwrap()));
+    let props = [Depth::Front, Depth::Back].map(|depth| stage.objects(program, depth).unwrap());
+    assert!(scene.front.starts_with(&hud.messages(program).unwrap()[0].objects));
     assert!(scene.front.ends_with(&props[0]) && scene.back.ends_with(&props[1]));
     let length = scene.board.len() + scene.front.len() + scene.back.len();
     assert_eq!(scene.objects().len(), length);
@@ -109,7 +109,7 @@ fn the_scene_goes_from_front_to_back() {
 fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
     // The drawing itself lacks a pixel of the hut of Blanka.
-    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0, 0, 0]) {
+    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0, 0, 0, 0]) {
         let mut stage = Stage::new(&rom.program, number, true, 448).unwrap();
         for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
             stage.step(&rom.program, (x, y), false, false, Shown::default()).unwrap();

@@ -67,6 +67,19 @@ pub struct Sprite {
     pub attributes: u16,
     /// Objects it is made of, in drawing order.
     pub parts: Vec<Part>,
+    /// How many the original counts. It does it before it knows that a block is only one.
+    pub count: u16,
+}
+
+/// The objects of a sprite, and the room that the original looks for before it draws it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Drawn {
+    /// In drawing order.
+    pub objects: Vec<Object>,
+    /// If the list has no room for as many, the whole sprite is left out.
+    pub needs: usize,
+    /// How much of that is left for the next ones, because some objects are out of the hardware.
+    pub leaves: usize,
 }
 
 /// One object of a [`Sprite`].
@@ -93,6 +106,7 @@ impl Sprite {
         let count = word(address)?;
         let own_attributes = count & 0x8000 != 0;
         let mut attributes = word(address + 2)?;
+        let counted = count & 0x7FFF;
         let count = if own_attributes {
             attributes &= 0x00E0;
             count & 0x7FFF
@@ -119,7 +133,8 @@ impl Sprite {
             position += 4;
             code_address += if own_attributes { 4 } else { 2 };
         }
-        Ok(Self { offset: (signed(address + 6)?, signed(address + 8)?), attributes, parts })
+        let offset = (signed(address + 6)?, signed(address + 8)?);
+        Ok(Self { offset, attributes, parts, count: counted })
     }
 
     /// A sprite that the game makes, with the codes of all the positions of a layout.
@@ -136,7 +151,8 @@ impl Sprite {
             let offset = ((position >> 16) as i16, position as i16);
             parts.push(Part { offset, code: *code, attributes: 0 });
         }
-        Ok(Self { offset: (0, 0), attributes, parts })
+        let count = parts.len() as u16;
+        Ok(Self { offset: (0, 0), attributes, parts, count })
     }
 
     /// Lists the objects of this sprite when it opens from its center (`0x7F288`): from -16,
@@ -153,6 +169,21 @@ impl Sprite {
             attributes: self.attributes,
         };
         self.parts.iter().map(object).collect()
+    }
+
+    fn drawn(&self, objects: Vec<Object>) -> Drawn {
+        let leaves = self.parts.len() - objects.len();
+        Drawn { objects, needs: self.count.into(), leaves }
+    }
+
+    /// Like [`compose`](Self::compose), with the room that it needs.
+    pub fn draw(&self, pose: &Pose, placement: &Placement) -> Drawn {
+        self.drawn(self.compose(pose, placement))
+    }
+
+    /// Like [`compose_spread`](Self::compose_spread), with the room that it needs.
+    pub fn draw_spread(&self, placement: &Placement, spread: i16) -> Drawn {
+        self.drawn(self.compose_spread(placement, spread))
     }
 
     /// Lists the objects that draw this sprite as part of `pose`.
@@ -306,6 +337,9 @@ mod tests {
         let sprite = Sprite::read(&program, SPRITE).unwrap();
         let at = Placement { x: 10, y: 0, ..Placement::default() };
         assert_eq!(sprite.compose(&pose(0, 0), &at), [object(10, 0, 2, 1)]);
+        // The room is counted before, and given back after.
+        let drawn = sprite.draw(&pose(0, 0), &at);
+        assert_eq!((drawn.needs, drawn.leaves), (2, 1));
     }
 
     #[test]
