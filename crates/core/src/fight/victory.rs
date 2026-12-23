@@ -7,7 +7,7 @@ use super::{
     hit::reaction,
     hurt::Fall,
 };
-use crate::{DataError, sound::orders};
+use crate::DataError;
 
 /// Steps standing, before and after waiting for the slow motion.
 const STAND: u8 = 5;
@@ -36,7 +36,8 @@ impl Fighter {
         phase: VictoryPhase,
     ) -> Result<(), DataError> {
         let guile = self.character.style == Style::Guile;
-        let blanka = self.character.style == Style::Blanka;
+        let chun_li = self.character.style == Style::ChunLi;
+        let numbered = self.character.style.is_numbered();
         let wins = usize::from(world.wins.clamp(1, 2) - 1);
         let regrets = matches!(self.state, State::Regret(_));
         let next = match phase {
@@ -72,10 +73,14 @@ impl Fighter {
                 self.state = State::Victory(VictoryPhase::Pose);
                 return self.show_guile(world.program, GuileAction::Victory, second as u8);
             }
-            VictoryPhase::Prepare if blanka => {
+            VictoryPhase::Prepare if chun_li => {
+                self.state = State::Victory(VictoryPhase::Pose);
+                return self.show_chun_li_victory(world, wins);
+            }
+            VictoryPhase::Prepare if numbered => {
                 self.state = State::Victory(VictoryPhase::Pose);
                 let at_right = opponent.pixel_x() > self.pixel_x();
-                return self.show_blanka_victory(world, at_right, wins);
+                return self.show_numbered_victory(world, at_right, wins);
             }
             VictoryPhase::Prepare => {
                 if world.slow_motion.frames == 0 {
@@ -93,9 +98,18 @@ impl Fighter {
             }
             // After a draw they do not move.
             VictoryPhase::Pose if world.outcome == Some(Outcome::Draw) => return Ok(()),
+            VictoryPhase::Pose if chun_li && !regrets => {
+                let mark = self.pose_mark();
+                if self.scene_ended && (1..0x80).contains(&mark) {
+                    world.sounds.push(mark.into());
+                }
+                self.advance_pose(world.program)?;
+                self.scene_ended |= self.pose_mark() != 0;
+                return Ok(());
+            }
             VictoryPhase::Pose => {
                 self.scene_ended = true;
-                if (guile || blanka) && !regrets && self.pose_mark() != 0 {
+                if (guile || numbered) && !regrets && self.pose_mark() != 0 {
                     world.sounds.push(self.pose_mark().into());
                 }
                 return self.advance_pose(world.program);
@@ -118,7 +132,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         match phase {
             DefeatPhase::Start if self.impact.reaction == reaction::SHOCKED => {
-                world.sounds.push(orders::DEFEAT);
+                world.sounds.push(self.shout());
                 self.state = State::Defeated(DefeatPhase::Shock);
                 self.start_shock(world.program)
             }
@@ -130,7 +144,7 @@ impl Fighter {
             }
             DefeatPhase::Start | DefeatPhase::Fall => {
                 if phase == DefeatPhase::Start {
-                    world.sounds.push(orders::DEFEAT);
+                    world.sounds.push(self.shout());
                 }
                 self.state = State::Defeated(DefeatPhase::Fall);
                 if self.tumble(world, Fall::LastHit)? {

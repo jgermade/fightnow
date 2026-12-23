@@ -52,8 +52,10 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_standing(world, opponent);
-        } else if self.character.style == Style::Blanka {
-            return self.blanka_standing(world, opponent);
+        } else if self.character.style == Style::ChunLi {
+            return self.chun_li_standing(world, opponent);
+        } else if self.character.style.is_numbered() {
+            return self.numbered_standing(world, opponent);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -72,8 +74,10 @@ impl Fighter {
     pub(super) fn attack_crouching(&mut self, world: &mut World) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_crouching(world);
-        } else if self.character.style == Style::Blanka {
-            return self.blanka_crouching(world);
+        } else if self.character.style == Style::ChunLi {
+            return self.chun_li_crouching(world);
+        } else if self.character.style.is_numbered() {
+            return self.numbered_crouching(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -91,8 +95,10 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         if self.character.style == Style::Guile {
             return self.guile_in_air(world, opponent);
-        } else if self.character.style == Style::Blanka {
-            return self.blanka_in_air(world);
+        } else if self.character.style == Style::ChunLi {
+            return self.chun_li_in_air(world, opponent);
+        } else if self.character.style.is_numbered() {
+            return self.numbered_in_air(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -144,8 +150,10 @@ impl Fighter {
         }
         if self.character.style == Style::Guile {
             return self.advance_guile_attack(world, opponent, kind, started);
-        } else if self.character.style == Style::Blanka {
-            return self.advance_blanka_attack(world, opponent, kind, started);
+        } else if self.character.style == Style::ChunLi {
+            return self.advance_chun_li_attack(world, opponent, kind, started);
+        } else if self.character.style.is_numbered() {
+            return self.advance_numbered_attack(world, opponent, kind, started);
         }
         self.cancel_timer = self.cancel_timer.saturating_sub(1);
         if let Attack::Throw(phase) = kind {
@@ -364,7 +372,7 @@ impl Fighter {
             (opponent.health, opponent.throw_damage) = (-1, 0);
             opponent.given_points += core::mem::take(&mut opponent.throw_points);
             opponent.lose_by_throw(world);
-            world.sounds.push(orders::DEFEAT);
+            world.sounds.push(opponent.shout());
         }
         self.let_go(world, opponent, toss)
     }
@@ -378,6 +386,11 @@ impl Fighter {
     ) -> Result<(i16, u32), DataError> {
         let damage = hit::throw_damage(program, attack, self.level, opponent.health)?;
         Ok((damage, score::attack_points(program, attack)?))
+    }
+
+    /// What is heard when they lose.
+    pub(super) fn shout(&self) -> u16 {
+        if self.character.style == Style::ChunLi { orders::HIGH_DEFEAT } else { orders::DEFEAT }
     }
 
     pub(super) fn lose_by_throw(&mut self, world: &mut World) {

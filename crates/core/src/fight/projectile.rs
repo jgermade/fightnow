@@ -118,7 +118,7 @@ impl Projectile {
 
     fn shape(&self) -> &'static Shape {
         match self.style {
-            Style::Ryu | Style::Blanka => &FIREBALL_SHAPE,
+            Style::Ryu | Style::Blanka | Style::Honda | Style::ChunLi => &FIREBALL_SHAPE,
             Style::Guile => &SONIC_BOOM_SHAPE,
         }
     }

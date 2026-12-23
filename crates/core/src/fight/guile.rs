@@ -317,7 +317,7 @@ impl Fighter {
             Attack::AirThrow(phase) => {
                 return self.advance_air_throw(world, opponent, phase, started);
             }
-            Attack::Standing => false,
+            Attack::Standing | Attack::Stomp => false,
             Attack::Crouching => true,
         };
         let program = world.program;

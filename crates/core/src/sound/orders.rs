@@ -31,8 +31,9 @@ pub(crate) const FALL: u16 = 0x2E;
 pub(crate) const LAND: u16 = 0x2F;
 /// Each turn of a hurricane kick.
 pub(crate) const SPIN: u16 = 0x3C;
-/// Shout of who loses. One character has another one.
+/// Shout of who loses, and the one of Chun-Li.
 pub(crate) const DEFEAT: u16 = 0x43;
+pub(crate) const HIGH_DEFEAT: u16 = 0x45;
 /// Holding the opponent.
 pub(crate) const THROW: u16 = 0x47;
 /// A voice says the name of the winner...

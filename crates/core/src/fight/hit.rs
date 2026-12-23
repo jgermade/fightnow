@@ -59,6 +59,10 @@ pub(super) mod reaction {
     pub const AIR: u8 = 0x10;
     /// Falls and gets up dizzy, or falls after a strong hit in the air.
     pub const TUMBLE: u8 = 0x12;
+    /// While Zangief turns.
+    pub const LARIAT: u8 = 0x14;
+    /// By one of many slaps.
+    pub const SLAPPED: u8 = 0x16;
     /// Electrocuted.
     pub const SHOCKED: u8 = 0x1A;
     /// Falls after a flash kick.
@@ -105,6 +109,18 @@ pub(super) fn overlap(
     Some((depth(dx, width), depth(dy, height)))
 }
 
+/// Some attacks push away from who does them, wherever they look (`0x7D3E0`).
+fn pushes_away(character: u8, reaction: u8) -> bool {
+    match character {
+        0 | 4 => reaction == reaction::HURRICANE,
+        1 => reaction == reaction::SLAPPED,
+        2 => reaction == reaction::SHOCKED,
+        5 => matches!(reaction, reaction::SLAPPED | reaction::HURRICANE),
+        6 => reaction == reaction::LARIAT,
+        _ => false,
+    }
+}
+
 /// Tests the attack of one fighter against the other. Returns what it shows if it hits, even if it
 /// is blocked.
 pub(super) fn test(
@@ -135,12 +151,7 @@ pub(super) fn test(
         victim.shock_wait = SHOCK_WAIT;
     }
     attacker.hitstop = HITSTOP;
-    // Some attacks push away from who does them, wherever they look.
-    let away = match attacker.character.index {
-        0 | 4 => effect.reaction == reaction::HURRICANE,
-        2 => effect.reaction == reaction::SHOCKED,
-        _ => false,
-    };
+    let away = pushes_away(attacker.character.index, effect.reaction);
     victim.hit_to_right =
         if away { attacker.pixel_x() < victim.pixel_x() } else { attacker.faces_right };
     victim.hit_from_far = false;
@@ -440,5 +451,12 @@ mod tests {
         assert_eq!(place([Some(5), Some(5), Some(5)]), Some(1));
         assert_eq!(place([Some(5), Some(4), Some(6)]), Some(2));
         assert_eq!(place([Some(6), Some(4), Some(6)]), Some(0));
+    }
+
+    #[test]
+    fn only_some_attacks_push_to_the_side_of_the_victim() {
+        assert!(pushes_away(5, reaction::HURRICANE) && pushes_away(5, reaction::SLAPPED));
+        assert!(pushes_away(2, reaction::SHOCKED) && !pushes_away(2, reaction::SLAPPED));
+        assert!(!pushes_away(3, reaction::HURRICANE));
     }
 }

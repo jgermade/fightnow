@@ -5,13 +5,16 @@
 
 mod attack;
 mod blanka;
+mod chun_li;
 mod crates;
 pub(crate) mod effects;
 mod fighter;
 mod guile;
 mod hit;
+mod honda;
 mod hurt;
 mod motion;
+mod numbered;
 mod projectile;
 mod push;
 pub(crate) mod score;
@@ -21,8 +24,8 @@ mod victory;
 pub use crates::Crate;
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    AirThrowPhase, Attack, BLANKA, Character, DefeatPhase, Fighter, GUILE, HurtPhase, JumpPhase,
-    KEN, RYU, State, ThrowPhase, VictoryPhase, Wall,
+    AirThrowPhase, Attack, BLANKA, CHUN_LI, Character, DefeatPhase, Fighter, GUILE, HONDA,
+    HurtPhase, JumpPhase, KEN, RYU, State, ThrowPhase, VictoryPhase, Wall,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
@@ -119,6 +122,8 @@ struct World<'a> {
     outcome: Option<Outcome>,
     /// See [`Fight::is_time_over`].
     time_over: bool,
+    /// Left edge of the screen.
+    camera_x: i16,
     /// The slow motion before this step.
     slow_motion: SlowMotion,
     /// See [`Fight::wins`].
@@ -188,7 +193,7 @@ struct SlowMotion {
 impl SlowMotion {
     fn start(&mut self, last_hit: bool) {
         let (frames, every) = if last_hit { (180, 3) } else { (60, 2) };
-        *self = Self { frames, wait: every, every, expected: true };
+        *self = Self { frames, wait: every, every, ..*self };
     }
 
     /// Starts a frame. Returns true if it has a step.
@@ -303,8 +308,9 @@ impl Fight {
     pub fn new(characters: [Character; 2], stage: u32, rng: Rng) -> Self {
         let [one, two] = characters;
         let fighters = [Fighter::ready(one, 552, true), Fighter::ready(two, 728, false)];
-        // Between what both of them take.
-        let x = (552 - one.half_width + 728 + two.half_width) / 2 - SCREEN_WIDTH / 2;
+        // Between what both of them take, but only if it is enough for the camera to do that.
+        let (left, right) = (552 - one.half_width, 728 + two.half_width);
+        let x = if right - left < CENTERED { MIDDLE } else { (left + right - SCREEN_WIDTH) / 2 };
         let camera = Camera { x, y: 0, x_range: (256, 640), y_range: (0, 16) };
         Self::resume(fighters, camera, stage, rng)
     }
@@ -356,7 +362,15 @@ impl Fight {
         for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
             fighter.score = last.score;
         }
+        next.rest_charges();
         next
+    }
+
+    /// Gets the charged moves of Blanka and E. Honda ready. In the first round nothing does it.
+    pub fn rest_charges(&mut self) {
+        for fighter in &mut self.fighters {
+            fighter.rest_charge();
+        }
     }
 
     /// In the rounds after the first one, the camera does not go to its place until some steps
@@ -400,7 +414,9 @@ impl Fight {
     /// Somebody is in the pose of the winner.
     pub fn has_celebration(&self) -> bool {
         let pose = State::Victory(VictoryPhase::Pose);
-        self.fighters.iter().any(|fighter| fighter.state == pose)
+        // Some start with another one, and only then does their scene end.
+        let starts = |fighter: &Fighter| fighter.character == CHUN_LI && !fighter.scene_ended;
+        self.fighters.iter().any(|fighter| fighter.state == pose && !starts(fighter))
     }
 
     /// Ends the round at once.
@@ -519,6 +535,8 @@ impl Fight {
             let mirrored = mirror(held, self.fighters[i].faces_right) & input::DIRECTIONS;
             Buttons { held, pressed: held & !last, released: last & !held, mirrored }
         });
+        // The slow motion is expected only from the hit on.
+        let asked = [0, 1].map(|i| self.fighters[i].slows_down);
         self.step_fighters(program, buttons, before)?;
         let throwing = self.holder().is_some();
         self.projectiles.step(
@@ -538,7 +556,8 @@ impl Fight {
             one.step(program, self.camera.x, &mut self.fighters, shown)?;
         }
         self.clock = self.clock.wrapping_add(1);
-        for fighter in &mut self.fighters {
+        for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
+            self.slow_motion.expected |= fighter.slows_down && !asked;
             // It waits for the pause of the hit to end.
             if (fighter.hitstop == 0 || fighter.grip_ended)
                 && core::mem::take(&mut fighter.slows_down)
@@ -577,7 +596,9 @@ impl Fight {
             let points = core::mem::take(&mut self.fighters[i].given_points);
             score::add(&mut self.fighters[1 - i].score, points);
         }
-        self.slow_motion.expected |= self.fighters.iter().any(|fighter| fighter.slows_down);
+        for (fighter, asked) in self.fighters.iter().zip(asked) {
+            self.slow_motion.expected |= fighter.slows_down && !asked;
+        }
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
         }
@@ -644,6 +665,7 @@ impl Fight {
             waiting: self.waiting,
             outcome: self.outcome,
             time_over: self.time.ended,
+            camera_x: self.camera.x,
             slow_motion: self.slow_motion,
             wins: self.wins[index],
         };
@@ -716,6 +738,8 @@ impl Fight {
 /// Where the camera is at the start of a round, and the steps it waits there after the first one.
 const MIDDLE: i16 = 448;
 const CAMERA_REST: u8 = 3;
+/// How far apart the players have to be for the camera to look between them.
+const CENTERED: i16 = 0x100;
 
 impl Camera {
     /// Moves after the players (`0x83620`).
@@ -727,7 +751,7 @@ impl Camera {
         let center = SCREEN_WIDTH / 2;
         let wanted = match right - left {
             // Far apart: look at the point between them.
-            0x100..0x180 => (left + right) / 2 - self.x - center,
+            CENTERED..0x180 => (left + right) / 2 - self.x - center,
             0x180.. => 0,
             // Otherwise keep both away from the edges.
             _ if right - self.x >= SCREEN_WIDTH - 0x40 => right - self.x - (SCREEN_WIDTH - 0x40),
@@ -953,6 +977,52 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_in_the_last_step_of_a_slow_motion_is_not_waited_for() {
+        let mut slow = SlowMotion { expected: true, ..SlowMotion::default() };
+        slow.start(false);
+        assert_eq!((0..59).filter(|_| slow.next_frame()).count(), 29);
+        assert!(slow.expected);
+        // The one of the next hit starts later, and that does not ask for it again.
+        slow.next_frame();
+        slow.start(true);
+        assert_eq!((slow.frames, slow.expected), (180, false));
+    }
+
+    #[test]
+    fn chun_li_spins_after_holding_down() {
+        let mut data = test_data();
+        // The steps from down to up.
+        data[0x2_F0B0..][..32].fill(5);
+        let program = Program::new(data);
+        let mut chun_li = fighter::TEST;
+        chun_li.style = fighter::Style::ChunLi;
+        let does = |steps, wait| {
+            let mut fight = Fight::new([chun_li, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
+            let play = [(input::DOWN, steps), (0, wait), (input::UP | input::LOW_KICK, 1)];
+            for (input, steps) in play {
+                (0..steps).for_each(|_| fight.step(&program, [input, 0]).unwrap());
+            }
+            matches!(fight.fighters[0].state, State::Special { kind: Special::SpinningKick, .. })
+        };
+        assert!(does(61, 1) && does(61, 4));
+        // Too short, and too late.
+        assert!(!does(60, 1) && !does(61, 5));
+    }
+
+    #[test]
+    fn chun_li_starts_to_celebrate_before_the_people_do() {
+        let mut fight = Fight::new([CHUN_LI, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
+        fight.fighters[0].state = State::Victory(VictoryPhase::Pose);
+        assert!(!fight.has_celebration());
+        fight.fighters[0].scene_ended = true;
+        assert!(fight.has_celebration());
+        fight.fighters.swap(0, 1);
+        fight.fighters[0].state = State::Victory(VictoryPhase::Pose);
+        fight.fighters[1].state = State::Stand;
+        assert!(fight.has_celebration());
+    }
+
+    #[test]
     fn a_shock_shakes_before_the_last_fall() {
         let (program, mut fight) = close_fight(90);
         fight.fighters[1].health = -1;
@@ -975,6 +1045,10 @@ mod tests {
         let fight = Fight::new([BLANKA, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
         // The wider player leaves less room at the left.
         assert_eq!(fight.camera.x, 441);
+        // Chun-Li and somebody else do not take enough for that.
+        for characters in [[CHUN_LI, RYU], [RYU, CHUN_LI], [RYU, KEN]] {
+            assert_eq!(Fight::new(characters, stage::BLANKA, Rng::POWER_ON).camera.x, 448);
+        }
         let last = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON);
         let mut next = last.next_round();
         // Far enough for the camera to go after them.

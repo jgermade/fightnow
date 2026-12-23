@@ -293,7 +293,7 @@ mod tests {
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         press(&mut menu, Press::Right);
         press(&mut menu, Press::Down);
-        press(&mut menu, Press::Left);
+        (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
         press(&mut menu, Press::Down);
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Right), None));
         press(&mut menu, Press::Down);
@@ -301,8 +301,8 @@ mod tests {
         (0..2).for_each(|_| assert_eq!(press(&mut menu, Press::Down), None));
         (0..3).for_each(|_| assert_eq!(press(&mut menu, Press::Left), None));
         assert_eq!((settings.controls.two, settings.volume), (true, 70));
-        // Player 1 takes Ken from player 2, who then goes from Ryu to Guile.
-        assert_eq!((settings.characters, settings.stage), ([4, 3], STAGES[1]));
+        // Player 1 takes Ken from player 2, who then goes from Chun-Li to E. Honda.
+        assert_eq!((settings.characters, settings.stage), ([4, 1], STAGES[1]));
         assert_eq!(chosen(&menu, &settings), ["Volume: 70"]);
     }
 

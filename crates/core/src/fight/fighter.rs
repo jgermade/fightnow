@@ -2,12 +2,13 @@
 
 use super::{
     World,
-    blanka::Blanka,
+    chun_li::ChunLi,
     guile::Charge,
     hit::Anchor,
     hurt::Toss,
     input, mirror,
     motion::{self, Followed, Motion},
+    numbered::Numbered,
     special::{Special, SpecialPhase},
     word,
 };
@@ -41,8 +42,9 @@ pub(super) enum Style {
     /// Ryu and Ken.
     Ryu,
     Guile,
-    /// Blanka.
     Blanka,
+    Honda,
+    ChunLi,
 }
 
 /// Ryu.
@@ -57,6 +59,12 @@ pub const GUILE: Character =
 /// Blanka.
 pub const BLANKA: Character =
     Character { index: 2, half_width: 53, actions: 0x6_9346, style: Style::Blanka };
+/// E. Honda.
+pub const HONDA: Character =
+    Character { index: 1, half_width: 56, actions: 0x7_0362, style: Style::Honda };
+/// Chun-Li.
+pub const CHUN_LI: Character =
+    Character { index: 5, half_width: 36, actions: 0x5_60EC, style: Style::ChunLi };
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
@@ -230,8 +238,10 @@ pub enum Attack {
     Crouching,
     /// Holding the opponent.
     Throw(ThrowPhase),
-    /// Holding the opponent, after jumping. Only Guile does it.
+    /// Holding the opponent, after jumping.
     AirThrow(AirThrowPhase),
+    /// Going down on the opponent with a foot, after jumping.
+    Stomp,
 }
 
 /// Parts of a throw in the air.
@@ -269,6 +279,8 @@ pub enum JumpPhase {
     Air,
     /// In the air, attacking.
     Attack,
+    /// Against the edge of the screen, for some steps more.
+    Wall(u8),
     /// Back on the ground, with the steps left until the player can walk.
     Landing(u8),
 }
@@ -395,7 +407,8 @@ pub struct Fighter {
     pub(super) special_strength: u8,
     /// The sonic boom and the flash kick.
     pub(super) charges: [Charge; 2],
-    pub(super) blanka: Blanka,
+    pub(super) numbered: Numbered,
+    pub(super) chun_li: ChunLi,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -503,7 +516,8 @@ impl Fighter {
             attack_steps: 0,
             special_strength: 0,
             charges: [Charge::default(); 2],
-            blanka: Blanka::default(),
+            numbered: Numbered::default(),
+            chun_li: ChunLi::default(),
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
@@ -622,8 +636,11 @@ impl Fighter {
         let followed = if self.character.style == Style::Guile {
             self.follow_charges(world)?;
             Followed::default()
-        } else if self.character.style == Style::Blanka {
-            self.follow_blanka(world)?;
+        } else if self.character.style == Style::ChunLi {
+            self.follow_chun_li(world)?;
+            Followed::default()
+        } else if self.character.style.is_numbered() {
+            self.follow_numbered(world)?;
             Followed::default()
         } else if self.scene_ended {
             Followed::default()
@@ -1022,6 +1039,7 @@ impl Fighter {
                     self.fly(world)
                 }
             }
+            JumpPhase::Wall(left) => self.leave_wall(world, left),
             JumpPhase::Attack => self.fly_unless_frozen(world),
             JumpPhase::Landing(left) => self.land(world, opponent, left),
         }
@@ -1081,12 +1099,18 @@ impl Fighter {
             world.sounds.push(orders::LAND);
             return self.show(world.program, Action::Land, 0);
         }
-        self.advance_pose(world.program)
+        self.advance_pose(world.program)?;
+        if self.character.style == Style::ChunLi { self.jump_on_wall(world) } else { Ok(()) }
     }
 
     pub(super) fn move_in_air(&mut self) {
         self.velocity.0 = self.velocity.0.wrapping_sub(self.deceleration.0);
         self.velocity.1 = self.velocity.1.wrapping_sub(self.deceleration.1);
+        self.keep_moving();
+    }
+
+    /// Moves at the same speed (`0x27F4`).
+    pub(super) fn keep_moving(&mut self) {
         self.x += i32::from(self.velocity.0) << 8;
         self.y += i32::from(self.velocity.1) << 8;
     }
@@ -1156,6 +1180,13 @@ impl Fighter {
         self.pose = Pose::read(program, list + u32::from(first))?;
         self.timer = self.pose.duration;
         Ok(first)
+    }
+
+    /// Shows a pose by its address.
+    pub(super) fn show_at(&mut self, program: &Program, address: u32) -> Result<(), DataError> {
+        self.pose = Pose::read(program, address)?;
+        self.timer = self.pose.duration;
+        Ok(())
     }
 
     /// Changes to the matching pose of another animation, without starting its time again.

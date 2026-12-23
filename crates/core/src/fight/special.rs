@@ -29,6 +29,10 @@ pub enum Special {
     SonicBoom,
     /// Guile's jump, also called somersault kick.
     FlashKick,
+    /// Chun-Li's jump, upside down. Also called spinning bird kick.
+    SpinningKick,
+    /// Chun-Li's many kicks.
+    LightningKick,
 }
 
 /// Parts of a special move. None of them has all.
@@ -76,6 +80,8 @@ impl Fighter {
             Special::DragonPunch => self.advance_dragon(world, opponent, phase),
             Special::SonicBoom => self.advance_sonic_boom(world, opponent, phase),
             Special::FlashKick => self.advance_flash_kick(world, opponent, phase),
+            Special::SpinningKick => self.advance_spinning_kick(world, opponent),
+            Special::LightningKick => self.advance_lightning_kick(world, opponent),
         }
     }
 

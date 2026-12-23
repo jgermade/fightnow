@@ -52,6 +52,7 @@ const DEFEAT: Flight = Flight { speed: (0x300, 0x700), gravity: 0x48 };
 const DEFEAT_BOUNCE: Flight = Flight { speed: (0x280, 0x300), gravity: 0x48 };
 /// Speed on the floor after the bounce, and how much it loses on each step.
 const SLIDE: (i16, i16) = (0x100, 0x14);
+const FAR_SLIDE: i16 = 0x180;
 
 /// How somebody flies after a throw (`0x2BE1E`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,8 @@ pub(super) enum Toss {
     Down,
     /// Up and to the other side.
     Back,
+    /// Almost straight, and farther.
+    Far,
 }
 
 impl Toss {
@@ -73,18 +76,21 @@ impl Toss {
         const DOWN: Flight = Flight { speed: (0x380, -0x600), gravity: 0x80 };
         const DOWN_BOUNCE: Flight = Flight { speed: (0x280, 0x400), gravity: 0x48 };
         const BACK: Flight = Flight { speed: (-0x200, 0x600), gravity: 0x58 };
+        const FAR: Flight = Flight { speed: (0x700, 0x100), gravity: 0x58 };
+        const FAR_BOUNCE: Flight = Flight { speed: (0x580, 0x180), gravity: 0x48 };
         const BACK_BOUNCE: Flight = Flight { speed: (-0x280, 0x280), gravity: 0x48 };
         match self {
             Self::Normal => (&THROWN, &BOUNCE),
             Self::Slam => (&SLAM, &BOUNCE),
             Self::Down => (&DOWN, &DOWN_BOUNCE),
             Self::Back => (&BACK, &BACK_BOUNCE),
+            Self::Far => (&FAR, &FAR_BOUNCE),
         }
     }
 
     /// The opponent stops too when it starts.
     fn waits(self) -> bool {
-        matches!(self, Self::Slam | Self::Back)
+        matches!(self, Self::Slam | Self::Back | Self::Far)
     }
 }
 
@@ -135,7 +141,8 @@ impl Fighter {
         self.settled_health = self.health;
         self.attacking = false;
         self.impact = self.next_impact;
-        self.odd_hit = !self.odd_hit;
+        // Those that are blocked do not count.
+        self.odd_hit ^= !self.blocked;
         if !core::mem::take(&mut self.dizzy) && !self.blocked {
             self.add_stun(world)?;
         }
@@ -320,6 +327,8 @@ impl Fighter {
         let program = world.program;
         let code = self.impact.reaction;
         self.state = State::Hurt(HurtPhase::Recoil);
+        // It is not a fall, not even at the start of a jump.
+        self.tumble_phase = 3;
         self.impact.strength = match code {
             reaction::LOW | 0x16 => 0,
             0x14 => 2,
@@ -572,7 +581,9 @@ impl Fighter {
                     self.tumble_phase = 5;
                     let back = thrown && self.toss == Toss::Back;
                     let direction = if self.hit_to_right != back { 1 } else { -1 };
-                    self.velocity = (SLIDE.0 * direction, 0);
+                    let far = thrown && self.toss == Toss::Far;
+                    let speed = if far { FAR_SLIDE } else { SLIDE.0 };
+                    self.velocity = (speed * direction, 0);
                     self.deceleration = (SLIDE.1 * direction, 0);
                     self.airborne = false;
                     self.show(program, action, 3)?;

@@ -21,7 +21,7 @@ compare() {
   FN_STEPS=1 "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out"
   "$root/tools/check_steps.py" "$out"
   case $name in
-    ryu-* | guile-* | blanka-* | move-* | fight-* | special-* | rounds-*) "$viewer" steps "$rom" "$out.steps" ;;
+    ryu-* | guile-* | blanka-* | honda-* | chun-li-* | move-* | fight-* | special-* | rounds-*) "$viewer" steps "$rom" "$out.steps" ;;
   esac
   if [[ $name == ryu-jump-hadouken ]]; then
     "$root/tools/check_motion.py" "$rom" "$out.steps"

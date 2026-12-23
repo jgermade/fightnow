@@ -3,8 +3,8 @@
 
 use fightnow_core::{
     fight::{
-        Attack, BLANKA, Camera, DefeatPhase, Fight, Fighter, GUILE, JumpPhase, KEN, Outcome, RYU,
-        SpecialPhase, State, VictoryPhase,
+        Attack, BLANKA, CHUN_LI, Camera, DefeatPhase, Fight, Fighter, GUILE, HONDA, JumpPhase, KEN,
+        Outcome, RYU, SpecialPhase, State, VictoryPhase,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -59,6 +59,8 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         let name = |field| format!("p{player}_{field}");
         let character = match row.number(&name("character"))? {
             0 => RYU,
+            1 => HONDA,
+            5 => CHUN_LI,
             2 => BLANKA,
             3 => GUILE,
             4 => KEN,
@@ -105,6 +107,7 @@ fn state_number(state: State) -> u32 {
         State::Jump(JumpPhase::Start) => 0x0400,
         State::Jump(JumpPhase::Air) => 0x0402,
         State::Jump(JumpPhase::Attack) => 0x0406,
+        State::Jump(JumpPhase::Wall(_)) => 0x0408,
         State::Jump(JumpPhase::Landing(_)) => 0x0404,
         State::Turn { crouching } => 0x0600 + 2 * u32::from(crouching),
         State::Guard { crouching, ending } => {
@@ -172,8 +175,9 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
                 | State::Thrown(_)
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
-        // The parts of the attacks of Blanka have other numbers.
-        let own = fighter.character == BLANKA && matches!(fighter.state, State::Attack { .. });
+        // The parts of the attacks of some have other numbers.
+        let own = [BLANKA, CHUN_LI, HONDA].contains(&fighter.character)
+            && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
         let mask = if whole && !own { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {
             // On the floor after a throw.
@@ -399,6 +403,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 fight.wins = wins;
                 if rounds > 1 {
                     fight.rest_camera();
+                    fight.rest_charges();
                 }
                 (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                 let record = record.map_or_else(|| Record::new(program), Ok);
@@ -464,8 +469,8 @@ mod tests {
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
         assert_eq!(check("1,020406,,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(
-            check("2,02040a,,0,1,0000"),
-            Err("frame 2: character 1 is not supported".into())
+            check("2,02040a,,0,9,0000"),
+            Err("frame 2: character 9 is not supported".into())
         );
         assert_eq!(
             check("3,02040a,,0,0,0400"),

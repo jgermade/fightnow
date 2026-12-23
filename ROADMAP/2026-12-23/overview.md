@@ -138,7 +138,7 @@ with Ryu against Ken.)*
 ### 6. Content and extras
 
 - [ ] Remaining characters, one at a time, each validated, with their stages and music. (Guile and
-      Blanka are done, and their stages.)
+      Blanka are done, and their stages. E. Honda and Chun-Li are done, but not their stages.)
 - [ ] Bosses, AI and bonus stages.
 - [ ] Title, character select, map, continue and endings.
 - [ ] Training mode and rollback netcode.
@@ -196,5 +196,5 @@ Added on 2026-12-22 from the first research pass
 
 ## Next step
 
-The wider field of view of phase 5 is done as a view of the same fight, and Guile and
-Blanka, the first characters of phase 6, too, with their stages. Next: another character, or the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+The wider field of view of phase 5 is done as a view of the same fight, and Guile,
+Blanka, E. Honda and Chun-Li, the first characters of phase 6, too. Next: another character, or the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
