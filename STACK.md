@@ -37,7 +37,7 @@ cargo test
 ```
 
 Tests that need the user's set are reported as *ignored*, with the reason, when
-`roms/sf2.zip` is missing; `FIGHTNOW_ROM` points them to another file. All other tests use
+`roms/sf2.zip` or `roms/sf2ce.zip` is missing; `FIGHTNOW_ROM` and `FIGHTNOW_CHAMPION_ROM` point them to other files. All other tests use
 synthetic data.
 
 ### Against MAME

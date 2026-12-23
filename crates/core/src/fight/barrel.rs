@@ -512,7 +512,7 @@ impl Barrel {
         self.resistance = (self.resistance - i16::from(effect.strength) - 1).max(-1);
         let breaks = self.resistance < 0;
         self.active &= !breaks;
-        score::add(&mut fighter.score, score::attack_points(program, effect.damage)?);
+        score::add(&mut fighter.score, score::attack_points(program, effect.damage, false)?);
         around.sounds.push(if breaks { orders::BROKEN } else { effect.sound.into() });
         let kind = flying.unwrap_or(effect.strength);
         around.effects.push(Effect::spark(kind, owner, blow.at, to_right));
@@ -634,6 +634,7 @@ mod tests {
         let effect = AttackEffect {
             claw: false,
             damage: 0,
+            scores_more: false,
             id: 1,
             sound: 7,
             height: 0,

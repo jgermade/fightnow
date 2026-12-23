@@ -499,7 +499,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             Some(ours) => {
                 loop {
                     ours.advance_rank(program).map_err(|e| at(e.to_string()))?;
-                    let has_step = ours.starts_step();
+                    let has_step = ours.starts_step(program);
                     if let Some(hud) = &mut hud {
                         hud.frame(program, ours).map_err(|e| at(e.to_string()))?;
                     }

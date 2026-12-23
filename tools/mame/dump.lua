@@ -1,4 +1,4 @@
--- Replays an input script in MAME (set `sf2`) and dumps the state of both players on
+-- Replays an input script in MAME (sets `sf2` and `sf2ceea`) and dumps the state of both players on
 -- every frame as CSV. Run it through `tools/mame/dump.sh`.
 --
 -- Environment:
@@ -28,6 +28,20 @@
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
 local screen = machine.screens[":screen"]
+
+-- *Champion Edition* has less free room between what it keeps in the work RAM, so everything is a bit before. From
+-- each of these addresses of *The World Warrior* on, by how much.
+local champion = machine.system.name ~= "sf2"
+local MOVED = { { 0xFF802A, 4 }, { 0xFF83C6, 8 }, { 0xFF89CA, 0xC }, { 0xFF8ACE, 0x10 }, { 0xFF8B52, 0x14 },
+  { 0xFFD30A, 0x18 }, { 0xFFDD3A, 0x1C }, { 0xFFDD7E, 0x20 } }
+local function ram(address)
+  if not champion then return address end
+  local less = 0
+  for _, one in ipairs(MOVED) do if address >= one[1] then less = one[2] end end
+  return address - less
+end
+-- And an address of the program in each one.
+local function code(first, second) return champion and second or first end
 
 local KEYS = {
   coin1 = { ":IN0", "Coin 1" }, coin2 = { ":IN0", "Coin 2" },
@@ -81,7 +95,7 @@ local from = tonumber(os.getenv("FN_FROM") or "1")
 local snaps, wrams = frame_set("FN_SNAPS"), frame_set("FN_WRAM")
 
 -- Work RAM layout, relative to each player object.
-local PLAYERS = { 0xFF83C6, 0xFF86C6 }
+local PLAYERS = { ram(0xFF83C6), ram(0xFF86C6) }
 local FIELDS = {
   { "x", "i16", 0x06 }, { "x_sub", "u16", 0x08 },
   { "y", "i16", 0x0A }, { "y_sub", "u16", 0x0C },
@@ -108,7 +122,7 @@ local function guarded(callback)
 end
 
 -- One record per frame: frame number (u32), CPS-A object and palette base registers (u16),
--- work RAM 0xFF8000-0xFFDFFF, both object lists, sprite palettes (all big-endian), and the
+-- work RAM ram(0xFF8000)-ram(0xFFDFFF), both object lists, sprite palettes (all big-endian), and the
 -- picture (384 x 224 x 32-bit little-endian xRGB).
 local trace, trace_first, trace_last
 if os.getenv("FN_TRACE") then
@@ -133,11 +147,11 @@ if os.getenv("FN_BOXES") == "1" then
   -- The sprite code draws the boxes when a debug flag and a DIP switch are both set. Setting
   -- them for real changes the rest of the game, so only the code that draws sees them.
   local pc = machine.devices[":maincpu"].state["CURPC"]
-  FN_FLAG_TAP = mem:install_read_tap(0xFF82D6, 0xFF82D7, "fn_flag", function(_, data)
-    if pc.value == 0x7F190 then return data | 0x0001 end
+  FN_FLAG_TAP = mem:install_read_tap(ram(0xFF82D6), ram(0xFF82D7), "fn_flag", function(_, data)
+    if pc.value == code(0x7F190, 0x97C80) then return data | 0x0001 end
   end)
-  FN_SWITCH_TAP = mem:install_read_tap(0xFF808A, 0xFF808B, "fn_switch", function(_, data)
-    if pc.value == 0x7F196 then return data | 0x0200 end
+  FN_SWITCH_TAP = mem:install_read_tap(ram(0xFF808A), ram(0xFF808B), "fn_switch", function(_, data)
+    if pc.value == code(0x7F196, 0x97C86) then return data | 0x0200 end
   end)
 end
 
@@ -149,13 +163,13 @@ if os.getenv("FN_RNG") == "1" then
   -- The game runs its tasks in user mode, whose stack is not the one MAME calls SP.
   local pc, sp = state["CURPC"], state["USP"]
   -- The routine starts at 0xDF8 reading its state, with the return address on the stack.
-  FN_RNG_READ = mem:install_read_tap(0xFF82C4, 0xFF82C5, "fn_rng_read", guarded(function(_, data)
-    if pc.value == 0xDF8 then
+  FN_RNG_READ = mem:install_read_tap(ram(0xFF82C4), ram(0xFF82C5), "fn_rng_read", guarded(function(_, data)
+    if pc.value == code(0xDF8, 0x344) then
       rng:write(string.format("%d,call,%06x,%04x\n", frame + 1, mem:read_u32(sp.value) - 4, data))
     end
   end))
-  FN_RNG_WRITE = mem:install_write_tap(0xFF82C4, 0xFF82C5, "fn_rng_write", guarded(function(_, data)
-    if pc.value < 0xDF8 or pc.value > 0xE0C then
+  FN_RNG_WRITE = mem:install_write_tap(ram(0xFF82C4), ram(0xFF82C5), "fn_rng_write", guarded(function(_, data)
+    if pc.value < code(0xDF8, 0x344) or pc.value > code(0xE0C, 0x358) then
       rng:write(string.format("%d,write,%06x,%04x\n", frame + 1, pc.value, data))
     end
   end))
@@ -178,16 +192,16 @@ if os.getenv("FN_SOUND") == "1" then
 end
 
 local function game_mode()
-  return string.format("%02x%02x%02x", mem:read_u8(0xFF8001), mem:read_u8(0xFF8005), mem:read_u8(0xFF8009))
+  return string.format("%02x%02x%02x", mem:read_u8(ram(0xFF8001)), mem:read_u8(ram(0xFF8005)), mem:read_u8(ram(0xFF8009)))
 end
 
--- What the game asks the sound board, since the last step. It goes to a queue at 0xFF81A2, from
+-- What the game asks the sound board, since the last step. It goes to a queue at ram(0xFF81A2), from
 -- the code at 0x62A4, and the board gets one order every frame. After each order goes 0xFF.
 local asked = {}
 local function watch_orders()
   local pc = machine.devices[":maincpu"].state["CURPC"]
-  FN_ORDERS_TAP = mem:install_write_tap(0xFF81A2, 0xFF8221, "fn_orders", guarded(function(_, data)
-    if pc.value == 0x62AC and data ~= 0xFF then asked[#asked + 1] = string.format("%x", data) end
+  FN_ORDERS_TAP = mem:install_write_tap(ram(0xFF81A2), ram(0xFF8221), "fn_orders", guarded(function(_, data)
+    if pc.value == code(0x62AC, 0x634A) and data ~= 0xFF then asked[#asked + 1] = string.format("%x", data) end
   end))
 end
 
@@ -224,28 +238,28 @@ if os.getenv("FN_STEPS") == "1" then
   local last_board
   watch_orders()
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
-  FN_STEPS_TAP = mem:install_read_tap(0xFF8596, 0xFF8597, "fn_steps", guarded(function()
-    if pc.value ~= 0x283FA then return end
+  FN_STEPS_TAP = mem:install_read_tap(ram(0xFF8596), ram(0xFF8597), "fn_steps", guarded(function()
+    if pc.value ~= code(0x283FA, 0x378CA) then return end
     step = step + 1
-    local row = { step, frame + 1, game_mode(), mem:read_u8(0xFF8AD2), mem:read_u8(0xFF82E6) }
-    for _, address in ipairs({ 0xFF82C4, 0xFF8658, 0xFF8958 }) do
+    local row = { step, frame + 1, game_mode(), mem:read_u8(ram(0xFF8AD2)), mem:read_u8(ram(0xFF82E6)) }
+    for _, address in ipairs({ ram(0xFF82C4), ram(0xFF8658), ram(0xFF8958) }) do
       row[#row + 1] = string.format("%04x", mem:read_u16(address))
     end
-    for _, address in ipairs({ 0xFF8BD8, 0xFF8BDC, 0xFF89D0, 0xFF89D2, 0xFF89D4, 0xFF89D6 }) do
+    for _, address in ipairs({ ram(0xFF8BD8), ram(0xFF8BDC), ram(0xFF89D0), ram(0xFF89D2), ram(0xFF89D4), ram(0xFF89D6) }) do
       row[#row + 1] = mem:read_i16(address)
     end
-    row[#row + 1] = mem:read_u8(0xFF801D)
+    row[#row + 1] = mem:read_u8(ram(0xFF801D))
     -- The input is read on every frame, also on those without a step.
-    row[#row + 1] = string.format("%04x", mem:read_u16(0xFF865A))
-    row[#row + 1] = string.format("%04x", mem:read_u16(0xFF895A))
-    row[#row + 1] = mem:read_i32(0xFF8B58)
-    for _, address in ipairs({ 0xFF8B5C, 0xFF8C58, 0xFF8C5C }) do
+    row[#row + 1] = string.format("%04x", mem:read_u16(ram(0xFF865A)))
+    row[#row + 1] = string.format("%04x", mem:read_u16(ram(0xFF895A)))
+    row[#row + 1] = mem:read_i32(ram(0xFF8B58))
+    for _, address in ipairs({ ram(0xFF8B5C), ram(0xFF8C58), ram(0xFF8C5C) }) do
       row[#row + 1] = mem:read_i16(address)
     end
     -- The animations of the people of the stage: address and time left.
     local people = {}
     -- The first ones of the list are in the last places.
-    for object = 0xFFD1CA, 0xFFC20A, -0xC0 do
+    for object = ram(0xFFD1CA), ram(0xFFC20A), -0xC0 do
       local kind, index = mem:read_u8(object + 0x20), mem:read_u8(object + 0x21)
       -- That of the kind 7 without an index only tells the others what to do, and those of the kind 0x14
       -- with one are sprites.
@@ -258,7 +272,7 @@ if os.getenv("FN_STEPS") == "1" then
     row[#row + 1] = table.concat(people, " ")
     -- The first 72 places of the object list are only written when they change. After them goes
     -- what the last step drew. Here, the first ones are empty if they have not changed.
-    local list = mem:read_u16(0xFF802A) & 0x80 ~= 0 and 0x918000 or 0x910000
+    local list = mem:read_u16(ram(0xFF802A)) & 0x80 ~= 0 and 0x918000 or 0x910000
     local function objects(first, last)
       local found = {}
       for at = list + 8 * first, list + 8 * last, 8 do
@@ -272,14 +286,14 @@ if os.getenv("FN_STEPS") == "1" then
     last_board = board
     row[#row + 1] = objects(72, 255)
     -- The free places in memory of the effects and what goes with them. The first one is the next.
-    local free, first = {}, 0xFF0000 + mem:read_u16(0xFF917C)
-    for i = 0, mem:read_u8(0xFF9160) - 1 do
-      free[#free + 1] = (mem:read_u16(first + 2 * i) - 0xA58A) // 0xC0
+    local free, first = {}, 0xFF0000 + mem:read_u16(ram(0xFF917C))
+    for i = 0, mem:read_u8(ram(0xFF9160)) - 1 do
+      free[#free + 1] = (mem:read_u16(first + 2 * i) - ram(0xFFA58A) + 0xFF0000) // 0xC0
     end
     row[#row + 1] = table.concat(free, " ")
     row[#row + 1] = table.concat(asked, " ")
     asked = {}
-    row[#row + 1] = mem:read_u16(0xFF89CA)
+    row[#row + 1] = mem:read_u16(ram(0xFF89CA))
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
@@ -297,17 +311,17 @@ if os.getenv("FN_STEPS") == "1" then
       -- Its difficulty and its set of scripts, if the computer plays.
       local human = mem:read_u8(player + 0x28E) ~= 0
       row[#row + 1] = human and "" or
-        string.format("%d:%d", mem:read_u16(0xFF89CE), mem:read_u8(player + 0x2A2) % 8)
+        string.format("%d:%d", mem:read_u16(ram(0xFF89CE)), mem:read_u8(player + 0x2A2) % 8)
     end
     -- What the difficulty of the computer comes from.
-    row[#row + 1] = string.format("%d:%d:%d", mem:read_u16(0xFF8A04), mem:read_u16(0xFF8A0A), mem:read_u16(0xFF8AD6))
+    row[#row + 1] = string.format("%d:%d:%d", mem:read_u16(ram(0xFF8A04)), mem:read_u16(ram(0xFF8A0A)), mem:read_u16(ram(0xFF8AD6)))
     -- In a bonus stage: the time or the barrels, if it has ended and if it was perfect, and the objects that can be
     -- hit, with their kind, index, state, place, health, pose, time left, and what the car or a barrel keeps.
     local bonus = ""
-    if mem:read_u8(0xFF89E0) ~= 0 then
-      local list = { string.format("%x:%x:%d:%d", mem:read_u16(0xFF8ACE), mem:read_u8(0xFF0AB9), mem:read_u8(0xFF8AD5),
-        mem:read_u8(0xFF8AE6)) }
-      for object = 0xFF998A, 0xFFA4CA, 0xC0 do
+    if mem:read_u8(ram(0xFF89E0)) ~= 0 then
+      local list = { string.format("%x:%x:%d:%d", mem:read_u16(ram(0xFF8ACE)), mem:read_u8(0xFF0AB9), mem:read_u8(ram(0xFF8AD5)),
+        mem:read_u8(ram(0xFF8AE6))) }
+      for object = ram(0xFF998A), ram(0xFFA4CA), 0xC0 do
         if mem:read_u8(object) ~= 0 then
           list[#list + 1] = string.format("%x.%x:%06x:%d.%04x:%d.%04x:%d:%x:%d:%08x%08x%08x%08x%08x",
             mem:read_u8(object + 0x20), mem:read_u8(object + 0x21), mem:read_u32(object + 2) >> 8,
@@ -338,18 +352,18 @@ out:write(table.concat(header, ","), "\n")
 local function on_frame()
   frame = frame + 1
   -- The list is ready since both players have started, and it is read before the fight.
-  if first_stage and mem:read_u16(0xFF89CC) == 0 then mem:write_u16(0xFFDD7E, first_stage) end
+  if first_stage and mem:read_u16(ram(0xFF89CC)) == 0 then mem:write_u16(ram(0xFFDD7E), first_stage) end
   -- The opponents that were beaten, those bonus stages that were played, and whether Vega was beaten.
-  if first_bonus and mem:read_u8(0xFF89E0) == 0 and mem:read_u16(0xFF89CC) == 0 then
-    mem:write_u8(0xFF89F9, ({ [12] = 3, [13] = 6, [14] = 0 })[first_bonus])
-    mem:write_u8(0xFF89FA, first_bonus - 12)
-    mem:write_u8(0xFF89F4, first_bonus == 14 and 1 or 0)
+  if first_bonus and mem:read_u8(ram(0xFF89E0)) == 0 and mem:read_u16(ram(0xFF89CC)) == 0 then
+    mem:write_u8(ram(0xFF89F9), ({ [12] = 3, [13] = 6, [14] = 0 })[first_bonus])
+    mem:write_u8(ram(0xFF89FA), first_bonus - 12)
+    mem:write_u8(ram(0xFF89F4), first_bonus == 14 and 1 or 0)
   end
   if frame >= from then
     local row = {
-      frame, mem:read_u8(0xFF801C),
+      frame, mem:read_u8(ram(0xFF801C)),
       game_mode(),
-      mem:read_u8(0xFF82E6), mem:read_u8(0xFF8303),
+      mem:read_u8(ram(0xFF82E6)), mem:read_u8(ram(0xFF8303)),
       string.format("%04x", machine.ioport.ports[":IN1"]:read()),
       string.format("%04x", machine.ioport.ports[":IN2"]:read()),
     }

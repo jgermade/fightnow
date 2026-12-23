@@ -9,7 +9,7 @@ use fightnow_core::{
     game::STAGES,
     hud::{Hud, Record},
     rng::Rng,
-    rom::RomSet,
+    rom::{RomSet, Table, Variant},
     scene::Scene,
     sprite::{Placement, Sprite},
     stage::{BLANKA, Depth, Stage},
@@ -46,6 +46,19 @@ fn loads_from_zip_and_from_loose_files() {
         .collect();
     assert!(files.iter().zip(zip.entries()).all(|((_, data), e)| crc32(data) == e.crc));
     assert!(RomSet::from_files(&files).is_ok_and(|set| set == from_zip));
+}
+
+#[test]
+#[cfg_attr(not(has_champion), ignore = "needs the user's ROM set in roms/sf2ce.zip")]
+fn tells_champion_edition_and_finds_its_tables() {
+    let data = std::fs::read(env!("FIGHTNOW_CHAMPION_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rom.program.variant(), Variant::ChampionEdition);
+    assert_eq!(rom.program.u8(0x17_FFFF).is_some(), rom.program.u8(0x18_0000).is_none());
+    // The actions of Ryu are in another place, and can be read there.
+    assert_eq!(rom.program.at(Table(0)), 0x8000_0000);
+    let actions = RYU.read(&rom.program).unwrap();
+    assert!(!Animation::read(&rom.program, actions[0][0]).unwrap().poses.is_empty());
 }
 
 #[test]

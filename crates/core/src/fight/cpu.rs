@@ -324,7 +324,7 @@ impl Fighter {
             return Ok(());
         }
         self.forget_stun();
-        self.settle(world)
+        self.settle(world, opponent.character.index)
     }
 
     /// Which guard it shows when a hit is blocked, against each kind of attack (`0x2B62E`).

@@ -500,6 +500,9 @@ pub struct Fighter {
     /// How near the player is to being dizzy, and steps left until it is forgotten.
     pub(super) stun: i16,
     pub(super) stun_timer: i16,
+    /// Strength of the last low sweep, and steps left without stun. Only in *Champion Edition*.
+    pub(super) low_strength: u8,
+    pub(super) stun_rest: u8,
     /// They will be dizzy after getting up.
     pub(super) stunned: bool,
     /// They are dizzy, or falling to be so.
@@ -618,6 +621,8 @@ impl Fighter {
             score: Self::FIRST_SCORE,
             stun: 0,
             stun_timer: 0,
+            low_strength: 0,
+            stun_rest: 0,
             stunned: false,
             dizzy: false,
             dizzy_timer: 0,
@@ -737,6 +742,10 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if world.waiting && self.pose == Pose::default() && world.program.is_champion() {
+            // It checks something of the machine from time to time (`0x3964` there).
+            world.rng.next();
+        }
         if self.cpu.plays {
             return self.step_cpu(world, opponent);
         }
@@ -814,7 +823,7 @@ impl Fighter {
             State::Defeated(_) => {}
         }
         self.forget_stun();
-        self.settle(world)
+        self.settle(world, opponent.character.index)
     }
 
     /// A special move could start (`0x2E4A`).

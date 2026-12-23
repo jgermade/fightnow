@@ -745,7 +745,7 @@ impl Drum {
         if around.over {
             return Ok(());
         }
-        score::add(&mut fighter.score, score::attack_points(program, effect.damage)?);
+        score::add(&mut fighter.score, score::attack_points(program, effect.damage, false)?);
         if breaks && self.pose.flags & 0xFF == LAST_MARK {
             for number in 1..3 {
                 around.effects.push(Effect::blue_splinter(number, self.position(), !to_right));

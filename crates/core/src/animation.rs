@@ -41,7 +41,7 @@ pub struct Pose {
     pub guard: u8,
     /// Hits and falls treat the pose as crouching.
     pub crouched: bool,
-    /// Entry of the table of extra damage for hits on the fourth box.
+    /// Entry of the table of extra damage for hits on the fourth box. *Champion Edition* has none.
     pub weakness: u8,
     /// The computer stops guarding.
     pub ends_guard: bool,
@@ -67,7 +67,7 @@ impl Pose {
             front: raw[0x0F],
             guard: raw[0x11],
             crouched: raw[0x12] != 0,
-            weakness: raw[0x15],
+            weakness: if program.is_champion() { 0 } else { raw[0x15] },
             ends_guard: raw[0x16] != 0,
             threat: raw[0x17],
         })

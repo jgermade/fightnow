@@ -58,6 +58,8 @@ pub struct AttackEffect {
     pub claw: bool,
     /// Entry of the table of damage.
     pub damage: u8,
+    /// It has other points if it is the last hit. Only in *Champion Edition*.
+    pub scores_more: bool,
     /// Boxes in a row with the same number hit only once.
     pub id: u8,
     /// Sound of the hit, unless it is blocked.
@@ -152,9 +154,11 @@ impl BoxTable {
         let address = self.entry(program, BoxKind::Attack, index)? + 4;
         let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
         let [damage, id, sound, height, strength, spread, spread_hurt, reaction] = raw;
+        let new = program.is_champion();
         Ok(Some(AttackEffect {
-            claw: damage & 0x80 != 0,
-            damage: damage & 0x7F,
+            claw: damage & if new { 0x40 } else { 0x80 } != 0,
+            damage: damage & if new { 0x3F } else { 0x7F },
+            scores_more: new && damage & 0x80 != 0,
             id: if id & 0x80 == 0 { id } else { 1 },
             sound,
             height,

@@ -306,9 +306,13 @@ struct Clock {
 impl Clock {
     /// The first second is longer than the others. None of them is a real one.
     const START: Self = Self { seconds: 99, frames: 40, ended: false };
-    const FRAMES: u8 = 30;
     /// In the bonus stages all are like the first one (`0x7FE0`).
     const BONUS: Self = Self { seconds: 40, frames: 40, ended: false };
+
+    /// How many frames the others take.
+    fn frames(program: &Program) -> u8 {
+        if program.is_champion() { 40 } else { 30 }
+    }
 
     fn advance(&mut self, frames: u8) {
         self.frames -= 1;
@@ -531,7 +535,7 @@ impl Fight {
     pub fn frame(&mut self, program: &Program, inputs: [u16; 2]) -> Result<bool, DataError> {
         self.advance_rank(program)?;
         self.count_presses(inputs);
-        if self.starts_step() {
+        if self.starts_step(program) {
             return self.step(program, inputs).map(|()| true);
         }
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
@@ -565,7 +569,7 @@ impl Fight {
     }
 
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
-    pub fn starts_step(&mut self) -> bool {
+    pub fn starts_step(&mut self, program: &Program) -> bool {
         if self.outcome.is_none() {
             if !self.waiting {
                 if self.bonus.is_some() {
@@ -574,7 +578,7 @@ impl Fight {
                     }
                     self.decide_bonus();
                 } else {
-                    self.time.advance(Clock::FRAMES);
+                    self.time.advance(Clock::frames(program));
                     self.decide();
                 }
             }
@@ -1423,7 +1427,7 @@ mod tests {
         // It goes away when it hits, and time slows down when the pause ends.
         assert_eq!(lost[..14], [0; 14]);
         assert!(lost.len() < 20);
-        let steps = (0..60).filter(|_| fight.starts_step()).count();
+        let steps = (0..60).filter(|_| fight.starts_step(&program)).count();
         assert_eq!((steps, fight.slow_frames()), (30, 0));
     }
 

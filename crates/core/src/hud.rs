@@ -87,7 +87,7 @@ const TALLIES: [u32; 3] = [14, 15, 16];
 const SECOND_NAME_X: Table = Table(0x9742);
 const NAME_TEXTS: Table = Table(0x975A);
 /// The best score and who made it, before anybody plays.
-const RECORDS: u32 = 0xDC8;
+const RECORDS: Table = Table(0xDC8);
 
 /// Poses of the sign between the bars (`0x11612`). It blinks from this health down.
 const SIGN: Table = Table(0x1_187E);
@@ -101,7 +101,7 @@ const BANNER_AT: (i16, i16) = (0xC0, 0x90);
 const CLOSED: i16 = -16;
 /// Poses of `BONUS STAGE` and of `START!` (`0x1AE88`).
 const BONUS_STAGE: Table = Table(0x1_B01A);
-const START: u32 = 0x1_B052;
+const START: Table = Table(0x1_B052);
 /// The letters of the first one start this far.
 const APART: i16 = 0x40;
 /// Poses of the winners, by character, and of what is said to who plays alone (`0x227D8`).
@@ -405,7 +405,7 @@ impl Banner {
             BannerPhase::BonusClosing => {
                 self.spread -= 1;
                 if self.spread == CLOSED {
-                    self.pose = Some(Pose::read(program, START)?);
+                    self.pose = Some(Pose::read(program, program.at(START))?);
                     BannerPhase::Start { steps: 110 }
                 } else {
                     self.phase
@@ -650,7 +650,8 @@ impl Record {
 
     /// When the machine is turned on.
     pub fn new(program: &Program) -> Result<Self, DataError> {
-        let raw = program.bytes::<8>(RECORDS).ok_or(DataError { address: RECORDS })?;
+        let address = program.at(RECORDS);
+        let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
         let best = raw[..4]
             .iter()
             .fold(0, |sum, pair| 100 * sum + 10 * u32::from(pair >> 4) + u32::from(pair & 0xF));
@@ -1073,7 +1074,7 @@ mod tests {
         // A hundred points for each unit.
         put(0x6010, &[0x24]);
         put(0x600E + 0x20, &[0, 0x0100]);
-        put(RECORDS, &[5, 0, 0x4142, 0x4300]);
+        put(RECORDS.0, &[5, 0, 0x4142, 0x4300]);
         put(SMALL_TEXTS.0 + 2 * BATTLE, &[0x100]);
         // At line 4 and column 2, with palette 13: "A B" and, in the next line, "C".
         put(SMALL_TEXTS.0 + 0x100, &[64 * 8, 0x0204, 0x0D41, 0x2042, 0x2F02, 0x050D, 0x4300]);
@@ -1178,7 +1179,7 @@ mod tests {
         hud.banner = None;
         let mut last = Vec::new();
         while !fight.is_time_over() {
-            fight.starts_step();
+            fight.starts_step(&program);
             hud.frame(&program, &mut fight).unwrap();
             let blinks = hud.board()[14].attributes == BLINK;
             assert!(!blinks || fight.time_left() < Blink::TIME);
@@ -1198,7 +1199,7 @@ mod tests {
         let (mut fight, mut hud) = start(&program);
         hud.banner = None;
         while hud.board()[14].attributes != BLINK {
-            fight.starts_step();
+            fight.starts_step(&program);
             hud.frame(&program, &mut fight).unwrap();
         }
         fight.end_now(Outcome::Winner(0));
@@ -1212,7 +1213,7 @@ mod tests {
         let (mut fight, mut hud) = start(&program);
         hud.banner = None;
         while !fight.is_time_over() {
-            fight.starts_step();
+            fight.starts_step(&program);
             hud.frame(&program, &mut fight).unwrap();
         }
         fight.fighters[1].health = 100;

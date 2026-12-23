@@ -40,6 +40,12 @@ const SPECIAL_STUN: Table = Table(0x2_CC2E);
 /// Random changes of the dizziness by hits and by throws.
 const STUN_SPREAD: Table = Table(0x2_CCCE);
 const THROW_STUN_SPREAD: Table = Table(0x3358);
+/// The low sweeps of *Champion Edition*, and what each character changes when hitting and being hit,
+/// which is nothing at all (`0x3CF5A` there).
+const LOW_STUN: Table = Table::champion(0x3_D008);
+const CHARACTER_STUN: [Table; 2] = [Table::champion(0x3_D1A6), Table::champion(0x3_D326)];
+/// Steps after getting out of the dizziness by a hit when nothing dizzies, there.
+const STUN_REST: u8 = 60;
 /// Animations of Dhalsim when he is thrown up and to the other side, and how he flies.
 const THROWN_BACK: u16 = 0x52;
 const HIGH_BACK: Flight = Flight { speed: (-0x200, 0x760), gravity: 0x58 };
@@ -133,6 +139,7 @@ fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
 impl Fighter {
     /// Dizziness is forgotten some time after the last hit.
     pub(super) fn forget_stun(&mut self) {
+        self.stun_rest = self.stun_rest.saturating_sub(1);
         self.stun_timer = (self.stun_timer - 1).max(0);
         if self.stun_timer == 0 {
             self.stun = 0;
@@ -140,7 +147,7 @@ impl Fighter {
     }
 
     /// Starts to react to a hit, at the end of the step (`0x2C9B8`).
-    pub(super) fn settle(&mut self, world: &mut World) -> Result<(), DataError> {
+    pub(super) fn settle(&mut self, world: &mut World, opponent: u8) -> Result<(), DataError> {
         if self.health < 0 {
             if matches!(self.state, State::Thrown(_) | State::Defeated(_)) {
                 return Ok(());
@@ -164,8 +171,15 @@ impl Fighter {
         self.impact = self.next_impact;
         // Those that are blocked do not count.
         self.odd_hit ^= !self.blocked;
-        if !core::mem::take(&mut self.dizzy) && !self.blocked {
-            self.add_stun(world)?;
+        let dizzy = core::mem::take(&mut self.dizzy);
+        if !dizzy && !self.blocked {
+            if self.stun_rest == 0 {
+                self.add_stun(world, opponent)?;
+            }
+        } else if !self.blocked && world.program.is_champion() {
+            // All the numbers of its table are the same.
+            world.rng.next();
+            self.stun_rest = STUN_REST;
         }
         self.state = State::Hurt(HurtPhase::Start);
         self.blocked = false;
@@ -174,7 +188,7 @@ impl Fighter {
         Ok(())
     }
 
-    fn add_stun(&mut self, world: &mut World) -> Result<(), DataError> {
+    fn add_stun(&mut self, world: &mut World, opponent: u8) -> Result<(), DataError> {
         if self.stunned {
             self.make_stunned();
             return Ok(());
@@ -182,12 +196,21 @@ impl Fighter {
         let program = world.program;
         let (amount, time) = if (0x20..0x80).contains(&self.hit_by) {
             let list = program.at(SPECIAL_STUN) + 4 * u32::from(self.hit_by & 0xF);
-            let list = program.at(SPECIAL_STUN) + u32::from(word(program, list)?);
+            let list = if program.is_champion() {
+                list
+            } else {
+                program.at(SPECIAL_STUN) + u32::from(word(program, list)?)
+            };
             (word(program, list)?, word(program, list + 2)?)
         } else if self.impact.special {
             (if self.impact.reaction == 0x16 { 8 } else { 15 }, 120)
         } else {
             match self.impact.reaction {
+                reaction::LOW if program.is_champion() => {
+                    // It looks at the strength of the one before.
+                    let list = program.at(LOW_STUN) + 4 * u32::from(self.low_strength);
+                    (word(program, list)?, word(program, list + 2)?)
+                }
                 reaction::LOW => (15, 50),
                 reaction::KNOCKDOWN => (8, 130),
                 _ => {
@@ -196,7 +219,28 @@ impl Fighter {
                 }
             }
         };
-        self.stun_by(world, amount, time, program.at(STUN_SPREAD))
+        if !program.is_champion() {
+            return self.stun_by(world, amount, time, program.at(STUN_SPREAD));
+        }
+        let mut change = |list: u32| {
+            byte(program, list + u32::from(world.rng.next() % 32))
+                .map(|change| i16::from(change as i8))
+        };
+        let mut amount = amount as i16 + change(program.at(STUN_SPREAD))?;
+        if !self.hit_from_far {
+            for (table, who) in CHARACTER_STUN.iter().zip([opponent, self.character.index]) {
+                amount += change(program.at(*table) + 32 * u32::from(who))?;
+                if amount < 0 {
+                    amount = 1;
+                }
+            }
+        }
+        self.stun = self.stun.wrapping_add(amount);
+        self.stun_timer = self.stun_timer.wrapping_add(time as i16);
+        if self.stun as u16 > STUN_LIMIT {
+            self.make_stunned();
+        }
+        Ok(())
     }
 
     pub(super) fn add_throw_stun(&mut self, world: &mut World) -> Result<(), DataError> {
@@ -351,6 +395,9 @@ impl Fighter {
         self.state = State::Hurt(HurtPhase::Recoil);
         // It is not a fall, not even at the start of a jump.
         self.tumble_phase = 3;
+        if code == reaction::LOW {
+            self.low_strength = self.impact.strength;
+        }
         self.impact.strength = match code {
             reaction::LOW | 0x16 => 0,
             0x14 => 2,

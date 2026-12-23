@@ -94,8 +94,11 @@ fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
 }
 
 /// Draws two numbers that, very rarely, favor a player (`0x2BB8`): a button gives a special
-/// move, or a hit is blocked on its own.
+/// move, or a hit is blocked on its own. *Champion Edition* favors nobody (`0x30D0` there).
 pub(super) fn lucky(program: &Program, rng: &mut Rng) -> Result<bool, DataError> {
+    if program.is_champion() {
+        return Ok(false);
+    }
     let bits = byte(program, program.at(LUCK) + u32::from(rng.next() % 64))?;
     Ok(bits >> (rng.next() % 8) & 1 != 0)
 }
@@ -384,7 +387,8 @@ fn strike(
         }
     }
     if !victim.blocked {
-        victim.given_points += score::attack_points(program, effect.damage)?;
+        let last = victim.health < 0 && effect.scores_more;
+        victim.given_points += score::attack_points(program, effect.damage, last)?;
     }
     victim.next_impact = Impact {
         reaction: reaction(effect, place, victim),
@@ -622,6 +626,7 @@ mod tests {
         const EFFECT: AttackEffect = AttackEffect {
             claw: false,
             damage: 0,
+            scores_more: false,
             id: 1,
             sound: 0,
             height: 0,

@@ -23,7 +23,7 @@ const CLOSE_KICK: Table = Table(0x3_255C);
 /// Area for throwing: center and half size, for punches and then for kicks.
 const THROW_AREA: Table = Table(0x3_25AE);
 /// Size of each character for being thrown: 8 bytes per character.
-const BODY_SIZE: u32 = 0x3486 + 4;
+const BODY_SIZE: Table = Table(0x3486);
 /// Displacements and poses of somebody held, by who holds and who is held.
 const HOLDS: Table = Table(0x9_392C);
 /// Damage of the throws of Ryu and Ken, as an entry of the table of damage.
@@ -314,7 +314,7 @@ impl Fighter {
         opponent: &Fighter,
         [x, y, width, height]: Area,
     ) -> Result<bool, DataError> {
-        let body = BODY_SIZE + 8 * u32::from(opponent.character.index);
+        let body = program.at(BODY_SIZE) + 4 + 8 * u32::from(opponent.character.index);
         let body = |at: u32| word(program, body + 2 * at).map(|word| word as i16);
         let dx = self.mirrored(x) + self.pixel_x() - opponent.pixel_x();
         let dy = self.pixel_y() + y - opponent.pixel_y() - body(1)?;
@@ -448,7 +448,7 @@ impl Fighter {
         attack: u8,
     ) -> Result<(i16, u32), DataError> {
         let damage = hit::throw_damage(program, attack, self.level, opponent.health)?;
-        Ok((damage, score::attack_points(program, attack)?))
+        Ok((damage, score::attack_points(program, attack, false)?))
     }
 
     /// What is heard when they lose.

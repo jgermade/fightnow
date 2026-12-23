@@ -457,7 +457,7 @@ impl Game {
         fight.waiting = hud.is_waiting();
         fight.advance_rank(program)?;
         fight.count_presses(inputs);
-        let has_step = fight.starts_step();
+        let has_step = fight.starts_step(program);
         hud.frame(program, fight)?;
         if has_step {
             let had_flames = fight.has_blue_flames();

@@ -1,4 +1,4 @@
-//! The user's ROM set: MAME's `sf2`, *Street Fighter II: The World Warrior* (World 910522).
+//! The user's ROM set, of one of the [variants](Variant) of *Street Fighter II*.
 //!
 //! Files are recognised by size and CRC-32. Their names do not matter.
 
@@ -9,6 +9,40 @@ use crate::{
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::fmt;
+
+mod champion;
+
+/// The variants of the game. The set tells which one is played.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Variant {
+    /// *The World Warrior* (World 910522), `sf2` in MAME.
+    #[default]
+    WorldWarrior,
+    /// *Champion Edition* (World 920313), `sf2ceea` in MAME.
+    ChampionEdition,
+}
+
+impl Variant {
+    const ALL: [Self; 2] = [Self::WorldWarrior, Self::ChampionEdition];
+
+    fn chips(self) -> &'static [Chip] {
+        match self {
+            Self::WorldWarrior => &WORLD_WARRIOR,
+            Self::ChampionEdition => &CHAMPION_EDITION,
+        }
+    }
+}
+
+impl fmt::Display for Variant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WorldWarrior => "`sf2` set (Street Fighter II: The World Warrior, World 910522)",
+            Self::ChampionEdition => {
+                "`sf2ceea` set (Street Fighter II': Champion Edition, World 920313)"
+            }
+        })
+    }
+}
 
 /// Where the contents of a ROM chip go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +64,8 @@ struct Chip {
     offset: usize,
     unit: usize,
     stride: usize,
+    /// The two bytes of each word are the other way round.
+    swapped: bool,
 }
 
 const fn chip(name: &'static str, crc: u32, region: Region, offset: usize) -> Chip {
@@ -39,11 +75,16 @@ const fn chip(name: &'static str, crc: u32, region: Region, offset: usize) -> Ch
         Region::SoundProgram => (0x1_0000, 1, 1),
         Region::Samples => (0x2_0000, 1, 1),
     };
-    Chip { name, size, crc, region, offset, unit, stride }
+    Chip { name, size, crc, region, offset, unit, stride, swapped: false }
+}
+
+/// A chip with a part of the program on its own.
+const fn whole(name: &'static str, crc: u32, offset: usize) -> Chip {
+    Chip { size: 0x8_0000, stride: 1, swapped: true, ..chip(name, crc, Region::Program, offset) }
 }
 
 // The PLD dumps that some sets include are not needed.
-const CHIPS: [Chip; 23] = [
+const WORLD_WARRIOR: [Chip; 23] = [
     chip("sf2e_30g.11e", 0xFE39_EE33, Region::Program, 0x0_0000),
     chip("sf2e_37g.11f", 0xFB92_CD74, Region::Program, 0x0_0001),
     chip("sf2e_31g.12e", 0x69A0_A301, Region::Program, 0x4_0000),
@@ -69,6 +110,27 @@ const CHIPS: [Chip; 23] = [
     chip("sf2_19.12c", 0xBEAD_E53F, Region::Samples, 0x2_0000),
 ];
 
+const CHAMPION_EDITION: [Chip; 18] = [
+    whole("s92e_23a.8f", 0x3F84_6B74, 0x00_0000),
+    whole("s92_22a.7f", 0x99F1_CCA4, 0x08_0000),
+    whole("s92_21a.6f", 0x925A_7877, 0x10_0000),
+    chip("s92-1m.3a", 0x03B0_D852, Region::Graphics, 0x00_0000),
+    chip("s92-3m.5a", 0x8402_89EC, Region::Graphics, 0x00_0002),
+    chip("s92-2m.4a", 0xCDB5_F027, Region::Graphics, 0x00_0004),
+    chip("s92-4m.6a", 0xE279_9472, Region::Graphics, 0x00_0006),
+    chip("s92-5m.7a", 0xBA8A_2761, Region::Graphics, 0x20_0000),
+    chip("s92-7m.9a", 0xE584_BFB5, Region::Graphics, 0x20_0002),
+    chip("s92-6m.8a", 0x21E3_F87D, Region::Graphics, 0x20_0004),
+    chip("s92-8m.10a", 0xBEFC_47DF, Region::Graphics, 0x20_0006),
+    chip("s92-10m.3c", 0x9606_87D5, Region::Graphics, 0x40_0000),
+    chip("s92-12m.5c", 0x978E_CD18, Region::Graphics, 0x40_0002),
+    chip("s92-11m.4c", 0xD6EC_9A0A, Region::Graphics, 0x40_0004),
+    chip("s92-13m.6c", 0xED2C_67F6, Region::Graphics, 0x40_0006),
+    chip("s92_09.11a", 0x08F6_B60E, Region::SoundProgram, 0),
+    chip("s92_18.11c", 0x7F16_2009, Region::Samples, 0x0_0000),
+    chip("s92_19.12c", 0xBEAD_E53F, Region::Samples, 0x2_0000),
+];
+
 /// A ROM chip that was not found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingChip {
@@ -89,8 +151,8 @@ pub enum RomError {
     Zip(ZipError),
     /// One file of the zip could not be read.
     File(String, ZipError),
-    /// These chips are missing.
-    Missing(Vec<MissingChip>),
+    /// These chips of that variant are missing.
+    Missing(Variant, Vec<MissingChip>),
 }
 
 impl fmt::Display for RomError {
@@ -98,13 +160,12 @@ impl fmt::Display for RomError {
         match self {
             Self::Zip(error) => write!(f, "{error}"),
             Self::File(name, error) => write!(f, "{name}: {error}"),
-            Self::Missing(chips) => {
+            Self::Missing(variant, chips) => {
                 write!(
                     f,
-                    "this is not a complete `sf2` set (Street Fighter II: The World Warrior, \
-                     World 910522); {} of {} files are missing:",
+                    "this is not a complete {variant}; {} of {} files are missing:",
                     chips.len(),
-                    CHIPS.len()
+                    variant.chips().len()
                 )?;
                 for chip in chips {
                     write!(f, "\n  {} ({} bytes, CRC-32 {:08x})", chip.name, chip.size, chip.crc)?;
@@ -127,7 +188,7 @@ impl core::error::Error for RomError {}
 /// A complete ROM set, with the chips combined into the regions the hardware sees.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RomSet {
-    /// 68000 program and game data, 1 MiB, big-endian.
+    /// 68000 program and game data, 1 MiB or 1.5 MiB, big-endian.
     pub program: Program,
     /// Graphics, 6 MiB, in the byte order the video hardware reads.
     pub graphics: Vec<u8>,
@@ -145,6 +206,21 @@ struct Candidate {
     crc: u32,
 }
 
+impl Candidate {
+    fn is(&self, chip: &Chip) -> bool {
+        (self.size, self.crc) == (chip.size, chip.crc)
+    }
+}
+
+/// The variant that has more of its chips there.
+fn find_variant(candidates: &[Candidate]) -> Variant {
+    let found = |variant: &Variant| {
+        variant.chips().iter().filter(|chip| candidates.iter().any(|c| c.is(chip))).count()
+    };
+    // The first one if none does better.
+    Variant::ALL.into_iter().rev().max_by_key(found).unwrap_or_default()
+}
+
 impl RomSet {
     /// Reads a set from the bytes of a zip file.
     pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
@@ -154,7 +230,7 @@ impl RomSet {
             .iter()
             .map(|e| Candidate { name: e.name.clone(), size: e.size, crc: e.crc })
             .collect();
-        Self::assemble(&CHIPS, &candidates, |i| {
+        Self::assemble(find_variant(&candidates), &candidates, |i| {
             let entry = &zip.entries()[i];
             zip.read(entry).map_err(|error| RomError::File(entry.name.clone(), error))
         })
@@ -170,16 +246,24 @@ impl RomSet {
                 crc: crc32(data),
             })
             .collect();
-        Self::assemble(&CHIPS, &candidates, |i| Ok(files[i].1.clone()))
+        Self::assemble(find_variant(&candidates), &candidates, |i| Ok(files[i].1.clone()))
     }
 
     fn assemble(
+        variant: Variant,
+        candidates: &[Candidate],
+        read: impl Fn(usize) -> Result<Vec<u8>, RomError>,
+    ) -> Result<Self, RomError> {
+        Self::combine(variant, variant.chips(), candidates, read)
+    }
+
+    fn combine(
+        variant: Variant,
         chips: &[Chip],
         candidates: &[Candidate],
         read: impl Fn(usize) -> Result<Vec<u8>, RomError>,
     ) -> Result<Self, RomError> {
-        let find =
-            |chip: &Chip| candidates.iter().position(|c| (c.size, c.crc) == (chip.size, chip.crc));
+        let find = |chip: &Chip| candidates.iter().position(|one| one.is(chip));
         let missing: Vec<_> = chips
             .iter()
             .filter(|chip| find(chip).is_none())
@@ -196,14 +280,17 @@ impl RomSet {
             })
             .collect();
         if !missing.is_empty() {
-            return Err(RomError::Missing(missing));
+            return Err(RomError::Missing(variant, missing));
         }
 
         let region = |region| -> Result<Vec<u8>, RomError> {
             let chips = || chips.iter().filter(|c| c.region == region);
             let mut out = vec![0; chips().map(|c| c.size as usize).sum()];
             for chip in chips() {
-                let data = read(find(chip).expect("missing chips were reported above"))?;
+                let mut data = read(find(chip).expect("missing chips were reported above"))?;
+                if chip.swapped {
+                    data.chunks_exact_mut(2).for_each(|word| word.swap(0, 1));
+                }
                 for (i, unit) in data.chunks_exact(chip.unit).enumerate() {
                     let at = chip.offset + i * chip.stride;
                     out[at..at + chip.unit].copy_from_slice(unit);
@@ -212,7 +299,7 @@ impl RomSet {
             Ok(out)
         };
         Ok(Self {
-            program: Program(region(Region::Program)?),
+            program: Program { data: region(Region::Program)?, variant },
             graphics: region(Region::Graphics)?,
             sound_program: region(Region::SoundProgram)?,
             samples: region(Region::Samples)?,
@@ -221,36 +308,67 @@ impl RomSet {
     }
 }
 
+/// This is added to the addresses that are already those of *Champion Edition*.
+const ONLY_CHAMPION: u32 = 0x4000_0000;
+/// This is added to the address of a table that the program does not have.
+const NOWHERE: u32 = 0x8000_0000;
+
 /// Where something is in the program of *The World Warrior*. [`Program::at`] says where it is in the
 /// variant that is being played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Table(pub u32);
 
+impl Table {
+    /// Something that is only in *Champion Edition*, where it is in its program.
+    pub const fn champion(address: u32) -> Self {
+        Self(ONLY_CHAMPION | address)
+    }
+}
+
 /// The 68000 program ROM: code and all the game data tables.
 ///
 /// Addresses are the ones the 68000 uses. Reads outside of the ROM return `None`.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Program(Vec<u8>);
+pub struct Program {
+    data: Vec<u8>,
+    variant: Variant,
+}
 
 impl Program {
     /// Wraps an already combined program image.
     pub fn new(data: Vec<u8>) -> Self {
-        Self(data)
+        Self { data, variant: Variant::WorldWarrior }
     }
 
     /// All of it, to change it.
     pub(crate) fn all_mut(&mut self) -> &mut [u8] {
-        &mut self.0
+        &mut self.data
     }
 
-    /// Where a table is in this program.
+    /// The variant of the game that it is.
+    pub fn variant(&self) -> Variant {
+        self.variant
+    }
+
+    /// Whether it is *Champion Edition*.
+    pub fn is_champion(&self) -> bool {
+        self.variant == Variant::ChampionEdition
+    }
+
+    /// Where a table is in this program. If it does not have it, that is out of the program.
     pub fn at(&self, table: Table) -> u32 {
-        table.0
+        match self.variant {
+            Variant::WorldWarrior => table.0,
+            Variant::ChampionEdition if table.0 & ONLY_CHAMPION != 0 => table.0 ^ ONLY_CHAMPION,
+            Variant::ChampionEdition => champion::TABLES
+                .binary_search_by_key(&table.0, |&(address, _)| address)
+                .map_or(NOWHERE | table.0, |i| champion::TABLES[i].1),
+        }
     }
 
     /// `N` consecutive bytes.
     pub fn bytes<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
-        self.0.get(address as usize..)?.first_chunk().copied()
+        self.data.get(address as usize..)?.first_chunk().copied()
     }
 
     /// An unsigned byte.
@@ -293,7 +411,7 @@ mod tests {
                 crc: crc32(data),
             })
             .collect();
-        RomSet::assemble(chips, &candidates, |i| Ok(files[i].1.to_vec()))
+        RomSet::combine(Variant::WorldWarrior, chips, &candidates, |i| Ok(files[i].1.to_vec()))
     }
 
     #[test]
@@ -326,13 +444,46 @@ mod tests {
     }
 
     #[test]
+    fn swaps_the_bytes_of_the_chips_that_have_them_so() {
+        let data = [0x34, 0x12, 0x78, 0x56];
+        let half = Chip { stride: 1, swapped: true, ..test_chip("p", &data, Region::Program, 0) };
+        let set = from_test_files(&[half], &[("p", &data)]).unwrap();
+        assert_eq!(set.program.u32(0), Some(0x1234_5678));
+    }
+
+    #[test]
+    fn the_files_tell_the_variant() {
+        let like = |chips: &[Chip]| {
+            let own = |c: &Chip| Candidate { name: String::new(), size: c.size, crc: c.crc };
+            find_variant(&chips.iter().map(own).collect::<Vec<_>>())
+        };
+        assert_eq!(like(&WORLD_WARRIOR[..3]), Variant::WorldWarrior);
+        assert_eq!(like(&CHAMPION_EDITION[..3]), Variant::ChampionEdition);
+        assert_eq!(like(&[]), Variant::WorldWarrior);
+        // The samples are the same in both.
+        assert_eq!(like(&CHAMPION_EDITION[16..]), Variant::WorldWarrior);
+    }
+
+    #[test]
+    fn tables_are_somewhere_else_in_champion_edition() {
+        let mut program = Program::new(vec![0; 4]);
+        let (table, there) = champion::TABLES[3];
+        assert_eq!(program.at(Table(table)), table);
+        program.variant = Variant::ChampionEdition;
+        assert_eq!(program.at(Table(table)), there);
+        assert_eq!(program.at(Table::champion(0x1234)), 0x1234);
+        assert_eq!(program.at(Table(1)), NOWHERE | 1);
+        assert!(champion::TABLES.is_sorted_by_key(|&(table, _)| table));
+    }
+
+    #[test]
     fn reports_what_is_missing() {
         let chips = [
             test_chip("one", &[1], Region::Program, 0),
             test_chip("two", &[2], Region::Program, 1),
             test_chip("three", &[3], Region::Samples, 0),
         ];
-        let Err(RomError::Missing(missing)) =
+        let Err(RomError::Missing(_, missing)) =
             from_test_files(&chips, &[("one", &[1]), ("dir/two", &[9, 9])])
         else {
             panic!("the set should be incomplete");

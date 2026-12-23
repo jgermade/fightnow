@@ -402,7 +402,7 @@ impl Car {
         if useless {
             return Ok(());
         }
-        score::add(&mut fighter.score, score::attack_points(program, effect.damage)?);
+        score::add(&mut fighter.score, score::attack_points(program, effect.damage, false)?);
         let entry = if broken {
             self.breaks = (self.breaks + 1).min(MOST_BREAKS);
             super::word(program, program.at(BREAK_POINTS) + 2 * u32::from(self.breaks))?.into()
@@ -540,6 +540,7 @@ mod tests {
                 let effect = AttackEffect {
                     claw: false,
                     damage: 0,
+                    scores_more: false,
                     id: 1,
                     sound: 0,
                     height: 0,
