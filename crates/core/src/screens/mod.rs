@@ -2,12 +2,15 @@
 //! before and after each fight. They are made of the same things: texts and sprites, a layer with the
 //! portraits, and another one behind it.
 
+mod ending;
 mod map;
 mod over;
+mod prologue;
 mod select;
 mod title;
 mod versus;
 
+pub(crate) use ending::Ending;
 pub(crate) use map::{Beaten, Map};
 pub(crate) use over::{Continue, Decision, Quote};
 pub(crate) use select::{Event, Select};

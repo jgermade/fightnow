@@ -152,8 +152,9 @@ with Ryu against Ken.)*
       [record](../../RECORD/2026-12-23.opponents.completed.md). And so are the bonus stages, see
       theirs: [record](../../RECORD/2026-12-23.bonus-stages.completed.md).)
 - [x] Title, character select, map, what the winner says, continue and game over. (See the
-      [record](../../RECORD/2026-12-23.screens.WIP.md).)
-- [ ] Endings. The ranking and the demonstration, if they are wanted.
+      [record](../../RECORD/2026-12-23.screens.completed.md).)
+- [x] Endings. (In the same record.)
+- [ ] The ranking and the demonstration, if they are wanted.
 - [ ] Training mode and rollback netcode.
 
 **Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the
@@ -223,4 +224,4 @@ Added on 2026-12-22 from the first research pass
 
 The wider field of view of phase 5 is done as a view of the same fight, and Guile,
 Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well, and so are the four bosses, which only the computer plays with, and
-theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. The game starts with its title and has the screens around the fights. Next: the endings and the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. The game starts with its title and has the screens around the fights and the endings. Next: the format of the mods. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.

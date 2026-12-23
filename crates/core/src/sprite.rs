@@ -1,7 +1,6 @@
 //! Composition: from the sprite a pose points to, to entries of the hardware object list.
 //!
-//! Follows what the drawing code at `0x7F1A2`-`0x7F812` does. Its rotation mode (objects
-//! with a negative byte at `+0x13`) is only covered without a rotation.
+//! Follows what the drawing code at `0x7F1A2`-`0x7F812` does.
 
 use crate::{
     DataError,
@@ -14,6 +13,8 @@ use alloc::vec::Vec;
 /// Pointers to the two sets of layouts, used by the code at `0x7F60A`.
 const LAYOUT_SETS: u32 = 0x7_F622;
 const LAYOUT_SET_COUNT: u32 = 2;
+/// How much each direction counts for the other one when a sprite turns, in 256ths, by angle (`0x7F416`).
+const TURNS: u32 = 0x7_F416;
 
 /// Address of the first position of a layout, unless its set does not exist.
 fn layout_address(program: &Program, layout: u16) -> Result<Option<u32>, DataError> {
@@ -166,9 +167,36 @@ impl Sprite {
             x: axis(placement.x, part.offset.0),
             y: axis(placement.y, part.offset.1),
             code: part.code,
-            attributes: self.attributes,
+            attributes: self.attributes ^ part.attributes,
         };
         self.parts.iter().map(object).collect()
+    }
+
+    /// Lists the objects of this sprite when it turns around its position (`0x7F288`), by its angle.
+    pub fn compose_turned(
+        &self,
+        program: &Program,
+        placement: &Placement,
+        angle: u8,
+    ) -> Result<Vec<Object>, DataError> {
+        let mut turn = [0; 4];
+        for (value, address) in turn.iter_mut().zip((TURNS + 8 * u32::from(angle)..).step_by(2)) {
+            *value = program.i16(address).ok_or(DataError { address })?.into();
+        }
+        let axis = |origin: u16, part: &Part, across: i32, down: i32| {
+            let share = |offset: i16, share: i32| (((i32::from(offset) + 8) * share) >> 8) as i16;
+            let moved = share(part.offset.0, across) + share(part.offset.1, down);
+            origin.wrapping_add_signed(moved - 8)
+        };
+        let object = |part: &Part| Object {
+            x: axis(placement.x, part, turn[0], turn[2]),
+            y: axis(placement.y, part, turn[1], turn[3]) & 0x1FF,
+            code: part.code,
+            attributes: self.attributes ^ part.attributes,
+        };
+        // Those out of the hardware are left out.
+        let objects = self.parts.iter().map(object);
+        Ok(objects.filter(|object| object.x < 0x200).collect())
     }
 
     fn drawn(&self, objects: Vec<Object>) -> Drawn {
@@ -329,6 +357,20 @@ mod tests {
         assert_eq!(spread(-16), [object(92, 92, 5, 0xD), object(92, 92, 6, 0xD)]);
         assert_eq!(spread(-8), [object(84, 96, 5, 0xD), object(100, 96, 6, 0xD)]);
         assert_eq!(spread(0), [object(76, 100, 5, 0xD), object(108, 100, 6, 0xD)]);
+    }
+
+    #[test]
+    fn a_quarter_of_a_turn() {
+        let mut data = vec![0; 0x8_0000];
+        // The angle 8: what was to the right goes down.
+        let turn = TURNS as usize + 64;
+        data[turn..turn + 8].copy_from_slice(&[0, 0, 1, 0, 0xFF, 0, 0, 0]);
+        let part = |x, code| Part { offset: (x, -8), code, attributes: 0x20 };
+        let parts = vec![part(-40, 5), part(24, 6)];
+        let sprite = Sprite { offset: (0, 0), attributes: 0xD, parts, count: 2 };
+        let at = Placement { x: 100, y: 100, ..Placement::default() };
+        let turned = sprite.compose_turned(&Program::new(data), &at, 8).unwrap();
+        assert_eq!(turned, [object(92, 60, 5, 0x2D), object(92, 124, 6, 0x2D)]);
     }
 
     #[test]

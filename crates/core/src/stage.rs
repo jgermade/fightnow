@@ -1803,7 +1803,7 @@ fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
 }
 
 /// The second layer (`0x83ECC`), whose pages are in its lower half.
-fn near(program: &Program, number: u32) -> Result<TileLayer, DataError> {
+pub(crate) fn near(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     TileLayer::new(16, (64, 32), 0x200, |column, row| {
         let page = page(program, number, 1, row / 16 * 4 + column / 16)?;
         let tile = (column % 16 * 16 + row % 16) as u32;
@@ -1819,6 +1819,22 @@ pub(crate) fn far(program: &Program, number: u32, pages: usize) -> Result<TileLa
         let page = page(program, number, 2, 4 * pages + column / 8)?;
         let tile = (column % 8 * 8 + row) as u32;
         let address = FAR_PAGES + 0x100 * page + 4 * tile;
+        Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
+    })
+}
+
+/// The second or the third layer of the endings (`0x842F6`), with eight rows of eight pages. What there is at
+/// the height `y` is in the row `0x7FF - y`.
+pub(crate) fn whole(program: &Program, number: u32, layer: usize) -> Result<TileLayer, DataError> {
+    const PAGES_IN_LAYER: usize = 8;
+    // Pages of 256 pixels.
+    let (side, pages) = if layer == 1 { (16, NEAR_PAGES) } else { (32, FAR_PAGES) };
+    let tiles = 256 / side;
+    let size = PAGES_IN_LAYER * tiles;
+    TileLayer::new(side, (size, size), 0, |column, row| {
+        let page = page(program, number, layer, row / tiles * PAGES_IN_LAYER + column / tiles)?;
+        let tile = (column % tiles * tiles + row % tiles) as u32;
+        let address = pages + 4 * (tiles * tiles) as u32 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
     })
 }

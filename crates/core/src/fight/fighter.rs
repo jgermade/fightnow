@@ -401,7 +401,7 @@ pub struct Fighter {
     /// Health left, or -1 without any.
     pub health: i16,
     /// The health for which the player has already reacted.
-    pub(super) settled_health: i16,
+    pub(crate) settled_health: i16,
     /// The last hit was blocked.
     pub(super) blocked: bool,
     /// The hit to which the player reacts, and the last one, which replaces it.
@@ -682,12 +682,12 @@ impl Fighter {
     }
 
     /// Moves to the right.
-    pub(super) fn move_pixels(&mut self, pixels: i16) {
+    pub(crate) fn move_pixels(&mut self, pixels: i16) {
         self.x += i32::from(pixels) << 16;
     }
 
     /// A speed or a distance forward.
-    pub(super) fn towards(&self, value: i16) -> i16 {
+    pub(crate) fn towards(&self, value: i16) -> i16 {
         -self.mirrored(value)
     }
 
@@ -1326,7 +1326,7 @@ impl Fighter {
 
     /// Shows the action at an offset of the table. Returns the offset of the pose from the list of
     /// the action.
-    pub(super) fn show_entry(
+    pub(crate) fn show_entry(
         &mut self,
         program: &Program,
         offset: u16,
@@ -1341,7 +1341,7 @@ impl Fighter {
     }
 
     /// Shows a pose by its address.
-    pub(super) fn show_at(&mut self, program: &Program, address: u32) -> Result<(), DataError> {
+    pub(crate) fn show_at(&mut self, program: &Program, address: u32) -> Result<(), DataError> {
         self.pose = Pose::read(program, address)?;
         self.timer = self.pose.duration;
         Ok(())
@@ -1359,7 +1359,7 @@ impl Fighter {
         Ok(())
     }
 
-    pub(super) fn advance_pose(&mut self, program: &Program) -> Result<(), DataError> {
+    pub(crate) fn advance_pose(&mut self, program: &Program) -> Result<(), DataError> {
         self.timer = self.timer.wrapping_sub(1);
         if self.timer == 0 {
             self.pose = Pose::read(program, self.pose.next(program)?)?;
@@ -1373,7 +1373,7 @@ impl Fighter {
         self.pose.flags as u8
     }
 
-    pub(super) fn animation_ended(&self) -> bool {
+    pub(crate) fn animation_ended(&self) -> bool {
         self.pose.flags & 0x8000 != 0
     }
 }

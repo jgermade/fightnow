@@ -15,6 +15,7 @@ use crate::{
     rng::Rng,
     rom::{Program, RomSet},
     scene::Scene,
+    screens::Ending,
     sound::{
         Board,
         orders::{self, Queue},
@@ -364,6 +365,9 @@ impl Game {
         }
         let inputs = inputs.map(|input| input & !input::START);
         if self.hud.has_ended() {
+            if self.starts_ending() {
+                return self.start_ending();
+            }
             self.ended += 1;
             if self.ended == SILENCE_DELAY {
                 orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
@@ -479,7 +483,9 @@ impl Game {
 
     /// Level of the light of the screen, or nothing if it is black.
     fn light(&self) -> Option<u32> {
-        if self.ended >= FADE_DELAY {
+        if let Some(ending) = self.arcade.as_ref().and_then(Arcade::ending) {
+            ending.light()
+        } else if self.ended >= FADE_DELAY {
             (FULL_LIGHT - 1).checked_sub((self.ended - FADE_DELAY) / FADE_STEP)
         } else {
             Some(self.frames.div_ceil(FADE_STEP).min(FULL_LIGHT))
@@ -507,20 +513,45 @@ impl Game {
             });
             return Ok(());
         }
+        if let Some(ending) = self.arcade.as_ref().and_then(Arcade::ending)
+            && !ending.shows_fight()
+        {
+            let program = &self.rom.program;
+            return ending.draw(program, &self.rom.graphics, view.size().0, |i, color| {
+                let [red, green, blue] = color.map(faded);
+                picture[4 * i..][..4].copy_from_slice(&[red, green, blue, 255]);
+            });
+        }
         let Self { rom, fight, stage, hud, .. } = self;
+        let ending = self.arcade.as_ref().and_then(Arcade::ending);
+        let camera = (fight.camera.x, fight.camera.y);
+        let last = |ending: &Ending, left: Option<i32>| {
+            let visitors = ending.visitors(&rom.program, camera, left.is_some())?;
+            Scene::last(&rom.program, fight, stage, visitors, left)
+        };
         let (left, layer, origin) = match view {
             View::Original => {
-                let scene = Scene::new(&rom.program, fight, stage, hud)?;
+                let scene = match ending {
+                    Some(ending) => last(ending, None),
+                    None => Scene::new(&rom.program, fight, stage, hud),
+                }?;
                 (0, ObjectLayer::new(&rom.graphics, &scene.objects()), SCREEN_ORIGIN.0)
             }
             View::Wide => {
                 let left = stage.wide_left();
-                let scene = Scene::wide(&rom.program, fight, stage, hud, left)?;
+                let scene = match ending {
+                    Some(ending) => last(ending, Some(left)),
+                    None => Scene::wide(&rom.program, fight, stage, hud, left),
+                }?;
                 let first = left as i16 + SCREEN_ORIGIN.0 as i16;
                 (left, ObjectLayer::wide(&rom.graphics, &scene.objects(), first), 0)
             }
         };
         let width = view.size().0;
+        let margin = (width - SCREEN.0) / 2;
+        let open = ending.map_or(0..SCREEN.1, Ending::open_lines);
+        let words = ending.map(|ending| ending.words(&rom.program)).transpose()?;
+        let words = ObjectLayer::new(&rom.graphics, &words.unwrap_or_default());
         for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
             let (x, y) = (i % width, i / width);
             let column = left + x as i32;
@@ -530,10 +561,17 @@ impl Game {
             }
             let sprite =
                 |(palette, pen): (u8, u8)| self.palettes[usize::from(palette)][usize::from(pen)];
+            let is_open = open.contains(&y);
+            let word = || {
+                let x = x.checked_sub(margin).filter(|x| *x < SCREEN.0)?;
+                words.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1).map(sprite)
+            };
             let color = stage
                 .pixel_in_front(&rom.graphics, column, y)
                 .or_else(|| layer.get(x + origin, y + SCREEN_ORIGIN.1).map(sprite))
-                .or_else(|| stage.pixel(&rom.graphics, column, y));
+                .or_else(|| stage.pixel(&rom.graphics, column, y))
+                .filter(|_| is_open)
+                .or_else(word);
             let [red, green, blue] = color.unwrap_or_default().map(faded);
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
@@ -588,6 +626,7 @@ impl Game {
 mod tests {
     extern crate std;
     use super::*;
+    use crate::fight::Fighter;
 
     #[test]
     fn everyone_needs_the_computer() {
@@ -678,5 +717,66 @@ mod tests {
         orders.sort_by_key(Ladder::opponent);
         orders.dedup();
         assert_eq!(orders.len(), 4);
+    }
+
+    /// Beats the last opponent of the arcade with a character. The end starts.
+    fn beat_everyone(rom: RomSet, character: Character) -> Game {
+        let mut game = Game::with_luck(rom, Match::arcade(3), 0).unwrap();
+        let program = &game.rom.program;
+        let mut ladder = Ladder::new(program, character, &mut Rng::after(0)).unwrap();
+        while let Some(next) = ladder.next() {
+            ladder = next;
+        }
+        game.ladder = Some(ladder);
+        game.current = Match { players: [character, BISON], ..game.playing }.against(game.ladder);
+        game.fight = game.current.start(program, Rng::after(0), None).unwrap();
+        game.arcade.as_mut().unwrap().screen = None;
+        game.enter(Record::new(&game.rom.program).unwrap()).unwrap();
+        for frame in 0..20_000 {
+            if !game.is_fighting() {
+                return game;
+            }
+            let [one, other] = &mut game.fight.fighters;
+            if other.health > 0 {
+                (one.health, other.health) = (Fighter::HEALTH, 1);
+                // A blow that takes all of the health does not leave less than nothing.
+                other.settled_health = 1;
+                one.settled_health = one.health;
+            }
+            let side = if one.x < other.x { input::RIGHT } else { input::LEFT };
+            let kick = if frame % 24 < 3 { input::HIGH_KICK } else { 0 };
+            game.step((side | kick).into()).unwrap();
+        }
+        panic!("the last fight does not end");
+    }
+
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn every_player_has_an_end() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let play = |character: u8| {
+            let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+            let mut game = beat_everyone(rom, Match::character(character).unwrap());
+            let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+            let mut wide = vec![0; WIDE_SCREEN.0 * WIDE_SCREEN.1 * 4];
+            let mut frames = 0;
+            while game.arcade.as_ref().unwrap().ending().is_some() {
+                game.step(0).unwrap();
+                frames += 1;
+                if frames % 97 == 0 {
+                    game.draw(View::Original, &mut picture).unwrap();
+                    game.draw(View::Wide, &mut wide).unwrap();
+                }
+                assert!(frames < 20_000);
+            }
+            assert!(game.waits_for_start() && game.ladder.is_none());
+            frames
+        };
+        // As in the original, but without the names of the ranking and the pauses before the title.
+        std::thread::scope(|scope| {
+            let games = [0, 1, 2, 3, 4, 5, 6, 7].map(|one| scope.spawn(move || play(one)));
+            let frames = games.map(|game| game.join().unwrap());
+            assert_eq!(frames, [5573, 6927, 6015, 9455, 4139, 4687, 6449, 4293]);
+        });
     }
 }

@@ -88,5 +88,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+          # Another attempt would find that of the first one.
+          name: github-pages-${{ github.run_attempt }}
       - id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

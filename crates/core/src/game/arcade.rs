@@ -8,7 +8,7 @@ use crate::{
     hud::Record,
     ladder::Ladder,
     rom::Program,
-    screens::{Beaten, Canvas, Continue, Decision, Event, Quote, Select, Title, Versus},
+    screens::{Beaten, Canvas, Continue, Decision, Ending, Event, Quote, Select, Title, Versus},
     sound::orders,
 };
 use alloc::vec::Vec;
@@ -22,6 +22,7 @@ pub(super) enum Screen {
     /// With the player that has won.
     Quote(Quote, usize),
     Continue(Continue),
+    Ending(Ending),
 }
 
 /// What comes after a screen.
@@ -78,7 +79,16 @@ impl Arcade {
             Some(Screen::Versus(versus)) => Some(versus.canvas(program)?),
             Some(Screen::Quote(quote, _)) => Some(quote.canvas(program)?.0),
             Some(Screen::Continue(screen)) => Some(screen.canvas(program)?),
+            // It draws itself.
+            Some(Screen::Ending(_)) => None,
         })
+    }
+
+    pub fn ending(&self) -> Option<&Ending> {
+        match &self.screen {
+            Some(Screen::Ending(ending)) => Some(ending),
+            _ => None,
+        }
     }
 }
 
@@ -124,7 +134,7 @@ impl Game {
         inputs: [u16; 2],
         sounds: &mut Vec<u16>,
     ) -> Result<Option<Next>, DataError> {
-        let Self { rom, fight, ladder, bonuses, arcade, .. } = self;
+        let Self { rom, fight, ladder, bonuses, arcade, palettes, stage, .. } = self;
         let (program, Some(arcade)) = (&rom.program, arcade) else { return Ok(None) };
         Ok(match &mut arcade.screen {
             Some(Screen::Title(_)) => {
@@ -187,12 +197,8 @@ impl Game {
                 if arcade.is_duel {
                     Next::Select(fight.fighters.each_ref().map(|one| Some(one.character.index)))
                 } else if *winner == 0 {
-                    // There is no ending yet. Nobody travels to a bonus stage.
-                    match ladder {
-                        Some(_) if fight.is_bonus() => Next::Fight,
-                        Some(_) => Next::Travel,
-                        None => Next::Title,
-                    }
+                    // Nobody travels to a bonus stage.
+                    if fight.is_bonus() { Next::Fight } else { Next::Travel }
                 } else {
                     Next::Continue
                 }
@@ -204,8 +210,35 @@ impl Game {
                 Some(Decision::GameOver) => Some(Next::Title),
                 None => None,
             },
+            Some(Screen::Ending(ending)) => {
+                if ending.shows_fight() {
+                    ending.step_fight(program, fight, palettes)?;
+                    let camera = (fight.camera.x, fight.camera.y);
+                    stage.step(program, camera, false, true, fight.shown())?;
+                }
+                ending.step(program, sounds)?.then_some(Next::Title)
+            }
             None => None,
         })
+    }
+
+    /// The last opponent has been beaten: nobody speaks, and the fight is still seen as the end starts.
+    pub(super) fn starts_ending(&self) -> bool {
+        self.arcade.as_ref().is_some_and(|arcade| !arcade.is_duel)
+            && !self.fight.is_bonus()
+            && self.fight.wins[0] == ROUNDS_TO_WIN
+            && self.ladder.is_some_and(|ladder| ladder.next().is_none())
+    }
+
+    pub(super) fn start_ending(&mut self) -> Result<(), DataError> {
+        let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let character = self.fight.fighters[0].character.index;
+        let ending = Ending::new(&self.rom.program, character, self.fight.rng)?;
+        self.orders.push(ending.music());
+        arcade.screen = Some(Screen::Ending(ending));
+        self.ladder = None;
+        (self.frames, self.ended) = (0, 0);
+        Ok(())
     }
 
     fn open(&mut self, next: Next) -> Result<(), DataError> {

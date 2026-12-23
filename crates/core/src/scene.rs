@@ -17,6 +17,13 @@ const OBJECTS: usize = 256;
 /// Palette of the fireballs that come out red.
 const RED_FIREBALL: u16 = 15;
 
+/// What there is around the players.
+enum Around<'a> {
+    Hud(&'a Hud),
+    /// In front of them, and behind them.
+    Others([Vec<Drawn>; 2]),
+}
+
 /// The parts of the object list, from front to back. Objects go before those that they cover.
 pub struct Scene {
     /// Scores, bars, clock and texts. They have a fixed place in the list.
@@ -35,7 +42,7 @@ impl Scene {
         stage: &Stage,
         hud: &Hud,
     ) -> Result<Self, DataError> {
-        Self::build(program, (fight, stage, hud), None)
+        Self::build(program, (fight, stage, Around::Hud(hud)), None)
     }
 
     /// The same for a wide view that starts in this column of the original screen. The fight does
@@ -47,14 +54,29 @@ impl Scene {
         hud: &Hud,
         left: i32,
     ) -> Result<Self, DataError> {
-        Self::build(program, (fight, stage, hud), Some(left))
+        Self::build(program, (fight, stage, Around::Hud(hud)), Some(left))
+    }
+
+    /// The end of the last fight, without the scores and with others in front of the players or behind them.
+    pub(crate) fn last(
+        program: &Program,
+        fight: &Fight,
+        stage: &Stage,
+        others: [Vec<Drawn>; 2],
+        left: Option<i32>,
+    ) -> Result<Self, DataError> {
+        Self::build(program, (fight, stage, Around::Others(others)), left)
     }
 
     fn build(
         program: &Program,
-        (fight, stage, hud): (&Fight, &Stage, &Hud),
+        (fight, stage, around): (&Fight, &Stage, Around),
         left: Option<i32>,
     ) -> Result<Self, DataError> {
+        let (hud, [others_in_front, others_behind]) = match around {
+            Around::Hud(hud) => (Some(hud), Default::default()),
+            Around::Others(others) => (None, others),
+        };
         let wide = left.is_some();
         let margin = (WIDE_SCREEN.0 - SCREEN.0) as i32 / 2;
         let shift = left.map_or(0, |left| left + margin) as i16;
@@ -64,14 +86,13 @@ impl Scene {
             sprite
         };
         let props = |depth| stage.sprites(program, depth, wide);
-        let mut front: Vec<_> = hud.messages(program)?.into_iter().map(fixed_all).collect();
+        let messages = hud.map(|hud| hud.messages(program)).transpose()?.unwrap_or_default();
+        let mut front: Vec<_> = messages.into_iter().map(fixed_all).collect();
         let camera = &fight.camera;
         // The marks of the points and what the stage has in front are together.
-        let tallies: Vec<_> = hud
-            .tallies(program)?
-            .into_iter()
-            .map(|(place, list)| (place, fixed_all(list)))
-            .collect();
+        let tallies = hud.map(|hud| hud.tallies(program)).transpose()?.unwrap_or_default();
+        let tallies: Vec<_> =
+            tallies.into_iter().map(|(place, list)| (place, fixed_all(list))).collect();
         let over = |place: u8| place >= STAGE_END;
         front.extend(tallies.iter().filter(|(place, _)| over(*place)).map(|(_, it)| it.clone()));
         front.extend(props(Depth::Front)?);
@@ -103,7 +124,7 @@ impl Scene {
                 draw_effect(program, effect, (x, effect.pixel_y() + shake), (camera, wide), list)
             })
         };
-        let mut winner = hud.winner(program)?;
+        let mut winner = hud.map(|hud| hud.winner(program)).transpose()?.flatten();
         for places in [STAGE_END..u8::MAX, 0..STAGE_END] {
             // The stage has the last places of the second ones.
             if places.start == 0 {
@@ -141,7 +162,7 @@ impl Scene {
                 Ok(())
             })
         };
-        let mut back = Vec::new();
+        let mut back = others_in_front;
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
             let at = (projectile.pixel_x(), projectile.pixel_y());
@@ -173,6 +194,7 @@ impl Scene {
             let x = if fight.is_bonus() { fighter.shadow_x } else { fighter.pixel_x() };
             draw_shadow(program, (fighter, x), (camera, wide), &mut back)?;
         }
+        back.extend(others_behind);
         effects(&mut back, Layer::Back, STAGE_END..u8::MAX)?;
         back.extend(props(Depth::Thrower)?);
         effects(&mut back, Layer::Back, 0..STAGE_END)?;
@@ -204,10 +226,11 @@ impl Scene {
         effects(&mut back, Layer::Stage, STAGE_END..u8::MAX)?;
         back.extend(props(Depth::Back)?);
         effects(&mut back, Layer::Stage, 0..STAGE_END)?;
-        let board = hud.board().iter().filter(|object| object.code != 0);
-        let board = board.copied().map(fixed).collect();
+        let board = hud.map(Hud::board).unwrap_or_default();
+        let places = board.len();
+        let board = board.iter().filter(|object| object.code != 0).copied().map(fixed).collect();
         // The list of the original has little room, and there the last ones can be left out.
-        let mut room = if wide { usize::MAX } else { OBJECTS - hud.board().len() };
+        let mut room = if wide { usize::MAX } else { OBJECTS - places };
         let mut fit = |list: Vec<Drawn>| {
             let mut objects = Vec::new();
             for sprite in list {

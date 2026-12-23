@@ -67,9 +67,11 @@ const PIECES: usize = 9;
 const PARTLY_FULL: u32 = 0x969E;
 
 /// Texts of each font.
-const SMALL_TEXTS: u32 = 0x8_D6BA;
+pub(crate) const SMALL_TEXTS: u32 = 0x8_D6BA;
 const MEDIUM_TEXTS: u32 = 0x8_DFD4;
 const LARGE_TEXTS: u32 = 0x8_E37C;
+/// Those of the endings, in the medium font too.
+const ENDING_TEXTS: u32 = 0x9_0770;
 /// Numbers of the texts: `1P` and `2P`, and `BATTLE`.
 const PLAYERS: [u32; 2] = [0, 2];
 const BATTLE: u32 = 0x14;
@@ -198,8 +200,29 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.bytes(program, (MEDIUM_TEXTS, text, most), MEDIUM_FONT, 12, |at| {
-            let position = (word(program, at)?, word(program, at + 2)?);
+        self.medium_letters_of(program, (MEDIUM_TEXTS, text, most))
+    }
+
+    /// The first letters of a text of the endings (`0x5280`). Returns whether that is all.
+    pub fn ending_letters(
+        &mut self,
+        program: &Program,
+        text: u32,
+        most: usize,
+    ) -> Result<bool, DataError> {
+        self.medium_letters_of(program, (ENDING_TEXTS, text, most))
+    }
+
+    fn medium_letters_of(
+        &mut self,
+        program: &Program,
+        text: (u32, u32, usize),
+    ) -> Result<bool, DataError> {
+        self.bytes(program, text, MEDIUM_FONT, 12, |at| {
+            let position = (byte(program, at)?, byte(program, at + 1)?);
+            let height = (byte(program, at + 2)?, byte(program, at + 3)?);
+            let position =
+                [position, height].map(|(high, low)| u16::from_be_bytes([high, low])).into();
             Ok((5, position, (byte(program, at + 4)? & 0x1F).into()))
         })
     }
