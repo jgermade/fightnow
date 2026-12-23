@@ -7,7 +7,7 @@ use crate::{
 };
 use fightnow_core::{
     fight::Rank,
-    game::{BOSSES, CHARACTERS, HARDEST, STAGES},
+    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES},
 };
 use sdl3::keyboard::Scancode;
 
@@ -175,8 +175,11 @@ impl Menu {
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
                 let bosses = if plays { BOSSES.as_slice() } else { &[] };
-                let numbers: Vec<_> =
-                    CHARACTERS.iter().chain(bosses).map(|one| one.index.into()).collect();
+                let everyone = plays.then_some(EVERYONE);
+                let one = CHARACTERS.iter().chain(bosses).map(|one| one.index.into());
+                let mut numbers: Vec<_> = everyone.into_iter().chain(one).collect();
+                // The computer leaves player 1 as they are.
+                numbers.retain(|number| !plays || *number != settings.characters[0]);
                 let chosen = next(&numbers, settings.characters[player], press == Press::Left);
                 settings.set_character(player, chosen);
             }
@@ -185,7 +188,7 @@ impl Menu {
                 let level = next(&levels, settings.level.into(), press == Press::Left);
                 settings.level = level as u8;
             }
-            (_, Item::Stage) if settings.has_boss() => {}
+            (_, Item::Stage) if settings.has_own_stage() => {}
             (_, Item::Stage) => {
                 settings.stage = next(&STAGES, settings.stage, press == Press::Left);
             }
@@ -246,6 +249,9 @@ impl Menu {
                 Item::Play => "Play (choose the ROM set first)".into(),
                 Item::Players if settings.controls.two => "Players: two".into(),
                 Item::Players => "Players: one, against the computer".into(),
+                Item::Character(1) if settings.characters[1] == EVERYONE => {
+                    "Computer: everyone, as in the arcade".into()
+                }
                 Item::Character(1) if !settings.controls.two => {
                     format!("Computer: {}", name(settings.characters[1]))
                 }
@@ -257,7 +263,10 @@ impl Menu {
                     format!("Level: {} (as in the arcade)", settings.level)
                 }
                 Item::Level => format!("Level: {} of {HARDEST}", settings.level),
-                Item::Stage if settings.has_boss() => {
+                Item::Stage if settings.characters[1] == EVERYONE => {
+                    "Stage: that of each opponent".into()
+                }
+                Item::Stage if settings.has_own_stage() => {
                     format!("Stage: {}'s, as in the arcade", name(settings.characters[1]))
                 }
                 Item::Stage => format!("Stage: {}'s", name(settings.stage)),
@@ -337,8 +346,13 @@ mod tests {
     #[test]
     fn the_computer_has_a_level_and_the_bosses() {
         let (mut menu, mut settings) = (Menu { row: 3, ..Menu::default() }, Settings::default());
-        assert_eq!(chosen(&menu, &settings), ["Computer: Ken"]);
-        (0..4).for_each(|_| assert_eq!(menu.press(Press::Right, &mut settings, 0), None));
+        assert_eq!(chosen(&menu, &settings), ["Computer: everyone, as in the arcade"]);
+        menu.row = 5;
+        menu.press(Press::Right, &mut settings, 0);
+        assert_eq!(chosen(&menu, &settings), ["Stage: that of each opponent"]);
+        menu.row = 3;
+        // Nobody fights against themselves.
+        (0..8).for_each(|_| assert_eq!(menu.press(Press::Right, &mut settings, 0), None));
         assert_eq!(chosen(&menu, &settings), ["Computer: M. Bison"]);
         // A boss does not leave his stage.
         menu.row = 5;
@@ -353,7 +367,7 @@ mod tests {
         menu.row = 1;
         menu.press(Press::Accept, &mut settings, 0);
         menu.row = 3;
-        assert_eq!(chosen(&menu, &settings), ["Player 2: E. Honda"]);
+        assert_eq!(chosen(&menu, &settings), ["Player 2: Ken"]);
     }
 
     #[test]

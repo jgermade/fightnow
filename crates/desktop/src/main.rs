@@ -32,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -68,7 +68,10 @@ fn load_game(path: &Path, playing: Match) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let data = fs::read(path).map_err(|e| context(&e))?;
     let rom = RomSet::from_zip(&data).map_err(|e| context(&e))?;
-    Game::new(rom, playing).map_err(|e| context(&e))
+    // Not the same order of the opponents each time.
+    let luck =
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u16);
+    Game::with_luck(rom, playing, luck).map_err(|e| context(&e))
 }
 
 /// Where the ROM set can be when nobody says it.

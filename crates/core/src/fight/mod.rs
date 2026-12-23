@@ -557,6 +557,17 @@ impl Fight {
         }
     }
 
+    /// Leaves one second, with a player clearly ahead.
+    #[cfg(test)]
+    pub(crate) fn end_soon(&mut self, winner: usize) {
+        self.time.seconds = 1;
+        for (i, fighter) in self.fighters.iter_mut().enumerate() {
+            fighter.health = if i == winner { Fighter::HEALTH } else { 16 };
+            // It is not a hit.
+            fighter.settled_health = fighter.health;
+        }
+    }
+
     /// The time left, as the original shows it: from 99 to 0.
     pub fn time_left(&self) -> u8 {
         self.time.seconds

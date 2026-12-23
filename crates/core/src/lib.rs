@@ -15,6 +15,7 @@ pub mod fight;
 pub mod game;
 pub mod hud;
 pub mod inflate;
+pub mod ladder;
 pub mod palette;
 pub mod rng;
 pub mod rom;

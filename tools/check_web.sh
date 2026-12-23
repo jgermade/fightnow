@@ -15,7 +15,7 @@ const [rom, wasm] = process.argv.slice(2).map(path => readFileSync(path));
 const { instance: { exports: core } } = await WebAssembly.instantiate(wasm);
 const at = core.upload_buffer(rom.length);
 new Uint8Array(core.memory.buffer, at, rom.length).set(rom);
-if (!core.load_rom()) throw new Error("the ROM set was rejected");
+if (!core.load_rom(0)) throw new Error("the ROM set was rejected");
 console.log((core.self_check() >>> 0).toString(16).padStart(8, "0"));
 JS
 )

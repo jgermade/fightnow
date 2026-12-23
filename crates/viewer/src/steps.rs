@@ -412,7 +412,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                     record = Some(hud.record().next_round());
                 }
                 late += u32::from(ended_by_time(&fight));
-                rank = fight.next_rank(program, false).map_err(|e| at(e.to_string()))?;
+                rank = fight.next_rank(program, None).map_err(|e| at(e.to_string()))?;
             }
             // The next fight is against the computer.
             if wins.contains(&ROUNDS_TO_WIN) {

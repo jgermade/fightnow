@@ -14,6 +14,14 @@ impl Rng {
     /// The state set when the machine is turned on. Nothing sets it again.
     pub const POWER_ON: Self = Self { state: 0x01C3 };
 
+    /// The generator after giving some numbers since the machine was turned on, as if something had
+    /// been going on before.
+    pub fn after(numbers: u16) -> Self {
+        let mut rng = Self::POWER_ON;
+        (0..numbers).for_each(|_| _ = rng.next());
+        rng
+    }
+
     /// Continues from a known state.
     pub const fn from_state(state: u16) -> Self {
         Self { state }
@@ -46,6 +54,12 @@ mod tests {
         // The product overflows: 3 * 0xD620 = 0x28260, and 0x20 + 0x82 = 0xA2.
         let mut rng = Rng::from_state(0xD620);
         assert_eq!((rng.next(), rng.state()), (0xA2, 0x82A2));
+    }
+
+    #[test]
+    fn can_start_later() {
+        assert_eq!(Rng::after(0), Rng::POWER_ON);
+        assert_eq!(Rng::after(1).state(), 0x05C8);
     }
 
     #[test]

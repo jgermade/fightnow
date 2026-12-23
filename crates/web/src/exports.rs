@@ -39,15 +39,16 @@ pub extern "C" fn upload_buffer(size: usize) -> *mut u8 {
     })
 }
 
-/// Reads the uploaded zip and starts the game.
+/// Reads the uploaded zip and starts the game. The random numbers depend on the `luck`, of which only the low
+/// 16 bits count.
 #[unsafe(no_mangle)]
-pub extern "C" fn load_rom() -> u32 {
+pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
         let playing = state.playing;
         let game = RomSet::from_zip(&data)
             .map_err(|e| e.to_string())
-            .and_then(|rom| Game::new(rom, playing).map_err(|e| e.to_string()));
+            .and_then(|rom| Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string()));
         let result = game.map(|game| state.game = Some(game));
         finish(state, result)
     })
@@ -73,7 +74,8 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
 }
 
 /// Chooses who fights and where, as [`Match::choose`]. The computer moves the second one with this
-/// level, or nobody does if there is no such level. If it is something else, the game starts again.
+/// level, or nobody does if there is no such level. It can also be [`EVERYONE`](fightnow_core::game::EVERYONE).
+/// If it is something else, the game starts again.
 #[unsafe(no_mangle)]
 pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
@@ -87,6 +89,15 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
             _ => Ok(()),
         };
         finish(state, result.map_err(|e| e.to_string()))
+    })
+}
+
+/// Which opponent of the list is playing, from one to 11, or zero if there is no list.
+#[unsafe(no_mangle)]
+pub extern "C" fn opponent() -> usize {
+    STATE.with_borrow(|state| {
+        let ladder = state.game.as_ref().and_then(Game::ladder);
+        ladder.map_or(0, |ladder| ladder.beaten() + 1)
     })
 }
 
@@ -162,7 +173,7 @@ mod tests {
         assert_eq!(frame(0), 0);
         assert_eq!(STATE.with_borrow(|s| s.error.clone()), "no ROM loaded");
         upload_buffer(10);
-        assert_eq!(load_rom(), 0);
+        assert_eq!((load_rom(0), opponent()), (0, 0));
         assert_eq!(STATE.with_borrow(|s| s.error.clone()), "not a zip file");
         assert_eq!((self_check(), error_length()), (0, "not a zip file".len()));
     }

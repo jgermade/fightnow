@@ -25,6 +25,9 @@ const HEALTHS: [(i16, u16, u16); 4] = [(0x71, 4, 12), (0x51, 3, 9), (0x11, 1, 3)
 const DRAWS: (u32, u32, u16) = (0x43B0, 9, 0x30);
 /// When an opponent is beaten, one of these is taken away (`0x4414`).
 const RELIEF: u32 = 0x4442;
+/// When the player continues after losing, the next one of these is (`0x4266`). There are 16.
+const RELIEFS: u32 = 0x428A;
+const LAST_RELIEF: u8 = 15;
 
 /// What a player has done that counts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -94,6 +97,8 @@ pub struct Rank {
     points: u16,
     steps: u8,
     draws: u8,
+    /// Times that the player has continued.
+    continues: u8,
     presses: u16,
     tally: Tally,
 }
@@ -120,6 +125,7 @@ impl Rank {
             points,
             steps,
             draws: 0,
+            continues: 0,
             presses: 0,
             tally: Tally::default(),
         };
@@ -224,6 +230,14 @@ impl Rank {
         self.beaten = (self.beaten + 1).min(15);
         self.change(program, -(relief as i16))
     }
+
+    /// The player lost, and tries again.
+    fn go_on(&mut self, program: &Program) -> Result<(), DataError> {
+        // After the last one the original takes away whatever was left in a register.
+        let relief = byte(program, RELIEFS + u32::from(self.continues))?;
+        self.continues = (self.continues + 1).min(LAST_RELIEF);
+        self.change(program, -i16::from(relief))
+    }
 }
 
 impl Fight {
@@ -245,15 +259,21 @@ impl Fight {
         self.rank.as_mut()
     }
 
-    /// The rank after this round, which has to be over. `won` tells if the first player has won the
-    /// whole fight.
-    pub fn next_rank(&mut self, program: &Program, won: bool) -> Result<Option<Rank>, DataError> {
+    /// The rank after this round, which has to be over. If the whole fight is, `won` tells if the first
+    /// player has won it.
+    pub fn next_rank(
+        &mut self,
+        program: &Program,
+        won: Option<bool>,
+    ) -> Result<Option<Rank>, DataError> {
         let (Some(mut rank), Some(outcome)) = (self.rank, self.outcome) else {
             return Ok(self.rank);
         };
         rank.end_round(program, self, outcome)?;
-        if won {
-            rank.beat(program, &mut self.rng)?;
+        match won {
+            Some(true) => rank.beat(program, &mut self.rng)?,
+            Some(false) => rank.go_on(program)?,
+            None => {}
         }
         Ok(Some(rank))
     }
@@ -320,6 +340,7 @@ mod tests {
         put(TIMES[0] + 0x50, &[5]);
         put(TIMES[1] + 0x50, &[7]);
         (0..32).for_each(|entry| put(RELIEF + 2 * entry, &[0, 2]));
+        put(RELIEFS, &[4, 6]);
         Program::new(data)
     }
 
@@ -370,7 +391,7 @@ mod tests {
             fight.fighters[winner].health = health;
             fight.time.seconds = 50;
             fight.outcome = Some(Outcome::Winner(winner as u8));
-            let next = fight.next_rank(&program, false).unwrap().unwrap();
+            let next = fight.next_rank(&program, None).unwrap().unwrap();
             assert_eq!(next.points(), expected);
         }
     }
@@ -381,9 +402,21 @@ mod tests {
         let mut fight = fight(80);
         fight.time.seconds = 50;
         fight.outcome = Some(Outcome::Draw);
-        assert_eq!(fight.next_rank(&program, false).unwrap().unwrap().points(), 80);
-        let next = fight.next_rank(&program, true).unwrap().unwrap();
+        assert_eq!(fight.next_rank(&program, None).unwrap().unwrap().points(), 80);
+        let next = fight.next_rank(&program, Some(true)).unwrap().unwrap();
         assert_eq!((next.points(), next.beaten), (78, 1));
+    }
+
+    #[test]
+    fn it_goes_down_more_each_time_that_the_player_continues() {
+        let program = program();
+        let mut rank = Rank::resume(&program, 3, 80, 0).unwrap();
+        rank.go_on(&program).unwrap();
+        assert_eq!((rank.points(), rank.beaten), (76, 0));
+        rank.go_on(&program).unwrap();
+        assert_eq!(rank.points(), 70);
+        (0..20).for_each(|_| rank.go_on(&program).unwrap());
+        assert_eq!(rank.continues, LAST_RELIEF);
     }
 
     #[test]
@@ -392,6 +425,6 @@ mod tests {
         let mut fight = Fight::new([RYU, CHUN_LI], 0, Rng::POWER_ON);
         fight.advance_rank(&program).unwrap();
         fight.outcome = Some(Outcome::Draw);
-        assert_eq!(fight.next_rank(&program, true), Ok(None));
+        assert_eq!(fight.next_rank(&program, Some(true)), Ok(None));
     }
 }

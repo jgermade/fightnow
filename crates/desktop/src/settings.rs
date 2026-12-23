@@ -3,7 +3,7 @@
 use crate::controls::Controls;
 use fightnow_core::{
     fight::Rank,
-    game::{BOSSES, CHARACTERS, HARDEST, Match, STAGES},
+    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, Match, STAGES},
 };
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ pub struct Settings {
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
     /// The numbers of the characters of both players. They are never the same, and only the computer
-    /// has the bosses.
+    /// has the bosses, or is [`EVERYONE`], one after another.
     pub characters: [u32; 2],
     /// The number of the stage.
     pub stage: u32,
@@ -37,7 +37,7 @@ impl Default for Settings {
             volume: 100,
             fullscreen: false,
             wide: false,
-            characters: playing.players.map(|character| character.index.into()),
+            characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
             rom: None,
@@ -77,7 +77,9 @@ impl Settings {
     fn choose_character(&mut self, player: usize, value: &str) {
         let bosses = if player == 1 { BOSSES.as_slice() } else { &[] };
         let mut all = CHARACTERS.iter().chain(bosses);
-        let known = |number: &u32| all.any(|one| u32::from(one.index) == *number);
+        let known = |number: &u32| {
+            player == 1 && *number == EVERYONE || all.any(|one| u32::from(one.index) == *number)
+        };
         if let Some(number) = value.parse().ok().filter(known) {
             self.set_character(player, number);
         }
@@ -98,20 +100,22 @@ impl Settings {
         self.leave_bosses();
     }
 
-    /// The opponent is one of the bosses.
-    pub fn has_boss(&self) -> bool {
-        BOSSES.iter().any(|one| u32::from(one.index) == self.characters[1])
+    /// The stage is the one of the opponent: they are one of the bosses, or everyone.
+    pub fn has_own_stage(&self) -> bool {
+        self.characters[1] == EVERYONE
+            || BOSSES.iter().any(|one| u32::from(one.index) == self.characters[1])
     }
 
     /// The players who cannot have a boss take somebody else.
     fn leave_bosses(&mut self) {
         let numbers = CHARACTERS.map(|one| u32::from(one.index));
+        let usual = Match::default().players.map(|one| u32::from(one.index));
         let players = if self.controls.two { 2 } else { 1 };
         for player in 0..players {
             if !numbers.contains(&self.characters[player]) {
                 let other = self.characters[1 - player];
                 self.characters[player] =
-                    numbers.into_iter().find(|one| *one != other).unwrap_or_default();
+                    usual.into_iter().chain(numbers).find(|one| *one != other).unwrap_or_default();
             }
         }
     }
@@ -178,7 +182,20 @@ mod tests {
         assert_eq!(settings.characters, [0, 4]);
         settings.set_character(1, 11);
         settings.change_players();
-        assert_eq!((settings.characters, settings.playing().computer), ([0, 1], None));
-        assert_eq!(Settings::read("players=2\nplayer 2=8").characters, [0, 1]);
+        assert_eq!((settings.characters, settings.playing().computer), ([0, 4], None));
+        assert_eq!(Settings::read("players=2\nplayer 2=8").characters, [0, 4]);
+    }
+
+    #[test]
+    fn everyone_is_the_usual_opponent() {
+        let mut settings = Settings::default();
+        assert!(settings.playing().everyone && settings.has_own_stage());
+        // Not for player 1, and not without the computer.
+        assert_eq!(Settings::read("player 1=12").characters, [0, EVERYONE]);
+        settings.set_character(0, 4);
+        assert_eq!(Settings::read(&settings.write()).characters, [4, EVERYONE]);
+        settings.change_players();
+        assert_eq!(settings.characters, [4, 0]);
+        assert!(!settings.playing().everyone);
     }
 }

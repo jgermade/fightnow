@@ -120,7 +120,8 @@
 </select></label>
 <label><span id="opponent">Computer</span> <select id="player-2">
   <option value="0">Ryu</option>
-  <option value="4" selected>Ken</option>
+  <option value="12" selected>Everyone, as in the arcade</option>
+  <option value="4">Ken</option>
   <option value="3">Guile</option>
   <option value="5">Chun-Li</option>
   <option value="6">Zangief</option>
@@ -155,6 +156,7 @@
   <option value="11">Vega's</option>
   <option value="9">Sagat's</option>
   <option value="8">M. Bison's</option>
+  <option value="12" hidden>That of each opponent</option>
 </select></label>
 <label><input type="checkbox" id="wide"> Wide view (16:9): more of the stage is seen. The fight is
   the same</label>
@@ -187,6 +189,9 @@
   strong buttons at the highest part of a jump turn him into a drill. ↓ and kick slides.</p>
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
+<p>Alone, the opponents come one after another, as in the arcade: the other seven in one of four orders,
+  Balrog, Vega, Sagat and M. Bison. If you lose, you fight the same one again. You can also choose a
+  single opponent.</p>
 <p>The computer plays better or worse depending on its level and on how the fights go, as in the
   arcade.</p>
 <p>On a phone or a tablet, the controls are on the screen, and they are for the first player.</p>
@@ -257,7 +262,8 @@ if (fighters[0].value === fighters[1].value) {
 }
 const mode = document.getElementById("mode");
 const alone = () => mode.querySelector(":checked").value === "1";
-// Only the computer has the bosses, which are not among the options of player 1.
+// Only the computer has the bosses, or is everyone, one after another. They are not among the options of
+// player 1.
 const isBoss = option => ![...fighters[0].options].some(({ value }) => value === option.value);
 const freeFor = player => [...fighters[0].options].find(
   option => option.value !== fighters[1 - player].value).value;
@@ -578,7 +584,8 @@ function tick(now) {
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
   busy += performance.now() - start;
   if (now - since >= 1000) {
-    status.textContent = `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +
+    const opponent = core.opponent();
+    status.textContent = (opponent ? `Opponent ${opponent} of 11. ` : "") + `${(frames * 1000 / (now - since)).toFixed(1)} frames per second, ` +
       `${(busy / frames).toFixed(2)} ms each`;
     frames = busy = 0; since = now;
   }
@@ -593,7 +600,7 @@ document.getElementById("file").addEventListener("change", async event => {
   const data = new Uint8Array(await file.arrayBuffer());
   const at = core.upload_buffer(data.length);
   bytes(at, data.length).set(data);
-  if (!core.load_rom()) { status.textContent = failure(); return; }
+  if (!core.load_rom(Date.now() & 0xFFFF)) { status.textContent = failure(); return; }
   event.target.blur();
   playButton.hidden = navigator.maxTouchPoints === 0;
   away = false;

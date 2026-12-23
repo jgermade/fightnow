@@ -536,6 +536,11 @@ impl Record {
         Self { battle: self.battle + 1, round: 0, ..self }
     }
 
+    /// The same when another game starts.
+    pub fn next_game(self) -> Self {
+        Self { battle: 1, round: 0, ..self }
+    }
+
     /// When the machine is turned on.
     pub fn new(program: &Program) -> Result<Self, DataError> {
         let raw = program.bytes::<8>(RECORDS).ok_or(DataError { address: RECORDS })?;
@@ -1140,5 +1145,6 @@ mod tests {
         let next = hud.record().next_round();
         assert_eq!((next.round, next.battle), (1, 1));
         assert_eq!((next.next_fight().round, next.next_fight().battle), (0, 2));
+        assert_eq!(next.next_fight().next_game(), Record { round: 0, ..next });
     }
 }
