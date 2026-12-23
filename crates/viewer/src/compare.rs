@@ -29,9 +29,9 @@ use std::{
 
 const PLAYERS: [(&str, u32); 2] = [("player 1", 0xFF_83C6), ("player 2", 0xFF_86C6)];
 const CAMERA: (u32, u32) = (0xFF_8BD8, 0xFF_8BDC);
-/// Horizontal position of the sky, height added by an earthquake, and whether people cheer.
+/// Horizontal position of the sky, whether there is an earthquake, and whether people cheer.
 const SKY: u32 = 0xFF_8B58;
-const SHAKE: u32 = 0xFF_8ADC;
+const QUAKE: u32 = 0xFF_8ADB;
 const CHEERING: u32 = 0xFF_8AE1;
 const PICTURE_DELAY: usize = 3;
 const LIST_DELAY: usize = 2;
@@ -200,7 +200,7 @@ fn stages(rom: &RomSet, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let last = stage.state().sky_x + 0x4000 >= sky;
             let camera = if last { camera } else { still.unwrap_or(camera) };
-            stage.step(&rom.program, camera, frame.i16(SHAKE), frame.u8(CHEERING) != 0)?;
+            stage.step(&rom.program, camera, frame.u8(QUAKE) != 0, frame.u8(CHEERING) != 0)?;
         }
         still = None;
         stages.push(stage.clone());

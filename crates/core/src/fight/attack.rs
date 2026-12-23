@@ -262,9 +262,11 @@ impl Fighter {
             ThrowPhase::Fall => {
                 if self.advance_roll() && self.touches_ground() {
                     self.state = state(ThrowPhase::End);
-                    if world.quake.is_none() {
+                    if world.quake.is_none()
+                        && let Some(place) = world.effects.take_place()
+                    {
                         *world.quake = Some(Quake::default());
-                        world.effects.push(Effect::hidden(Kind::Quake, 0));
+                        world.effects.put(place, Effect::hidden(Kind::Quake, 0));
                     }
                 }
                 Ok(())

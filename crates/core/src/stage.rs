@@ -7,6 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
+    fight::Quake,
     palette::{self, Rgb},
     rom::Program,
     sprite::{Placement, Sprite},
@@ -129,7 +130,14 @@ pub struct Stage {
     camera: (i16, i16),
     /// Where the camera is for the lines of the second layer.
     line_camera: i16,
-    sky: (i32, i16),
+    /// Both with 16 fractional bits.
+    sky: (i32, i32),
+    /// Height of the camera without the earthquake.
+    level: i16,
+    /// Steps of the earthquake, and where the sky and the camera were in the last step that it
+    /// moved them.
+    quake: u8,
+    before_quake: (i32, i16),
     /// Steps before the sky starts to move.
     calm: u8,
     /// Steps before the props are seen.
@@ -162,7 +170,13 @@ impl Stage {
             cheering: false,
             camera,
             line_camera: camera.0,
-            sky: ((i32::from(start(0)?) << 16) + i32::from(first_round) * WIND, start(2)?),
+            sky: (
+                (i32::from(start(0)?) << 16) + i32::from(first_round) * WIND,
+                i32::from(start(2)?) << 16,
+            ),
+            level: camera.1,
+            quake: 0,
+            before_quake: (0, 0),
             calm: if first_round { 0 } else { CALM },
             hidden: HIDDEN,
             far: (start(8)?, start(10)?),
@@ -210,13 +224,13 @@ impl Stage {
         Ok(())
     }
 
-    /// Goes on, after a step of the fight that left the camera there. `shake` is how much of
-    /// its height comes from an earthquake. People cheer from the pose of the winner on.
+    /// Goes on, after a step of the fight that left the camera there. `quake` says if there is an
+    /// [earthquake](crate::fight::Fight::has_quake). People cheer from the pose of the winner on.
     pub fn step(
         &mut self,
         program: &Program,
         camera: (i16, i16),
-        shake: i16,
+        quake: bool,
         cheering: bool,
     ) -> Result<(), DataError> {
         // They are looked for before the camera moves.
@@ -229,7 +243,8 @@ impl Stage {
         let wind = if self.calm == 0 { WIND } else { 0 };
         self.calm = self.calm.saturating_sub(1);
         self.hidden = self.hidden.saturating_sub(1);
-        self.sky = (self.sky.0.wrapping_add(wind), (camera.1 - shake) >> 1);
+        self.sky.0 = self.sky.0.wrapping_add(wind);
+        self.raise_sky(camera.1, quake);
         if self.turns[self.turn] != camera.0 {
             self.turns[self.turn] = camera.0;
             self.far_shift = ((self.line_shift(LINES_TO_FAR) >> 16) - LINE_ORIGIN) as i16;
@@ -325,6 +340,27 @@ impl Stage {
         Ok(objects)
     }
 
+    /// The sky goes up half as much as the camera (`0x83932`). An earthquake (`0x1DB56`) moves the
+    /// camera in one of every two steps, and then puts back what it moved. When it starts and
+    /// when it ends it does so without need, and the sky loses its fraction.
+    fn raise_sky(&mut self, camera_y: i16, quake: bool) {
+        self.quake = if quake { self.quake + 1 } else { 0 };
+        let last = Quake::STEPS + 1;
+        let raised = self.quake > 2 && self.quake < last && self.quake % 2 == 1;
+        if self.quake == 1 || raised {
+            self.before_quake = (self.sky.1 >> 16, self.level);
+        }
+        if raised {
+            return;
+        }
+        if self.quake == 2 || self.quake == last {
+            self.sky.1 = self.before_quake.0 << 16 | self.sky.1 & 0xFFFF;
+            self.level = self.before_quake.1;
+        }
+        self.sky.1 += i32::from(camera_y - self.level) << 15;
+        self.level = camera_y;
+    }
+
     /// Position of something in the stage, and that of the camera for its layer.
     fn place(&self, prop: &Prop) -> ((i16, i16), (i16, i16)) {
         let (mut x, y) = prop.position;
@@ -351,7 +387,7 @@ impl Stage {
         if let Some(found) = near.get(graphics, near_column, line) {
             return Some(at(1, found));
         }
-        let sky_row = 0x100 - i32::from(self.sky.1) + row;
+        let sky_row = 0x100 - (self.sky.1 >> 16) + row;
         sky.get(graphics, (self.sky.0 >> 16) + column, sky_row).map(|found| at(0, found))
     }
 
@@ -367,7 +403,7 @@ impl Stage {
     pub fn state(&self) -> State {
         State {
             sky_x: self.sky.0,
-            sky_y: self.sky.1,
+            sky_y: (self.sky.1 >> 16) as i16,
             far: self.far,
             people: self.people.iter().map(|person| (person.pose, person.timer)).collect(),
         }
@@ -459,13 +495,13 @@ mod tests {
         let mut codes = Vec::new();
         for _ in 0..6 {
             codes.push((person(&mut stage).code - NEAR_CODES, stage.state().people[0].1));
-            stage.step(&program, (0x1C0, 0), 0, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false).unwrap();
         }
         assert_eq!(codes, [(5, 3), (5, 2), (5, 1), (6, 1), (5, 2), (5, 1)]);
         assert_eq!(person(&mut stage).attributes, 3);
-        stage.step(&program, (0x1C0, 0), 0, true).unwrap();
+        stage.step(&program, (0x1C0, 0), false, true).unwrap();
         assert_eq!(stage.state().people, [(PEOPLE_CHEERING + 0x200, 9)]);
-        stage.step(&program, (0x1C0, 0), 0, false).unwrap();
+        stage.step(&program, (0x1C0, 0), false, false).unwrap();
         assert_eq!(stage.state().people[0].1, 8, "they do not stop");
     }
 
@@ -474,7 +510,7 @@ mod tests {
         let program = program();
         let mut stage = Stage::new(&program, true).unwrap();
         for _ in 0..3 {
-            stage.step(&program, (0x300, 0), 0, false).unwrap();
+            stage.step(&program, (0x300, 0), false, false).unwrap();
         }
         assert_eq!((stage.state().people[0].1, person(&mut stage).code), (1, NEAR_CODES + 5));
     }
@@ -487,23 +523,39 @@ mod tests {
         // It is not seen at once.
         for _ in 0..2 {
             assert!(stage.objects(&program, true).unwrap().is_empty());
-            stage.step(&program, (0x1C0, 0), 0, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false).unwrap();
         }
         assert!(stage.objects(&program, false).unwrap().is_empty());
         assert_eq!((stage.state().sky_x, post(&stage)), (0x100_C000, 0x1F0 - 0x1C0 + 0x40));
         // 64 pixels to the left. A line moves 1/256 more than the next one: the middle does
         // not, the third layer is 24 lines above it, and the post 61.
-        stage.step(&program, (0x180, 13), 3, false).unwrap();
+        stage.step(&program, (0x180, 13), false, false).unwrap();
         assert_eq!((stage.line(FLOOR_MIDDLE), stage.line(FLOOR_MIDDLE - 8)), (0, 2));
         assert_eq!((stage.line(FLOOR_MIDDLE + 8), stage.line(0)), (-2, 10));
         let state = stage.state();
-        assert_eq!((state.far, state.sky_y), ((0x180 + 6, 13), 5));
+        assert_eq!((state.far, state.sky_y), ((0x180 + 6, 13), 6));
         assert_eq!(post(&stage), 0x1F0 - 0x180 + 0x40 - 10);
         // When the camera comes back from far, it appears one step later.
         for (camera, seen) in [(0x260, 0), (0x1C0, 0), (0x1C0, 1)] {
-            stage.step(&program, (camera, 0), 0, false).unwrap();
+            stage.step(&program, (camera, 0), false, false).unwrap();
             assert_eq!(stage.objects(&program, true).unwrap().len(), seen);
         }
+    }
+
+    #[test]
+    fn the_sky_loses_its_fraction_when_the_ground_shakes() {
+        let program = program();
+        let mut stage = Stage::new(&program, true).unwrap();
+        let mut step = |height, quake| {
+            stage.step(&program, (0x1C0, height), quake, false).unwrap();
+            stage.state().sky_y
+        };
+        // Half a pixel, and another one when the earthquake starts. The camera goes back.
+        assert_eq!([step(1, false), step(2, true), step(2, true)], [0, 1, 0]);
+        for _ in 0..31 {
+            assert_eq!([step(5, true), step(2, true)], [0, 0]);
+        }
+        assert_eq!([step(2, true), step(2, false), step(4, false)], [0, 0, 1]);
     }
 
     #[test]
@@ -512,7 +564,7 @@ mod tests {
         let mut stage = Stage::new(&program, false).unwrap();
         let mut sky = Vec::new();
         for _ in 0..5 {
-            stage.step(&program, (0x1C0, 0), 0, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false).unwrap();
             sky.push(stage.state().sky_x - 0x100_0000);
         }
         assert_eq!(sky, [0, 0, 0, WIND, 2 * WIND]);

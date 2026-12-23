@@ -89,7 +89,7 @@ fn the_scene_goes_from_front_to_back() {
     fight.waiting = true;
     for _ in 0..30 {
         fight.step(program, [0, 0]).unwrap();
-        stage.step(program, (fight.camera.x, fight.camera.y), 0, false).unwrap();
+        stage.step(program, (fight.camera.x, fight.camera.y), false, false).unwrap();
         hud.step(program, &mut fight).unwrap();
     }
     let scene = Scene::new(program, &fight, &stage, &hud).unwrap();

@@ -252,6 +252,12 @@ fn hud_differences(
         }
     }
     let waiting = row.text("mode")? == WAIT;
+    // Until the players move, `ROUND` has one more.
+    let free: Vec<_> = fight.free_places().iter().rev().map(u8::to_string).collect();
+    let (free, expected) = (free.join(" "), row.text("free")?);
+    if !waiting && free != expected {
+        found.push(format!("free places are {free}, expected {expected}"));
+    }
     if hud.is_waiting() != waiting {
         found.push(format!("waiting is {}, expected {waiting}", hud.is_waiting()));
     }
@@ -389,7 +395,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         if let Some(stage) = &mut stage {
             let camera = (fight.camera.x, fight.camera.y);
             stage
-                .step(program, camera, fight.shake_height(), fight.has_celebration())
+                .step(program, camera, fight.has_quake(), fight.has_celebration())
                 .map_err(|e| at(e.to_string()))?;
         }
         if let Some(hud) = &mut hud {

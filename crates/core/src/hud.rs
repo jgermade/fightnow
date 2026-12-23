@@ -411,9 +411,9 @@ impl Blink {
     const TIME: u8 = 15;
 
     fn frame(&mut self, fight: &Fight) {
-        if fight.is_time_over() {
+        if fight.is_time_over() || fight.outcome().is_some() {
             self.changed = false;
-        } else if fight.outcome().is_none() {
+        } else {
             let last = self.time.replace(fight.time_left());
             if last.is_none_or(|time| time >= Self::TIME) {
                 return;
@@ -516,6 +516,8 @@ pub struct Hud {
     record: Record,
     /// The health that the bars show. It goes down one by one.
     health: [i16; 2],
+    /// The health when the time ended. The hits that follow are not shown.
+    last_health: Option<[i16; 2]>,
     blink: Blink,
     sign: Option<Sign>,
     banner: Option<Banner>,
@@ -535,6 +537,7 @@ impl Hud {
             board: Board { places: [NOTHING; PLACES] },
             record,
             health: [Fighter::HEALTH; 2],
+            last_health: None,
             blink: Blink::default(),
             sign: None,
             banner: Some(Banner { phase: BannerPhase::New, pose: None, spread: CLOSED }),
@@ -561,8 +564,12 @@ impl Hud {
         if self.is_waiting() {
             return Ok(());
         }
-        for (shown, fighter) in self.health.iter_mut().zip(&fight.fighters) {
-            *shown -= i16::from(*shown != fighter.health);
+        let mut health = [0, 1].map(|player: usize| fight.fighters[player].health);
+        if fight.is_time_over() {
+            health = *self.last_health.get_or_insert(health);
+        }
+        for (shown, health) in self.health.iter_mut().zip(health) {
+            *shown -= i16::from(*shown != health);
         }
         self.blink.frame(fight);
         self.update(program, fight)?;
@@ -943,6 +950,34 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_stops_blinking_with_a_knockout() {
+        let program = program();
+        let (mut fight, mut hud) = start(&program);
+        hud.banner = None;
+        while hud.board()[14].attributes != BLINK {
+            fight.starts_step();
+            hud.frame(&program, &mut fight).unwrap();
+        }
+        fight.end_now(Outcome::Winner(0));
+        hud.frame(&program, &mut fight).unwrap();
+        assert_eq!(hud.board()[14].attributes, TEXT);
+    }
+
+    #[test]
+    fn hits_after_the_time_do_not_change_the_bars() {
+        let program = program();
+        let (mut fight, mut hud) = start(&program);
+        hud.banner = None;
+        while !fight.is_time_over() {
+            fight.starts_step();
+            hud.frame(&program, &mut fight).unwrap();
+        }
+        fight.fighters[1].health = 100;
+        (0..50).for_each(|_| hud.frame(&program, &mut fight).unwrap());
+        assert_eq!(codes(&hud.board()[55..64]), [FULL; 9]);
+    }
+
+    #[test]
     fn the_winner_gets_the_time_and_the_health() {
         let program = program();
         let (mut fight, mut hud) = start(&program);
@@ -963,7 +998,7 @@ mod tests {
         assert_eq!((hurry, frames), (4 + 1 + 30 + 1 + 50 + 1 + 302 + 120, 63 + 509));
         // They go in the order of their places: the sum is the last one.
         let tallies = hud.tallies(&program).unwrap();
-        assert_eq!(tallies.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [58, 40, 39]);
+        assert_eq!(tallies.iter().map(|(place, _)| *place).collect::<Vec<_>>(), [40, 39, 38]);
         let zero = LARGE_DIGITS;
         assert_eq!(codes(&tallies[0].1), [zero + 9, zero + 9, zero, zero]);
         assert_eq!(codes(&tallies[2].1), [zero + 3, zero + 9, zero + 9, zero, zero]);

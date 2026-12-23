@@ -100,7 +100,7 @@ impl Demo {
         if has_step {
             fight.step(program, inputs)?;
             let camera = (fight.camera.x, fight.camera.y);
-            stage.step(program, camera, fight.shake_height(), fight.has_celebration())?;
+            stage.step(program, camera, fight.has_quake(), fight.has_celebration())?;
             hud.step(program, fight)?;
         } else {
             for (fighter, input) in fight.fighters.iter_mut().zip(inputs) {

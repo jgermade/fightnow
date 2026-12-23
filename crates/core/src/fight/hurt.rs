@@ -231,16 +231,20 @@ impl Fighter {
         self.show_entry(program, action, strength)?;
         world.effects.push(Effect::slide_dust(strength, self));
         // The strongest hits to the head or the body make something jump.
-        if strength == 2 && code <= 2 {
+        if strength == 2
+            && code <= 2
+            && let Some(place) = world.effects.take_place()
+        {
             let number = world.rng.next();
-            // One of two poses. From the body it can also be nothing.
+            // One of two poses. From the body it can also be nothing: then the original forgets
+            // to leave the place, which is lost until the end of the round (`0x1E6B2`).
             let variant = if code == 0 {
                 Some(number % 2)
             } else {
                 byte(program, BODY_EFFECTS + u32::from(number % 32))?.checked_sub(1)
             };
             if let Some(variant) = variant {
-                world.effects.push(Effect::piece(code + variant, self));
+                world.effects.put(place, Effect::piece(code + variant, self));
             }
         }
         Ok(())

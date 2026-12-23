@@ -24,7 +24,7 @@ pub use motion::Motion;
 pub use projectile::Projectile;
 pub use special::{Special, SpecialPhase};
 
-use effects::{Effects, Surroundings};
+use effects::{Effects, Kind, Surroundings};
 use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
@@ -137,14 +137,14 @@ impl World<'_> {
 
 /// The camera going up and down.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Quake {
+pub(crate) struct Quake {
     steps: u8,
     /// Where the camera goes back to.
     camera_y: i16,
 }
 
 impl Quake {
-    const STEPS: u8 = 64;
+    pub const STEPS: u8 = 64;
     const HEIGHT: i16 = 3;
 }
 
@@ -336,6 +336,11 @@ impl Fight {
         if self.shaken { Quake::HEIGHT } else { 0 }
     }
 
+    /// The ground shakes after a heavy fall. It takes one step before and another one after it.
+    pub fn has_quake(&self) -> bool {
+        self.quake.is_some()
+    }
+
     /// Somebody is in the pose of the winner.
     pub fn has_celebration(&self) -> bool {
         let pose = State::Victory(VictoryPhase::Pose);
@@ -401,13 +406,22 @@ impl Fight {
         self.effects.iter()
     }
 
-    /// Takes a place in memory for something else.
-    pub(crate) fn take_place(&mut self) -> Option<u8> {
-        self.effects.take_place()
+    /// The free places in memory for the [effects](Self::effects) and some of the texts. The last
+    /// one is the first to be used.
+    pub fn free_places(&self) -> &[u8] {
+        self.effects.free()
     }
 
+    /// Takes a place in memory for a text.
+    pub(crate) fn take_place(&mut self) -> Option<u8> {
+        let place = self.effects.take_place()?;
+        self.effects.put(place, Effect::hidden(Kind::Text, 0));
+        Some(place)
+    }
+
+    /// Leaves it, in the next step.
     pub(crate) fn leave_place(&mut self, place: u8) {
-        self.effects.leave_place(place);
+        self.effects.end(place);
     }
 
     /// Whether the first player is drawn over the second one.
@@ -467,7 +481,7 @@ impl Fight {
             fighters: &self.fighters,
             camera: &self.camera,
             clock: self.clock.wrapping_sub(1),
-            shaking: self.quake.is_some_and(|quake| quake.steps < Quake::STEPS),
+            shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
         };
         self.effects.step(&around, &mut self.rng)?;
         self.shaken = self.shake();
@@ -562,6 +576,11 @@ impl Fight {
     /// in the steps in which it is out of its place.
     fn shake(&mut self) -> bool {
         let Some(quake) = &mut self.quake else { return false };
+        // There cannot be another one until the step after the last one.
+        if quake.steps > Quake::STEPS {
+            self.quake = None;
+            return false;
+        }
         let shakes = quake.steps > 0 && quake.steps < Quake::STEPS && quake.steps % 2 == 0;
         if quake.steps > 0 && !shakes {
             self.camera.y = quake.camera_y;
@@ -572,9 +591,6 @@ impl Fight {
             self.camera.y += Quake::HEIGHT;
         }
         quake.steps += 1;
-        if quake.steps > Quake::STEPS {
-            self.quake = None;
-        }
         shakes
     }
 
@@ -969,6 +985,25 @@ mod tests {
             fight.fighters[1 - holder].held_in_front = held;
             fight.order_held(holder);
             assert_eq!(fight.first_in_front(), first);
+        }
+    }
+
+    #[test]
+    fn some_hits_to_the_body_lose_a_place_in_memory() {
+        // What the table of the game says for every random number: a pose, or nothing.
+        for (variant, left) in [(1, 0), (0, 1)] {
+            let (program, mut fight) = close_fight(90);
+            let mut data: Vec<_> = (0..0x10_0000).map(|at| program.u8(at).unwrap()).collect();
+            data[0x1_E700..][..32].fill(variant);
+            let program = Program::new(data);
+            let free = fight.free_places().len();
+            fight.fighters[1].impact.reaction = 2;
+            fight.fighters[1].impact.strength = 2;
+            fight.fighters[1].state = State::Hurt(HurtPhase::Start);
+            fight.step(&program, [0, 0]).unwrap();
+            fight.step(&program, [0, 0]).unwrap();
+            let lost = free - fight.free_places().len() - fight.effects().count();
+            assert_eq!(lost, left);
         }
     }
 

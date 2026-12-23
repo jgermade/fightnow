@@ -82,6 +82,8 @@ pub(super) enum Kind {
     /// the shaking of the ground.
     SlowMotion,
     Quake,
+    /// The same for a text of the [`Hud`](crate::hud::Hud), until it goes away.
+    Text,
     /// Steps before it starts, for those who slide.
     Dust {
         path: u32,
@@ -235,6 +237,7 @@ impl Effect {
             (Phase::Ending, _) => return Ok(false),
             (_, Kind::SlowMotion) => return Ok(fighter.slows_down),
             (_, Kind::Quake) => return Ok(shaking),
+            (_, Kind::Text) => return Ok(true),
             (Phase::New, Kind::Spark(kind)) => {
                 let start = SPARK_STARTS + u32::from(rng.next() & 0xC);
                 let start = [start, start + 2].map(|at| word(program, at));
@@ -379,20 +382,34 @@ impl Effects {
         self.placed.iter().map(|(place, effect)| (*place, effect))
     }
 
-    /// Takes a place for something that is not here.
+    /// The free places, from the last one that will be used.
+    pub fn free(&self) -> &[u8] {
+        &self.free
+    }
+
+    /// Takes the next free place, if there is any.
     pub fn take_place(&mut self) -> Option<u8> {
         self.free.pop()
     }
 
-    pub fn leave_place(&mut self, place: u8) {
-        self.free.push(place);
+    /// Starts an effect in a place that was taken.
+    pub fn put(&mut self, place: u8, effect: Effect) {
+        let at = self.placed.partition_point(|(other, _)| *other < place);
+        self.placed.insert(at, (place, effect));
     }
 
     /// Nothing starts without a free place.
     pub fn push(&mut self, effect: Effect) {
-        let Some(place) = self.free.pop() else { return };
-        let at = self.placed.partition_point(|(other, _)| *other < place);
-        self.placed.insert(at, (place, effect));
+        if let Some(place) = self.take_place() {
+            self.put(place, effect);
+        }
+    }
+
+    /// Ends what is in a place, in its next step.
+    pub fn end(&mut self, place: u8) {
+        for (_, effect) in self.placed.iter_mut().filter(|(other, _)| *other == place) {
+            effect.phase = Phase::Ending;
+        }
     }
 
     /// The effects of a hit.
@@ -513,7 +530,13 @@ mod tests {
         assert_eq!(effects.take_place(), Some(40));
         effects.push(Effect::hidden(Kind::SlowMotion, 0));
         assert_eq!(places(&effects), [38, 39, 58]);
-        effects.leave_place(40);
+        // What is put there ends when it is told to.
+        effects.put(40, Effect::hidden(Kind::Text, 0));
+        step(&mut effects, &program, &fighters, 448);
+        assert_eq!(places(&effects), [38, 39, 40, 58]);
+        effects.end(40);
+        step(&mut effects, &program, &fighters, 448);
+        assert_eq!((places(&effects), effects.free().last()), (vec![38, 39, 58], Some(&40)));
         (0..100).for_each(|_| effects.push(Effect::hidden(Kind::SlowMotion, 0)));
         assert_eq!(effects.iter().count(), 42);
     }

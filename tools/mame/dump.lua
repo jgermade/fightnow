@@ -173,7 +173,7 @@ if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
-    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects" })
+    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer", "score" }) do header[#header + 1] = "p" .. p .. "_" .. name end
@@ -225,6 +225,12 @@ if os.getenv("FN_STEPS") == "1" then
     row[#row + 1] = board ~= last_board and board or ""
     last_board = board
     row[#row + 1] = objects(72, 255)
+    -- The free places in memory of the effects and what goes with them. The first one is the next.
+    local free, first = {}, 0xFF0000 + mem:read_u16(0xFF917C)
+    for i = 0, mem:read_u8(0xFF9160) - 1 do
+      free[#free + 1] = (mem:read_u16(first + 2 * i) - 0xA58A) // 0xC0
+    end
+    row[#row + 1] = table.concat(free, " ")
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
