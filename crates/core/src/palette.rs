@@ -1,6 +1,9 @@
 //! CPS1 colors and the sprite palettes stored in the ROM.
 
-use crate::{DataError, rom::Program};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+};
 use alloc::vec::Vec;
 
 /// A color as red, green and blue.
@@ -11,20 +14,20 @@ pub const SPRITE_PALETTES: usize = 32;
 
 /// ROM address of the palettes the program copies to the sprite page. The second half is
 /// replaced by the stage's own palettes.
-const COMMON_SPRITE_PALETTES: u32 = 0x8_ACBA;
+const COMMON_SPRITE_PALETTES: Table = Table(0x8_ACBA);
 
 /// ROM addresses of the 32 palettes of each scroll layer of the first stage. Those of the
 /// other stages follow (`0x1CC8`).
-const LAYER_PALETTES: [u32; 3] = [0xC_0000, 0xC_5000, 0xC_A000];
+const LAYER_PALETTES: [Table; 3] = [Table(0xC_0000), Table(0xC_5000), Table(0xC_A000)];
 /// Palettes 16-31 of the sprites, which are those of the stage.
-const STAGE_SPRITE_PALETTES: u32 = 0x8_AEBA;
+const STAGE_SPRITE_PALETTES: Table = Table(0x8_AEBA);
 /// The color of the shadows by stage, and the palette where it goes, as its pen 0 (`0x2052`).
-const SHADOW_COLORS: u32 = 0x2066;
+const SHADOW_COLORS: Table = Table(0x2066);
 const SHADOW_PALETTE: usize = 10;
 
 /// See [`blue_flames`].
 pub const BLUE_FLAMES: usize = 17;
-const BLUE_FLAMES_COLORS: u32 = 0x2_089C;
+const BLUE_FLAMES_COLORS: Table = Table(0x2_089C);
 
 /// Converts a hardware color: four bits each of brightness, red, green and blue.
 ///
@@ -40,7 +43,7 @@ pub fn decode_color(raw: u16) -> Rgb {
 ///
 /// The ROM stores them without brightness, and the code at `0x1DA2` adds the maximum.
 pub fn common_sprite_palette(program: &Program, index: u8) -> Result<[u16; 16], DataError> {
-    let address = COMMON_SPRITE_PALETTES + 32 * u32::from(index);
+    let address = program.at(COMMON_SPRITE_PALETTES) + 32 * u32::from(index);
     let mut colors = [0; 16];
     for (color, at) in colors.iter_mut().zip((address..).step_by(2)) {
         *color = program.u16(at).ok_or(DataError { address: at })?.wrapping_add(0xF000);
@@ -57,18 +60,18 @@ pub(crate) fn read(program: &Program, address: u32) -> Result<[Rgb; 16], DataErr
     Ok(colors)
 }
 
-/// Where the palette of a character in the fights is. The bosses have theirs with those of their stage.
-pub(crate) fn character_address(character: u32) -> u32 {
+/// Where the palette of a character in the fights is, from the start of a table. The bosses have theirs with those of their stage.
+pub(crate) fn of_character(character: u32) -> (Table, u32) {
     if character < 8 {
-        COMMON_SPRITE_PALETTES + 32 * (character + 1)
+        (COMMON_SPRITE_PALETTES, 32 * (character + 1))
     } else {
-        STAGE_SPRITE_PALETTES + 0x200 * character
+        (STAGE_SPRITE_PALETTES, 0x200 * character)
     }
 }
 
 /// Where the palettes of a layer are.
-pub(crate) fn layer_address(stage: u32, layer: usize) -> u32 {
-    LAYER_PALETTES[layer] + 0x400 * stage
+pub(crate) fn layer_address(program: &Program, stage: u32, layer: usize) -> u32 {
+    program.at(LAYER_PALETTES[layer]) + 0x400 * stage
 }
 
 /// The 32 palettes of one of the three scroll layers of a stage.
@@ -77,7 +80,7 @@ pub fn stage_layer(
     stage: u32,
     layer: usize,
 ) -> Result<Vec<[Rgb; 16]>, DataError> {
-    let first = layer_address(stage, layer);
+    let first = layer_address(program, stage, layer);
     (first..).step_by(32).take(32).map(|address| read(program, address)).collect()
 }
 
@@ -92,7 +95,7 @@ pub(crate) fn read_exact(program: &Program, address: u32) -> Result<[Rgb; 16], D
 
 /// The colors of the blue flames, and the palette of the sprites where they go (`0x207EE`).
 pub fn blue_flames(program: &Program) -> Result<[Rgb; 16], DataError> {
-    read_exact(program, BLUE_FLAMES_COLORS)
+    read_exact(program, program.at(BLUE_FLAMES_COLORS))
 }
 
 /// Only one of them.
@@ -102,7 +105,7 @@ pub(crate) fn stage_layer_one(
     layer: usize,
     index: u8,
 ) -> Result<[Rgb; 16], DataError> {
-    read(program, layer_address(stage, layer) + 32 * u32::from(index))
+    read(program, layer_address(program, stage, layer) + 32 * u32::from(index))
 }
 
 /// The palettes of the sprites in a screen that is not a fight, which are after those of the stages.
@@ -115,7 +118,7 @@ pub(crate) fn screen(
     for (index, palette) in common.iter_mut().enumerate() {
         *palette = common_sprite_palette(program, index as u8)?.map(decode_color);
     }
-    let first = STAGE_SPRITE_PALETTES + 0x200 * number;
+    let first = program.at(STAGE_SPRITE_PALETTES) + 0x200 * number;
     for (palette, address) in own.iter_mut().zip((first..).step_by(32)) {
         *palette = read(program, address)?;
     }
@@ -125,7 +128,7 @@ pub(crate) fn screen(
 /// All the palettes of the sprites in a stage.
 pub fn sprites(program: &Program, stage: u32) -> Result<[[Rgb; 16]; SPRITE_PALETTES], DataError> {
     let mut palettes = screen(program, stage)?;
-    let address = SHADOW_COLORS + 2 * stage;
+    let address = program.at(SHADOW_COLORS) + 2 * stage;
     let shadow = program.u16(address).ok_or(DataError { address })?;
     palettes[SHADOW_PALETTE][0] = decode_color(shadow.wrapping_add(0xF000));
     Ok(palettes)

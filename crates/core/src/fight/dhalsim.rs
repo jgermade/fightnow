@@ -11,7 +11,12 @@ use super::{
     motion::Motion,
     projectile::Shot,
 };
-use crate::{DataError, rng::Rng, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// The stick movement of a special move.
 struct Shape {
@@ -19,13 +24,13 @@ struct Shape {
     /// Low bits of the input words, for a fighter that faces left.
     directions: &'static [u16],
     /// Address of 32 waiting times.
-    waits: u32,
+    waits: Table,
 }
 
 /// In the order in which they are checked.
 const SHAPES: [Shape; 2] = [
-    Shape { special: Special::YogaFlame, directions: &[1, 5, 4, 6, 2], waits: 0x2_DAAE },
-    Shape { special: Special::YogaFire, directions: &[4, 6, 2], waits: 0x2_DA8E },
+    Shape { special: Special::YogaFlame, directions: &[1, 5, 4, 6, 2], waits: Table(0x2_DAAE) },
+    Shape { special: Special::YogaFire, directions: &[4, 6, 2], waits: Table(0x2_DA8E) },
 ];
 /// Which of 32 random numbers make a flame out of any punch. The others, a fire.
 const LUCKY_FLAME: u32 = 0x5555;
@@ -67,7 +72,7 @@ const FIRST_POSE: [u32; 3] = [0x1088, 0xEF77, u32::MAX];
 /// Steps until the pose.
 const VICTORY_WAIT: u8 = 60;
 /// How he goes up and down in the second one: 32 speeds, 4 bytes each.
-const FLOATING: u32 = 0xC_F6F4;
+const FLOATING: Table = Table(0xC_F6F4);
 
 /// Actions that are not at the same place as those of Ryu.
 #[derive(Clone, Copy)]
@@ -132,7 +137,7 @@ fn follow(
     }
     if next.is_some() {
         motion.done += 1;
-        let address = shape.waits + u32::from(rng.next() % 32);
+        let address = program.at(shape.waits) + u32::from(rng.next() % 32);
         motion.wait = program.u8(address).ok_or(DataError { address })?;
     }
     Ok(None)
@@ -531,7 +536,7 @@ impl Fighter {
         if self.variant == 0 {
             self.faces_right ^= self.pose_mark() != 0;
         } else if self.pose.flags != 0 {
-            let address = FLOATING + 4 * u32::from(self.dhalsim.floating);
+            let address = program.at(FLOATING) + 4 * u32::from(self.dhalsim.floating);
             let speed = program.i16(address).ok_or(DataError { address })?;
             self.dhalsim.floating = (self.dhalsim.floating + 1) % 32;
             self.y += i32::from(speed) << 8;

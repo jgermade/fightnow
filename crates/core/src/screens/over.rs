@@ -8,21 +8,21 @@ use crate::{
     fight::input,
     palette::{self, decode_color},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sprite::{Placement, Sprite},
 };
 use alloc::vec::Vec;
 
 /// The portraits of the winners (`0x151B2`), and those of the losers, five for each one (`0x152D2`).
-const WINNERS: u32 = 0x1_51B2;
-const LOSERS: u32 = 0x1_52D2;
+const WINNERS: Table = Table(0x1_51B2);
+const LOSERS: Table = Table(0x1_52D2);
 const LOSER_FACES: u32 = 5;
 const FACES_AT: [(i16, i16); 2] = [(0x10, 0xC0), (0xF0, 0xC0)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0x10, 0x70), (0xF0, 0x70)];
 const SHADOWS_WIDTH: u16 = 0x70;
 const SHADOW_TILE: u16 = 0x7FD5;
 /// What each character says when they win: 8 texts to choose from, which are always the same one.
-const PHRASES: u32 = 0x1_50D0;
+const PHRASES: Table = Table(0x1_50D0);
 /// Frames that each letter takes, and those that the whole text is seen.
 const LETTER: usize = 2;
 const READING: u8 = 180;
@@ -30,16 +30,16 @@ const QUOTE_MUSIC: u16 = 0x10;
 
 /// The face of who can go on: the pictures that it changes between (`0x158EE`), that of when they do
 /// (`0x158CC`), where it is, and the frames of each picture by the seconds that are left (`0x1587C`).
-const WAITING_FACES: u32 = 0x1_58EE;
-const READY_FACES: u32 = 0x1_58CC;
+const WAITING_FACES: Table = Table(0x1_58EE);
+const READY_FACES: Table = Table(0x1_58CC);
 const FACE_AT: (i16, i16) = (0x30, 0xB0);
 const FACE_SHADOW: (u16, u16) = (0x30, 0x60);
-const FACE_WAITS: u32 = 0x1_587C;
+const FACE_WAITS: Table = Table(0x1_587C);
 /// Its colors (`0x15686`), and those that the sprites have before them.
-const FACE_COLORS: u32 = 0x1_5686;
+const FACE_COLORS: Table = Table(0x1_5686);
 const OWN_COLORS: usize = 17;
 /// Small sprites over the faces: place in the list, position, count, attributes, layout and codes.
-const DETAILS: u32 = 0x8_E6D8;
+const DETAILS: Table = Table(0x8_E6D8);
 /// Which one goes with each picture, by character. The last one is for the first picture, but at the start.
 const BLANKA_DETAILS: [u32; 4] = [12, 12, 13, 11];
 const GUILE_DETAILS: [u32; 3] = [9, 10, 9];
@@ -49,9 +49,9 @@ const HONDA_DETAIL: u32 = 8;
 const DETAIL_AHEAD: u8 = 2;
 
 /// The large digits (`0x184E0`), where they are and who says them (`0x184C8`).
-const DIGITS: u32 = 0x1_84E0;
+const DIGITS: Table = Table(0x1_84E0);
 const DIGITS_AT: (i16, i16) = (0x110, 0x50);
-const VOICES: u32 = 0x1_84C8;
+const VOICES: Table = Table(0x1_84C8);
 /// The text, with its own digit.
 const CONTINUE: u32 = 0xC;
 const SMALL_DIGIT: (usize, (u16, u16), u16) = (6, (0x68, 0xF0), 0x8100);
@@ -62,11 +62,11 @@ const CAN_HURRY: u8 = 7;
 const CONTINUE_MUSIC: u16 = 0x11;
 const TICK: u16 = 0x23;
 /// What is heard when somebody goes on, by character (`0x8526`).
-const READY_VOICES: u32 = 0x8526;
+const READY_VOICES: Table = Table(0x8526);
 /// Then their eyes shine: where (`0x7D188`), and the tiles of each step, from the last one.
-const EYES_X: u32 = 0x7_D188;
-const EYES_Y: u32 = 0x7_D198;
-const SHINES: u32 = 0x7_D1A8;
+const EYES_X: Table = Table(0x7_D188);
+const EYES_Y: Table = Table(0x7_D198);
+const SHINES: Table = Table(0x7_D1A8);
 const SHINE_PLACE: usize = 18;
 const SHINE_STEPS: u8 = 3;
 const SHINE_STEP: u8 = 8;
@@ -86,7 +86,7 @@ const CHUN_LI: u8 = 5;
 /// The shout of the end: that of Chun-Li, and that of the others.
 const SHOUTS: [u16; 2] = [0x45, 0x43];
 /// How much a color goes to the gray, by its distance to it (`0x7D28A`), and how often.
-const FADES: u32 = 0x7_D28A;
+const FADES: Table = Table(0x7_D28A);
 const FADE_FRAMES: u8 = 8;
 
 /// The winner speaks.
@@ -114,13 +114,13 @@ impl Quote {
         for (player, face) in faces.iter_mut().enumerate() {
             let character = u32::from(characters[player]);
             *face = if player == winner {
-                entry(program, WINNERS, character)?
+                entry(program, program.at(WINNERS), character)?
             } else {
                 let choice = u32::from((rng.next() & 0xE) + (clock & 6)) / 2 % LOSER_FACES;
-                entry(program, LOSERS, LOSER_FACES * character + choice)?
+                entry(program, program.at(LOSERS), LOSER_FACES * character + choice)?
             };
         }
-        let address = PHRASES + 16 * u32::from(characters[winner]) + 2 * phrase;
+        let address = program.at(PHRASES) + 16 * u32::from(characters[winner]) + 2 * phrase;
         let text = word(program, address)?.into();
         Ok(Self { colors: Colors::new(program, PORTRAITS)?, faces, text, frames: 0, left: READING })
     }
@@ -194,7 +194,7 @@ impl Continue {
     pub fn new(program: &Program, character: u8) -> Result<Self, DataError> {
         let mut colors = Colors::new(program, PORTRAITS)?;
         let index = usize::from(character);
-        let address = FACE_COLORS + 32 * u32::from(character);
+        let address = program.at(FACE_COLORS) + 32 * u32::from(character);
         colors.sprites[OWN_COLORS + index] = palette::read(program, address)?;
         let raw = |address: u32| {
             let mut raw = [0; 16];
@@ -204,7 +204,7 @@ impl Continue {
             Ok::<_, DataError>(raw)
         };
         let of_layer = |index: usize| {
-            let address = palette::layer_address(PORTRAITS, 1) + 32 * index as u32;
+            let address = palette::layer_address(program, PORTRAITS, 1) + 32 * index as u32;
             Ok::<_, DataError>(Fading { layer: true, index, raw: raw(address)? })
         };
         let own = Fading { layer: false, index: OWN_COLORS + index, raw: raw(address)? };
@@ -217,7 +217,7 @@ impl Continue {
             fading,
             character,
             phase: Phase::Counting(SECONDS, SECOND),
-            digit: Moving::of(program, DIGITS, SECONDS)?,
+            digit: Moving::of(program, program.at(DIGITS), SECONDS)?,
             face: (0, face_wait(program, SECONDS)?),
             detail: detail(character, 0),
             held: !0,
@@ -245,10 +245,10 @@ impl Continue {
         match &mut self.phase {
             Phase::Counting(seconds, left) => {
                 if self.frames == 1 {
-                    sounds.push(word(program, VOICES + 2 * u32::from(*seconds))?);
+                    sounds.push(word(program, program.at(VOICES) + 2 * u32::from(*seconds))?);
                 }
                 if pressed & input::START != 0 {
-                    let address = READY_VOICES + 2 * u32::from(self.character);
+                    let address = program.at(READY_VOICES) + 2 * u32::from(self.character);
                     sounds.push(word(program, address)?);
                     self.phase = Phase::Ready(READY_WAIT);
                     return Ok(None);
@@ -265,8 +265,8 @@ impl Continue {
                     }
                     (*seconds, *left) = (*seconds - 1, SECOND);
                     sounds.push(TICK);
-                    sounds.push(word(program, VOICES + 2 * u32::from(*seconds))?);
-                    self.digit = Moving::of(program, DIGITS, *seconds)?;
+                    sounds.push(word(program, program.at(VOICES) + 2 * u32::from(*seconds))?);
+                    self.digit = Moving::of(program, program.at(DIGITS), *seconds)?;
                 }
                 let seconds = *seconds;
                 self.digit.step(program)?;
@@ -307,8 +307,13 @@ impl Continue {
         canvas.objects.extend(draw_detail(program, character)?);
         if let Some(step) = (SHINE_STEPS - 1).checked_sub(step) {
             let at = |table| word(program, table + 2 * character);
-            let tile = word(program, SHINES + 2 * u32::from(step))?;
-            canvas.board.put(SHINE_PLACE, (at(EYES_X)?, at(EYES_Y)?), tile, super::SHADOW);
+            let tile = word(program, program.at(SHINES) + 2 * u32::from(step))?;
+            canvas.board.put(
+                SHINE_PLACE,
+                (at(program.at(EYES_X))?, at(program.at(EYES_Y))?),
+                tile,
+                super::SHADOW,
+            );
         }
         Ok(())
     }
@@ -322,7 +327,7 @@ impl Continue {
         if *left == 0 {
             *picture += 1;
             *left = face_wait(program, seconds)?;
-            let list = entry(program, WAITING_FACES, self.character.into())?;
+            let list = entry(program, program.at(WAITING_FACES), self.character.into())?;
             if long(program, list + 4 * *picture)? == 0 {
                 *picture = 0;
             }
@@ -373,8 +378,8 @@ impl Continue {
         }
         let list = |table| entry(program, table, self.character.into());
         let face = match self.phase {
-            Phase::Ready(_) => list(READY_FACES)?,
-            _ => long(program, list(WAITING_FACES)? + 4 * self.face.0)?,
+            Phase::Ready(_) => list(program.at(READY_FACES))?,
+            _ => long(program, list(program.at(WAITING_FACES))? + 4 * self.face.0)?,
         };
         canvas.portrait(program, face, FACE_AT, false)?;
         canvas.sprite(program, &self.digit, DIGITS_AT)?;
@@ -386,7 +391,7 @@ impl Continue {
 }
 
 fn face_wait(program: &Program, seconds: u8) -> Result<u8, DataError> {
-    let address = FACE_WAITS + u32::from(seconds);
+    let address = program.at(FACE_WAITS) + u32::from(seconds);
     program.u8(address).ok_or(DataError { address })
 }
 
@@ -404,7 +409,7 @@ fn detail(character: u8, picture: u32) -> Option<u32> {
 
 /// `0x4D2C`.
 fn draw_detail(program: &Program, index: u32) -> Result<Vec<crate::video::Object>, DataError> {
-    let address = entry(program, DETAILS, index)?;
+    let address = entry(program, program.at(DETAILS), index)?;
     let part = |number: u32| word(program, address + 2 * number);
     let (x, y, count, attributes, layout) = (part(1)?, part(2)?, part(3)?, part(4)?, part(5)?);
     // The places without a tile do not count.
@@ -433,7 +438,7 @@ fn grayer(program: &Program, raw: u16) -> Result<u16, DataError> {
     let level = channels[lowest];
     for (i, channel) in channels.iter_mut().enumerate() {
         if i != lowest && *channel > level {
-            let address = FADES + u32::from(*channel - level);
+            let address = program.at(FADES) + u32::from(*channel - level);
             let change = program.u8(address).ok_or(DataError { address })?;
             *channel -= u16::from(change);
         }
@@ -447,8 +452,9 @@ mod tests {
 
     #[test]
     fn colors_end_in_gray() {
-        let mut data = alloc::vec![0; FADES as usize + 16];
-        data[FADES as usize + 1..].copy_from_slice(&[1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3]);
+        let mut data = alloc::vec![0; FADES.0 as usize + 16];
+        data[FADES.0 as usize + 1..]
+            .copy_from_slice(&[1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3]);
         let program = Program::new(data);
         let step = |raw| grayer(&program, raw).unwrap();
         assert_eq!(step(0xF555), 0xF555);

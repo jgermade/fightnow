@@ -9,7 +9,7 @@ use crate::{
     animation::Pose,
     fight::{BrokenBarrels, Droplet, DrumPose, Fighter, Performer, Quake, Seen, Shown, Water},
     palette::{self, Rgb},
-    rom::Program,
+    rom::{Program, Table},
     sprite::{Drawn, Placement, Sprite},
     video::{Object, SCREEN, SCREEN_ORIGIN, Tile, TileLayer, WIDE_SCREEN},
 };
@@ -47,17 +47,17 @@ pub const BALROG: u32 = 10;
 pub const VEGA: u32 = 11;
 
 /// For each layer, pointers to the numbers of its pages, by stage.
-const PAGES: [u32; 3] = [0x8_A2CA, 0x8_A31A, 0x8_A36A];
+const PAGES: [Table; 3] = [Table(0x8_A2CA), Table(0x8_A31A), Table(0x8_A36A)];
 /// Pages of the first layer: 8x8 numbers of blocks. Each block is 4x4 tiles.
-const SKY_PAGES: u32 = 0xD_6800;
-const SKY_BLOCKS: u32 = 0xD_0000;
+const SKY_PAGES: Table = Table(0xD_6800);
+const SKY_BLOCKS: Table = Table(0xD_0000);
 const SKY_BLOCK_BYTES: u32 = 48;
 /// Pages of the other layers: codes and attributes of 16x16 and 8x8 tiles.
-const NEAR_PAGES: u32 = 0xE_0000;
-const FAR_PAGES: u32 = 0xD_8000;
+const NEAR_PAGES: Table = Table(0xE_0000);
+const FAR_PAGES: Table = Table(0xD_8000);
 
 /// Where the camera and the sky are when the round starts, by stage (`0x83C3A`).
-const STARTS: u32 = 0x8_3DDA;
+const STARTS: Table = Table(0x8_3DDA);
 /// Pixels that the camera moves in one step, at most.
 const CAMERA_SPEED: u16 = 6;
 /// The sky moves on its own a quarter of a pixel on each step (`0x83918`), and once before the
@@ -74,8 +74,8 @@ const HIDDEN: u8 = 2;
 
 /// Position of the camera in which every line of the second layer is in its place, and how
 /// much each line moves more than the one above it, by stage (`0x8485A`).
-const LINE_CENTERS: u32 = 0x8_48B0;
-const LINE_SLOPES: u32 = 0x8_48D0;
+const LINE_CENTERS: Table = Table(0x8_48B0);
+const LINE_SLOPES: Table = Table(0x8_48D0);
 /// Lines of the floor, counted down from the top of the layer (`0x84AE8`). The one in the
 /// middle moves with the camera. Those above the floor move like the last of a few more.
 const FLOOR_MIDDLE: i32 = 984;
@@ -88,15 +88,15 @@ const STEP: i32 = 20;
 const LINE_ORIGIN: i32 = 0xC0;
 
 /// Lists of the objects of each stage (`0x826A6`).
-pub(crate) const OBJECTS: u32 = 0x8_2664;
+pub(crate) const OBJECTS: Table = Table(0x8_2664);
 const OBJECT_BYTES: u32 = 12;
 /// Animations of the people, before and after somebody wins (`0xE1EE`).
-const PEOPLE: u32 = 0xE20A;
-const PEOPLE_CHEERING: u32 = 0xE23C;
+const PEOPLE: Table = Table(0xE20A);
+const PEOPLE_CHEERING: Table = Table(0xE23C);
 /// Animations of some props, and the order in which they are drawn: up to 2, over the players
 /// (`0xFA98`).
-pub(crate) const PROPS: u32 = 0xFAE6;
-const PROP_ORDERS: u32 = 0xFACE;
+pub(crate) const PROPS: Table = Table(0xFAE6);
+const PROP_ORDERS: Table = Table(0xFACE);
 /// The one that goes up with the camera (`0xFB8C`).
 const PROP_RISES: u8 = 1;
 /// The one whose palette changes.
@@ -108,33 +108,39 @@ const FRONT: u8 = 2;
 const EFFECTS: u8 = 0;
 /// Animations in the stage of Chun-Li, where the clouds are one more of the people. Those with a number here are
 /// drawn even if they are far from the screen (`0x48C2`).
-const STREET_PEOPLE: u32 = 0x1_1C94;
-const STREET_ALWAYS: u32 = 0x1_1CA4;
+const STREET_PEOPLE: Table = Table(0x1_1C94);
+const STREET_ALWAYS: Table = Table(0x1_1CA4);
 /// Animations of others. One of them is not always in the same place (`0x1E096`).
-const THINGS: u32 = 0x1_E0E6;
+const THINGS: Table = Table(0x1_E0E6);
 const THING_AT_RANDOM: u8 = 5;
 /// What each kind of object is. The first number is the list where the original keeps it.
 const KINDS: [((u8, u8), Kind); 29] = [
     ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Cheering::Poses(PEOPLE_CHEERING, 9) }),
-    ((8, 0x15), Kind::Person { poses: STREET_PEOPLE, cheering: Cheering::Poses(0x1_1CD4, 4) }),
-    ((8, 0x00), Kind::Person { poses: 0x1_0330, cheering: Cheering::Never }),
-    ((8, 0x04), Kind::Alone(0xE7F4)),
-    ((6, 0x00), Kind::Prop(0x2_4E3A)),
+    (
+        (8, 0x15),
+        Kind::Person { poses: STREET_PEOPLE, cheering: Cheering::Poses(Table(0x1_1CD4), 4) },
+    ),
+    ((8, 0x00), Kind::Person { poses: Table(0x1_0330), cheering: Cheering::Never }),
+    ((8, 0x04), Kind::Alone(Table(0xE7F4))),
+    ((6, 0x00), Kind::Prop(Table(0x2_4E3A))),
     ((8, 0x01), Kind::Prop(PROPS)),
-    ((8, 0x19), Kind::Prop(0x1_A88C)),
-    ((8, 0x05), Kind::Person { poses: 0xE6BC, cheering: Cheering::Poses(0xE6EC, 8) }),
+    ((8, 0x19), Kind::Prop(Table(0x1_A88C))),
+    ((8, 0x05), Kind::Person { poses: Table(0xE6BC), cheering: Cheering::Poses(Table(0xE6EC), 8) }),
     ((8, 0x33), Kind::Prop(THINGS)),
-    ((8, 0x06), Kind::Person { poses: CASINO_PEOPLE, cheering: Cheering::Poses(0xE77E, 9) }),
-    ((8, 0x0C), Kind::Person { poses: 0xC8CC, cheering: Cheering::Poses(0xC8EC, 8) }),
-    ((8, 0x0D), Kind::Person { poses: TEMPLE_PEOPLE, cheering: Cheering::Poses(0x1_056A, 5) }),
-    ((8, 0x14), Kind::Torch(0x1_27BC)),
+    ((8, 0x06), Kind::Person { poses: CASINO_PEOPLE, cheering: Cheering::Poses(Table(0xE77E), 9) }),
+    ((8, 0x0C), Kind::Person { poses: Table(0xC8CC), cheering: Cheering::Poses(Table(0xC8EC), 8) }),
+    (
+        (8, 0x0D),
+        Kind::Person { poses: TEMPLE_PEOPLE, cheering: Cheering::Poses(Table(0x1_056A), 5) },
+    ),
+    ((8, 0x14), Kind::Torch(Table(0x1_27BC))),
     ((6, 0x03), Kind::Breakable(Breakable::Lamp(0))),
     ((0xC, 0x00), Kind::Colors),
     ((8, 0x02), Kind::Fight),
     ((8, 0x07), Kind::Fight),
     ((8, 0x11), Kind::Fight),
     ((8, 0x03), Kind::Ship),
-    ((8, 0x0A), Kind::Cheerer(0xD3D6)),
+    ((8, 0x0A), Kind::Cheerer(Table(0xD3D6))),
     ((8, 0x0B), Kind::Drop),
     ((8, 0x09), Kind::Water),
     ((6, 0x02), Kind::Breakable(Breakable::Sign)),
@@ -147,24 +153,24 @@ const KINDS: [((u8, u8), Kind); 29] = [
     ((8, 0x42), Kind::Fight),
 ];
 /// Those in the stage of Balrog, where two of them go somewhere else when somebody wins (`0xE732`).
-pub(crate) const CASINO_PEOPLE: u32 = 0xE720;
+pub(crate) const CASINO_PEOPLE: Table = Table(0xE720);
 const CASINO_MOVES: [(u8, (i16, i16)); 2] = [(1, (0x1D0, 0x90)), (5, (0x310, 0x90))];
 /// And in that of M. Bison. Some only move when their lamp breaks (`0x10574`).
-const TEMPLE_PEOPLE: u32 = 0x1_0536;
-const TEMPLE_SCARED: (u8, u32) = (3, 0x1_06CC);
+const TEMPLE_PEOPLE: Table = Table(0x1_0536);
+const TEMPLE_SCARED: (u8, Table) = (3, Table(0x1_06CC));
 /// What is drawn where a lamp was (`0x1A9EA`): its place, and the tiles of the first layer, with their
 /// columns and rows.
-const BROKEN_LAMPS: u32 = 0x1_A95E;
-const BROKEN_LAMP: (u32, (u16, u16), bool) = (0x1_AA3A, (8, 17), true);
+const BROKEN_LAMPS: Table = Table(0x1_A95E);
+const BROKEN_LAMP: (Table, (u16, u16), bool) = (Table(0x1_AA3A), (8, 17), true);
 /// The drums that are on the floor of the last bonus stage (`0x26DFE`): where they are, their tiles by how they are,
 /// from each side, and the columns and rows of each one.
-const DRUM_PLACES: u32 = 0x2_6DFE;
-const DRUM_TILES: [u32; 2] = [0x2_6E0A, 0x2_6E12];
+const DRUM_PLACES: Table = Table(0x2_6DFE);
+const DRUM_TILES: [Table; 2] = [Table(0x2_6E0A), Table(0x2_6E12)];
 const DRUM_SIDES: (u16, u16) = (2, 3);
 /// The people who are there.
-const LAST_CROWD: u32 = 0xE810;
+const LAST_CROWD: Table = Table(0xE810);
 /// The prop with an animation in the stage of Sagat.
-const TORCH: u32 = 0x1_2450;
+const TORCH: Table = Table(0x1_2450);
 /// Set in the last pose of an animation. The address of the next one follows.
 const LAST: u16 = 0x8000;
 
@@ -173,7 +179,7 @@ const LAST: u16 = 0x8000;
 const LOADED_RIGHT: i16 = 0x200;
 const LOADED_LEFT: [i16; 2] = [-0x90, -0xA0];
 /// Tiles of the water in E. Honda's stage, for each drawing, and its columns and rows (`0xD062`).
-const WATER: u32 = 0xD2CA;
+const WATER: Table = Table(0xD2CA);
 const WATER_SIDES: (u16, u16) = (21, 1);
 /// Codes in the animations of the people start from here, in the second and third layers.
 const SKY_CODES: u16 = 0x4000;
@@ -198,7 +204,7 @@ fn entry(program: &Program, table: u32, index: u8) -> Result<u32, DataError> {
 enum Cheering {
     Never,
     /// Other poses, from this table. It has this many, and the next ones never do.
-    Poses(u32, u8),
+    Poses(Table, u8),
     /// The same ones, twice as fast.
     Faster,
 }
@@ -207,19 +213,19 @@ enum Cheering {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Person {
-        poses: u32,
+        poses: Table,
         cheering: Cheering,
     },
     /// Somebody who has no table, but only these poses.
-    Alone(u32),
-    Prop(u32),
+    Alone(Table),
+    Prop(Table),
     /// Somebody who is only there after somebody wins.
-    Cheerer(u32),
+    Cheerer(Table),
     /// What there is around the barrels: the first two are [people](BARREL_PEOPLE), and the others are props.
     Board,
     /// The first one of these is somebody with only these poses, and the next one is a [prop](TORCH)
     /// that moves.
-    Torch(u32),
+    Torch(Table),
     /// Some palettes that change. See [`Cycle`].
     Colors,
     /// A prop that falls. The fight moves it.
@@ -237,11 +243,11 @@ enum Kind {
 
 /// Those who are with the barrels, and the one who throws them, who starts again with each one that jumps
 /// (`0x12828`).
-const BARREL_PEOPLE: u32 = 0x1_29A6;
-const THROWER: (u8, u32) = (2, 0x1_2C44);
+const BARREL_PEOPLE: Table = Table(0x1_29A6);
+const THROWER: (u8, Table) = (2, Table(0x1_2C44));
 /// The digits of what each player has broken: their index, their poses, where they are and their palette.
 const DIGIT: u8 = 3;
-const DIGITS: u32 = 0x1_2D34;
+const DIGITS: Table = Table(0x1_2D34);
 const DIGITS_X: [i16; 4] = [0x30, 0x50, 0x138, 0x158];
 const DIGITS_Y: i16 = 0xA4;
 const DIGIT_PALETTE: u16 = 0x1D;
@@ -249,7 +255,7 @@ const DIGIT_PALETTE: u16 = 0x1D;
 const DIGIT_BLINK: u16 = 6;
 const DIGIT_STEPS: u8 = 0x3C;
 /// The board.
-const BOARD: u32 = 0x1_2F64;
+const BOARD: Table = Table(0x1_2F64);
 
 /// How the first layer moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,8 +628,8 @@ pub(crate) fn line_of(
     line: u16,
     camera: i16,
 ) -> Result<i16, DataError> {
-    let center = word(program, LINE_CENTERS + 2 * stage)? as i16;
-    let slope = word(program, LINE_SLOPES + 2 * stage)? as i16;
+    let center = word(program, program.at(LINE_CENTERS) + 2 * stage)? as i16;
+    let slope = word(program, program.at(LINE_SLOPES) + 2 * stage)? as i16;
     let number = layout(stage).number(1023 - i32::from(line));
     Ok(((number * i32::from(center - camera) * i32::from(slope)) >> 16) as i16)
 }
@@ -665,7 +671,7 @@ struct Placed {
 }
 
 fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
-    let list = long(program, OBJECTS + 4 * number)?;
+    let list = long(program, program.at(OBJECTS) + 4 * number)?;
     let count = usize::from(word(program, list)?) + 1;
     let read = |at| {
         let raw = program.bytes::<12>(at).ok_or(DataError { address: at })?;
@@ -675,7 +681,7 @@ fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
             .find(|(known, _)| *known == (raw[0], raw[2]))
             .ok_or(DataError { address: at })?;
         let order = if matches!(kind, Kind::Prop(PROPS)) {
-            let address = PROP_ORDERS + u32::from(raw[1]);
+            let address = program.at(PROP_ORDERS) + u32::from(raw[1]);
             program.u8(address).ok_or(DataError { address })?
         } else {
             raw[5]
@@ -823,7 +829,7 @@ struct Cycle {
 }
 
 /// For each cycle, its layer, its palette, its steps and its list.
-const CYCLES: [u32; 4] = [0x8_2EA6, 0x8_2ECE, 0x8_2EBA, 0x8_2EE2];
+const CYCLES: [Table; 4] = [Table(0x8_2EA6), Table(0x8_2ECE), Table(0x8_2EBA), Table(0x8_2EE2)];
 /// Those of the stage of E. Honda, where the sun shines after somebody wins.
 const SHINES: [u8; 2] = [14, 15];
 
@@ -831,12 +837,12 @@ impl Cycle {
     /// One that changes in the step after `wait` minus one.
     fn new(program: &Program, number: u8, wait: u8) -> Result<Self, DataError> {
         let [layer, to, every, _] = CYCLES.map(|table| {
-            let address = table + u32::from(number);
+            let address = program.at(table) + u32::from(number);
             program.u8(address).ok_or(DataError { address })
         });
         // The first ones are those of the sprites.
         let layer = usize::from(layer?.saturating_sub(1));
-        let list = entry(program, CYCLES[3], number)?;
+        let list = entry(program, program.at(CYCLES[3]), number)?;
         Ok(Self { layer, to: usize::from(to? % 32), list, next: 0, every: every?, wait })
     }
 
@@ -1043,7 +1049,8 @@ impl Stage {
         first_round: bool,
         camera_x: i16,
     ) -> Result<Self, DataError> {
-        let start = |at| word(program, STARTS + 12 * number + at).map(|value| value as i16);
+        let start =
+            |at| word(program, program.at(STARTS) + 12 * number + at).map(|value| value as i16);
         let camera = (start(4)?, start(6)?);
         let layout = layout(number);
         // The wind already blows while the camera goes from the middle of the stage to its place.
@@ -1093,8 +1100,8 @@ impl Stage {
             turn: 0,
             far_shift: 0,
             sky_shift: 0,
-            line_center: word(program, LINE_CENTERS + 2 * number)? as i16,
-            line_slope: word(program, LINE_SLOPES + 2 * number)? as i16,
+            line_center: word(program, program.at(LINE_CENTERS) + 2 * number)? as i16,
+            line_slope: word(program, program.at(LINE_SLOPES) + 2 * number)? as i16,
         };
         stage.read_objects(program, number)?;
         for i in (0..stage.people.len()).rev() {
@@ -1130,19 +1137,23 @@ impl Stage {
             };
             match object.kind {
                 Kind::Board if index < THROWER.0 => {
-                    self.people.push(person(entry(program, BARREL_PEOPLE, index)?, None, false)?);
+                    self.people.push(person(
+                        entry(program, program.at(BARREL_PEOPLE), index)?,
+                        None,
+                        false,
+                    )?);
                 }
                 Kind::Person { poses, cheering } => {
                     let first = match cheering {
                         Cheering::Poses(table, count) if index < count => {
-                            Some(entry(program, table, index)?)
+                            Some(entry(program, program.at(table), index)?)
                         }
                         _ => None,
                     };
                     let faster = cheering == Cheering::Faster;
-                    let mut one = person(entry(program, poses, index)?, first, faster)?;
+                    let mut one = person(entry(program, program.at(poses), index)?, first, faster)?;
                     if poses == STREET_PEOPLE {
-                        let address = STREET_ALWAYS + u32::from(index);
+                        let address = program.at(STREET_ALWAYS) + u32::from(index);
                         one.always = program.u8(address).ok_or(DataError { address })? != 0;
                     }
                     if poses == CASINO_PEOPLE {
@@ -1151,20 +1162,24 @@ impl Stage {
                     }
                     if poses == TEMPLE_PEOPLE && index == TEMPLE_SCARED.0 {
                         one.lamp = Some(object.flipped.into());
-                        one.cheering = Some(entry(program, TEMPLE_SCARED.1, object.flipped)?);
+                        one.cheering =
+                            Some(entry(program, program.at(TEMPLE_SCARED.1), object.flipped)?);
                     }
                     self.people.push(one);
                 }
-                Kind::Torch(pose) if index == 0 => self.people.push(person(pose, None, false)?),
+                Kind::Torch(pose) if index == 0 => {
+                    self.people.push(person(program.at(pose), None, false)?)
+                }
                 Kind::Colors => self.cycles.push(Cycle::new(program, index, 2)?),
                 Kind::Cheerer(pose) => {
+                    let pose = program.at(pose);
                     let mut one = person(pose, Some(pose), false)?;
                     one.animation = Animation::default();
                     self.people.push(one);
                 }
                 Kind::Alone(poses) => {
                     let pose = if index == 0 { poses } else { LAST_CROWD };
-                    self.people.push(person(pose, None, true)?);
+                    self.people.push(person(program.at(pose), None, true)?);
                 }
                 Kind::Prop(_)
                 | Kind::Board
@@ -1175,20 +1190,21 @@ impl Stage {
                     let walks = object.kind == Kind::Prop(PROPS) && index == PROP_WALKS;
                     let (pose, other) = match object.kind {
                         Kind::Prop(poses) if walks => {
-                            let pose = Pose::read(program, entry(program, poses, index)?)?;
+                            let pose =
+                                Pose::read(program, entry(program, program.at(poses), index)?)?;
                             (pose, Some(Other::Walker(object.flipped.into())))
                         }
-                        Kind::Torch(_) => (Pose::read(program, TORCH)?, None),
+                        Kind::Torch(_) => (Pose::read(program, program.at(TORCH))?, None),
                         Kind::Board if index == THROWER.0 => {
-                            (Pose::read(program, THROWER.1)?, Some(Other::Thrower))
+                            (Pose::read(program, program.at(THROWER.1))?, Some(Other::Thrower))
                         }
                         Kind::Board if index == DIGIT => {
-                            let pose = Pose::read(program, entry(program, DIGITS, 0)?)?;
+                            let pose = Pose::read(program, entry(program, program.at(DIGITS), 0)?)?;
                             (pose, Some(Other::Digit(object.number)))
                         }
-                        Kind::Board => (Pose::read(program, BOARD)?, None),
+                        Kind::Board => (Pose::read(program, program.at(BOARD))?, None),
                         Kind::Prop(poses) => {
-                            (Pose::read(program, entry(program, poses, index)?)?, None)
+                            (Pose::read(program, entry(program, program.at(poses), index)?)?, None)
                         }
                         Kind::Ship => (Pose::default(), Some(Other::Ship)),
                         Kind::Water => (Pose::default(), Some(Other::Water)),
@@ -1238,7 +1254,7 @@ impl Stage {
         let prop = &mut self.props[i];
         match prop.other {
             Some(Other::Thrower) if barrels.jumped => {
-                prop.pose = Pose::read(program, THROWER.1)?;
+                prop.pose = Pose::read(program, program.at(THROWER.1))?;
                 prop.timer = Some(prop.pose.duration);
             }
             Some(Other::Digit(number)) => {
@@ -1250,7 +1266,7 @@ impl Stage {
                 prop.blinks = blink[player] > 0 && barrels.clock & 2 == 0;
                 blink[player] = blink[player].saturating_sub(1);
                 let digit = if number.is_multiple_of(2) { count / 10 } else { count % 10 };
-                prop.pose = Pose::read(program, entry(program, DIGITS, digit)?)?;
+                prop.pose = Pose::read(program, entry(program, program.at(DIGITS), digit)?)?;
             }
             _ => {}
         }
@@ -1291,12 +1307,13 @@ impl Stage {
         for cycle in &mut self.cycles {
             cycle.step(program, self.number, &mut self.palettes)?;
         }
-        for (at, now) in (BROKEN_LAMPS..).step_by(4).zip(broken) {
-            let lamp = ((at - BROKEN_LAMPS) / 4) as usize;
+        for (at, now) in (program.at(BROKEN_LAMPS)..).step_by(4).zip(broken) {
+            let lamp = ((at - program.at(BROKEN_LAMPS)) / 4) as usize;
             if now && !self.broken[lamp] {
                 self.broken[lamp] = true;
                 let position = (word(program, at)? as i16, word(program, at + 2)? as i16);
-                self.draw_tiles(program, position, 0, BROKEN_LAMP)?;
+                let (table, size, own) = BROKEN_LAMP;
+                self.draw_tiles(program, position, 0, (program.at(table), size, own))?;
             }
         }
         // The last ones go first, and some share a piece of the drawing.
@@ -1407,7 +1424,8 @@ impl Stage {
         if let (Some(drawing), Some(&Prop { position, .. })) = (water, bath)
             && self.is_near(position, false)
         {
-            let at = WATER + u32::from(word(program, WATER + u32::from(drawing))?);
+            let at = program.at(WATER)
+                + u32::from(word(program, program.at(WATER) + u32::from(drawing))?);
             self.draw_tiles(program, position, 1, (at, WATER_SIDES, false))?;
         }
         if camera.0 != self.camera.0 {
@@ -1516,9 +1534,9 @@ impl Stage {
         number: usize,
         pose: DrumPose,
     ) -> Result<(), DataError> {
-        let place = DRUM_PLACES + 4 * number as u32;
+        let place = program.at(DRUM_PLACES) + 4 * number as u32;
         let position = (word(program, place)? as i16, word(program, place + 2)? as i16);
-        let table = DRUM_TILES[usize::from(pose.faces_right)];
+        let table = program.at(DRUM_TILES[usize::from(pose.faces_right)]);
         let tiles = entry(program, table, pose.mark)?;
         self.draw_tiles(program, position, 2, (tiles, DRUM_SIDES, true))
     }
@@ -1782,7 +1800,7 @@ impl Stage {
 
 /// Number of a page of a layer. Each one has two rows of four.
 fn page(program: &Program, number: u32, layer: usize, index: usize) -> Result<u32, DataError> {
-    let list = long(program, PAGES[layer] + 4 * number)?;
+    let list = long(program, program.at(PAGES[layer]) + 4 * number)?;
     word(program, list + 2 * index as u32).map(u32::from)
 }
 
@@ -1794,9 +1812,9 @@ fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
     TileLayer::new(8, (128, 64), 0, |column, row| {
         let page = page(program, number, 0, row / 32 * 4 + column / 32)?;
         let block = (column % 32 / 4 * 8 + row % 32 / 4) as u32;
-        let block = u32::from(word(program, SKY_PAGES + 0x80 * page + 2 * block)?);
+        let block = u32::from(word(program, program.at(SKY_PAGES) + 0x80 * page + 2 * block)?);
         let tile = (column % 4 * 4 + row % 4) as u32;
-        let address = SKY_BLOCKS + SKY_BLOCK_BYTES * block + 3 * tile;
+        let address = program.at(SKY_BLOCKS) + SKY_BLOCK_BYTES * block + 3 * tile;
         let raw = program.bytes::<3>(address).ok_or(DataError { address })?;
         Ok(Tile { code: u16::from_be_bytes([raw[0], raw[1]]), attributes: raw[2].into() })
     })
@@ -1807,7 +1825,7 @@ pub(crate) fn near(program: &Program, number: u32) -> Result<TileLayer, DataErro
     TileLayer::new(16, (64, 32), 0x200, |column, row| {
         let page = page(program, number, 1, row / 16 * 4 + column / 16)?;
         let tile = (column % 16 * 16 + row % 16) as u32;
-        let address = NEAR_PAGES + 0x400 * page + 4 * tile;
+        let address = program.at(NEAR_PAGES) + 0x400 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
     })
 }
@@ -1818,7 +1836,7 @@ pub(crate) fn far(program: &Program, number: u32, pages: usize) -> Result<TileLa
     TileLayer::new(32, (32, 8), 0x700, |column, row| {
         let page = page(program, number, 2, 4 * pages + column / 8)?;
         let tile = (column % 8 * 8 + row) as u32;
-        let address = FAR_PAGES + 0x100 * page + 4 * tile;
+        let address = program.at(FAR_PAGES) + 0x100 * page + 4 * tile;
         Ok(Tile { code: word(program, address)?, attributes: word(program, address + 2)? })
     })
 }
@@ -1828,7 +1846,8 @@ pub(crate) fn far(program: &Program, number: u32, pages: usize) -> Result<TileLa
 pub(crate) fn whole(program: &Program, number: u32, layer: usize) -> Result<TileLayer, DataError> {
     const PAGES_IN_LAYER: usize = 8;
     // Pages of 256 pixels.
-    let (side, pages) = if layer == 1 { (16, NEAR_PAGES) } else { (32, FAR_PAGES) };
+    let (side, pages) =
+        if layer == 1 { (16, program.at(NEAR_PAGES)) } else { (32, program.at(FAR_PAGES)) };
     let tiles = 256 / side;
     let size = PAGES_IN_LAYER * tiles;
     TileLayer::new(side, (size, size), 0, |column, row| {
@@ -1852,22 +1871,22 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(STARTS + 12 * BLANKA, &[0x100, 0, 0x1C0, 0, 0x1C0, 0]);
-        put(LINE_CENTERS + 2 * BLANKA, &[0x1C0]);
-        put(LINE_SLOPES + 2 * BLANKA, &[0x100]);
-        put(OBJECTS + 4 * BLANKA, &[0, 0x4000]);
+        put(STARTS.0 + 12 * BLANKA, &[0x100, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(LINE_CENTERS.0 + 2 * BLANKA, &[0x1C0]);
+        put(LINE_SLOPES.0 + 2 * BLANKA, &[0x100]);
+        put(OBJECTS.0 + 4 * BLANKA, &[0, 0x4000]);
         put(0x4000, &[1]);
         put(0x4002, &[0x0800, 0x0800, 0, 0, 0x200, 0x80]);
         put(0x400E, &[0x0803, 0x3300, 0x0002, 100, 0x1F0, 0]);
         // In Ryu's, nothing.
-        put(STARTS, &[0, 0, 0x1C0, 0, 0x1C0, 0]);
-        put(OBJECTS, &[0, 0x4100]);
+        put(STARTS.0, &[0, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(OBJECTS.0, &[0, 0x4100]);
         put(0x4102, &[0x0800, 0x1100]);
         // Two poses that repeat, of 1x1 tiles, and one to cheer.
-        put(PEOPLE, &[0x100]);
-        put(PEOPLE + 0x100, &[2, 0, 0, 0x5000, 1, LAST, 0, 0x5010, 0, PEOPLE as u16 + 0x100]);
-        put(PEOPLE_CHEERING, &[0x200]);
-        put(PEOPLE_CHEERING + 0x200, &[9, LAST, 0, 0x5000]);
+        put(PEOPLE.0, &[0x100]);
+        put(PEOPLE.0 + 0x100, &[2, 0, 0, 0x5000, 1, LAST, 0, 0x5010, 0, PEOPLE.0 as u16 + 0x100]);
+        put(PEOPLE_CHEERING.0, &[0x200]);
+        put(PEOPLE_CHEERING.0 + 0x200, &[9, LAST, 0, 0x5000]);
         put(0x5000, &[1, 1, 0, 5]);
         put(0x5010, &[1, 1, 1, 6, 3]);
         // The post: a sprite with a single tile.
@@ -1888,8 +1907,8 @@ mod tests {
         let mut put = |at: u32, word: u16| {
             data[at as usize..][..2].copy_from_slice(&word.to_be_bytes());
         };
-        put(LINE_CENTERS + 2 * GUILE, 448);
-        put(LINE_SLOPES + 2 * GUILE, 0x200);
+        put(LINE_CENTERS.0 + 2 * GUILE, 448);
+        put(LINE_SLOPES.0 + 2 * GUILE, 0x200);
         let program = Program::new(data);
         let moved = |line: i32, camera| line_of(&program, GUILE, (1023 - line) as u16, camera);
         let line = FLOOR_MIDDLE - 9;
@@ -1915,7 +1934,7 @@ mod tests {
         assert_eq!(codes, [(5, 3), (5, 2), (5, 1), (6, 1), (5, 2), (5, 1)]);
         assert_eq!(person(&mut stage).attributes, 3);
         stage.step(&program, (0x1C0, 0), false, true, Shown::default()).unwrap();
-        assert_eq!(stage.state().people, [(PEOPLE_CHEERING + 0x200, 9)]);
+        assert_eq!(stage.state().people, [(PEOPLE_CHEERING.0 + 0x200, 9)]);
         stage.step(&program, (0x1C0, 0), false, false, Shown::default()).unwrap();
         assert_eq!(stage.state().people[0].1, 8, "they do not stop");
     }
@@ -1926,10 +1945,10 @@ mod tests {
         const LAYER: usize = 0xC_5000;
         let mut data = vec![0; 0x10_0000];
         for (table, value) in CYCLES.iter().zip([2, 15, 2, 0]) {
-            data[*table as usize + 2] = value;
+            data[table.0 as usize + 2] = value;
         }
-        data[CYCLES[3] as usize + 4..][..2].copy_from_slice(&[0, 0x40]);
-        data[CYCLES[3] as usize + 0x40..][..3].copy_from_slice(&[11, 12, 0xFF]);
+        data[CYCLES[3].0 as usize + 4..][..2].copy_from_slice(&[0, 0x40]);
+        data[CYCLES[3].0 as usize + 0x40..][..3].copy_from_slice(&[11, 12, 0xFF]);
         for number in [11, 12] {
             data[LAYER + 0x400 * HONDA as usize + 32 * number + 1] = number as u8;
         }
@@ -2055,11 +2074,11 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(STARTS + 12 * GUILE, &[0x1C0, 0, 0x1C0, 0, 0x1C0, 0]);
-        put(LINE_CENTERS + 2 * GUILE, &[0x1C0]);
-        put(LINE_SLOPES + 2 * GUILE, &[0x100]);
+        put(STARTS.0 + 12 * GUILE, &[0x1C0, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(LINE_CENTERS.0 + 2 * GUILE, &[0x1C0]);
+        put(LINE_SLOPES.0 + 2 * GUILE, &[0x100]);
         // Two crates, which are not of the stage but of the fight.
-        put(OBJECTS + 4 * GUILE, &[0, 0x4000]);
+        put(OBJECTS.0 + 4 * GUILE, &[0, 0x4000]);
         put(0x4000, &[1, 0x0600, 0x0701, 0, 0, 0x3A0, 0x28, 0x0600, 0x0700, 0, 0, 0x160, 0x28]);
         let program = Program::new(data);
         let found = crates(&program, GUILE).unwrap();
@@ -2095,11 +2114,11 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(STARTS + 12 * ZANGIEF, &[0x1C0, 0, 0x1C0, 0, 0x1C0, 0]);
-        put(LINE_CENTERS + 2 * ZANGIEF, &[0x1C0]);
-        put(LINE_SLOPES + 2 * ZANGIEF, &[0x100]);
+        put(STARTS.0 + 12 * ZANGIEF, &[0x1C0, 0, 0x1C0, 0, 0x1C0, 0]);
+        put(LINE_CENTERS.0 + 2 * ZANGIEF, &[0x1C0]);
+        put(LINE_SLOPES.0 + 2 * ZANGIEF, &[0x100]);
         // Somebody with two poses.
-        put(OBJECTS + 4 * ZANGIEF, &[0, 0x4000]);
+        put(OBJECTS.0 + 4 * ZANGIEF, &[0, 0x4000]);
         put(0x4000, &[0, 0x0800, 0x0400, 0, 0, 0x200, 0x80]);
         put(0xE7F4, &[12, 0, 0, 0x5000, 12, LAST, 0, 0x5000, 0, 0xE7F4]);
         put(0x5000, &[1, 1, 0, 5]);

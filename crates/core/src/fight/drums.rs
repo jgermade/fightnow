@@ -14,7 +14,7 @@ use crate::{
     animation::Pose,
     boxes::{AttackEffect, BoxTable},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders,
 };
 use alloc::vec::Vec;
@@ -33,10 +33,10 @@ const PLACES: [Place; ALL] = [
 ];
 /// Those from this one on are drawn with the tiles of the stage.
 pub(crate) const ON_FLOOR: usize = 3;
-const POSES: u32 = 0x2_72C0;
-const BOXES: u32 = 0x2_73E4;
+const POSES: Table = Table(0x2_72C0);
+const BOXES: Table = Table(0x2_73E4);
 /// The hits that one stands before each change, by a random number.
-const RESISTANCES: u32 = 0x2_6F56;
+const RESISTANCES: Table = Table(0x2_6F56);
 /// In this pose, the next change is the end, and it leaves larger pieces.
 const LAST_MARK: u16 = 2;
 
@@ -49,7 +49,7 @@ const GROUND: i16 = 0x28;
 /// The speeds of the hits and of the falls, which change a bit at random.
 const HIT_SPEED: (i16, i16) = (0x80, 0x400);
 const FALL_SPEED: i16 = 0x600;
-const SPEED_CHANGES: u32 = 0x2_7286;
+const SPEED_CHANGES: Table = Table(0x2_7286);
 const GRAVITY: i16 = 0x30;
 const BOUNCE: i16 = 0x200;
 /// Bounces before it can stay somewhere.
@@ -66,11 +66,11 @@ const FAR_EDGE: i16 = 0x180;
 const FAR_LIFT: i16 = 0x48;
 
 const FLAME_HEIGHT: i16 = 0x40;
-const FLAME_POSES: u32 = 0x2_80F0;
-const FLAME_BOXES: u32 = 0x2_83CE;
+const FLAME_POSES: Table = Table(0x2_80F0);
+const FLAME_BOXES: Table = Table(0x2_83CE);
 /// The poses of each flame, up to a negative one, and how long it rests then.
-const FLAME_LIST: u32 = 0x2_8088;
-const FLAME_RESTS: u32 = 0x2_80BC;
+const FLAME_LIST: Table = Table(0x2_8088);
+const FLAME_RESTS: Table = Table(0x2_80BC);
 /// From here on they burn to the right.
 const MIDDLE: i16 = 0xC0;
 
@@ -463,7 +463,7 @@ impl Drum {
         self.under = under;
         self.arrange();
         self.phase = Phase::Standing { lit };
-        self.pose = Pose::read(program, POSES)?;
+        self.pose = Pose::read(program, program.at(POSES))?;
         self.timer = self.pose.duration;
         self.called = lit;
         if lit {
@@ -509,7 +509,7 @@ impl Drum {
     }
 
     fn harden(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
-        let address = RESISTANCES + u32::from(rng.next() % 16);
+        let address = program.at(RESISTANCES) + u32::from(rng.next() % 16);
         let resistance = program.u8(address).ok_or(DataError { address })?;
         (self.resistance, self.settled) = (resistance.into(), resistance.into());
         Ok(())
@@ -574,7 +574,8 @@ impl Drum {
         self.gravity = GRAVITY;
         let random = rng.next();
         let change = |number: u8| {
-            super::word(program, SPEED_CHANGES + u32::from(number & 0x1E)).map(|it| it as i16)
+            super::word(program, program.at(SPEED_CHANGES) + u32::from(number & 0x1E))
+                .map(|it| it as i16)
         };
         let to_right = self.position().0 >= other;
         let speed = if to_right { HIT_SPEED.0 } else { -HIT_SPEED.0 };
@@ -676,7 +677,8 @@ impl Drum {
             return Ok(());
         }
         let program = around.program;
-        let Some(attack) = hit::attack_of(program, BoxTable::at(BOXES), &self.pose)? else {
+        let Some(attack) = hit::attack_of(program, BoxTable::at(program.at(BOXES)), &self.pose)?
+        else {
             return Ok(());
         };
         for fighter in fighters.iter_mut().filter(|one| !one.absent && one.shelter == 0) {
@@ -702,7 +704,7 @@ impl Drum {
         for (player, fighter) in fighters.iter_mut().enumerate().filter(|(_, one)| !one.absent) {
             let boxes = BoxTable::for_character(program, fighter.character.index)?;
             let attack = (fighter.anchor(), hit::attack_of(program, boxes, &fighter.pose)?);
-            let target = (self.anchor(), BoxTable::at(BOXES), &self.pose);
+            let target = (self.anchor(), BoxTable::at(program.at(BOXES)), &self.pose);
             let last = &mut self.hit_by[player];
             if let Some(blow) = hit::first_blow(program, &mut last[0], attack, target)? {
                 fighter.hitstop = hit::HITSTOP;
@@ -714,7 +716,7 @@ impl Drum {
                 continue;
             };
             let attack = (one.anchor(), one.attack(program)?);
-            let target = (self.anchor(), BoxTable::at(BOXES), &self.pose);
+            let target = (self.anchor(), BoxTable::at(program.at(BOXES)), &self.pose);
             let last = &mut self.hit_by[player];
             if let Some(blow) = hit::first_blow(program, &mut last[1], attack, target)? {
                 one.end();
@@ -798,17 +800,17 @@ impl Flame {
         }
         self.number += u8::from(self.started);
         self.started = true;
-        let address = FLAME_LIST + u32::from(self.number);
+        let address = program.at(FLAME_LIST) + u32::from(self.number);
         let mut pose = program.u8(address).ok_or(DataError { address })?;
         self.drawn = pose < 0x80;
         if !self.drawn {
             pose = 0;
             self.started = false;
-            let rest = FLAME_RESTS + u32::from(around.rng.next() & 0x1E);
+            let rest = program.at(FLAME_RESTS) + u32::from(around.rng.next() & 0x1E);
             self.rest = Some(super::word(program, rest)?);
         }
-        let offset = super::word(program, FLAME_POSES + 2 * u32::from(pose))?;
-        self.pose = Pose::read(program, FLAME_POSES + u32::from(offset))?;
+        let offset = super::word(program, program.at(FLAME_POSES) + 2 * u32::from(pose))?;
+        self.pose = Pose::read(program, program.at(FLAME_POSES) + u32::from(offset))?;
         self.timer = self.pose.duration;
         Ok(())
     }
@@ -816,7 +818,9 @@ impl Flame {
     /// Burns who touches it (`0x7D5AE`).
     fn burn(&self, fighters: &mut [Fighter; 2], around: &mut Around) -> Result<(), DataError> {
         let program = around.program;
-        let Some(attack) = hit::attack_of(program, BoxTable::at(FLAME_BOXES), &self.pose)? else {
+        let Some(attack) =
+            hit::attack_of(program, BoxTable::at(program.at(FLAME_BOXES)), &self.pose)?
+        else {
             return Ok(());
         };
         let at = Anchor { x: self.at.0, y: self.at.1, faces_right: false };
@@ -856,7 +860,7 @@ mod tests {
         fn new(x: i16, y: i16) -> Self {
             let mut data = vec![0; 0xA_0000];
             // The first change of a drum is already the last one.
-            data[POSES as usize + 2] = 1;
+            data[POSES.0 as usize + 2] = 1;
             let mut fighters = [x, 0x118].map(|x| Fighter::ready(fighter::TEST, x, true));
             fighters[0].set_pixel_y(y);
             fighters[1].absent = true;

@@ -9,13 +9,19 @@ mod barrel;
 pub(super) mod car;
 pub(super) mod drum;
 use super::{Camera, Fighter, State, word};
-use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders::Asked};
+use crate::{
+    DataError,
+    animation::Pose,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders::Asked,
+};
 use alloc::vec::Vec;
 use core::ops::Range;
 
 /// Poses of the sparks, and how far they start from the hit, at random (`0x1F72E`).
-const SPARKS: u32 = 0x1_F7E4;
-const SPARK_STARTS: u32 = 0x1_F7B2;
+const SPARKS: Table = Table(0x1_F7E4);
+const SPARK_STARTS: Table = Table(0x1_F7B2);
 /// Kinds of spark that are not the strength of a hit.
 pub(super) const BLOCKED: u8 = 3;
 pub(super) const FIREBALL: u8 = 4;
@@ -27,25 +33,25 @@ const SPARK_PALETTES: [u16; 2] = [0xB, 0xE];
 
 /// Poses of what jumps after a hit and of the stars, from where each character has them, and
 /// how far from there at random (`0x1E784`).
-const PIECES: u32 = 0x1_EC3A;
-const PLACES: u32 = 0x1_EB50;
-const JITTER: u32 = 0x1_EC0A;
+const PIECES: Table = Table(0x1_EC3A);
+const PLACES: Table = Table(0x1_EB50);
+const JITTER: Table = Table(0x1_EC0A);
 /// What comes out with a bite: its pose, where it starts, and how often it blinks (`0x1EA60`).
 const BITE: u8 = 8;
 const BITE_START: (i16, i16) = (-32, 0x45);
 const BLINK: u8 = 3;
 /// What comes out of a hit with the claw of Vega (`0x1EBB0`).
-const SCRATCH: u32 = 0x1_EEA6;
+const SCRATCH: Table = Table(0x1_EEA6);
 /// Where each star starts and its velocity, in both directions.
-const STARS: u32 = 0x1_E986;
+const STARS: Table = Table(0x1_E986);
 const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
 
 /// Paths and poses of the dust (`0x1DCCE`).
-const FALL_DUST: u32 = 0x1_DD8A;
-const SLIDE_DUST: u32 = 0x1_DDEE;
-const DUST: u32 = 0x1_DE1A;
+const FALL_DUST: Table = Table(0x1_DD8A);
+const SLIDE_DUST: Table = Table(0x1_DDEE);
+const DUST: Table = Table(0x1_DE1A);
 /// In the baths of E. Honda it is water.
-const DUST_IN_BATH: u32 = 0x1_DE26;
+const DUST_IN_BATH: Table = Table(0x1_DE26);
 /// The palette of the dust of who falls in flames, and of the sparks of fire.
 pub(super) const FIRE_PALETTE: u16 = 15;
 /// That of the blue flames.
@@ -55,11 +61,11 @@ const SLIDE_TIMES: [u8; 3] = [0x10, 0x15, 0x18];
 
 /// Poses of the pieces of the crates (`0x18134`), and lists of 8 numbers for their velocity, where
 /// they start, the height where they bounce, and how much they go up then.
-const SPLINTERS: u32 = 0x1_8318;
-const SPLINTER_SPEEDS: [u32; 2] = [0x1_8274, 0x1_8284];
-const SPLINTER_STARTS: [u32; 2] = [0x1_8294, 0x1_82A4];
-const SPLINTER_FLOORS: u32 = 0x1_82B4;
-const SPLINTER_BOUNCES: u32 = 0x1_8304;
+const SPLINTERS: Table = Table(0x1_8318);
+const SPLINTER_SPEEDS: [Table; 2] = [Table(0x1_8274), Table(0x1_8284)];
+const SPLINTER_STARTS: [Table; 2] = [Table(0x1_8294), Table(0x1_82A4)];
+const SPLINTER_FLOORS: Table = Table(0x1_82B4);
+const SPLINTER_BOUNCES: Table = Table(0x1_8304);
 const SPLINTER_GRAVITY: i16 = 0x40;
 const SPLINTER_STEPS: u8 = 80;
 /// Which random numbers put a piece behind the stage.
@@ -78,23 +84,24 @@ pub(super) const LARGE_SPLINTERS: [LargeSplinter; 4] = [
 /// The pieces of the signs of Ryu's stage (`0x11AC2`): how many they are, their poses, and lists of their velocity
 /// and of how far from the sign they start. They fall for some steps, and then blink for some more.
 pub(super) const PLANKS: u8 = 4;
-const PLANK_POSES: u32 = 0x1_1B9E;
-const PLANK_NUMBERS: [u32; 4] = [0x1_1B54, 0x1_1B5C, 0x1_1B64, 0x1_1B6C];
+const PLANK_POSES: Table = Table(0x1_1B9E);
+const PLANK_NUMBERS: [Table; 4] =
+    [Table(0x1_1B54), Table(0x1_1B5C), Table(0x1_1B64), Table(0x1_1B6C)];
 const PLANK_STEPS: u8 = 25;
 const PLANK_BLINKS: u8 = 30;
 
 /// The water that jumps in E. Honda's stage (`0x107FA`): its poses, before and after it falls, and lists of where they
 /// start from the bath.
 pub(super) const SPLASHES: u8 = 10;
-const SPLASH_POSES: [u32; 2] = [0x1_08C6, 0x1_08F6];
-const SPLASH_STARTS: [u32; 2] = [0xD13C, 0xD150];
+const SPLASH_POSES: [Table; 2] = [Table(0x1_08C6), Table(0x1_08F6)];
+const SPLASH_STARTS: [Table; 2] = [Table(0xD13C), Table(0xD150)];
 const SPLASH_LINE: u16 = 0x60;
 const SPLASH_GRAVITY: i16 = 0x20;
 
 /// The bats of Ryu's stage (`0x110C8`): their poses, where they can start, and what they do: how many steps, how far
 /// down in each one, with 16 fractional bits, and the number of the pose.
-const BAT_POSES: u32 = 0x1_12BA;
-const BAT_STARTS: [u32; 2] = [0x1_1122, 0x1_1132];
+const BAT_POSES: Table = Table(0x1_12BA);
+const BAT_STARTS: [Table; 2] = [Table(0x1_1122), Table(0x1_1132)];
 const BAT_LINE: u16 = 0xF;
 const BAT_MOVES: [(u8, i32, u8); 7] = [
     (0x20, 0x4000, 0),
@@ -223,8 +230,8 @@ pub(super) enum Kind {
 
 /// Those who pass on a bicycle in Chun-Li's stage (`0xF5B4`): the bicycle, the poses of who is on it, where they
 /// start from the camera, going to the right and to the left, and how high.
-const BICYCLE: u32 = 0xF6B2;
-const RIDERS: u32 = 0xF962;
+const BICYCLE: Table = Table(0xF6B2);
+const RIDERS: Table = Table(0xF962);
 const RIDER_STARTS: (i16, i16) = (-0x50, 0x1D0);
 const RIDER_HEIGHT: i16 = 0x40;
 const RIDER_LINE: u16 = 0x40;
@@ -270,7 +277,7 @@ fn draw(program: &Program, rng: &mut Rng, list: u32) -> Result<i16, DataError> {
 fn jitter(program: &Program, rng: &mut Rng) -> Result<(i16, i16), DataError> {
     let number = u32::from(rng.next());
     let read = |number| {
-        let address = JITTER + number % 8;
+        let address = program.at(JITTER) + number % 8;
         program.u8(address).ok_or(DataError { address }).map(|byte| i16::from(byte as i8))
     };
     Ok((read(number)?, read(number >> 3)?))
@@ -332,18 +339,27 @@ impl Effect {
     }
 
     /// The dust of somebody who falls.
-    pub(super) fn fall_dust(fighter: &Fighter, palette: Option<u16>) -> Self {
+    pub(super) fn fall_dust(program: &Program, fighter: &Fighter, palette: Option<u16>) -> Self {
         let start = place(fighter);
-        let kind = Kind::Dust { path: FALL_DUST, wait: None, start, to_right: fighter.faces_right };
+        let kind = Kind::Dust {
+            path: program.at(FALL_DUST),
+            wait: None,
+            start,
+            to_right: fighter.faces_right,
+        };
         Self { palette, ..Self::new(kind, fighter.player.into(), start, false) }
     }
 
     /// The dust of somebody pushed back by a hit.
-    pub(super) fn slide_dust(strength: u8, fighter: &Fighter) -> Self {
+    pub(super) fn slide_dust(program: &Program, strength: u8, fighter: &Fighter) -> Self {
         let start = place(fighter);
         let wait = SLIDE_TIMES[usize::from(strength.min(2))];
-        let kind =
-            Kind::Dust { path: SLIDE_DUST, wait: Some(wait), start, to_right: fighter.faces_right };
+        let kind = Kind::Dust {
+            path: program.at(SLIDE_DUST),
+            wait: Some(wait),
+            start,
+            to_right: fighter.faces_right,
+        };
         Self::new(kind, fighter.player.into(), start, false)
     }
 
@@ -373,7 +389,8 @@ impl Effect {
 
     /// Some water that jumps out of the bath that is there.
     pub(super) fn splash(program: &Program, number: u8, at: (i16, i16)) -> Result<Self, DataError> {
-        let from = SPLASH_STARTS.map(|list| word(program, list + 2 * u32::from(number)));
+        let from =
+            SPLASH_STARTS.map(|list| word(program, program.at(list) + 2 * u32::from(number)));
         let at = (at.0 + from[0]? as i16, at.1 + from[1]? as i16);
         let (phase, seen) = (SplashPhase::Growing, Seen::default());
         let kind = Kind::Splash { phase, steps: 0, velocity: 0, floor: 0, seen };
@@ -472,8 +489,11 @@ impl Effect {
 
     /// Goes to the head or the body of a player.
     fn go_to(&mut self, program: &Program, fighter: &Fighter, part: u8) -> Result<(), DataError> {
-        let table =
-            PLACES + u32::from(word(program, PLACES + 2 * u32::from(fighter.character.index))?);
+        let table = program.at(PLACES)
+            + u32::from(word(
+                program,
+                program.at(PLACES) + 2 * u32::from(fighter.character.index),
+            )?);
         let raw = word(program, table + u32::from(part))?;
         let [x, y] = raw.to_be_bytes().map(|byte| i16::from(byte as i8));
         let (from_x, from_y) = place(fighter);
@@ -519,10 +539,10 @@ impl Effect {
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),
             (Phase::New, Kind::Spark(kind)) => {
-                let start = SPARK_STARTS + u32::from(rng.next() & 0xC);
+                let start = program.at(SPARK_STARTS) + u32::from(rng.next() & 0xC);
                 let start = [start, start + 2].map(|at| word(program, at));
                 self.move_pixels((start[0]? as i16, start[1]? as i16));
-                self.show(program, SPARKS, kind)?;
+                self.show(program, program.at(SPARKS), kind)?;
                 self.phase = Phase::Moving;
             }
             (Phase::Moving, Kind::Spark(kind)) => {
@@ -539,7 +559,7 @@ impl Effect {
                 }
             }
             (Phase::New, Kind::Piece { pose, steps, .. }) => {
-                self.show(program, PIECES, pose)?;
+                self.show(program, program.at(PIECES), pose)?;
                 self.go_to(program, fighter, pose & 2)?;
                 self.faces_right = fighter.faces_right;
                 let jitter = jitter(program, rng)?;
@@ -561,7 +581,7 @@ impl Effect {
                 self.faces_right = !self.faces_right;
                 let jitter = jitter(program, rng)?;
                 self.move_pixels(jitter);
-                self.pose = Pose::read(program, SCRATCH)?;
+                self.pose = Pose::read(program, program.at(SCRATCH))?;
                 self.timer = self.pose.duration;
                 *blink = BLINK;
                 self.phase = Phase::Moving;
@@ -571,7 +591,7 @@ impl Effect {
                 self.place_at((now.0 + fighter.mirrored(BITE_START.0), now.1 + BITE_START.1));
                 let jitter = jitter(program, rng)?;
                 self.move_pixels(jitter);
-                self.show(program, PIECES, BITE)?;
+                self.show(program, program.at(PIECES), BITE)?;
                 *blink = BLINK;
                 self.phase = Phase::Moving;
             }
@@ -586,10 +606,10 @@ impl Effect {
                 self.kind = Kind::Star { number, long, waits: false, velocity, center, last };
             }
             (Phase::New, Kind::Star { number, long, .. }) => {
-                self.show(program, PIECES, 4 + u8::from(long))?;
+                self.show(program, program.at(PIECES), 4 + u8::from(long))?;
                 self.go_to(program, fighter, 4)?;
                 let center = (self.pixel_x(), self.pixel_y());
-                let start = STARS + 8 * u32::from(number);
+                let start = program.at(STARS) + 8 * u32::from(number);
                 let start = [0, 2, 4, 6].map(|at| word(program, start + at));
                 let [x, speed_x, y, speed_y] = start;
                 self.move_pixels((x? as i16, y? as i16));
@@ -610,7 +630,7 @@ impl Effect {
                 self.faces_right = velocity.0 >= 0;
                 self.layer = if self.faces_right { Layer::Back } else { Layer::Front };
                 let pose = 4 + 2 * u8::from(self.faces_right) + u8::from(long);
-                self.show(program, PIECES, pose)?;
+                self.show(program, program.at(PIECES), pose)?;
                 self.x += i32::from(velocity.0) << 8;
                 self.y += i32::from(velocity.1) << 8;
                 if !long {
@@ -625,7 +645,7 @@ impl Effect {
                     self.layer = Layer::Stage;
                 }
                 let shape = large.map_or(number, |large| LARGE_SPLINTERS[large].shape);
-                self.show(program, SPLINTERS, shape)?;
+                self.show(program, program.at(SPLINTERS), shape)?;
                 self.kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: 0 };
             }
             (Phase::New, Kind::Splinter { number, .. }) => {
@@ -634,11 +654,17 @@ impl Effect {
                 let (speed, start) = match large {
                     Some(large) => (LARGE_SPLINTERS[large].speed, (0, 0)),
                     None => (
-                        (draw(SPLINTER_SPEEDS[0])?, draw(SPLINTER_SPEEDS[1])?),
-                        (draw(SPLINTER_STARTS[0])?, draw(SPLINTER_STARTS[1])?),
+                        (
+                            draw(program.at(SPLINTER_SPEEDS[0]))?,
+                            draw(program.at(SPLINTER_SPEEDS[1]))?,
+                        ),
+                        (
+                            draw(program.at(SPLINTER_STARTS[0]))?,
+                            draw(program.at(SPLINTER_STARTS[1]))?,
+                        ),
                     ),
                 };
-                let floor = Fighter::GROUND + draw(SPLINTER_FLOORS)?;
+                let floor = Fighter::GROUND + draw(program.at(SPLINTER_FLOORS))?;
                 self.move_pixels(start);
                 let velocity = (if self.faces_right { -speed.0 } else { speed.0 }, speed.1);
                 self.kind = Kind::Splinter { number, velocity, floor, steps: SPLINTER_STEPS };
@@ -653,18 +679,19 @@ impl Effect {
                 self.x += i32::from(velocity.0) << 8;
                 self.y += i32::from(velocity.1) << 8;
                 if velocity.1 < 0 && self.pixel_y() <= floor {
-                    velocity.1 = draw(program, rng, SPLINTER_BOUNCES)?;
+                    velocity.1 = draw(program, rng, program.at(SPLINTER_BOUNCES))?;
                     self.place_at((self.pixel_x(), floor));
                 }
                 self.kind = Kind::Splinter { number, velocity, floor, steps: steps - 1 };
                 self.visible = !(clock ^ place_number).is_multiple_of(2);
             }
             (Phase::New, Kind::Plank { number, steps: 0, .. }) => {
-                self.show(program, PLANK_POSES, number)?;
+                self.show(program, program.at(PLANK_POSES), number)?;
                 self.kind = Kind::Plank { number, velocity: (0, 0), steps: 1 };
             }
             (Phase::New, Kind::Plank { number, .. }) => {
-                let of = PLANK_NUMBERS.map(|list| word(program, list + 2 * u32::from(number)));
+                let of = PLANK_NUMBERS
+                    .map(|list| word(program, program.at(list) + 2 * u32::from(number)));
                 let [speed_x, speed_y, x, y] = of;
                 self.move_pixels((x? as i16, y? as i16));
                 let velocity = (speed_x? as i16, speed_y? as i16);
@@ -684,7 +711,7 @@ impl Effect {
                 self.visible = steps > PLANK_BLINKS || steps.is_multiple_of(2);
             }
             (Phase::New, Kind::Splash { .. }) => {
-                self.pose = Pose::read(program, SPLASH_POSES[0])?;
+                self.pose = Pose::read(program, program.at(SPLASH_POSES[0]))?;
                 self.timer = self.pose.duration;
                 self.phase = Phase::Moving;
             }
@@ -709,7 +736,7 @@ impl Effect {
                         if self.pixel_y() <= floor {
                             (phase, steps) = (SplashPhase::Breaking, 15);
                             self.place_at((self.pixel_x(), floor));
-                            self.pose = Pose::read(program, SPLASH_POSES[1])?;
+                            self.pose = Pose::read(program, program.at(SPLASH_POSES[1]))?;
                             self.timer = self.pose.duration;
                         }
                     }
@@ -727,9 +754,9 @@ impl Effect {
             }
             (Phase::New, Kind::Bat { .. }) => {
                 let number = u32::from(rng.next() & 0x1E);
-                let at = BAT_STARTS.map(|list| word(program, list + number));
+                let at = BAT_STARTS.map(|list| word(program, program.at(list) + number));
                 self.place_at((at[0]? as i16, at[1]? as i16));
-                self.show(program, BAT_POSES, BAT_MOVES[0].2)?;
+                self.show(program, program.at(BAT_POSES), BAT_MOVES[0].2)?;
                 self.kind = Kind::Bat { does: 0, steps: BAT_MOVES[0].0, seen: Seen::default() };
                 self.phase = Phase::Moving;
             }
@@ -743,7 +770,7 @@ impl Effect {
                     does += 1;
                     if let Some(&(all, _, pose)) = BAT_MOVES.get(usize::from(does)) {
                         steps = all;
-                        self.show(program, BAT_POSES, pose)?;
+                        self.show(program, program.at(BAT_POSES), pose)?;
                     } else {
                         self.phase = Phase::Ending;
                     }
@@ -756,10 +783,10 @@ impl Effect {
                 let start = if self.faces_right { RIDER_STARTS.0 } else { RIDER_STARTS.1 };
                 self.place_at((camera.x + start, RIDER_HEIGHT));
                 if body.is_some() {
-                    self.pose = Pose::read(program, BICYCLE)?;
+                    self.pose = Pose::read(program, program.at(BICYCLE))?;
                     self.timer = self.pose.duration;
                 } else {
-                    self.show(program, RIDERS, rng.next() % 8)?;
+                    self.show(program, program.at(RIDERS), rng.next() % 8)?;
                 }
                 self.phase = Phase::Moving;
             }
@@ -799,7 +826,11 @@ impl Effect {
                 match pose as i8 {
                     0 => {}
                     1.. => {
-                        self.show(program, if in_bath { DUST_IN_BATH } else { DUST }, pose)?;
+                        self.show(
+                            program,
+                            if in_bath { program.at(DUST_IN_BATH) } else { program.at(DUST) },
+                            pose,
+                        )?;
                         self.visible = true;
                     }
                     _ => self.phase = Phase::Ending,
@@ -1031,14 +1062,14 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(SPARK_STARTS, &[3, 4, 3, 4, 3, 4, 3, 4]);
-        put(SPARKS, &[0x40; 5]);
-        put(SPARKS + 0x40, &[1, 0]);
-        put(SPARKS + 0x40 + 24, &[2, 1]);
-        put(SPARKS + 0x40 + 48, &[1, 0x8000]);
-        put(SLIDE_DUST, &[0x0502, 0x0105, 0x02FF]);
-        put(DUST, &[0x20, 0x20]);
-        put(DUST + 0x20, &[9]);
+        put(SPARK_STARTS.0, &[3, 4, 3, 4, 3, 4, 3, 4]);
+        put(SPARKS.0, &[0x40; 5]);
+        put(SPARKS.0 + 0x40, &[1, 0]);
+        put(SPARKS.0 + 0x40 + 24, &[2, 1]);
+        put(SPARKS.0 + 0x40 + 48, &[1, 0x8000]);
+        put(SLIDE_DUST.0, &[0x0502, 0x0105, 0x02FF]);
+        put(DUST.0, &[0x20, 0x20]);
+        put(DUST.0 + 0x20, &[9]);
         Program::new(data)
     }
 
@@ -1095,7 +1126,7 @@ mod tests {
         let mut fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         let mut effects = Effects::new(17, true);
         effects.leave_place(STAGE_END);
-        effects.push(Effect::slide_dust(0, &fighters[1]));
+        effects.push(Effect::slide_dust(&program, 0, &fighters[1]));
         for _ in 0..SLIDE_TIMES[0] {
             assert_eq!(step(&mut effects, &program, &fighters, 448), None);
         }
@@ -1142,11 +1173,11 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(SPLINTER_SPEEDS[0], &[0x80; 8]);
-        put(SPLINTER_SPEEDS[1], &[0x200; 8]);
-        put(SPLINTER_BOUNCES, &[0x100; 8]);
-        put(SPLINTERS, &[0x20]);
-        put(SPLINTERS + 0x20, &[0xFFFF]);
+        put(SPLINTER_SPEEDS[0].0, &[0x80; 8]);
+        put(SPLINTER_SPEEDS[1].0, &[0x200; 8]);
+        put(SPLINTER_BOUNCES.0, &[0x100; 8]);
+        put(SPLINTERS.0, &[0x20]);
+        put(SPLINTERS.0 + 0x20, &[0xFFFF]);
         let program = Program::new(data);
         let fighters = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON).fighters;
         let mut effects = Effects::new(17, true);
@@ -1179,7 +1210,7 @@ mod tests {
         let mut data = vec![0; 0x2_0000];
         // The second one goes to the right and up, from 8 pixels to the right.
         for (list, word) in PLANK_NUMBERS.into_iter().zip([0x100u16, 0x400, 8, 0]) {
-            data[list as usize + 2..][..2].copy_from_slice(&word.to_be_bytes());
+            data[list.0 as usize + 2..][..2].copy_from_slice(&word.to_be_bytes());
         }
         let program = Program::new(data);
         let fighters = Fight::new([fighter::TEST; 2], stage::RYU, Rng::POWER_ON).fighters;

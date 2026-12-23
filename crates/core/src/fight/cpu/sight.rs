@@ -1,19 +1,20 @@
 //! How the computer sees the attacks of its opponent.
 
 use super::{Fighter, World, draw, long};
+use crate::rom::Table;
 use crate::{
     DataError,
     fight::{State, word},
 };
 
 /// How far each kind of attack is dangerous, by character.
-const DANGERS: u32 = 0x9_A0E4;
+const DANGERS: Table = Table(0x9_A0E4);
 /// When it reacts at once, and otherwise, how many steps later.
-const QUICK: u32 = 0x9_8C56;
-const REACTION_WAITS: u32 = 0x2_9CCE;
+const QUICK: Table = Table(0x9_8C56);
+const REACTION_WAITS: Table = Table(0x2_9CCE);
 /// When it attacks on seeing the opponent near, and otherwise, how many steps it does not.
-const POUNCES: u32 = 0x9_863E;
-const RESTS: u32 = 0x2_9C32;
+const POUNCES: Table = Table(0x9_863E);
+const RESTS: Table = Table(0x2_9C32);
 /// Closer than this, everything is dangerous.
 const VERY_NEAR: i16 = 0x10;
 const NEAR: i16 = 0x40;
@@ -80,9 +81,10 @@ impl Fighter {
             self.cpu.sight.is_threatened = false;
         } else if !self.cpu.sight.is_threatened
             && self.cpu.sight.attention == Attention::Slow
-            && !self.is_lucky(world, QUICK)?
+            && !self.is_lucky(world, world.program.at(QUICK))?
         {
-            self.cpu.sight.reaction_wait = draw(world.program, world.rng, REACTION_WAITS)?;
+            self.cpu.sight.reaction_wait =
+                draw(world.program, world.rng, world.program.at(REACTION_WAITS))?;
         } else {
             self.cpu.sight.is_threatened = true;
         }
@@ -135,7 +137,10 @@ impl Fighter {
         } else if !opponent.airborne {
             return Ok(None);
         }
-        let dangers = long(world.program, DANGERS + 4 * u32::from(opponent.character.index))?;
+        let dangers = long(
+            world.program,
+            world.program.at(DANGERS) + 4 * u32::from(opponent.character.index),
+        )?;
         if word(world.program, dangers + 2 * u32::from(AWAY))? < world.opponent_distance as u16 {
             return Ok(None);
         }
@@ -156,7 +161,8 @@ impl Fighter {
         if (x - danger.x).abs() < self.character.half_width + VERY_NEAR {
             return Ok(true);
         }
-        let dangers = long(world.program, DANGERS + 4 * u32::from(self.character.index))?;
+        let dangers =
+            long(world.program, world.program.at(DANGERS) + 4 * u32::from(self.character.index))?;
         let reach = word(world.program, dangers + 2 * u32::from(danger.kind))?;
         let front = danger.x + if danger.faces_right { danger.room } else { -danger.room };
         let distance = x - front;
@@ -180,11 +186,11 @@ impl Fighter {
         } else {
             sight.pounce_wait -= 1;
             if sight.pounce_wait == 0 {
-                if self.is_lucky(world, POUNCES)? {
+                if self.is_lucky(world, world.program.at(POUNCES))? {
                     self.cpu.sight.pounces = true;
                 } else {
                     self.cpu.sight.stop_waiting();
-                    self.cpu.sight.rest = draw(world.program, world.rng, RESTS)?;
+                    self.cpu.sight.rest = draw(world.program, world.rng, world.program.at(RESTS))?;
                 }
             }
         }

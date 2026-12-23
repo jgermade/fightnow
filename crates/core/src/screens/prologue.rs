@@ -6,7 +6,7 @@ use crate::{
     DataError,
     fight::{Fight, Fighter},
     palette::{self, Rgb},
-    rom::Program,
+    rom::{Program, Table},
     sprite::{Drawn, Placement, Sprite},
     video::{SCREEN, WIDE_SCREEN},
 };
@@ -30,14 +30,14 @@ const NARROW_BANDS: Bands = Bands { lower: 4, upper: 4, open: 64..160, said: 16 
 /// Offsets in the tables of the actions, in bytes, and that of Blanka.
 const WALK: u16 = 0;
 const KEN_WAITS: u16 = 0x56;
-const BLANKA_ACTIONS: u32 = 0x6_C5AA;
+const BLANKA_ACTIONS: Table = Table(0x6_C5AA);
 const BLANKA_MEETS: u32 = 0x4C;
 const BLANKA_TURNS: u32 = 0x5E;
 /// The one that Guile holds is not drawn as a player.
-const GUILE_HOLDS: u32 = 0x6_4E44;
-const HELD: u32 = 0x1_C8B0;
-const HELD_STANDING: u32 = 0x1_C8E8;
-const HANDSHAKE: u32 = 0x2_ED38;
+const GUILE_HOLDS: Table = Table(0x6_4E44);
+const HELD: Table = Table(0x1_C8B0);
+const HELD_STANDING: Table = Table(0x1_C8E8);
+const HANDSHAKE: Table = Table(0x2_ED38);
 /// The distances where they stop: Blanka, Ken and Guile.
 const BLANKA_NEAR: i16 = 0x50;
 const KEN_NEAR: i16 = 0x30;
@@ -56,7 +56,7 @@ const FROM_LEFT: i16 = -0x20;
 const FROM_RIGHT: i16 = 0x1A0;
 
 /// The helicopter: how far it is from Zangief, unless he is so much to the right, and how it moves.
-const HELICOPTER: u32 = 0x1_CC16;
+const HELICOPTER: Table = Table(0x1_CC16);
 const HELICOPTER_AT: (i16, i16) = (0x80, 0xF0);
 const HELICOPTER_SIDE: i16 = 0x90;
 const HELICOPTER_LOW: i16 = 0x70;
@@ -64,9 +64,9 @@ const HELICOPTER_SPEED: i16 = 2;
 const SHAKE: (u8, i16) = (10, 2);
 const SHAKES: u8 = 6;
 /// Its palettes, and where they go.
-const HELICOPTER_COLORS: [(usize, u32); 2] = [(27, 0x1_CB60), (28, 0x1_CB80)];
+const HELICOPTER_COLORS: [(usize, Table); 2] = [(27, Table(0x1_CB60)), (28, Table(0x1_CB80))];
 /// Who comes in it: how far over it, and how they jump twice.
-const PRESIDENT: u32 = 0x1_D114;
+const PRESIDENT: Table = Table(0x1_D114);
 const PRESIDENT_OVER: i16 = 0x10;
 const PRESIDENT_FLOOR: i16 = 0x24;
 const JUMP: (i16, i16) = (0x180, 0);
@@ -76,7 +76,7 @@ const JUMP_FALL: i16 = 0x48;
 /// Somebody who comes hopping.
 #[derive(Debug, Clone, Copy)]
 struct Walker {
-    pose: u32,
+    pose: Table,
     height: i16,
     /// They hop again from this height.
     floor: i16,
@@ -94,7 +94,7 @@ struct Walker {
 const HOPS: i16 = 0x80;
 const FALLS: i16 = 0xC;
 const ELIZA: Walker = Walker {
-    pose: 0x1_C48A,
+    pose: Table(0x1_C48A),
     height: 0x40,
     floor: 0x3F,
     speed: 0x300,
@@ -104,10 +104,16 @@ const ELIZA: Walker = Walker {
     waits: 0,
     in_front: true,
 };
-const MOTHER: Walker =
-    Walker { pose: 0x1_C5B6, height: 0x30, floor: 0x30, near: [0x40; 2], in_front: false, ..ELIZA };
+const MOTHER: Walker = Walker {
+    pose: Table(0x1_C5B6),
+    height: 0x30,
+    floor: 0x30,
+    near: [0x40; 2],
+    in_front: false,
+    ..ELIZA
+};
 const DAUGHTER: Walker = Walker {
-    pose: 0x1_C6EE,
+    pose: Table(0x1_C6EE),
     height: 0x38,
     floor: 0x38,
     speed: 0x2C0,
@@ -118,7 +124,7 @@ const DAUGHTER: Walker = Walker {
     in_front: false,
 };
 const WIFE: Walker =
-    Walker { pose: 0x1_C810, speed: 0x290, near: [0x58, 0xA0], waits: 0x3C, ..DAUGHTER };
+    Walker { pose: Table(0x1_C810), speed: 0x290, near: [0x58, 0xA0], waits: 0x3C, ..DAUGHTER };
 
 #[derive(Debug, Clone, Copy)]
 enum Role {
@@ -177,8 +183,13 @@ impl Visitor {
         // The comparison has no sign.
         let faces_right = (player.pixel_x() - camera) as u16 > walker.side as u16;
         let x = camera + if faces_right { FROM_LEFT } else { FROM_RIGHT };
-        let mut one =
-            Self::new(program, Role::Walks(walker), walker.pose, (x, walker.height), faces_right)?;
+        let mut one = Self::new(
+            program,
+            Role::Walks(walker),
+            program.at(walker.pose),
+            (x, walker.height),
+            faces_right,
+        )?;
         one.speed = (one.forward(walker.speed), HOPS);
         one.timer = walker.waits;
         one.in_front = walker.in_front;
@@ -409,9 +420,10 @@ impl Prologue {
             } else {
                 BLANKA_MEETS
             };
-            let address = BLANKA_ACTIONS + offset;
+            let address = program.at(BLANKA_ACTIONS) + offset;
             let entry = program.i16(address).ok_or(DataError { address })?;
-            return player.show_at(program, BLANKA_ACTIONS.wrapping_add_signed(entry.into()));
+            return player
+                .show_at(program, program.at(BLANKA_ACTIONS).wrapping_add_signed(entry.into()));
         }
         player.advance_pose(program)
     }
@@ -469,7 +481,7 @@ impl Prologue {
                     self.visitors.push(Visitor::walker(program, DAUGHTER, camera, player)?);
                     self.visitors.push(Visitor::walker(program, WIFE, camera, player)?);
                     player.y -= 6 << 16;
-                    return player.show_at(program, GUILE_HOLDS);
+                    return player.show_at(program, program.at(GUILE_HOLDS));
                 }
             }
             _ => {}
@@ -487,9 +499,9 @@ impl Prologue {
         let (x, y) = (player.pixel_x(), player.pixel_y());
         let (pose, at, faces_right) = if rival.health < 0 {
             let beside = if player.faces_right { 0x3D } else { -0x3D };
-            (HELD, (x + beside, y + 0x16), player.faces_right)
+            (program.at(HELD), (x + beside, y + 0x16), player.faces_right)
         } else {
-            (HELD_STANDING, (x, y - 0xC), !player.faces_right)
+            (program.at(HELD_STANDING), (x, y - 0xC), !player.faces_right)
         };
         rival.absent = true;
         self.visitors.push(Visitor::new(program, Role::Stays, pose, at, faces_right)?);
@@ -508,17 +520,18 @@ impl Prologue {
             let beside = if faces_right { -HELICOPTER_AT.0 } else { HELICOPTER_AT.0 };
             let (x, y) = (player.pixel_x() + beside, HELICOPTER_AT.1);
             for (index, address) in HELICOPTER_COLORS {
-                colors[index] = palette::read(program, address)?;
+                colors[index] = palette::read(program, program.at(address))?;
             }
             let mut president = Visitor::new(
                 program,
                 Role::Rides,
-                PRESIDENT,
+                program.at(PRESIDENT),
                 (x, y + PRESIDENT_OVER),
                 faces_right,
             )?;
             president.in_front = true;
-            let helicopter = Visitor::new(program, Role::Lands, HELICOPTER, (x, y), faces_right)?;
+            let helicopter =
+                Visitor::new(program, Role::Lands, program.at(HELICOPTER), (x, y), faces_right)?;
             self.visitors.extend([president, helicopter]);
         }
         let president = self.visitors.first().filter(|one| matches!(one.role, Role::Hops));
@@ -526,7 +539,7 @@ impl Prologue {
             Some(one) if self.act == Act::Starts => {
                 self.act = Act::Done;
                 player.faces_right = !one.faces_right;
-                player.show_at(program, HANDSHAKE)
+                player.show_at(program, program.at(HANDSHAKE))
             }
             _ if self.act == Act::Done => player.advance_pose(program),
             _ => Ok(()),

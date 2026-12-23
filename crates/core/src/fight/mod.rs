@@ -1653,7 +1653,7 @@ mod tests {
         put(0x2_49C0 + 12 + 4, &[0, 0x1010]);
         put(0x2_49C0 + 24 + 12, &[0, 0x1020, 0x0101, 0, 0, 0]);
         // A stage with a single thing, which is not a crate.
-        put(stage::OBJECTS + 4 * stage::BLANKA, &[8, 0x3000]);
+        put(stage::OBJECTS.0 + 4 * stage::BLANKA, &[8, 0x3000]);
         put(0x8_3000, &[0, 0x0800, 0x3300]);
         data
     }

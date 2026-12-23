@@ -15,13 +15,14 @@ mod vega;
 mod zangief;
 
 use super::{Fighter, World, draw_luck};
+use crate::rom::Table;
 use crate::{
     DataError,
     fight::{Attack, State, fighter::Style},
 };
 
 /// When an attack that can start again does it, by level.
-const REPEATS: u32 = 0x2_9FBE;
+const REPEATS: Table = Table(0x2_9FBE);
 
 impl Fighter {
     /// Advances an attack from the ground (`0x2A8AC`).
@@ -129,7 +130,7 @@ impl Fighter {
             attack.repeats = false;
             return Ok(false);
         }
-        if !draw_luck(world.program, world.rng, REPEATS, self.level)? {
+        if !draw_luck(world.program, world.rng, world.program.at(REPEATS), self.level)? {
             return Ok(false);
         }
         self.cpu.plan.attack.times -= 1;

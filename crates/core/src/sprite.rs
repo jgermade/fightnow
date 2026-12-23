@@ -5,16 +5,16 @@
 use crate::{
     DataError,
     animation::Pose,
-    rom::Program,
+    rom::{Program, Table},
     video::{FLIP_X, FLIP_Y, Object},
 };
 use alloc::vec::Vec;
 
 /// Pointers to the two sets of layouts, used by the code at `0x7F60A`.
-const LAYOUT_SETS: u32 = 0x7_F622;
+const LAYOUT_SETS: Table = Table(0x7_F622);
 const LAYOUT_SET_COUNT: u32 = 2;
 /// How much each direction counts for the other one when a sprite turns, in 256ths, by angle (`0x7F416`).
-const TURNS: u32 = 0x7_F416;
+const TURNS: Table = Table(0x7_F416);
 
 /// Address of the first position of a layout, unless its set does not exist.
 fn layout_address(program: &Program, layout: u16) -> Result<Option<u32>, DataError> {
@@ -22,7 +22,7 @@ fn layout_address(program: &Program, layout: u16) -> Result<Option<u32>, DataErr
     if set >= LAYOUT_SET_COUNT {
         return Ok(None);
     }
-    let pointer = LAYOUT_SETS + 4 * set;
+    let pointer = program.at(LAYOUT_SETS) + 4 * set;
     let set = program.u32(pointer).ok_or(DataError { address: pointer })?;
     let address = set + 2 * u32::from(layout & 0x7F);
     let offset = program.u16(address).ok_or(DataError { address })? as i16;
@@ -145,7 +145,8 @@ impl Sprite {
         layout: u16,
         codes: &[u16],
     ) -> Result<Self, DataError> {
-        let start = layout_address(program, layout)?.ok_or(DataError { address: LAYOUT_SETS })?;
+        let start = layout_address(program, layout)?
+            .ok_or(DataError { address: program.at(LAYOUT_SETS) })?;
         let mut parts = Vec::new();
         for (address, code) in (start..).step_by(4).zip(codes).filter(|(_, code)| **code != 0) {
             let position = program.u32(address).ok_or(DataError { address })?;
@@ -180,7 +181,9 @@ impl Sprite {
         angle: u8,
     ) -> Result<Vec<Object>, DataError> {
         let mut turn = [0; 4];
-        for (value, address) in turn.iter_mut().zip((TURNS + 8 * u32::from(angle)..).step_by(2)) {
+        for (value, address) in
+            turn.iter_mut().zip((program.at(TURNS) + 8 * u32::from(angle)..).step_by(2))
+        {
             *value = program.i16(address).ok_or(DataError { address })?.into();
         }
         let axis = |origin: u16, part: &Part, across: i32, down: i32| {
@@ -268,14 +271,14 @@ mod tests {
 
     /// A program with one sprite, using layout 1 of set 0.
     fn program(sprite: &[u16], layout: &[(i16, i16)]) -> Program {
-        let mut data = vec![0; LAYOUT_SETS as usize + 8];
+        let mut data = vec![0; LAYOUT_SETS.0 as usize + 8];
         let mut put = |address: u32, words: &[u16]| {
             for (i, word) in words.iter().enumerate() {
                 data[address as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
         put(SPRITE, sprite);
-        put(LAYOUT_SETS, &[0, LAYOUT as u16, 0, 0]);
+        put(LAYOUT_SETS.0, &[0, LAYOUT as u16, 0, 0]);
         put(LAYOUT + 2, &[8]);
         let layout: Vec<_> = layout.iter().flat_map(|&(x, y)| [x as u16, y as u16]).collect();
         put(LAYOUT + 8, &layout);
@@ -363,7 +366,7 @@ mod tests {
     fn a_quarter_of_a_turn() {
         let mut data = vec![0; 0x8_0000];
         // The angle 8: what was to the right goes down.
-        let turn = TURNS as usize + 64;
+        let turn = TURNS.0 as usize + 64;
         data[turn..turn + 8].copy_from_slice(&[0, 0, 1, 0, 0xFF, 0, 0, 0]);
         let part = |x, code| Part { offset: (x, -8), code, attributes: 0x20 };
         let parts = vec![part(-40, 5), part(24, 6)];

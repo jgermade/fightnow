@@ -10,6 +10,7 @@ use crate::{
         hurt::Toss,
         word,
     },
+    rom::{Program, Table},
     sound::orders,
 };
 
@@ -34,7 +35,7 @@ const CRUSHER_SPEEDS: [(i16, u16); 3] = [(0x500, 0xA0), (0x700, 0xF0), (0x900, 0
 const CRUSHER_FALL: i16 = 0xC0;
 
 /// How high the head of each character is: standing, crouching and in the air.
-const HEADS: [u32; 3] = [0x3_6BC2, 0x3_6BD2, 0x3_6BE2];
+const HEADS: [Table; 3] = [Table(0x3_6BC2), Table(0x3_6BD2), Table(0x3_6BE2)];
 const STOMP_PULL: i16 = 0x400;
 const STOMP_PULL_CHANGE: i16 = 0x40;
 /// Lower than this he only falls on his feet.
@@ -254,15 +255,15 @@ impl Fighter {
     /// Jumps on the head of the opponent (`0x36B58`).
     fn start_bison_stomp(
         &mut self,
-        program: &crate::rom::Program,
+        program: &Program,
         opponent: &Fighter,
     ) -> Result<(), DataError> {
         let heads = if opponent.airborne {
-            HEADS[2]
+            program.at(HEADS[2])
         } else if opponent.pose.crouched {
-            HEADS[1]
+            program.at(HEADS[1])
         } else {
-            HEADS[0]
+            program.at(HEADS[0])
         };
         let head = word(program, heads + 2 * u32::from(opponent.character.index))? as i16;
         self.velocity = (

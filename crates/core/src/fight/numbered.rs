@@ -8,15 +8,20 @@ use super::{
     hit::{self, reaction},
     honda, input,
 };
-use crate::{DataError, rng::Rng, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// What each one has in its own way.
 pub(super) struct Kit {
     /// The table with the animation of each number.
-    pub animations: u32,
+    pub animations: Table,
     /// Attacks by button: standing, crouching, jumping straight up and jumping to a side. For each one,
     /// up to which distance it is the close one, its sound, and the numbers of the close and far ones.
-    pub attacks: u32,
+    pub attacks: Table,
     /// Numbers of the move that needs to charge, one for each strength, and of the one that needs
     /// many presses.
     pub rush: [u16; 3],
@@ -24,7 +29,7 @@ pub(super) struct Kit {
     /// Steps that the charge takes after letting go of it too early.
     pub charge_again: u8,
     /// How many steps can pass from the end of the charge to the opposite direction, one of 32.
-    pub release_waits: u32,
+    pub release_waits: Table,
     /// How many presses it takes.
     pub presses: u8,
     /// Entries of the table of damage for the first time that a hold hurts, and the others.
@@ -58,7 +63,7 @@ const HOLD_PAUSE: u8 = 12;
 /// The efforts of the opponent to get away and of who holds to hurt again, and their random
 /// changes.
 const EFFORTS: (i16, i16) = (0x23, 0x0C);
-const EFFORT_CHANGES: (u32, u32) = (0x3B36, 0x3B56);
+const EFFORT_CHANGES: (Table, Table) = (Table(0x3B36), Table(0x3B56));
 
 /// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the second one.
 const SECOND_POSE: [u16; 3] = [0x0007, 0xFFF8, 0x00FF];
@@ -167,7 +172,8 @@ impl Numbered {
             ChargePhase::Charged if away => {}
             ChargePhase::Charged => {
                 self.charge = ChargePhase::Released;
-                self.wait = byte(program, kit.release_waits + u32::from(rng.next() % 32))?;
+                self.wait =
+                    byte(program, program.at(kit.release_waits) + u32::from(rng.next() % 32))?;
             }
             ChargePhase::Released if direction & input::LEFT != 0 => {
                 (self.charge, self.wait, self.reach) = (ChargePhase::Button, 8, 6);
@@ -257,7 +263,7 @@ impl Fighter {
         number: u16,
         offset: u16,
     ) -> Result<(), DataError> {
-        let table = self.kit().animations;
+        let table = program.at(self.kit().animations);
         let address = table + u32::from(number);
         let start = program.i16(address).ok_or(DataError { address })?;
         let start = table.wrapping_add_signed(start.into());
@@ -356,7 +362,7 @@ impl Fighter {
         button: u32,
     ) -> Result<(), DataError> {
         self.count_attack();
-        let attacks = self.kit().attacks;
+        let attacks = world.program.at(self.kit().attacks);
         let program = world.program;
         let list = attacks + 4 * list;
         let address = program.u32(list).ok_or(DataError { address: list })? + 4 * button;
@@ -479,8 +485,9 @@ impl Fighter {
 
     /// Starts to hold the opponent for a while (`0x3B00`).
     pub(super) fn start_hold(&mut self, world: &mut World) -> Result<(), DataError> {
-        let mut effort = |start, changes| -> Result<i16, DataError> {
-            let change = byte(world.program, changes + u32::from(world.rng.next() % 32))?;
+        let mut effort = |start, changes: Table| -> Result<i16, DataError> {
+            let change =
+                byte(world.program, world.program.at(changes) + u32::from(world.rng.next() % 32))?;
             Ok(start + i16::from(change as i8))
         };
         let theirs = effort(EFFORTS.0, EFFORT_CHANGES.0)?;
@@ -620,7 +627,7 @@ mod tests {
 
     #[test]
     fn the_charged_move_needs_away_for_a_while_and_then_forward() {
-        const KIT: Kit = Kit { release_waits: 0x100, ..blanka::KIT };
+        const KIT: Kit = Kit { release_waits: Table(0x100), ..blanka::KIT };
         let program = Program::new(alloc::vec![8; 0x200]);
         let mut rng = Rng::POWER_ON;
         let mut numbered = Numbered::new(Style::Honda);

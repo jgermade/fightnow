@@ -1,15 +1,20 @@
 //! The pieces that jump from the barrels of the bonus stage (`0x20A0E`).
 
 use super::{Effect, Kind, Phase};
-use crate::{DataError, fight::Camera, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    fight::Camera,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// The poses of the largest piece, and of the others, which are chosen by a random number.
-const LID: u32 = 0x2_0B1E;
-const PIECES: u32 = 0x2_0B22;
-const PIECE_KINDS: u32 = 0x2_0ADA;
+const LID: Table = Table(0x2_0B1E);
+const PIECES: Table = Table(0x2_0B22);
+const PIECE_KINDS: Table = Table(0x2_0ADA);
 /// Their speeds, to the side and upwards, by random numbers.
-const SIDE_SPEEDS: u32 = 0x2_0ABA;
-const UP_SPEEDS: u32 = 0x2_0A9A;
+const SIDE_SPEEDS: Table = Table(0x2_0ABA);
+const UP_SPEEDS: Table = Table(0x2_0A9A);
 const LID_SPEED: (i32, i32) = (0x3_0000, 0x3_0000);
 const GRAVITY: i32 = 0x4000;
 /// How high the small ones start.
@@ -43,18 +48,18 @@ impl Effect {
                     let address = table + number;
                     program.u32(address).map(|speed| speed as i32).ok_or(DataError { address })
                 };
-                one.velocity = (speed(SIDE_SPEEDS)?, speed(UP_SPEEDS)?);
+                one.velocity = (speed(program.at(SIDE_SPEEDS))?, speed(program.at(UP_SPEEDS))?);
             }
             if !self.faces_right {
                 one.velocity.0 = -one.velocity.0;
             }
             if one.small {
                 self.move_pixels((0, HEIGHT));
-                let address = PIECE_KINDS + u32::from(rng.next() % 16);
+                let address = program.at(PIECE_KINDS) + u32::from(rng.next() % 16);
                 let kind = program.u8(address).ok_or(DataError { address })?;
-                self.show(program, PIECES, kind)?;
+                self.show(program, program.at(PIECES), kind)?;
             } else {
-                self.show(program, LID, rng.next() % 2)?;
+                self.show(program, program.at(LID), rng.next() % 2)?;
             }
             self.phase = Phase::Moving;
             self.visible = true;

@@ -10,23 +10,28 @@ mod script;
 mod sight;
 
 use super::{Fighter, State, World, fighter::Action, word};
-use crate::{DataError, fight::fighter::Grip, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    fight::fighter::Grip,
+    rng::Rng,
+    rom::{Program, Table},
+};
 use script::{Plan, Script};
 use sight::Sight;
 
 /// The least health of each tier, and the most time.
-const HEALTH_TIERS: u32 = 0x9_5B4C;
+const HEALTH_TIERS: Table = Table(0x9_5B4C);
 const TIME_TIERS: [u8; 7] = [10, 30, 40, 50, 60, 70, 80];
 /// Steps of the waits, by character: 8 rows of one byte per level, and 8 rows of random changes.
-const WAITS: u32 = 0x9_5BDE;
+const WAITS: Table = Table(0x9_5BDE);
 /// From how near, by height, the computer attacks in the air: by character.
-const AIR_REACH: u32 = 0x9_A0B4;
+const AIR_REACH: Table = Table(0x9_A0B4);
 /// Which random numbers shorten the dizziness, by level, and how much each character does it.
-const SHAKE_LUCK: u32 = 0x9_98C6;
-const SHAKES: u32 = 0x2_C5EE;
+const SHAKE_LUCK: Table = Table(0x9_98C6);
+const SHAKES: Table = Table(0x2_C5EE);
 /// The same for getting away from a hold, and for keeping it.
-const ESCAPES: (u32, u32) = (0x9_9946, 0x3C16);
-const HOLDS: (u32, u32) = (0x9_99C6, 0x3C4C);
+const ESCAPES: (Table, Table) = (Table(0x9_9946), Table(0x3C16));
+const HOLDS: (Table, Table) = (Table(0x9_99C6), Table(0x3C4C));
 
 /// What the computer knows about how to play.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -168,7 +173,7 @@ impl Fighter {
             }
             self.cpu.sight.attention = sight::Attention::Slow;
             self.read_scripts(world)?;
-            let reach = AIR_REACH + 4 * u32::from(self.character.index);
+            let reach = world.program.at(AIR_REACH) + 4 * u32::from(self.character.index);
             self.cpu.plan.air_reach =
                 (word(world.program, reach)?, word(world.program, reach + 2)?);
             return self.show(world.program, Action::Won, 0);
@@ -192,11 +197,13 @@ impl Fighter {
         let program = world.program;
         let time = TIME_TIERS.iter().filter(|&&time| world.time_left >= time).count() as u8;
         let health = match self.health {
-            health @ 0.. => byte(program, HEALTH_TIERS + u32::from(health.min(0x90) as u16))?,
+            health @ 0.. => {
+                byte(program, program.at(HEALTH_TIERS) + u32::from(health.min(0x90) as u16))?
+            }
             _ => 0,
         };
         self.cpu.tier = time.min(health);
-        let table = follow(program, WAITS, self.character.index.into())?;
+        let table = follow(program, program.at(WAITS), self.character.index.into())?;
         for (wait, row) in self.cpu.waits.iter_mut().zip(0..) {
             *wait = byte(program, table + 32 * row + u32::from(self.level))?;
         }
@@ -217,11 +224,15 @@ impl Fighter {
         self.draw_effort(world, if own { HOLDS } else { ESCAPES })
     }
 
-    fn draw_effort(&self, world: &mut World, (luck, efforts): (u32, u32)) -> Result<u8, DataError> {
-        if !draw_luck(world.program, world.rng, luck, self.level)? {
+    fn draw_effort(
+        &self,
+        world: &mut World,
+        (luck, efforts): (Table, Table),
+    ) -> Result<u8, DataError> {
+        if !draw_luck(world.program, world.rng, world.program.at(luck), self.level)? {
             return Ok(0);
         }
-        byte(world.program, efforts + u32::from(self.character.index))
+        byte(world.program, world.program.at(efforts) + u32::from(self.character.index))
     }
 
     /// Something else cut what it was doing (`0x292EC`).
@@ -233,7 +244,7 @@ impl Fighter {
         let again = match self.cpu.script.after_a_cut() {
             0 => true,
             2 => false,
-            _ => self.is_lucky(world, script::START_AGAIN)?,
+            _ => self.is_lucky(world, world.program.at(script::START_AGAIN))?,
         };
         self.cpu.script.go_on(again, self.cpu.tier);
         Ok(())

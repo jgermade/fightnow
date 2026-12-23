@@ -13,20 +13,20 @@ use crate::{
     animation::Pose,
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders,
 };
 
 /// Damage of each attack, 32 bytes per attack: one per level.
-const DAMAGE: u32 = 0x9_9E2A;
+const DAMAGE: Table = Table(0x9_9E2A);
 /// Damage that depends on the health of the opponent: 16 bytes per attack.
-const RELATIVE_DAMAGE: u32 = 0x9_A06C;
+const RELATIVE_DAMAGE: Table = Table(0x9_A06C);
 /// First attack with it.
 const RELATIVE: u8 = 0x20;
 /// Defense of each player, 32 bytes per player: one per level.
-const DEFENSE: u32 = 0x9_9CAA;
+const DEFENSE: Table = Table(0x9_9CAA);
 /// Random changes of the damage, in groups of 32.
-const SPREAD: u32 = 0x9_37EC;
+const SPREAD: Table = Table(0x9_37EC);
 /// Damage of a throw (`0x3158`): nothing in it is random.
 pub(super) fn throw_damage(
     program: &Program,
@@ -35,7 +35,9 @@ pub(super) fn throw_damage(
     health: i16,
 ) -> Result<i16, DataError> {
     let damage = if attack < RELATIVE {
-        i16::from(byte(program, DAMAGE + 32 * u32::from(attack) + u32::from(level))? as i8)
+        i16::from(
+            byte(program, program.at(DAMAGE) + 32 * u32::from(attack) + u32::from(level))? as i8
+        )
     } else {
         relative_damage(program, attack, health as u16, health)?
     };
@@ -50,11 +52,11 @@ const SHOCK_WAIT: u8 = 18;
 /// Pause of a hit for both players.
 pub(super) const HITSTOP: u8 = 14;
 /// Reduces the damage when there is little health left.
-const LAST_HEALTH: u32 = 0x9_390C;
+const LAST_HEALTH: Table = Table(0x9_390C);
 /// Which guards stop each attack.
-const GUARDS: u32 = 0x7_D95A;
+const GUARDS: Table = Table(0x7_D95A);
 /// Bits that say when the game favors a player.
-const LUCK: u32 = 0x9_9886;
+const LUCK: Table = Table(0x9_9886);
 
 /// Reactions that this module chooses.
 pub(super) mod reaction {
@@ -94,7 +96,7 @@ fn byte(program: &Program, address: u32) -> Result<u8, DataError> {
 /// Draws two numbers that, very rarely, favor a player (`0x2BB8`): a button gives a special
 /// move, or a hit is blocked on its own.
 pub(super) fn lucky(program: &Program, rng: &mut Rng) -> Result<bool, DataError> {
-    let bits = byte(program, LUCK + u32::from(rng.next() % 64))?;
+    let bits = byte(program, program.at(LUCK) + u32::from(rng.next() % 64))?;
     Ok(bits >> (rng.next() % 8) & 1 != 0)
 }
 
@@ -453,8 +455,8 @@ fn guard(
         (4, reaction::STOMPED) => 2,
         (height, _) => height,
     };
-    let row = GUARDS + 2 * u32::from(victim.pose.guard);
-    let row = GUARDS + u32::from(word(program, row)?);
+    let row = program.at(GUARDS) + 2 * u32::from(victim.pose.guard);
+    let row = program.at(GUARDS) + u32::from(word(program, row)?);
     let entry = row + 4 * u32::from(height & 3) + u32::from(place);
     Ok(match byte(program, entry)? as i8 {
         0 => Guard::Open,
@@ -474,7 +476,7 @@ fn base_damage(
     victim: &Fighter,
 ) -> Result<i16, DataError> {
     if effect.damage < RELATIVE {
-        let entry = DAMAGE + 32 * u32::from(effect.damage) + u32::from(striker.level);
+        let entry = program.at(DAMAGE) + 32 * u32::from(effect.damage) + u32::from(striker.level);
         return byte(program, entry).map(|damage| i16::from(damage as i8));
     }
     // The original looks at the health of the attacker, probably by mistake.
@@ -489,7 +491,7 @@ fn relative_damage(
     limits: u16,
     health: i16,
 ) -> Result<i16, DataError> {
-    let entry = RELATIVE_DAMAGE + 16 * u32::from(attack - RELATIVE);
+    let entry = program.at(RELATIVE_DAMAGE) + 16 * u32::from(attack - RELATIVE);
     let value = |index: u32| word(program, entry + 2 * index);
     Ok(if limits <= value(1)? {
         value(2)? as i16
@@ -520,9 +522,9 @@ fn final_damage(
     rng: &mut Rng,
 ) -> Result<i16, DataError> {
     let spread = if striker.health >= 60 { effect.spread } else { effect.spread_hurt };
-    let entry = SPREAD + 32 * u32::from(spread) + u32::from(rng.next() % 32);
+    let entry = program.at(SPREAD) + 32 * u32::from(spread) + u32::from(rng.next() % 32);
     let damage = (base + i16::from(byte(program, entry)? as i8)).max(1);
-    let entry = DEFENSE + 32 * u32::from(victim.player) + u32::from(victim.level);
+    let entry = program.at(DEFENSE) + 32 * u32::from(victim.player) + u32::from(victim.level);
     let defense = i16::from(byte(program, entry)?);
     let damage = (damage - damage * defense / 32).max(1);
     spare(program, damage, victim.health)
@@ -533,7 +535,7 @@ pub(super) fn spare(program: &Program, damage: i16, health: i16) -> Result<i16, 
     if !(0..31).contains(&health) {
         return Ok(damage);
     }
-    let less = i16::from(byte(program, LAST_HEALTH + health as u32)?);
+    let less = i16::from(byte(program, program.at(LAST_HEALTH) + health as u32)?);
     Ok((damage - damage * less / 32).max(1))
 }
 
@@ -630,9 +632,9 @@ mod tests {
         };
         // Nobody blocks by the table but in its third row.
         let mut data = alloc::vec![0; 0x8_0000];
-        data[GUARDS as usize..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
-        data[GUARDS as usize + 2..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
-        data[GUARDS as usize + 0x108..][..4].copy_from_slice(&[0xFF; 4]);
+        data[GUARDS.0 as usize..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
+        data[GUARDS.0 as usize + 2..][..2].copy_from_slice(&0x100_u16.to_be_bytes());
+        data[GUARDS.0 as usize + 0x108..][..4].copy_from_slice(&[0xFF; 4]);
         let program = Program::new(data);
         let guards = |height, kind, guard| {
             let mut victim = Fighter::ready(BISON, 600, true);

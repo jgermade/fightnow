@@ -11,7 +11,7 @@ use crate::{
     DataError,
     animation::Pose,
     fight::{Fight, Fighter, Outcome, effects::STAGE_END, score},
-    rom::Program,
+    rom::{Program, Table},
     sound::orders::{self, Asked},
     sprite::{Drawn, Placement, Sprite},
     stage,
@@ -64,14 +64,14 @@ const EMPTY: u16 = 0x81EE;
 const MARK: u16 = 0x815F;
 /// Pieces of 16 pixels of a health bar, and the codes of the one that is partly full.
 const PIECES: usize = 9;
-const PARTLY_FULL: u32 = 0x969E;
+const PARTLY_FULL: Table = Table(0x969E);
 
 /// Texts of each font.
-pub(crate) const SMALL_TEXTS: u32 = 0x8_D6BA;
-const MEDIUM_TEXTS: u32 = 0x8_DFD4;
-const LARGE_TEXTS: u32 = 0x8_E37C;
+pub(crate) const SMALL_TEXTS: Table = Table(0x8_D6BA);
+const MEDIUM_TEXTS: Table = Table(0x8_DFD4);
+const LARGE_TEXTS: Table = Table(0x8_E37C);
 /// Those of the endings, in the medium font too.
-const ENDING_TEXTS: u32 = 0x9_0770;
+const ENDING_TEXTS: Table = Table(0x9_0770);
 /// Numbers of the texts: `1P` and `2P`, and `BATTLE`.
 const PLAYERS: [u32; 2] = [0, 2];
 const BATTLE: u32 = 0x14;
@@ -84,28 +84,28 @@ const TALLIES: [u32; 3] = [14, 15, 16];
 
 /// Horizontal position of the name of the second player, and the names, by character
 /// (`0x96BE`).
-const SECOND_NAME_X: u32 = 0x9742;
-const NAME_TEXTS: u32 = 0x975A;
+const SECOND_NAME_X: Table = Table(0x9742);
+const NAME_TEXTS: Table = Table(0x975A);
 /// The best score and who made it, before anybody plays.
 const RECORDS: u32 = 0xDC8;
 
 /// Poses of the sign between the bars (`0x11612`). It blinks from this health down.
-const SIGN: u32 = 0x1_187E;
+const SIGN: Table = Table(0x1_187E);
 const SIGN_AT: (i16, i16) = (0xC0, 0xCF);
 const LOW_HEALTH: i16 = 0x30;
 /// Poses of `ROUND` with each number, and of `FIGHT` (`0x1ACEA`).
-const ROUNDS: u32 = 0x1_AEEE;
+const ROUNDS: Table = Table(0x1_AEEE);
 const LAST_ROUND: u8 = 9;
-const FIGHT: u32 = 0x1_B036;
+const FIGHT: Table = Table(0x1_B036);
 const BANNER_AT: (i16, i16) = (0xC0, 0x90);
 const CLOSED: i16 = -16;
 /// Poses of `BONUS STAGE` and of `START!` (`0x1AE88`).
-const BONUS_STAGE: u32 = 0x1_B01A;
+const BONUS_STAGE: Table = Table(0x1_B01A);
 const START: u32 = 0x1_B052;
 /// The letters of the first one start this far.
 const APART: i16 = 0x40;
 /// Poses of the winners, by character, and of what is said to who plays alone (`0x227D8`).
-const WINNERS: u32 = 0x2_28AE;
+const WINNERS: Table = Table(0x2_28AE);
 const YOU_WIN: u32 = 8;
 const YOU_LOSE: u32 = 9;
 const WINNER_AT: (i16, i16) = (0xC0, 0xA0);
@@ -179,7 +179,7 @@ impl Board {
 
     /// Writes a text of the small font (`0x4AF8`).
     pub fn small_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
-        self.bytes(program, (SMALL_TEXTS, text, usize::MAX), SMALL_FONT, 8, |at| {
+        self.bytes(program, (program.at(SMALL_TEXTS), text, usize::MAX), SMALL_FONT, 8, |at| {
             let [x, y, palette] =
                 program.bytes::<3>(at).ok_or(DataError { address: at })?.map(u16::from);
             // Its lines are counted from the top.
@@ -200,7 +200,7 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.medium_letters_of(program, (MEDIUM_TEXTS, text, most))
+        self.medium_letters_of(program, (program.at(MEDIUM_TEXTS), text, most))
     }
 
     /// The first letters of a text of the endings (`0x5280`). Returns whether that is all.
@@ -210,7 +210,7 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.medium_letters_of(program, (ENDING_TEXTS, text, most))
+        self.medium_letters_of(program, (program.at(ENDING_TEXTS), text, most))
     }
 
     fn medium_letters_of(
@@ -263,7 +263,7 @@ impl Board {
     /// Writes a text of the large font (`0x4C82`).
     pub fn large_text(&mut self, program: &Program, text: u32) -> Result<(), DataError> {
         const NEW_LINE: u16 = 0xFFFF;
-        let mut at = entry(program, LARGE_TEXTS, text)?;
+        let mut at = entry(program, program.at(LARGE_TEXTS), text)?;
         let mut place = usize::from(word(program, at)? / 8);
         at += 2;
         loop {
@@ -306,8 +306,8 @@ impl Board {
             11 => 8,
             other => other.into(),
         };
-        let x = [0x20, word(program, SECOND_NAME_X + 2 * character)?][player];
-        let at = entry(program, NAME_TEXTS, character)?;
+        let x = [0x20, word(program, program.at(SECOND_NAME_X) + 2 * character)?][player];
+        let at = entry(program, program.at(NAME_TEXTS), character)?;
         let mut place = NAMES[player];
         self.codes(program, &mut place, at + 2, (x, CLOCK_Y), word(program, at)?).map(|_| ())
     }
@@ -328,7 +328,7 @@ impl Board {
                 16.. => (FULL, BAR),
                 // In the bar of the second player the pieces are not flipped.
                 0.. => {
-                    let code = word(program, PARTLY_FULL + 2 * left as u32)?;
+                    let code = word(program, program.at(PARTLY_FULL) + 2 * left as u32)?;
                     (code, if player == 0 { BAR | FLIPPED } else { BAR })
                 }
                 _ => (EMPTY, BAR),
@@ -391,7 +391,7 @@ impl Banner {
         self.phase = match self.phase {
             BannerPhase::New if bonus => BannerPhase::Round,
             BannerPhase::Round if bonus => {
-                self.pose = Some(Pose::read(program, BONUS_STAGE)?);
+                self.pose = Some(Pose::read(program, program.at(BONUS_STAGE))?);
                 self.spread = APART;
                 BannerPhase::Bonus { steps: 120 }
             }
@@ -426,7 +426,7 @@ impl Banner {
             }
             BannerPhase::Round => {
                 let round = u32::from(round.min(LAST_ROUND));
-                self.pose = Some(Pose::read(program, entry(program, ROUNDS, round)?)?);
+                self.pose = Some(Pose::read(program, entry(program, program.at(ROUNDS), round)?)?);
                 self.spread = CLOSED;
                 BannerPhase::Opening { fight: false }
             }
@@ -463,7 +463,7 @@ impl Banner {
                 self.spread -= 1;
                 if self.spread == CLOSED {
                     self.announced = true;
-                    self.pose = Some(Pose::read(program, FIGHT)?);
+                    self.pose = Some(Pose::read(program, program.at(FIGHT))?);
                     BannerPhase::Opening { fight: true }
                 } else {
                     self.phase
@@ -517,7 +517,7 @@ impl Sign {
                 }
                 if health.iter().any(|health| *health < 0) {
                     self.phase = SignPhase::Done;
-                    self.pose = Pose::read(program, SIGN)?;
+                    self.pose = Pose::read(program, program.at(SIGN))?;
                 }
             }
             _ => {}
@@ -815,7 +815,7 @@ impl Hud {
                     } else {
                         fight.fighters[usize::from(winner)].character.index.into()
                     };
-                    let pose = Pose::read(program, entry(program, WINNERS, text)?)?;
+                    let pose = Pose::read(program, entry(program, program.at(WINNERS), text)?)?;
                     let place = fight.take_place().unwrap_or_default();
                     fight.sounds.push(orders::FADE);
                     self.winner =
@@ -877,7 +877,7 @@ impl Hud {
         match &mut self.sign {
             _ if fight.is_bonus() => {}
             None => {
-                let pose = Pose::read(program, SIGN)?;
+                let pose = Pose::read(program, program.at(SIGN))?;
                 self.sign = Some(Sign { timer: pose.duration, pose, phase: SignPhase::Still });
             }
             Some(sign) => {
@@ -1074,31 +1074,31 @@ mod tests {
         put(0x6010, &[0x24]);
         put(0x600E + 0x20, &[0, 0x0100]);
         put(RECORDS, &[5, 0, 0x4142, 0x4300]);
-        put(SMALL_TEXTS + 2 * BATTLE, &[0x100]);
+        put(SMALL_TEXTS.0 + 2 * BATTLE, &[0x100]);
         // At line 4 and column 2, with palette 13: "A B" and, in the next line, "C".
-        put(SMALL_TEXTS + 0x100, &[64 * 8, 0x0204, 0x0D41, 0x2042, 0x2F02, 0x050D, 0x4300]);
-        put(MEDIUM_TEXTS, &[0x100, 0, 0x100]);
-        put(MEDIUM_TEXTS + 0x100, &[26 * 8, 0x10, 0xF0, 0x0D31, 0x5000]);
+        put(SMALL_TEXTS.0 + 0x100, &[64 * 8, 0x0204, 0x0D41, 0x2042, 0x2F02, 0x050D, 0x4300]);
+        put(MEDIUM_TEXTS.0, &[0x100, 0, 0x100]);
+        put(MEDIUM_TEXTS.0 + 0x100, &[26 * 8, 0x10, 0xF0, 0x0D31, 0x5000]);
         for text in [DRAW, DOUBLE_KNOCKOUT, TIME_OVER, 14, 15, 16] {
-            put(LARGE_TEXTS + 2 * text, &[0x100]);
+            put(LARGE_TEXTS.0 + 2 * text, &[0x100]);
         }
-        put(LARGE_TEXTS + 0x100, &[64 * 8, 0x60, 0x90, 0xD, 0x8141, 0]);
-        put(SECOND_NAME_X, &[0x130; 12]);
-        put(NAME_TEXTS, &[0x40; 12]);
-        put(NAME_TEXTS + 0x40, &[0xD, 0x8152, 0]);
-        put(PARTLY_FULL, &[0x8200, 0x8201, 0x8202, 0x8203, 0x8204, 0x8205, 0x8206, 0x8207]);
+        put(LARGE_TEXTS.0 + 0x100, &[64 * 8, 0x60, 0x90, 0xD, 0x8141, 0]);
+        put(SECOND_NAME_X.0, &[0x130; 12]);
+        put(NAME_TEXTS.0, &[0x40; 12]);
+        put(NAME_TEXTS.0 + 0x40, &[0xD, 0x8152, 0]);
+        put(PARTLY_FULL.0, &[0x8200, 0x8201, 0x8202, 0x8203, 0x8204, 0x8205, 0x8206, 0x8207]);
         let pose = |at: u32| {
             [1, 0x8000, (SPRITE >> 16) as u16, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 .into_iter()
                 .chain([(at >> 16) as u16, at as u16])
                 .collect::<Vec<_>>()
         };
-        put(SIGN, &pose(SIGN));
-        put(ROUNDS, &[0x100; 10]);
-        put(ROUNDS + 0x100, &pose(ROUNDS + 0x100));
-        put(FIGHT, &pose(FIGHT));
-        put(WINNERS, &[0x40; 12]);
-        put(WINNERS + 0x40, &pose(WINNERS + 0x40));
+        put(SIGN.0, &pose(SIGN.0));
+        put(ROUNDS.0, &[0x100; 10]);
+        put(ROUNDS.0 + 0x100, &pose(ROUNDS.0 + 0x100));
+        put(FIGHT.0, &pose(FIGHT.0));
+        put(WINNERS.0, &[0x40; 12]);
+        put(WINNERS.0 + 0x40, &pose(WINNERS.0 + 0x40));
         put(SPRITE, &[1, 0xD, 1, 0, 0, 0x10]);
         put(0x7_F622, &[(LAYOUTS >> 16) as u16, LAYOUTS as u16]);
         put(LAYOUTS + 2, &[8]);

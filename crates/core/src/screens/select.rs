@@ -5,27 +5,32 @@ use super::{
     Beaten, Canvas, Colors, Map, Moving, PORTRAITS, SHADOW_PLACES, entry,
     map::{Pointer, Travel},
 };
-use crate::{DataError, fight::input, palette, rom::Program};
+use crate::{
+    DataError,
+    fight::input,
+    palette,
+    rom::{Program, Table},
+};
 use alloc::vec::Vec;
 
 /// The portraits (`0x1552A`), where they are and their shadows.
-const FACES: u32 = 0x1_552A;
+const FACES: Table = Table(0x1_552A);
 const FACES_AT: [(i16, i16); 2] = [(-0x10, 0x68), (0x128, 0x68)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0, 0x20), (0x120, 0x20)];
 const SHADOWS_WIDTH: u16 = 0x50;
 const SHADOW_TILE: u16 = 0x7FD4;
 /// The names: their place in the list and in the screen, by character.
 const NAME_PLACES: [usize; 2] = [56, 72];
-const NAMES_X: [u32; 2] = [0x1_5506, 0x1_54B0];
+const NAMES_X: [Table; 2] = [Table(0x1_5506), Table(0x1_54B0)];
 const NAMES_Y: u16 = 0x80;
 /// The texts: `PLAYER SELECT`, and the number of each player.
 const TITLE: u32 = 0x16;
 const NUMBERS: [u32; 2] = [0x17, 0x18];
 /// The marks on the small faces (`0x13A46`), and where these are.
-const MARKS: u32 = 0x1_4CD4;
-const SMALL_FACES: u32 = 0x1_3A80;
+const MARKS: Table = Table(0x1_4CD4);
+const SMALL_FACES: Table = Table(0x1_3A80);
 /// The colors of the palette 18, instead of those that it had (`0x77B2`).
-const FLAG_COLORS: (usize, u32) = (18, 0x77B2);
+const FLAG_COLORS: (usize, Table) = (18, Table(0x77B2));
 
 /// Frames until somebody can choose, and those that each player has to do it.
 const LOCKED: u8 = 30;
@@ -118,14 +123,17 @@ impl Select {
     ) -> Result<Self, DataError> {
         let mut colors = Colors::new(program, PORTRAITS)?;
         if screen == 1 {
-            colors.sprites[FLAG_COLORS.0] = palette::read(program, FLAG_COLORS.1)?;
+            colors.sprites[FLAG_COLORS.0] = palette::read(program, program.at(FLAG_COLORS.1))?;
         }
         Ok(Self {
             colors,
             map: Map::new(program, screen, beaten)?,
             players: players
                 .map(|one| one.map(|character| Player { character, chosen: None, held: !0 })),
-            marks: [Moving::of(program, MARKS, 0)?, Moving::of(program, MARKS, 1)?],
+            marks: [
+                Moving::of(program, program.at(MARKS), 0)?,
+                Moving::of(program, program.at(MARKS), 1)?,
+            ],
             can_choose: false,
             locked: LOCKED,
             phase,
@@ -191,7 +199,7 @@ impl Select {
             match player.map(|player| player.chosen) {
                 Some(None) => mark.step(program)?,
                 // It stops when somebody is chosen.
-                Some(Some(_)) => *mark = Moving::of(program, MARKS, number)?,
+                Some(Some(_)) => *mark = Moving::of(program, program.at(MARKS), number)?,
                 None => {}
             }
         }
@@ -239,13 +247,13 @@ impl Select {
             if self.can_choose {
                 canvas.board.large_text(program, NUMBERS[number])?;
             }
-            let at = SMALL_FACES + 4 * index;
+            let at = program.at(SMALL_FACES) + 4 * index;
             let at = (super::word(program, at)? as i16, super::word(program, at + 2)? as i16);
             canvas.sprite(program, &self.marks[number], at)?;
-            let x = super::word(program, NAMES_X[number] + 2 * index)?;
+            let x = super::word(program, program.at(NAMES_X[number]) + 2 * index)?;
             canvas.name(program, character, NAME_PLACES[number], (x, NAMES_Y))?;
             canvas.shadows(SHADOW_PLACES[number], SHADOWS_AT[number], SHADOWS_WIDTH, SHADOW_TILE);
-            let face = entry(program, FACES, index)?;
+            let face = entry(program, program.at(FACES), index)?;
             canvas.portrait(program, face, FACES_AT[number], number == 0)?;
         }
         Ok(canvas)

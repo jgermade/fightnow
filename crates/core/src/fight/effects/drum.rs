@@ -1,13 +1,17 @@
 //! What jumps from the drums of the bonus stage: the blue pieces (`0x22398`) and the embers (`0x226D8`).
 
 use super::{Effect, Kind, Phase, draw, word};
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// The poses of the pieces: the first two are for the small ones, and the others for the large ones.
-const PIECES: u32 = 0x2_258C;
+const PIECES: Table = Table(0x2_258C);
 /// How far the small ones start from the hit, and their speeds, to the side and upwards, at random.
-const STARTS: [u32; 2] = [0x2_23EE, 0x2_23FE];
-const SPEEDS: [u32; 2] = [0x2_246E, 0x2_247E];
+const STARTS: [Table; 2] = [Table(0x2_23EE), Table(0x2_23FE)];
+const SPEEDS: [Table; 2] = [Table(0x2_246E), Table(0x2_247E)];
 const GRAVITY: i16 = 0x20;
 /// Steps that they are whole, and that they blink.
 const STEPS: u8 = 10;
@@ -22,7 +26,7 @@ const GROUND: i16 = 0x28;
 /// How many small ones come out of each hit.
 pub(in crate::fight) const SPLINTERS: usize = 4;
 
-const EMBER_POSE: u32 = 0x2_278C;
+const EMBER_POSE: Table = Table(0x2_278C);
 const EMBER_STEPS: u8 = 0x30;
 const EMBER_SPEEDS: [(i32, i32); 2] = [(0x3_0000, 0x3_0000), (0x2_0000, 0x4_0000)];
 const EMBER_GRAVITY: i32 = 0x4000;
@@ -72,13 +76,13 @@ impl Effect {
             if one.number == 0 {
                 let number = u32::from(rng.next() & 0xE);
                 let away = |list| word(program, list + number).map(|away| away as i16);
-                self.move_pixels((away(STARTS[0])?, away(STARTS[1])?));
-                self.show(program, PIECES, rng.next() % 2)?;
+                self.move_pixels((away(program.at(STARTS[0]))?, away(program.at(STARTS[1]))?));
+                self.show(program, program.at(PIECES), rng.next() % 2)?;
             } else {
                 let (x, y) = LARGE_SPEEDS[usize::from(one.number) - 1];
                 one.velocity = (if self.faces_right { -x } else { x }, y);
                 (one.steps, one.started) = (LARGE_STEPS, true);
-                self.show(program, PIECES, one.number + 1)?;
+                self.show(program, program.at(PIECES), one.number + 1)?;
             }
         } else {
             self.move_drum_piece(&mut one, program, rng)?;
@@ -96,7 +100,7 @@ impl Effect {
         rng: &mut Rng,
     ) -> Result<(), DataError> {
         if !one.started {
-            let [x, y] = SPEEDS;
+            let [x, y] = SPEEDS.map(|table| program.at(table));
             let speed = draw(program, rng, x)?;
             one.velocity = (if self.faces_right { speed } else { -speed }, draw(program, rng, y)?);
             (one.steps, one.started) = (STEPS, true);
@@ -133,7 +137,7 @@ impl Effect {
         if self.phase == Phase::New {
             self.phase = Phase::Moving;
             one.x = [self.x; 2];
-            self.pose = crate::animation::Pose::read(program, EMBER_POSE)?;
+            self.pose = crate::animation::Pose::read(program, program.at(EMBER_POSE))?;
             self.timer = self.pose.duration;
         } else {
             one.steps -= 1;

@@ -13,16 +13,16 @@ use crate::{
     animation::Pose,
     boxes::{AttackEffect, BoxTable, CollisionBox},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders::{self, Asked},
 };
 
 /// Where it is.
 const PLACE: (i16, i16) = (0xC0, 0x30);
-const POSES: u32 = 0x2_52E6;
-const BOXES: u32 = 0x2_54C8;
+const POSES: Table = Table(0x2_52E6);
+const BOXES: Table = Table(0x2_54C8);
 /// How many hits a side stands, by a random number (`0x2553E`).
-const RESISTANCES: u32 = 0x2_553E;
+const RESISTANCES: Table = Table(0x2_553E);
 /// The [shakes](Effect::car_shake) of the hits, to the left and to the right, of who stands on it, and of who leaves it.
 const HIT_LEFT: u8 = 1;
 const HIT_RIGHT: u8 = 0;
@@ -45,7 +45,7 @@ const DEEP: i16 = 0x20;
 
 /// Entries of the table of points for the hits, and for each time that it breaks.
 const HIT_POINTS: u32 = 2;
-const BREAK_POINTS: u32 = 0x7_DF2C;
+const BREAK_POINTS: Table = Table(0x7_DF2C);
 const MOST_BREAKS: u8 = 0xE;
 
 /// The pieces that jump with each break, or with a hit that does not break it (`0x19C40`): where, how many, which
@@ -251,14 +251,15 @@ impl Car {
     }
 
     fn repair(&mut self, program: &Program, rng: &mut Rng, side: usize) -> Result<(), DataError> {
-        let address = RESISTANCES + u32::from(rng.next() % 16);
+        let address = program.at(RESISTANCES) + u32::from(rng.next() % 16);
         self.resistance[side] = program.u8(address).ok_or(DataError { address })?.into();
         Ok(())
     }
 
     fn show(&mut self, program: &Program) -> Result<(), DataError> {
-        let number = POSES + 2 * u32::from(self.picture.0 + self.picture.1);
-        self.pose = Pose::read(program, POSES + u32::from(super::word(program, number)?))?;
+        let number = program.at(POSES) + 2 * u32::from(self.picture.0 + self.picture.1);
+        self.pose =
+            Pose::read(program, program.at(POSES) + u32::from(super::word(program, number)?))?;
         Ok(())
     }
 
@@ -373,7 +374,7 @@ impl Car {
         (player, by): (usize, usize),
     ) -> Result<Option<(Blow, AttackEffect)>, DataError> {
         let anchor = Anchor { x: self.position.0, y: self.position.1, faces_right: false };
-        let target = (anchor, BoxTable::at(BOXES), &self.pose);
+        let target = (anchor, BoxTable::at(program.at(BOXES)), &self.pose);
         hit::first_blow(program, &mut self.hit_by[player][by], attack, target)
     }
 
@@ -404,7 +405,7 @@ impl Car {
         score::add(&mut fighter.score, score::attack_points(program, effect.damage)?);
         let entry = if broken {
             self.breaks = (self.breaks + 1).min(MOST_BREAKS);
-            super::word(program, BREAK_POINTS + 2 * u32::from(self.breaks))?.into()
+            super::word(program, program.at(BREAK_POINTS) + 2 * u32::from(self.breaks))?.into()
         } else {
             HIT_POINTS
         };

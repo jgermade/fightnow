@@ -12,33 +12,37 @@ use crate::{
     animation::Pose,
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders::Asked,
 };
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
-const VELOCITIES: u32 = 0x2_4362;
-const TIGER_VELOCITIES: u32 = 0x2_436E;
+const VELOCITIES: Table = Table(0x2_4362);
+const TIGER_VELOCITIES: Table = Table(0x2_436E);
 
 /// What is not the same in all.
 struct Shape {
     /// Animation of each strength.
-    animations: u32,
-    boxes: u32,
+    animations: Table,
+    boxes: Table,
     /// Where it appears, from the player.
     start: (i16, i16),
 }
 
-const FIREBALL_SHAPE: Shape = Shape { animations: 0x2_4402, boxes: 0x2_49C0, start: (0x50, 0x38) };
+const FIREBALL_SHAPE: Shape =
+    Shape { animations: Table(0x2_4402), boxes: Table(0x2_49C0), start: (0x50, 0x38) };
 const SONIC_BOOM_SHAPE: Shape =
-    Shape { animations: 0x2_45B8, boxes: 0x2_4A58, start: (0x40, 0x32) };
+    Shape { animations: Table(0x2_45B8), boxes: Table(0x2_4A58), start: (0x40, 0x32) };
 
-const FIRE_SHAPE: Shape = Shape { animations: 0x2_2DEA, boxes: 0x2_410A, start: (0x38, 0x28) };
-const TIGER_SHAPE: Shape = Shape { animations: 0x2_4864, boxes: 0x2_4AE0, start: (0x68, 0x4E) };
+const FIRE_SHAPE: Shape =
+    Shape { animations: Table(0x2_2DEA), boxes: Table(0x2_410A), start: (0x38, 0x28) };
+const TIGER_SHAPE: Shape =
+    Shape { animations: Table(0x2_4864), boxes: Table(0x2_4AE0), start: (0x68, 0x4E) };
 /// How much lower the low one is.
 const LOW_TIGER: i16 = -0x28;
 /// It appears somewhere else, but it is not seen until it goes to the mouth.
-const FLAME_SHAPE: Shape = Shape { animations: 0x2_3346, boxes: 0x2_416E, start: (-0x48, 0x1E) };
+const FLAME_SHAPE: Shape =
+    Shape { animations: Table(0x2_3346), boxes: Table(0x2_416E), start: (-0x48, 0x1E) };
 /// Where the flame is, by the mark of the pose of its owner.
 const MOUTH: [(i16, i16); 4] = [(0, 0), (-0x26, 0x3B), (-0x3C, 0x2A), (-0x49, 0x1D)];
 /// Animation of a flame that has hit.
@@ -161,7 +165,7 @@ impl Projectile {
         &self,
         program: &Program,
     ) -> Result<Option<(CollisionBox, AttackEffect)>, DataError> {
-        hit::attack_of(program, BoxTable::at(self.shape().boxes), &self.pose)
+        hit::attack_of(program, BoxTable::at(program.at(self.shape().boxes)), &self.pose)
     }
 
     /// It has hit something that is not a player.
@@ -179,7 +183,7 @@ impl Projectile {
     }
 
     fn show(&mut self, program: &Program, variant: u8) -> Result<(), DataError> {
-        let animations = self.shape().animations;
+        let animations = program.at(self.shape().animations);
         let address = animations + 2 * u32::from(variant);
         let first = program.u16(address).ok_or(DataError { address })?;
         self.pose = Pose::read(program, animations + u32::from(first))?;
@@ -203,7 +207,7 @@ impl Projectile {
 
     fn fly(&mut self, program: &Program, camera: &Camera) -> Result<(), DataError> {
         let tiger = matches!(self.shot, Shot::Tiger { .. });
-        let list = if tiger { TIGER_VELOCITIES } else { VELOCITIES };
+        let list = if tiger { program.at(TIGER_VELOCITIES) } else { program.at(VELOCITIES) };
         let address = list + 4 * u32::from(self.strength);
         let list = program.u32(address).ok_or(DataError { address })?;
         let address = list + if self.faces_right { 0 } else { 4 };
@@ -265,7 +269,7 @@ impl Projectile {
     fn meets(&self, program: &Program, other: &Self) -> Result<bool, DataError> {
         let own = |one: &Self| {
             let index = one.pose.boxes[BoxKind::Push as usize];
-            BoxTable::at(one.shape().boxes).get(program, BoxKind::Push, index)
+            BoxTable::at(program.at(one.shape().boxes)).get(program, BoxKind::Push, index)
         };
         let (Some(one), Some(two)) = (own(self)?, own(other)?) else { return Ok(false) };
         Ok(hit::overlap((self.anchor(), one), (other.anchor(), two)).is_some())
@@ -277,7 +281,13 @@ impl Projectile {
         victim: &mut Fighter,
         rng: &mut Rng,
     ) -> Result<Option<Hit>, DataError> {
-        hit::test_projectile(program, BoxTable::at(self.shape().boxes), self, victim, rng)
+        hit::test_projectile(
+            program,
+            BoxTable::at(program.at(self.shape().boxes)),
+            self,
+            victim,
+            rng,
+        )
     }
 }
 

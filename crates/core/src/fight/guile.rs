@@ -10,12 +10,13 @@ use super::{
     hurt::Toss,
     input,
 };
+use crate::rom::Table;
 use crate::{DataError, sound::orders};
 
 /// Steps that a direction has to be held.
 const CHARGE: u8 = 60;
 /// How many steps can pass from there to the opposite direction, one of 32.
-const RELEASE_WAITS: [u32; 2] = [0x2_FF34, 0x3_00A2];
+const RELEASE_WAITS: [Table; 2] = [Table(0x2_FF34), Table(0x3_00A2)];
 
 /// Areas for throwing: center and half size.
 pub(super) const THROW_AREA: Area = [-24, 53, 24, 16];
@@ -123,7 +124,8 @@ impl Fighter {
             ChargePhase::Holding => charge.hold = CHARGE,
             ChargePhase::Charged if holds => {}
             ChargePhase::Charged => {
-                let address = RELEASE_WAITS[usize::from(kick)] + u32::from(world.rng.next() % 32);
+                let address = world.program.at(RELEASE_WAITS[usize::from(kick)])
+                    + u32::from(world.rng.next() % 32);
                 charge.wait = world.program.u8(address).ok_or(DataError { address })?;
                 charge.phase = ChargePhase::Released;
             }

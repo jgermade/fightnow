@@ -2,7 +2,11 @@
 //! with them, so their attacks are with the [other ones of the computer](super::cpu).
 
 use super::{Entrance, Fighter, World, effects::Effect, fighter::Style, score, word};
-use crate::{DataError, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// For a boss, the actions of the table of animations from here on are not those of the others.
 const VICTORY: u16 = 0x40;
@@ -20,7 +24,7 @@ const WIDE: i16 = 0x32;
 /// M. Bison with his cape, and when he throws it.
 const CAPE: u16 = 0x42;
 /// What Vega has in the hand in each pose, and which random numbers do not break it after some hits.
-const CLAWS: u32 = 0x3_C890;
+const CLAWS: Table = Table(0x3_C890);
 const CLAW_HITS: u8 = 8;
 const CLAW_STAYS: u16 = 0xDFDF;
 const CLAW_POINTS: u32 = 0x12;
@@ -157,7 +161,7 @@ impl Fighter {
         if number == 0 {
             return Ok(None);
         }
-        let at = CLAWS + 8 * u32::from(number);
+        let at = program.at(CLAWS) + 8 * u32::from(number);
         let sprite = program.u32(at + 4).ok_or(DataError { address: at })?;
         Ok(Some((sprite, (word(program, at)? as i16, word(program, at + 2)? as i16))))
     }

@@ -4,20 +4,26 @@ use super::{
     effects::{Effects, STAGE_END},
     scenery::Performer,
 };
-use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked, stage::Animation};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders::Asked,
+    stage::Animation,
+};
 use alloc::vec::Vec;
 
 /// Which layer they are in, where, and their
 /// animations, when they trumpet and when a round is won.
 const ELEPHANTS: usize = 4;
-const ELEPHANT_LAYERS: u32 = 0xD8C2;
-const ELEPHANT_PLACES: u32 = 0xD8C6;
-const TRUMPETING: u32 = 0xD976;
-const CHEERING: u32 = 0xDA2E;
+const ELEPHANT_LAYERS: Table = Table(0xD8C2);
+const ELEPHANT_PLACES: Table = Table(0xD8C6);
+const TRUMPETING: Table = Table(0xD976);
+const CHEERING: Table = Table(0xDA2E);
 const TRUMPET_STEPS: u8 = 0x70;
 const TRUMPET: u16 = 0x39;
 /// Steps until the next one trumpets, one of 8 at random (`0xD7FC`).
-const TRUMPET_WAITS: u32 = 0xD7FC;
+const TRUMPET_WAITS: Table = Table(0xD7FC);
 /// The place in memory of who chooses it, the first of the list of the stage.
 const KEEPER_PLACE: u8 = STAGE_END - 1;
 /// Where the first layer is in each pose of the one that is in it.
@@ -64,8 +70,8 @@ impl Elephants {
     pub(super) fn new(program: &Program) -> Result<Self, DataError> {
         let performer = |i: usize| {
             let word = |at| program.i16(at).ok_or(DataError { address: at });
-            let at = ELEPHANT_PLACES + 4 * i as u32;
-            let address = ELEPHANT_LAYERS + i as u32;
+            let at = program.at(ELEPHANT_PLACES) + 4 * i as u32;
+            let address = program.at(ELEPHANT_LAYERS) + i as u32;
             let far = program.u8(address).ok_or(DataError { address })? != 0;
             Ok(Performer { position: (word(at)?, word(at + 2)?), far, ..Performer::default() })
         };
@@ -107,7 +113,7 @@ impl Elephants {
             Phase::Quiet if self.asked[i] => {
                 self.asked[i] = false;
                 self.phases[i] = Phase::Trumpeting(TRUMPET_STEPS);
-                *animation = Animation::entry(program, TRUMPETING, i as u8)?;
+                *animation = Animation::entry(program, program.at(TRUMPETING), i as u8)?;
                 sounds.push(TRUMPET);
             }
             Phase::Quiet => {}
@@ -117,7 +123,7 @@ impl Elephants {
             }
             Phase::Told => {
                 self.phases[i] = Phase::Cheering;
-                *animation = Animation::entry(program, CHEERING, i as u8)?;
+                *animation = Animation::entry(program, program.at(CHEERING), i as u8)?;
                 if i == 0 {
                     sounds.push(TRUMPET);
                 }
@@ -151,7 +157,7 @@ impl Elephants {
                 return Ok(());
             }
             Keeper::Idle => {
-                let address = TRUMPET_WAITS + u32::from(rng.next() & 0xE);
+                let address = program.at(TRUMPET_WAITS) + u32::from(rng.next() & 0xE);
                 let wait = program.u16(address).ok_or(DataError { address })?;
                 self.keeper = Keeper::Waiting(wait);
             }
@@ -202,13 +208,13 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(TRUMPET_WAITS, &[2; 8]);
-        put(ELEPHANT_LAYERS, &[0, 0x0404]);
-        put(ELEPHANT_PLACES, &[1, 2, 3, 4, 5, 6, 7, 8]);
-        put(TRUMPETING, &[8; 4]);
-        put(TRUMPETING + 8, &[200, 0]);
-        put(CHEERING, &[8; 4]);
-        put(CHEERING + 8, &[2, 0, 0, 0, 9, 1]);
+        put(TRUMPET_WAITS.0, &[2; 8]);
+        put(ELEPHANT_LAYERS.0, &[0, 0x0404]);
+        put(ELEPHANT_PLACES.0, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        put(TRUMPETING.0, &[8; 4]);
+        put(TRUMPETING.0 + 8, &[200, 0]);
+        put(CHEERING.0, &[8; 4]);
+        put(CHEERING.0 + 8, &[2, 0, 0, 0, 9, 1]);
         Program::new(data)
     }
 
@@ -239,7 +245,7 @@ mod tests {
         // They do not cheer until it ends.
         let quiet = (0..200).position(|_| step(&mut elephants, true).1 == [TRUMPET]);
         assert_eq!(quiet, Some(usize::from(TRUMPET_STEPS) + 1));
-        assert!(elephants.performers.iter().all(|one| one.animation.pose == CHEERING + 8));
+        assert!(elephants.performers.iter().all(|one| one.animation.pose == CHEERING.0 + 8));
         // The first one moves the first layer.
         assert_eq!(elephants.performers[0].sky_y, None);
         let heights = [(); 3].map(|()| {

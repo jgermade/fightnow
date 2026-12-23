@@ -1,6 +1,7 @@
 //! The attacks of Balrog (`0x372EA`).
 
 use super::{Fighter, World};
+use crate::rom::Table;
 use crate::{
     DataError,
     fight::{Attack, State},
@@ -17,7 +18,7 @@ const RUSHES: [u16; 2] = [0x4A, 0x4C];
 /// Distances from which the attacks of each strength are the far ones.
 const FAR: [u16; 3] = [0, 0x1F, 0x29];
 /// Steps with his back turned, one of 32.
-const TURN_WAITS: u32 = 0x3_7642;
+const TURN_WAITS: Table = Table(0x3_7642);
 /// Speed of a rush, how far it goes by strength, how near it stops, and how it does it.
 const RUSH_SPEED: i16 = 0x800;
 const RUSH_REACH: [u16; 3] = [0x40, 0x80, 0xC0];
@@ -58,7 +59,7 @@ impl Fighter {
         self.state = State::Attack { kind, started: true };
         (self.boss.special, self.boss.phase) = (asked.is_special, 0);
         if asked.is_special && !self.kick {
-            self.boss.timer = super::super::draw(program, world.rng, TURN_WAITS)?;
+            self.boss.timer = super::super::draw(program, world.rng, program.at(TURN_WAITS))?;
             self.show_entry(program, TURN, 0)?;
         } else if asked.is_special {
             self.velocity = (self.towards(RUSH_SPEED), 0);

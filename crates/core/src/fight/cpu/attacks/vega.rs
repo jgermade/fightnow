@@ -4,12 +4,12 @@ use super::{Fighter, World};
 use crate::{
     DataError,
     fight::{Attack, State, attack::Area, effects::HIT_STRONG, hurt::Toss, word},
-    rom::Program,
+    rom::{Program, Table},
     sound::orders,
 };
 
 /// The animation of each number.
-const MOVES: u32 = 0x3_A3CE;
+const MOVES: Table = Table(0x3_A3CE);
 /// Numbers of the attacks, and of the parts of the special ones.
 const SLIDE: u16 = 0x0A;
 const JUMPING: u16 = 0x0C;
@@ -50,8 +50,8 @@ const ROLL_SOUND: u16 = 0x27;
 
 /// Where he goes from the wall, from the opponent: which ones he chooses among for each dive, and
 /// the places.
-const WALL_CHOICES: [u32; 2] = [0x3_7B60, 0x3_7B70];
-const WALL_PLACES: u32 = 0x3_7B80;
+const WALL_CHOICES: [Table; 2] = [Table(0x3_7B60), Table(0x3_7B70)];
+const WALL_PLACES: Table = Table(0x3_7B80);
 /// Steps that he takes from each distance, and how much of it he goes in each one.
 const WALL_PATHS: [(u16, u8, u32); 3] = [(0x80, 0x80, 1), (0x40, 0x40, 2), (0, 0x20, 3)];
 /// How far the claw reaches in the dive.
@@ -89,8 +89,8 @@ impl Fighter {
 
     /// Shows a move by its number (`0x3813E`).
     fn show_vega(&mut self, program: &Program, number: u16) -> Result<(), DataError> {
-        let offset = word(program, MOVES + u32::from(number))? as i16;
-        self.show_at(program, MOVES.wrapping_add_signed(offset.into()))
+        let offset = word(program, program.at(MOVES) + u32::from(number))? as i16;
+        self.show_at(program, program.at(MOVES).wrapping_add_signed(offset.into()))
     }
 
     /// Starts to do it.
@@ -397,10 +397,10 @@ impl Fighter {
         match self.boss.step {
             0 => {
                 self.boss.step = 2;
-                let choices = WALL_CHOICES[usize::from(throws)];
+                let choices = program.at(WALL_CHOICES[usize::from(throws)]);
                 let place =
                     super::super::byte(program, choices + u32::from(world.rng.next() % 16))?;
-                let place = WALL_PLACES + u32::from(place);
+                let place = program.at(WALL_PLACES) + u32::from(place);
                 let dx = opponent.pixel_x() + word(program, place)? as i16 - self.pixel_x();
                 let dy = Self::GROUND + word(program, place + 2)? as i16 - self.pixel_y();
                 let far = dx.unsigned_abs();

@@ -1,30 +1,36 @@
 //! Points of the hits.
 
 use super::word;
-use crate::{DataError, rom::Program};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+};
 
 /// What each attack scores, in the two parts of the table of damage (`0x7D722`). The low byte
 /// is an entry of the next table.
-const ATTACKS: [u32; 2] = [0x9_A04A, 0x9_A0AC];
+const ATTACKS: [Table; 2] = [Table(0x9_A04A), Table(0x9_A0AC)];
 /// First attack of the second part.
 const RELATIVE: u8 = 0x20;
 /// Offsets from here to the end of each number of points, in decimal digits (`0x6080`).
-const POINTS: u32 = 0x600E;
+const POINTS: Table = Table(0x600E);
 
 /// The highest score.
 const MAXIMUM: u32 = 9_999_999;
 
 /// Points of an entry of the table of points.
 pub(crate) fn points(program: &Program, entry: u32) -> Result<u32, DataError> {
-    let address = POINTS + u32::from(word(program, POINTS + entry)?) - 4;
+    let address = program.at(POINTS) + u32::from(word(program, program.at(POINTS) + entry)?) - 4;
     let digits = program.u32(address).ok_or(DataError { address })?;
     Ok((0..8).rev().fold(0, |number, digit| 10 * number + (digits >> (4 * digit) & 0xF)))
 }
 
 /// Points of an attack, by its entry of the table of damage.
 pub(super) fn attack_points(program: &Program, damage: u8) -> Result<u32, DataError> {
-    let (table, entry) =
-        if damage < RELATIVE { (ATTACKS[0], damage) } else { (ATTACKS[1], damage - RELATIVE) };
+    let (table, entry) = if damage < RELATIVE {
+        (program.at(ATTACKS[0]), damage)
+    } else {
+        (program.at(ATTACKS[1]), damage - RELATIVE)
+    };
     points(program, (word(program, table + 2 * u32::from(entry))? & 0xFF).into())
 }
 

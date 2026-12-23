@@ -8,7 +8,7 @@ use crate::{
     hud::{Board, SMALL_TEXTS},
     palette::{self, Rgb},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sprite::{Drawn, Placement, Sprite},
     stage,
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
@@ -37,7 +37,7 @@ const FADE_MUSIC: u16 = 0x30F9;
 const CREDITS_MUSIC: u16 = 0x11;
 
 /// The numbers of the texts, by character and picture (`0x950D0`).
-const TEXTS: u32 = 0x9_50D0;
+const TEXTS: Table = Table(0x9_50D0);
 /// From this mark on there are no more texts, and with this one the first of them is written again.
 const NO_MORE: u16 = 0x8000;
 /// Frames that each letter takes, those that a text is seen, and those until the next one.
@@ -48,7 +48,7 @@ const GAP: u32 = 11;
 const PLACES: usize = 256;
 
 /// The objects of each picture (`0x83098`): how many, and 12 bytes for each one.
-const OBJECTS: u32 = 0x8_3098;
+const OBJECTS: Table = Table(0x8_3098);
 const OBJECT_BYTES: u32 = 12;
 
 /// The side of the small tiles, and the part of the screen that they leave open.
@@ -321,20 +321,20 @@ struct Actor {
 }
 
 /// Poses of the ones that only have an animation, from the kind 2 on, and of the second one of Ken.
-const ANIMATIONS: u32 = 0x1_B5A2;
-const KEN_DRESSED: u32 = 0x1_B856;
+const ANIMATIONS: Table = Table(0x1_B5A2);
+const KEN_DRESSED: Table = Table(0x1_B856);
 const KEN_AT: [(i16, i16); 2] = [(0x4C0, 0x750), (0x4B8, 0x750)];
-const BLINKS: u32 = 0x1_B87E;
-const BLINK_WAITS: u32 = 0x1_B3B4;
+const BLINKS: Table = Table(0x1_B87E);
+const BLINK_WAITS: Table = Table(0x1_B3B4);
 /// The two that are given a prize: their poses and palettes.
-const WINNERS: u32 = 0x1_B446;
-const WINNER_PALETTES: u32 = 0x1_B44E;
+const WINNERS: Table = Table(0x1_B446);
+const WINNER_PALETTES: Table = Table(0x1_B44E);
 const PODIUM_AT: (i16, i16) = (0xF8, 0x40);
 const TURN: u8 = 0x40;
 /// The lists of what is drawn, from front to back.
 const ORDERS: [u8; 4] = [2, 0, 4, 6];
 /// Pieces of the second layer: how long each one lasts, whether it is the last one and where it is.
-const PATCHES: u32 = 0x1_B484;
+const PATCHES: Table = Table(0x1_B484);
 /// The first code of the tiles of the second layer.
 const PATCH_CODES: u16 = 0x2800;
 /// How the third layer jumps, in 65536ths of a pixel per frame, and the frames until it does it again.
@@ -362,37 +362,37 @@ impl Actor {
             (0x24, 0) => (Act::Bounces, None, 0),
             (0x24, 1) => (Act::Patches, None, 0),
             (0x24, 2..=4) => {
-                (Act::Pose, Some(entry(program, ANIMATIONS, u32::from(number) - 2)?), 0)
+                (Act::Pose, Some(entry(program, program.at(ANIMATIONS), u32::from(number) - 2)?), 0)
             }
             (0x24, 5) => {
                 at = KEN_AT[0];
-                (Act::Wedding, Some(entry(program, ANIMATIONS, 3)?), 0)
+                (Act::Wedding, Some(entry(program, program.at(ANIMATIONS), 3)?), 0)
             }
-            (0x24, 6) => (Act::Blinks, Some(entry(program, BLINKS, 0)?), 0),
-            (0x24, 7) => (Act::Pose, Some(0x1_B9DE), 0),
+            (0x24, 6) => (Act::Blinks, Some(entry(program, program.at(BLINKS), 0)?), 0),
+            (0x24, 7) => (Act::Pose, Some(program.at(Table(0x1_B9DE))), 0),
             (0x24, 8) => {
                 flipped = side;
                 let who = u32::from(side);
-                palette = Some(word(program, WINNER_PALETTES + 2 * who)?);
-                (Act::Pose, Some(long(program, WINNERS + 4 * who)?), 0)
+                palette = Some(word(program, program.at(WINNER_PALETTES) + 2 * who)?);
+                (Act::Pose, Some(long(program, program.at(WINNERS) + 4 * who)?), 0)
             }
             (0x24, _) => {
                 (at, anchor) = (PODIUM_AT, Anchor::Screen);
-                (Act::Pose, Some(0x1_BA14), 2)
+                (Act::Pose, Some(program.at(Table(0x1_BA14))), 2)
             }
             (_, 0) => (Act::Recolors, None, 0),
-            (_, 1) => (Act::Pose, Some(0x1_BB24), 0),
-            (_, 2) => (Act::Pose, Some(0x1_BBAC), 0),
-            (_, 3) => (Act::Pose, Some(0x1_BD6E), 0),
-            (_, 4) => (Act::Pose, Some(0x1_BDD0), 6),
-            (_, 5) => (Act::Runs, Some(0x1_BE66), 6),
+            (_, 1) => (Act::Pose, Some(program.at(Table(0x1_BB24))), 0),
+            (_, 2) => (Act::Pose, Some(program.at(Table(0x1_BBAC))), 0),
+            (_, 3) => (Act::Pose, Some(program.at(Table(0x1_BD6E))), 0),
+            (_, 4) => (Act::Pose, Some(program.at(Table(0x1_BDD0))), 6),
+            (_, 5) => (Act::Runs, Some(program.at(Table(0x1_BE66))), 6),
             (_, 6) => {
                 flipped = raw[3] != 0;
-                (Act::Pose, Some(0x1_BFFA), 6)
+                (Act::Pose, Some(program.at(Table(0x1_BFFA))), 6)
             }
-            (_, 7) => (Act::Turns, Some(0x1_C130), 6),
-            (_, 8) => (Act::Turns, Some(0x1_C23A), 4),
-            (_, _) => (Act::Turns, Some(0x1_C9B6), 0),
+            (_, 7) => (Act::Turns, Some(program.at(Table(0x1_C130))), 6),
+            (_, 8) => (Act::Turns, Some(program.at(Table(0x1_C23A))), 4),
+            (_, _) => (Act::Turns, Some(program.at(Table(0x1_C9B6))), 0),
         };
         let look = pose.map(|address| Moving::new(program, address)).transpose()?;
         let (timer, second, is_new) = (TURN, false, true);
@@ -400,7 +400,7 @@ impl Actor {
     }
 
     fn list(program: &Program, number: u32) -> Result<Vec<Self>, DataError> {
-        let list = long(program, OBJECTS + 4 * number)?;
+        let list = long(program, program.at(OBJECTS) + 4 * number)?;
         let count = u32::from(word(program, list)?) + 1;
         (0..count).map(|i| Self::read(program, list + 2 + OBJECT_BYTES * i)).collect()
     }
@@ -423,7 +423,7 @@ struct Texts {
 
 impl Texts {
     fn new(program: &Program, character: u8, page: u32) -> Result<Self, DataError> {
-        let list = entry(program, TEXTS, character.into())?;
+        let list = entry(program, program.at(TEXTS), character.into())?;
         let first = entry(program, list, page)?;
         let text = Some(word(program, first)?);
         Ok(Self { at: first, first, text, frames: 0, full: None, has_started: false, ended: false })
@@ -492,12 +492,12 @@ enum Phase {
 
 /// Pages of the names, and the stage that each one shows (`0xB150`).
 const PAGES: u32 = 4;
-const PAGE_STAGES: u32 = 0xB150;
+const PAGE_STAGES: Table = Table(0xB150);
 /// The palettes of the faces (`0x1FB2`), and where they go. The last ones are of another screen.
-const FACE_COLORS: u32 = 0x1FB2;
+const FACE_COLORS: Table = Table(0x1FB2);
 const FACE_PALETTES: core::ops::Range<usize> = 16..21;
 /// The faces, and the names, by page.
-const FACES: u32 = 0x1_E2E2;
+const FACES: Table = Table(0x1_E2E2);
 const FACES_AT: (i16, i16) = (0x120, 0x80);
 const NAMES: u32 = 0x15;
 /// The frames when the faces start to be seen, when they are in their places and when their names come.
@@ -507,10 +507,10 @@ const NAMES_START: u32 = 20;
 /// Frames that a page is seen.
 const PAGE: u32 = 249;
 /// Who fights in each page (`0xB2F4`): their positions, tables and poses, and those that look to the right.
-const FIGHTERS: u32 = 0xB2F4;
-const FIGHTERS_AT: u32 = 0x2_2B8C;
-const FIGHTER_TABLES: u32 = 0x2_2BAC;
-const FIGHTER_POSES: u32 = 0x2_2BCC;
+const FIGHTERS: Table = Table(0xB2F4);
+const FIGHTERS_AT: Table = Table(0x2_2B8C);
+const FIGHTER_TABLES: Table = Table(0x2_2BAC);
+const FIGHTER_POSES: Table = Table(0x2_2BCC);
 const FIGHTERS_FLIPPED: u8 = 0x8B;
 const FIGHTERS_BEHIND: u8 = 0x74;
 const POSE_BYTES: u32 = 0x18;
@@ -527,7 +527,7 @@ const PRESENTED: u32 = 0x19;
 const PRESENTED_LETTER: u32 = 2;
 const PRESENTED_START: u32 = 53;
 const PRESENTED_SOUND: u32 = 52;
-const LOGO: u32 = 0xB224;
+const LOGO: Table = Table(0xB224);
 const LOGO_COLUMNS: usize = 16;
 const LOGO_AT: (usize, usize) = (16, 14);
 const LOGO_START: u32 = 4;
@@ -842,7 +842,7 @@ impl Ending {
         for actor in &mut self.actors {
             if core::mem::take(&mut actor.is_new) {
                 if actor.act == Act::Patches {
-                    patch(program, &mut self.near, PATCHES, actor.at)?;
+                    patch(program, &mut self.near, program.at(PATCHES), actor.at)?;
                     actor.timer = 0;
                 }
                 if actor.act == Act::Blinks {
@@ -874,9 +874,10 @@ impl Ending {
                 Act::Blinks => {
                     if actor.timer == 0 {
                         let choice = u32::from(self.rng.next() & 7);
-                        let address = BLINK_WAITS + choice;
+                        let address = program.at(BLINK_WAITS) + choice;
                         actor.timer = program.u8(address).ok_or(DataError { address })?;
-                        actor.look = Some(Moving::of(program, BLINKS, actor.second.into())?);
+                        actor.look =
+                            Some(Moving::of(program, program.at(BLINKS), actor.second.into())?);
                     } else {
                         actor.timer -= 1;
                         actor.second ^= actor.timer == 0;
@@ -886,7 +887,7 @@ impl Ending {
                     if is_wedding && !actor.second {
                         actor.second = true;
                         actor.at = KEN_AT[1];
-                        actor.look = Some(Moving::new(program, KEN_DRESSED)?);
+                        actor.look = Some(Moving::new(program, program.at(KEN_DRESSED))?);
                     }
                 }
                 Act::Bounces => {
@@ -911,12 +912,13 @@ impl Ending {
                 }
                 Act::Patches => {
                     // The timer counts the pieces, which last the same.
-                    let frames = word(program, PATCHES)?;
+                    let frames = word(program, program.at(PATCHES))?;
                     let total = self.age;
                     if total > 1 && (total - 1).is_multiple_of(frames.into()) {
-                        let last = word(program, PATCHES + 8 * u32::from(actor.timer) + 2)?;
+                        let last =
+                            word(program, program.at(PATCHES) + 8 * u32::from(actor.timer) + 2)?;
                         actor.timer = if last & 0x8000 != 0 { 0 } else { actor.timer + 1 };
-                        let address = PATCHES + 8 * u32::from(actor.timer);
+                        let address = program.at(PATCHES) + 8 * u32::from(actor.timer);
                         patch(program, &mut self.near, address, actor.at)?;
                     }
                 }
@@ -934,11 +936,11 @@ impl Ending {
 
     fn open_credits(&mut self, program: &Program, page: u32) -> Result<(), DataError> {
         self.go(Phase::Credits(page));
-        let number = word(program, PAGE_STAGES + 2 * page)?.into();
+        let number = word(program, program.at(PAGE_STAGES) + 2 * page)?.into();
         // The sprites keep the common palettes.
         self.colors.portraits = palette::stage_layer(program, number, 1)?;
         self.colors.back = palette::stage_layer(program, number, 2)?;
-        for (index, address) in FACE_PALETTES.zip((FACE_COLORS..).step_by(32)) {
+        for (index, address) in FACE_PALETTES.zip((program.at(FACE_COLORS)..).step_by(32)) {
             self.colors.sprites[index] = palette::read(program, address)?;
         }
         self.near = stage::near(program, number)?;
@@ -950,7 +952,7 @@ impl Ending {
     fn write_logo(&mut self, program: &Program) -> Result<(), DataError> {
         for column in 0..LOGO_COLUMNS {
             for row in 0..2 {
-                let code = word(program, LOGO + 4 * column as u32 + 2 * row as u32)?;
+                let code = word(program, program.at(LOGO) + 4 * column as u32 + 2 * row as u32)?;
                 if let Some(tile) = self.signs.tile_mut(LOGO_AT.0 + column, LOGO_AT.1 + row) {
                     *tile = Tile { code: SIGN_CODES + code, attributes: 0 };
                 }
@@ -1147,7 +1149,7 @@ fn write_sign(
     mut left: usize,
 ) -> Result<bool, DataError> {
     let byte = |address| program.u8(address).ok_or(DataError { address });
-    let mut at = entry(program, SMALL_TEXTS, text)? + 2;
+    let mut at = entry(program, program.at(SMALL_TEXTS), text)? + 2;
     loop {
         let (mut column, row) = (usize::from(byte(at)?), usize::from(byte(at + 1)?) / 4);
         let attributes = byte(at + 2)?.into();
@@ -1173,7 +1175,7 @@ fn write_sign(
 /// What there is in a page of the names, but them: the faces and who fights.
 fn page_objects(program: &Program, page: u32, time: u32) -> Result<Vec<Object>, DataError> {
     let mut objects = Vec::new();
-    let faces = Moving::of(program, FACES, page as u8)?;
+    let faces = Moving::of(program, program.at(FACES), page as u8)?;
     let sprite = Sprite::read(program, faces.pose.sprite)?;
     let placement = Placement::screen(FACES_AT, (0, 0));
     if time >= FACES_START {
@@ -1187,13 +1189,13 @@ fn page_objects(program: &Program, page: u32, time: u32) -> Result<Vec<Object>, 
     }
     let mut fighters = Vec::new();
     for side in 0..2 {
-        let address = FIGHTERS + 2 * page + side;
+        let address = program.at(FIGHTERS) + 2 * page + side;
         let number = program.u8(address).ok_or(DataError { address })?;
         let index = 4 * u32::from(number);
-        let position = long(program, FIGHTERS_AT + index)?;
-        let table = long(program, FIGHTER_TABLES + index)?;
-        let action = word(program, FIGHTER_POSES + index)?;
-        let pose = word(program, FIGHTER_POSES + index + 2)?;
+        let position = long(program, program.at(FIGHTERS_AT) + index)?;
+        let table = long(program, program.at(FIGHTER_TABLES) + index)?;
+        let action = word(program, program.at(FIGHTER_POSES) + index)?;
+        let pose = word(program, program.at(FIGHTER_POSES) + index + 2)?;
         // These tables are after what they have.
         let offset = word(program, table + 2 * u32::from(action))? as i16;
         let first = table.wrapping_add_signed(offset.into());

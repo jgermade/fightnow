@@ -17,16 +17,22 @@ use super::{
     word,
     zangief::Zangief,
 };
-use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    animation::Pose,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// Walking speeds: 16 bytes per character.
-pub(super) const WALK_TABLE: u32 = 0x2_D1E6;
+pub(super) const WALK_TABLE: Table = Table(0x2_D1E6);
 /// Jumps: 4 per character, 8 bytes each.
-const JUMP_TABLE: u32 = 0x2_D066;
+const JUMP_TABLE: Table = Table(0x2_D066);
 /// How a player falls from the height where a hit left them.
 const FALL_GRAVITY: i16 = 0x48;
 /// Times between random numbers when standing still.
-const STILL_TABLE: u32 = 0x2_87A0;
+const STILL_TABLE: Table = Table(0x2_87A0);
 
 /// What sets a character apart, as places in the program ROM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +42,7 @@ pub struct Character {
     /// Room that they take to each side (`0x3412`).
     pub(super) half_width: i16,
     /// Address of the table of animations.
-    actions: u32,
+    actions: Table,
     /// Who else moves in the same way.
     pub(super) style: Style,
 }
@@ -61,44 +67,44 @@ pub(super) enum Style {
 
 /// Ryu.
 pub const RYU: Character =
-    Character { index: 0, half_width: 40, actions: 0x7_6BF6, style: Style::Ryu };
+    Character { index: 0, half_width: 40, actions: Table(0x7_6BF6), style: Style::Ryu };
 /// Ken.
 pub const KEN: Character =
-    Character { index: 4, half_width: 40, actions: 0x5_D136, style: Style::Ryu };
+    Character { index: 4, half_width: 40, actions: Table(0x5_D136), style: Style::Ryu };
 /// Guile.
 pub const GUILE: Character =
-    Character { index: 3, half_width: 40, actions: 0x6_27C2, style: Style::Guile };
+    Character { index: 3, half_width: 40, actions: Table(0x6_27C2), style: Style::Guile };
 /// Blanka.
 pub const BLANKA: Character =
-    Character { index: 2, half_width: 53, actions: 0x6_9346, style: Style::Blanka };
+    Character { index: 2, half_width: 53, actions: Table(0x6_9346), style: Style::Blanka };
 /// E. Honda.
 pub const HONDA: Character =
-    Character { index: 1, half_width: 56, actions: 0x7_0362, style: Style::Honda };
+    Character { index: 1, half_width: 56, actions: Table(0x7_0362), style: Style::Honda };
 /// Chun-Li.
 pub const CHUN_LI: Character =
-    Character { index: 5, half_width: 36, actions: 0x5_60EC, style: Style::ChunLi };
+    Character { index: 5, half_width: 36, actions: Table(0x5_60EC), style: Style::ChunLi };
 /// Zangief.
 pub const ZANGIEF: Character =
-    Character { index: 6, half_width: 46, actions: 0x4_EF34, style: Style::Zangief };
+    Character { index: 6, half_width: 46, actions: Table(0x4_EF34), style: Style::Zangief };
 /// Dhalsim.
 pub const DHALSIM: Character =
-    Character { index: 7, half_width: 40, actions: 0x4_9352, style: Style::Dhalsim };
+    Character { index: 7, half_width: 40, actions: Table(0x4_9352), style: Style::Dhalsim };
 /// M. Bison. Only the computer plays with him and the next three.
 pub const BISON: Character =
-    Character { index: 8, half_width: 40, actions: 0x4_40D0, style: Style::Bison };
+    Character { index: 8, half_width: 40, actions: Table(0x4_40D0), style: Style::Bison };
 /// Sagat.
 pub const SAGAT: Character =
-    Character { index: 9, half_width: 44, actions: 0x4_1012, style: Style::Sagat };
+    Character { index: 9, half_width: 44, actions: Table(0x4_1012), style: Style::Sagat };
 /// Balrog.
 pub const BALROG: Character =
-    Character { index: 10, half_width: 40, actions: 0x3_CF8A, style: Style::Balrog };
+    Character { index: 10, half_width: 40, actions: Table(0x3_CF8A), style: Style::Balrog };
 /// Vega.
 pub const VEGA: Character =
-    Character { index: 11, half_width: 40, actions: 0x3_82D6, style: Style::Vega };
+    Character { index: 11, half_width: 40, actions: Table(0x3_82D6), style: Style::Vega };
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
-    Character { index: 0, half_width: 40, actions: 0x100, style: Style::Ryu };
+    Character { index: 0, half_width: 40, actions: Table(0x100), style: Style::Ryu };
 #[cfg(test)]
 pub(super) const TEST_GUILE: Character = Character { style: Style::Guile, ..TEST };
 
@@ -719,7 +725,7 @@ impl Fighter {
         self.stands_still |= self.still_timer == 1;
         self.still_timer = self.still_timer.saturating_sub(1);
         if self.still_timer == 0 {
-            let address = STILL_TABLE + u32::from(rng.next() % 16);
+            let address = program.at(STILL_TABLE) + u32::from(rng.next() % 16);
             self.still_timer = program.u8(address).ok_or(DataError { address })?;
         }
         Ok(())
@@ -889,7 +895,7 @@ impl Fighter {
         let speed = match self.relative_direction() {
             variant @ 0..=1 => {
                 let entry = 16 * u32::from(self.character.index) + 4 * u32::from(variant);
-                word(world.program, WALK_TABLE + entry)? as i16
+                word(world.program, world.program.at(WALK_TABLE) + entry)? as i16
             }
             _ => 0,
         };
@@ -1127,7 +1133,9 @@ impl Fighter {
         self.state = State::Jump(JumpPhase::Start);
         let variant = self.relative_direction();
         let entry = 32 * u32::from(self.character.index) + 8 * u32::from(variant);
-        let value = |at| word(world.program, JUMP_TABLE + entry + at).map(|word| word as i16);
+        let value = |at| {
+            word(world.program, world.program.at(JUMP_TABLE) + entry + at).map(|word| word as i16)
+        };
         self.velocity = (self.mirrored(value(0)?), value(4)?);
         self.deceleration = (self.mirrored(value(2)?), value(6)?);
         self.show(world.program, Action::Jump, variant)
@@ -1332,7 +1340,7 @@ impl Fighter {
         offset: u16,
         variant: u8,
     ) -> Result<u16, DataError> {
-        let actions = self.character.actions;
+        let actions = program.at(self.character.actions);
         let list = actions + u32::from(word(program, actions + u32::from(offset))?);
         let first = word(program, list + 2 * u32::from(variant))?;
         self.pose = Pose::read(program, list + u32::from(first))?;

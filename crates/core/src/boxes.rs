@@ -3,10 +3,14 @@
 //! Follows the code at `0x7F8D8`-`0x7FA1E`, which draws them as a debugging aid, and at
 //! `0x7E3D2`-`0x7E508`, which tests them.
 
-use crate::{DataError, rom::Program, sprite::Placement};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+    sprite::Placement,
+};
 
 /// Table with 8 bytes per character that starts with a pointer to its boxes.
-pub(crate) const CHARACTERS: u32 = 0x3486;
+pub(crate) const CHARACTERS: Table = Table(0x3486);
 
 /// Ryu's position in the tables ordered by character.
 pub const RYU: u8 = 0;
@@ -107,7 +111,7 @@ pub struct BoxTable {
 impl BoxTable {
     /// Finds the boxes of a character.
     pub fn for_character(program: &Program, character: u8) -> Result<Self, DataError> {
-        let address = CHARACTERS + 8 * u32::from(character);
+        let address = program.at(CHARACTERS) + 8 * u32::from(character);
         program.u32(address).map(|address| Self { address }).ok_or(DataError { address })
     }
 
@@ -189,7 +193,7 @@ mod tests {
     fn finds_boxes_by_kind_and_index() {
         const TABLE: usize = 0x4000;
         let mut data = vec![0; TABLE + 0x100];
-        data[CHARACTERS as usize + 8..][..4].copy_from_slice(&(TABLE as u32).to_be_bytes());
+        data[CHARACTERS.0 as usize + 8..][..4].copy_from_slice(&(TABLE as u32).to_be_bytes());
         let mut header = [0u8; 12];
         (header[3], header[9]) = (0x20, 0x40); // body and attack lists
         data[TABLE..][..12].copy_from_slice(&header);

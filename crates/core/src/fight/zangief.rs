@@ -10,10 +10,15 @@ use super::{
     hurt::Toss,
     input,
 };
-use crate::{DataError, rng::Rng, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// How many steps can pass between two directions of the turn of the stick, one of 32.
-const TURN_WAITS: u32 = 0x2_EBEA;
+const TURN_WAITS: Table = Table(0x2_EBEA);
 /// Steps after the turn in which each punch can start the piledriver, less one, and all of them.
 const TURN_LEFT: [u8; 3] = [u8::MAX, 10, 8];
 const TURN_STEPS: u8 = 14;
@@ -162,7 +167,7 @@ impl Turn {
             }
             _ => return Ok(false),
         };
-        let address = TURN_WAITS + u32::from(rng.next() % 32);
+        let address = program.at(TURN_WAITS) + u32::from(rng.next() % 32);
         self.wait = program.u8(address).ok_or(DataError { address })?;
         Ok(false)
     }

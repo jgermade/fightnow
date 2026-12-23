@@ -221,6 +221,11 @@ impl RomSet {
     }
 }
 
+/// Where something is in the program of *The World Warrior*. [`Program::at`] says where it is in the
+/// variant that is being played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Table(pub u32);
+
 /// The 68000 program ROM: code and all the game data tables.
 ///
 /// Addresses are the ones the 68000 uses. Reads outside of the ROM return `None`.
@@ -236,6 +241,11 @@ impl Program {
     /// All of it, to change it.
     pub(crate) fn all_mut(&mut self) -> &mut [u8] {
         &mut self.0
+    }
+
+    /// Where a table is in this program.
+    pub fn at(&self, table: Table) -> u32 {
+        table.0
     }
 
     /// `N` consecutive bytes.

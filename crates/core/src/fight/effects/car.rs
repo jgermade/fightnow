@@ -1,18 +1,22 @@
 //! What jumps from the car of the bonus stage, and how it shakes.
 
 use super::{Effect, Effects, Kind, Phase, draw, word};
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// The small pieces (`0x1A37C`): how many steps each one is there, without blinking and blinking, how far from its
 /// place it starts, and its speeds, 8 for each way of flying.
-const SCRAP_STEPS: u32 = 0x1_A408;
-const SCRAP_PLACES: u32 = 0x1_A428;
-const SCRAP_SPEEDS: u32 = 0x1_A448;
+const SCRAP_STEPS: Table = Table(0x1_A408);
+const SCRAP_PLACES: Table = Table(0x1_A428);
+const SCRAP_SPEEDS: Table = Table(0x1_A448);
 /// The poses of the two lists.
-const SCRAP_POSES: [u32; 2] = [0x1_A596, 0x1_A59C];
+const SCRAP_POSES: [Table; 2] = [Table(0x1_A596), Table(0x1_A59C)];
 
 /// The large ones (`0x211A0`).
-const PART_POSES: u32 = 0x2_167E;
+const PART_POSES: Table = Table(0x2_167E);
 const PART_GRAVITY: i16 = 0x40;
 /// Steps before one blinks, and those that it blinks.
 const PART_STEPS: u8 = 0x14;
@@ -42,8 +46,8 @@ const OIL_REST: u8 = 0x1E;
 /// The smoke goes on. Between its two animations it waits, at random.
 const SMOKE: [(i16, i16); 2] = [(0xE2, 0x48), (0xA8, 0x5B)];
 const SMOKE_PALETTE: u16 = 0xF;
-const SMOKE_REST: u32 = 0x2_181A;
-const SMOKE_WAITS: u32 = 0x2_1650;
+const SMOKE_REST: Table = Table(0x2_181A);
+const SMOKE_WAITS: Table = Table(0x2_1650);
 
 /// Numbers of the pieces (`0x211AE`).
 const OIL_NUMBER: u8 = 5;
@@ -84,7 +88,7 @@ pub(in crate::fight) struct Shake {
 }
 
 /// Its moves (`0x1E5D0`): how far to the right and down, and for how long, or a negative number for the last one.
-const SHAKES: u32 = 0x1_E5D0;
+const SHAKES: Table = Table(0x1_E5D0);
 
 impl Effect {
     pub(in crate::fight) fn car_shake(number: u8) -> Self {
@@ -115,17 +119,19 @@ impl Effect {
         rng: &mut Rng,
     ) -> Result<(), DataError> {
         if self.phase == Phase::New {
-            let steps = word(program, SCRAP_STEPS + u32::from(rng.next() & 0x3E))?;
+            let steps = word(program, program.at(SCRAP_STEPS) + u32::from(rng.next() & 0x3E))?;
             [one.steps, one.whole] = steps.to_be_bytes();
-            let mut place = || word(program, SCRAP_PLACES + u32::from(rng.next() & 0x1E));
+            let mut place =
+                || word(program, program.at(SCRAP_PLACES) + u32::from(rng.next() & 0x1E));
             let away = (place()? as i16, place()? as i16);
             self.move_pixels(away);
-            let list = SCRAP_SPEEDS + 64 * u32::from(one.way) + 8 * u32::from(rng.next() % 8);
+            let list =
+                program.at(SCRAP_SPEEDS) + 64 * u32::from(one.way) + 8 * u32::from(rng.next() % 8);
             let number = |at: u32| word(program, list + 2 * at).map(|number| number as i16);
             one.velocity = (number(0)?, number(2)?);
             one.pull = (number(1)?, number(3)?);
             let long = one.long.unwrap_or_else(|| !rng.next().is_multiple_of(2));
-            self.show(program, SCRAP_POSES[usize::from(long)], one.shape)?;
+            self.show(program, program.at(SCRAP_POSES[usize::from(long)]), one.shape)?;
             self.phase = Phase::Moving;
         } else {
             self.fall(&mut one.velocity, one.pull);
@@ -175,7 +181,7 @@ impl Effect {
             }
             let pose =
                 if one.number == WINDOW_NUMBER { one.number + one.which } else { one.number };
-            self.show(program, PART_POSES, pose)?;
+            self.show(program, program.at(PART_POSES), pose)?;
             self.phase = Phase::Moving;
             self.kind = Kind::CarPart(one);
             return Ok(());
@@ -201,10 +207,10 @@ impl Effect {
                 if self.pose.flags & 0x8000 != 0 {
                     one.second = !one.second;
                     if one.second {
-                        self.pose = crate::animation::Pose::read(program, SMOKE_REST)?;
-                        self.timer = draw(program, rng, SMOKE_WAITS)? as u16;
+                        self.pose = crate::animation::Pose::read(program, program.at(SMOKE_REST))?;
+                        self.timer = draw(program, rng, program.at(SMOKE_WAITS))? as u16;
                     } else {
-                        self.show(program, PART_POSES, SMOKE_NUMBER)?;
+                        self.show(program, program.at(PART_POSES), SMOKE_NUMBER)?;
                     }
                 }
                 self.animate(program)?;
@@ -234,8 +240,8 @@ impl Effect {
         program: &Program,
     ) -> Result<(i16, i16), DataError> {
         if self.phase == Phase::New {
-            let first = word(program, SHAKES + 2 * u32::from(one.number))?;
-            (one.next, one.wait) = (SHAKES + u32::from(first), 1);
+            let first = word(program, program.at(SHAKES) + 2 * u32::from(one.number))?;
+            (one.next, one.wait) = (program.at(SHAKES) + u32::from(first), 1);
             self.phase = Phase::Moving;
         }
         one.wait -= 1;

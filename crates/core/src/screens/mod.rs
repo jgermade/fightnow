@@ -22,7 +22,7 @@ use crate::{
     animation::Pose,
     hud::Board,
     palette::{self, Rgb, SPRITE_PALETTES},
-    rom::Program,
+    rom::{Program, Table},
     sprite::{Placement, Sprite},
     video::{FLIP_X, Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
 };
@@ -36,7 +36,7 @@ const TILES: usize = 64;
 /// The first code of the tiles of that layer, which is empty.
 const EMPTY: u16 = 0x2800;
 /// The names of the players in large letters, 16 bytes each (`0x153EC`).
-const NAMES: u32 = 0x1_53EC;
+const NAMES: Table = Table(0x1_53EC);
 
 /// Fixed places of the object list. They are more than in the fights.
 const PLACES: usize = 88;
@@ -194,7 +194,7 @@ impl<'a> Canvas<'a> {
         mut place: usize,
         at: (u16, u16),
     ) -> Result<(), DataError> {
-        let address = NAMES + 16 * u32::from(character);
+        let address = program.at(NAMES) + 16 * u32::from(character);
         self.board.codes(program, &mut place, address + 2, at, word(program, address)?).map(|_| ())
     }
 

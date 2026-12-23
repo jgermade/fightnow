@@ -12,7 +12,7 @@ use crate::{
     animation::Pose,
     boxes::{BoxKind, BoxTable},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders::Asked,
     stage::{self, Breakable},
 };
@@ -22,9 +22,9 @@ use alloc::vec::Vec;
 #[derive(Debug, PartialEq, Eq)]
 struct Make {
     /// The poses, and the boxes.
-    whole: u32,
-    broken: u32,
-    boxes: u32,
+    whole: Table,
+    broken: Table,
+    boxes: Table,
     /// The pieces that jump, and whether there are also some [large ones](LARGE_SPLINTERS).
     pieces: usize,
     large: bool,
@@ -37,9 +37,9 @@ struct Make {
 }
 
 const CRATE: Make = Make {
-    whole: 0x2_786A,
-    broken: 0x2_78CC,
-    boxes: 0x2_798C,
+    whole: Table(0x2_786A),
+    broken: Table(0x2_78CC),
+    boxes: Table(0x2_798C),
     pieces: 20,
     large: false,
     planks: 0,
@@ -48,9 +48,9 @@ const CRATE: Make = Make {
     last: 0x1C0,
 };
 const BARRELS: Make = Make {
-    whole: 0x2_4E9E,
-    broken: 0x2_4EBA,
-    boxes: 0x2_5004,
+    whole: Table(0x2_4E9E),
+    broken: Table(0x2_4EBA),
+    boxes: Table(0x2_5004),
     pieces: 18,
     large: true,
     planks: 0,
@@ -59,9 +59,9 @@ const BARRELS: Make = Make {
     last: 0x200,
 };
 const LAMP: Make = Make {
-    whole: 0x2_509C,
-    broken: 0x2_509C,
-    boxes: 0x2_50C0,
+    whole: Table(0x2_509C),
+    broken: Table(0x2_509C),
+    boxes: Table(0x2_50C0),
     pieces: 0,
     large: false,
     planks: 0,
@@ -70,9 +70,9 @@ const LAMP: Make = Make {
     last: 0x1C0,
 };
 const SIGN: Make = Make {
-    whole: 0x2_4F64,
-    broken: 0x2_4F80,
-    boxes: 0x2_5024,
+    whole: Table(0x2_4F64),
+    broken: Table(0x2_4F80),
+    boxes: Table(0x2_5024),
     pieces: 0,
     large: false,
     planks: PLANKS,
@@ -83,7 +83,7 @@ const SIGN: Make = Make {
 /// How high the pieces start.
 const PIECES_HEIGHT: i16 = 0x2D;
 /// Which piece is each one, by a random number (`0x2784C`).
-const PIECE_KINDS: u32 = 0x2_784C;
+const PIECE_KINDS: Table = Table(0x2_784C);
 /// Steps that the crate takes to break. The player stops for the same time.
 const PAUSE: u8 = 6;
 /// Entry of the table of points. Both players win them.
@@ -126,7 +126,7 @@ impl Crate {
         position: (i16, i16),
         faces_right: bool,
     ) -> Result<Self, DataError> {
-        let pose = Pose::read(program, make.whole)?;
+        let pose = Pose::read(program, program.at(make.whole))?;
         let timer = pose.duration;
         Ok(Self {
             make,
@@ -222,7 +222,7 @@ impl Crate {
                 for _ in 0..self.make.pieces {
                     // Without a free place there are no more pieces, and no more numbers.
                     let Some(place) = effects.take_place() else { break };
-                    let address = PIECE_KINDS + u32::from(rng.next() % 16);
+                    let address = program.at(PIECE_KINDS) + u32::from(rng.next() % 16);
                     let kind = program.u8(address).ok_or(DataError { address })?;
                     let at = (self.position.0, self.position.1 + PIECES_HEIGHT);
                     effects.put(place, Effect::splinter(kind, at, self.to_right));
@@ -236,7 +236,7 @@ impl Crate {
                     let Some(place) = effects.take_place() else { break };
                     effects.put(place, Effect::plank(number, self.position));
                 }
-                self.pose = Pose::read(program, self.make.broken)?;
+                self.pose = Pose::read(program, program.at(self.make.broken))?;
                 self.timer = self.pose.duration;
             }
             Phase::Hit(left) => self.phase = Phase::Hit(left - 1),
@@ -254,7 +254,11 @@ impl Crate {
 
     fn touches(&self, program: &Program, fighter: &Fighter, x: i16) -> Result<bool, DataError> {
         let index = |pose: &Pose| pose.boxes[BoxKind::Push as usize];
-        let own = BoxTable::at(self.make.boxes).get(program, BoxKind::Push, index(&self.pose))?;
+        let own = BoxTable::at(program.at(self.make.boxes)).get(
+            program,
+            BoxKind::Push,
+            index(&self.pose),
+        )?;
         let theirs = BoxTable::for_character(program, fighter.character.index)?;
         let theirs = theirs.get(program, BoxKind::Push, index(&fighter.pose))?;
         let (Some(own), Some(theirs)) = (own, theirs) else { return Ok(false) };
@@ -278,12 +282,12 @@ mod tests {
             }
         };
         let push = 2 * BoxKind::Push as u32;
-        put(CRATE.whole, &[0xFFFF, 0x8000, 0, 0, 0, 0, 1]);
-        put(CRATE.broken, &[1, 0x8000]);
-        put(CRATE.broken + 24, &[2, 0x786A]);
-        put(CRATE.boxes + push, &[0x40]);
-        put(CRATE.boxes + 0x44, &[0, 0x0A0A]);
-        put(crate::boxes::CHARACTERS + 8 * u32::from(fighter::TEST.index), &[0, 0x4000]);
+        put(CRATE.whole.0, &[0xFFFF, 0x8000, 0, 0, 0, 0, 1]);
+        put(CRATE.broken.0, &[1, 0x8000]);
+        put(CRATE.broken.0 + 24, &[2, 0x786A]);
+        put(CRATE.boxes.0 + push, &[0x40]);
+        put(CRATE.boxes.0 + 0x44, &[0, 0x0A0A]);
+        put(crate::boxes::CHARACTERS.0 + 8 * u32::from(fighter::TEST.index), &[0, 0x4000]);
         put(0x4000 + push, &[0x40]);
         put(0x4044, &[0, 0x0A0A]);
         put(0x600E + POINTS, &[0x100]);
@@ -321,7 +325,7 @@ mod tests {
         }
         assert_eq!(step(&mut one, &mut fighters), CRATE.pieces);
         assert_eq!(step(&mut one, &mut fighters), CRATE.pieces);
-        assert_eq!((one.phase, one.pose.address), (Phase::Broken, CRATE.whole));
+        assert_eq!((one.phase, one.pose.address), (Phase::Broken, CRATE.whole.0));
         assert_eq!(fighters[0].given_points, 1000);
     }
 

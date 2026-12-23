@@ -1,9 +1,14 @@
 //! The ship behind Ken's stage, and who is on it (`0xF26A`). It goes up and down when a random number says
 //! so.
 
-use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    animation::Pose,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
-const POSES: u32 = 0xF2C4;
+const POSES: Table = Table(0xF2C4);
 /// The random numbers that let the time go on.
 const MOVES: u16 = 0x74F6;
 
@@ -26,7 +31,7 @@ impl Ship {
     /// Advances one step.
     pub fn step(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
         let next = match &self.pose {
-            None => POSES,
+            None => program.at(POSES),
             Some(pose) => {
                 self.seen = true;
                 if MOVES >> (rng.next() % 16) & 1 == 0 {
@@ -55,9 +60,9 @@ mod tests {
     fn it_moves_when_the_random_numbers_say_so() {
         let mut data = vec![0; 0x1_0000];
         // Two poses of 2 steps.
-        data[POSES as usize + 1] = 2;
-        data[POSES as usize + 25] = 2;
-        data[POSES as usize + 27] = 3;
+        data[POSES.0 as usize + 1] = 2;
+        data[POSES.0 as usize + 25] = 2;
+        data[POSES.0 as usize + 27] = 3;
         let program = Program::new(data);
         let (mut ship, mut rng) = (Ship::default(), Rng::POWER_ON);
         ship.step(&program, &mut rng).unwrap();

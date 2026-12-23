@@ -2,16 +2,20 @@
 //! to time (`0xF4BA`).
 
 use super::effects::{Effect, Effects};
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// Steps until the next one, one of 8 at random (`0xF4FC`).
-const WAITS: u32 = 0xF4FC;
+const WAITS: Table = Table(0xF4FC);
 /// Palettes of the clothes, one of 8 at random.
-const PALETTES: u32 = 0xF5A0;
+const PALETTES: Table = Table(0xF5A0);
 /// The most at the same time.
 const RIDERS: usize = 4;
 /// How far to the right two of the things of the stage are, one of 16 at random (`0x1E0BE`).
-const SHIFTS: u32 = 0x1_E0BE;
+const SHIFTS: Table = Table(0x1_E0BE);
 
 /// See the [module](self).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +39,8 @@ fn draw(program: &Program, rng: &mut Rng, table: u32, last: u8) -> Result<u16, D
 
 /// How far to the right those things are. The last one of the list goes first.
 pub(super) fn draw_shifts(program: &Program, rng: &mut Rng) -> Result<[i16; 2], DataError> {
-    let second = draw(program, rng, SHIFTS, 0x1E)? as i16;
-    Ok([draw(program, rng, SHIFTS, 0x1E)? as i16, second])
+    let second = draw(program, rng, program.at(SHIFTS), 0x1E)? as i16;
+    Ok([draw(program, rng, program.at(SHIFTS), 0x1E)? as i16, second])
 }
 
 impl Street {
@@ -56,12 +60,12 @@ impl Street {
                 self.shifts = draw_shifts(program, rng)?;
                 Phase::Idle
             }
-            Phase::Idle => Phase::Waiting(draw(program, rng, WAITS, 0xE)?),
+            Phase::Idle => Phase::Waiting(draw(program, rng, program.at(WAITS), 0xE)?),
             Phase::Waiting(1) => {
                 if effects.riders() < RIDERS && effects.free().len() >= 2 {
                     let places = [effects.take_place(), effects.take_place()];
                     let to_right = rng.next() % 2 == 1;
-                    let palette = draw(program, rng, PALETTES, 0xE)?;
+                    let palette = draw(program, rng, program.at(PALETTES), 0xE)?;
                     if let [Some(rider), Some(bicycle)] = places {
                         effects.put(rider, Effect::rider(None, to_right, palette));
                         effects.put(bicycle, Effect::rider(Some(rider), to_right, palette));
@@ -93,9 +97,9 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(WAITS, &[3; 8]);
-        put(PALETTES, &[0x1D; 8]);
-        put(SHIFTS, &[0xFFFE; 16]);
+        put(WAITS.0, &[3; 8]);
+        put(PALETTES.0, &[0x1D; 8]);
+        put(SHIFTS.0, &[0xFFFE; 16]);
         // The bicycle, and who is on it.
         put(0xF6B2, &[2000, 0]);
         put(0xF962, &[0x10; 8]);

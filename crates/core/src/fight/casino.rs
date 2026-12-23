@@ -5,7 +5,7 @@ use super::effects::{Effect, Effects};
 use crate::{
     DataError,
     animation::Pose,
-    rom::Program,
+    rom::{Program, Table},
     stage::{Animation, CASINO_PEOPLE, PROP_WALKS, PROPS},
 };
 
@@ -14,13 +14,13 @@ const STARTS: [i16; 2] = [736, 768];
 const HEIGHT: i16 = 64;
 const ENDS: (i16, i16) = (0x2CB, 0x322);
 /// How they are after somebody wins, and what they throw then.
-const CHEERING: u32 = 0xFEDE;
+const CHEERING: Table = Table(0xFEDE);
 const BILLS: usize = 3;
 const HAND: (i16, i16) = (0x14, 0x4B);
 /// Which one of the public throws something, where, and the animations after somebody wins.
 const THROWER: u8 = 4;
 const THROWER_PLACE: (i16, i16) = (560 + 0x10, 144 + 4);
-const THROWER_CHEERING: u32 = 0xE77E;
+const THROWER_CHEERING: Table = Table(0xE77E);
 const COINS: usize = 10;
 
 /// One of the dancers.
@@ -83,9 +83,9 @@ impl Walker {
         match self.phase {
             WalkerPhase::New => {
                 self.phase = WalkerPhase::Ready;
-                let address = PROPS + 2 * u32::from(PROP_WALKS);
+                let address = program.at(PROPS) + 2 * u32::from(PROP_WALKS);
                 let offset = program.u16(address).ok_or(DataError { address })?;
-                return self.show(program, PROPS + u32::from(offset));
+                return self.show(program, program.at(PROPS) + u32::from(offset));
             }
             WalkerPhase::Ready => {
                 self.phase = WalkerPhase::Walking;
@@ -105,7 +105,7 @@ impl Walker {
                     for _ in 0..BILLS {
                         effects.push(Effect::bill((self.pixel_x() + hand, HEIGHT + HAND.1)));
                     }
-                    return self.show(program, CHEERING);
+                    return self.show(program, program.at(CHEERING));
                 }
             }
             WalkerPhase::Cheering => {}
@@ -156,12 +156,12 @@ impl Casino {
         effects: &mut Effects,
     ) -> Result<(), DataError> {
         let Some(animation) = &mut self.thrower else {
-            self.thrower = Some(Animation::entry(program, CASINO_PEOPLE, THROWER)?);
+            self.thrower = Some(Animation::entry(program, program.at(CASINO_PEOPLE), THROWER)?);
             return Ok(());
         };
         if cheering && !self.cheers {
             self.cheers = true;
-            *animation = Animation::entry(program, THROWER_CHEERING, THROWER)?;
+            *animation = Animation::entry(program, program.at(THROWER_CHEERING), THROWER)?;
             return Ok(());
         }
         if self.cheers {

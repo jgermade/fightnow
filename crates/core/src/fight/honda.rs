@@ -7,15 +7,16 @@ use super::{
     input,
     numbered::{Kit, RAPID_STEPS, Repeat},
 };
+use crate::rom::Table;
 use crate::{DataError, sound::orders};
 
 pub(super) const KIT: Kit = Kit {
-    animations: 0x7_3022,
-    attacks: 0x3_23E4,
+    animations: Table(0x7_3022),
+    attacks: Table(0x3_23E4),
     rush: [0x3A, 0x3C, 0x3E],
     rapid: [0x34, 0x36, 0x38],
     charge_again: 60,
-    release_waits: 0x3_209A,
+    release_waits: Table(0x3_209A),
     presses: 8,
     hold_damage: [8, 10],
     victories: [0x6C, 0x88],

@@ -1,11 +1,16 @@
 //! The opponents that the computer plays with, one after another (`0x403A`).
 
-use crate::{DataError, fight::Character, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    fight::Character,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// Which list is used: one of 16 numbers, from a place that depends on the character. All of them are
 /// even: the odd lists are the second halves of the others.
-const CHOICES: u32 = 0x9_56CC;
-const LISTS: u32 = 0x9_574C;
+const CHOICES: Table = Table(0x9_56CC);
+const LISTS: Table = Table(0x9_574C);
 /// Bytes that the lists of a character take, and each one of them.
 const PER_CHARACTER: u32 = 128;
 const PER_LIST: u32 = 16;
@@ -29,8 +34,8 @@ impl Ladder {
         };
         let index = u32::from(character.index);
         // It counts the character twice, probably by mistake: it does not change the chances.
-        let choice = byte(CHOICES + 2 * index + u32::from(rng.next() % 16))?;
-        let list = LISTS + PER_CHARACTER * index + PER_LIST * u32::from(choice);
+        let choice = byte(program.at(CHOICES) + 2 * index + u32::from(rng.next() % 16))?;
+        let list = program.at(LISTS) + PER_CHARACTER * index + PER_LIST * u32::from(choice);
         let mut opponents = [0; Self::LENGTH];
         for (opponent, at) in opponents.iter_mut().zip((list + 1..).step_by(2)) {
             *opponent = byte(at)?;
@@ -65,8 +70,8 @@ mod tests {
     fn follows_the_list_until_the_end() {
         let mut data = vec![0; 0xA_0000];
         // The first random number is 0xC8, and Ken is the number 4: it looks at the entry 16.
-        data[CHOICES as usize + 16] = 2;
-        let list = LISTS as usize + 4 * 128 + 2 * 16;
+        data[CHOICES.0 as usize + 16] = 2;
+        let list = LISTS.0 as usize + 4 * 128 + 2 * 16;
         (0..12).for_each(|i| data[list + 2 * i + 1] = 20 + i as u8);
         let ladder = Ladder::new(&Program::new(data), KEN, &mut Rng::after(0)).unwrap();
         let all: Vec<_> = core::iter::successors(Some(ladder), |ladder| ladder.next()).collect();

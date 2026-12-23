@@ -1,6 +1,9 @@
 //! Animations: chains of poses, and the table that says which one each action uses.
 
-use crate::{DataError, rom::Program};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+};
 use alloc::vec::Vec;
 
 /// Set in [`Pose::flags`] when the pose is the last one of its chain. A pointer to the pose
@@ -8,7 +11,7 @@ use alloc::vec::Vec;
 const LAST: u16 = 0x8000;
 const POSE_SIZE: u32 = 0x18;
 /// Offsets from here to the pose of each shadow.
-const SHADOWS: u32 = 0x7_C020;
+const SHADOWS: Table = Table(0x7_C020);
 
 /// One step of an animation, 24 bytes in the ROM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -75,9 +78,9 @@ impl Pose {
         if self.shadow_index == 0 {
             return Ok(None);
         }
-        let address = SHADOWS + 2 * u32::from(self.shadow_index);
+        let address = program.at(SHADOWS) + 2 * u32::from(self.shadow_index);
         let offset = program.u16(address).ok_or(DataError { address })?;
-        Self::read(program, SHADOWS + u32::from(offset)).map(Some)
+        Self::read(program, program.at(SHADOWS) + u32::from(offset)).map(Some)
     }
 
     /// Address of the pose shown after this one.
@@ -121,27 +124,34 @@ impl Animation {
 /// holds word offsets from itself to the first pose of each variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActionTable {
-    address: u32,
+    address: Table,
     actions: u32,
-    end: u32,
+    end: Table,
 }
 
 /// Ryu's animations. The table is used by the code at `0x76BE6`.
-pub const RYU: ActionTable = ActionTable { address: 0x7_6BF6, actions: 43, end: 0x7_6D80 };
+pub const RYU: ActionTable =
+    ActionTable { address: Table(0x7_6BF6), actions: 43, end: Table(0x7_6D80) };
 
 impl ActionTable {
     /// Address of the first pose of every variant of every action.
     pub fn read(&self, program: &Program) -> Result<Vec<Vec<u32>>, DataError> {
         let word = |address| program.u16(address).ok_or(DataError { address });
+        let start = program.at(self.address);
         let lists: Vec<u32> = (0..self.actions)
-            .map(|i| Ok(self.address + u32::from(word(self.address + 2 * i)?)))
+            .map(|i| Ok(start + u32::from(word(start + 2 * i)?)))
             .collect::<Result<_, DataError>>()?;
         lists
             .iter()
             .map(|&list| {
                 // Lists have no length: each one reaches up to the next, and one of them is
                 // padded with a zero.
-                let end = lists.iter().copied().filter(|&l| l > list).min().unwrap_or(self.end);
+                let end = lists
+                    .iter()
+                    .copied()
+                    .filter(|&l| l > list)
+                    .min()
+                    .unwrap_or_else(|| program.at(self.end));
                 let mut variants = Vec::new();
                 for address in (list..end).step_by(2) {
                     match word(address)? {
@@ -201,7 +211,7 @@ mod tests {
     fn lists_end_at_the_next_one_or_at_the_padding() {
         let words = [6u16, 12, 6, 100, 200, 0, 50];
         let program = Program::new(words.iter().flat_map(|w| w.to_be_bytes()).collect());
-        let table = ActionTable { address: 0, actions: 3, end: 14 };
+        let table = ActionTable { address: Table(0), actions: 3, end: Table(14) };
         assert_eq!(table.read(&program).unwrap(), [vec![106, 206], vec![62], vec![106, 206]]);
     }
 }

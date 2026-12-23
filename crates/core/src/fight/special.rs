@@ -4,6 +4,7 @@ use super::{
     Fighter, World,
     fighter::{Action, State::Special as Doing},
 };
+use crate::rom::Table;
 use crate::{DataError, sound::orders};
 
 /// Steps that the player stays still after throwing the fireball.
@@ -14,7 +15,7 @@ const GRAVITY: i32 = 0x6000;
 const DRAG: i32 = 0x8000;
 
 /// Steps without throwing after a hurricane kick.
-const THROW_WAITS: u32 = 0x3_2FAA;
+const THROW_WAITS: Table = Table(0x3_2FAA);
 
 /// The special moves: those of Ryu and Ken, and then those of the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +229,7 @@ impl Fighter {
                 self.x += self.special_velocity.0;
                 self.move_up();
                 if self.touches_ground() {
-                    let address = THROW_WAITS + u32::from(world.rng.next() % 16);
+                    let address = program.at(THROW_WAITS) + u32::from(world.rng.next() % 16);
                     self.throw_wait = program.u8(address).ok_or(DataError { address })?;
                     if self.cpu.plays {
                         self.state = state(SpecialPhase::Land);

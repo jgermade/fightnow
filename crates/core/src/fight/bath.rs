@@ -9,14 +9,14 @@ use crate::{
     DataError,
     animation::Pose,
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     stage::{self, DropPlace},
 };
 use alloc::vec::Vec;
 
 /// Its poses, how long it waits, one of 8 at random, and how long it moves.
-const WATER_POSES: u32 = 0xD166;
-const WATER_WAITS: u32 = 0xD092;
+const WATER_POSES: Table = Table(0xD166);
+const WATER_WAITS: Table = Table(0xD092);
 const WATER_MOVES: u8 = 50;
 /// The flags of the pose in which it splashes, and the random numbers that do it.
 const SPLASHING: u16 = 6;
@@ -24,9 +24,9 @@ const SPLASH: u16 = 0xAAAA;
 
 /// The poses of a drop: some while it grows, others while it lets go, and the ones where it breaks. Then,
 /// how long it waits, one of 8 at random.
-const DROP_POSES: u32 = 0xD58C;
-const DROP_BREAKS: u32 = 0xD590;
-const DROP_WAITS: u32 = 0xD508;
+const DROP_POSES: Table = Table(0xD58C);
+const DROP_BREAKS: Table = Table(0xD590);
+const DROP_WAITS: Table = Table(0xD508);
 const DROP_GRAVITY: i16 = 0x18;
 const DROP_SPEED: i16 = -0x400;
 
@@ -144,16 +144,16 @@ impl Water {
     ) -> Result<(), DataError> {
         self.drawn = None;
         let Some(pose) = &mut self.pose else {
-            let pose = Pose::read(program, WATER_POSES)?;
+            let pose = Pose::read(program, program.at(WATER_POSES))?;
             (self.pose, self.timer) = (Some(pose), pose.duration);
             return Ok(());
         };
         self.phase = match self.phase {
-            WaterPhase::Idle => WaterPhase::Waiting(draw(program, rng, WATER_WAITS)?),
+            WaterPhase::Idle => WaterPhase::Waiting(draw(program, rng, program.at(WATER_WAITS))?),
             WaterPhase::Waiting(1) => WaterPhase::Moving(WATER_MOVES),
             WaterPhase::Waiting(left) => WaterPhase::Waiting(left - 1),
             WaterPhase::Moving(1) => {
-                *pose = Pose::read(program, WATER_POSES)?;
+                *pose = Pose::read(program, program.at(WATER_POSES))?;
                 self.timer = pose.duration;
                 WaterPhase::Idle
             }
@@ -230,10 +230,12 @@ impl Droplet {
             DropPhase::New => DropPhase::Start,
             DropPhase::Start => {
                 self.set_height(self.start);
-                self.show(program, DROP_POSES)?;
+                self.show(program, program.at(DROP_POSES))?;
                 DropPhase::Growing
             }
-            DropPhase::Growing if flags == 1 => DropPhase::Waiting(draw(program, rng, DROP_WAITS)?),
+            DropPhase::Growing if flags == 1 => {
+                DropPhase::Waiting(draw(program, rng, program.at(DROP_WAITS))?)
+            }
             DropPhase::Waiting(1) => {
                 self.velocity = 0;
                 DropPhase::Leaving
@@ -250,7 +252,7 @@ impl Droplet {
                 if (self.y >> 16) as i16 > self.floor {
                     DropPhase::Falling
                 } else {
-                    self.show(program, DROP_BREAKS)?;
+                    self.show(program, program.at(DROP_BREAKS))?;
                     DropPhase::Breaking
                 }
             }
@@ -276,16 +278,16 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(WATER_WAITS, &[0x0303; 4]);
-        put(WATER_POSES, &[1, 0]);
-        put(WATER_POSES + 24, &[1000, SPLASHING]);
-        put(DROP_WAITS, &[0x0404; 4]);
-        put(DROP_POSES, &[8, 0, 0x100]);
-        put(DROP_POSES + 8, &[2, 0]);
-        put(DROP_POSES + 8 + 24, &[2, 1]);
-        put(DROP_POSES + 8 + 48, &[1000, 2]);
-        put(DROP_BREAKS + 0x100, &[3, 0]);
-        put(DROP_BREAKS + 0x100 + 24, &[3, 1]);
+        put(WATER_WAITS.0, &[0x0303; 4]);
+        put(WATER_POSES.0, &[1, 0]);
+        put(WATER_POSES.0 + 24, &[1000, SPLASHING]);
+        put(DROP_WAITS.0, &[0x0404; 4]);
+        put(DROP_POSES.0, &[8, 0, 0x100]);
+        put(DROP_POSES.0 + 8, &[2, 0]);
+        put(DROP_POSES.0 + 8 + 24, &[2, 1]);
+        put(DROP_POSES.0 + 8 + 48, &[1000, 2]);
+        put(DROP_BREAKS.0 + 0x100, &[3, 0]);
+        put(DROP_BREAKS.0 + 0x100 + 24, &[3, 1]);
         Program::new(data)
     }
 

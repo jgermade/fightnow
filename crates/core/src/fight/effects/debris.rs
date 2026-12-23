@@ -8,50 +8,51 @@ use crate::{
     animation::Pose,
     fight::Fighter,
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders::{self, Asked},
 };
 
 /// Where each lamp breaks (`0x1A95E`), and which piece is each one, by a random number (`0x1A9DA`).
-const LAMP_PLACES: u32 = 0x1_A95E;
+const LAMP_PLACES: Table = Table(0x1_A95E);
 const GLASS: u8 = 15;
-const GLASS_KINDS: u32 = 0x1_A9DA;
+const GLASS_KINDS: Table = Table(0x1_A9DA);
 const GLASS_PLACE: (i16, i16) = (0x14, -0x40);
-const GLASS_POSES: u32 = 0x1_0B16;
+const GLASS_POSES: Table = Table(0x1_0B16);
 /// A bit for each random number: whether the piece goes in front of the players.
 const GLASS_IN_FRONT: u16 = 0x9249;
 /// Speeds and where they start, one of 8 of each, and one of 16 for the height.
-const GLASS_SPEEDS: [u32; 2] = [0x1_0A44, 0x1_0A54];
-const GLASS_COLUMNS: u32 = 0x1_0A64;
-const GLASS_HEIGHTS: u32 = 0x1_0A74;
-const GLASS_FLOORS: u32 = 0x1_0A94;
-const GLASS_BOUNCES: u32 = 0x1_0B02;
+const GLASS_SPEEDS: [Table; 2] = [Table(0x1_0A44), Table(0x1_0A54)];
+const GLASS_COLUMNS: Table = Table(0x1_0A64);
+const GLASS_HEIGHTS: Table = Table(0x1_0A74);
+const GLASS_FLOORS: Table = Table(0x1_0A94);
+const GLASS_BOUNCES: Table = Table(0x1_0B02);
 const GLASS_GRAVITY: i16 = 0x40;
 /// Steps that it is there, and those that it blinks after them.
 const GLASS_STEPS: u8 = 0x32;
 const GLASS_BLINKS: u8 = 0x1E;
 
 /// The money of the dancers (`0x10BE8`): how it goes, how long it waits, its poses, and its speeds.
-const BILL_KINDS: u32 = 0x1_0C2E;
-const BILL_WAITS: u32 = 0x1_0C3E;
-const BILL_POSES: u32 = 0x1_0C66;
-const BILL_RISES: u32 = 0x1_0CBA;
-const BILL_SPEEDS: [u32; 2] = [0x1_0CCA, 0x1_0CD0];
+const BILL_KINDS: Table = Table(0x1_0C2E);
+const BILL_WAITS: Table = Table(0x1_0C3E);
+const BILL_POSES: Table = Table(0x1_0C66);
+const BILL_RISES: Table = Table(0x1_0CBA);
+const BILL_SPEEDS: [Table; 2] = [Table(0x1_0CCA), Table(0x1_0CD0)];
 const BILL_PULL: i16 = -6;
 const BILL_FAST: (i16, i16) = (0x300, 0x400);
 
 /// What somebody of the public throws (`0x10D0A`): how long each one waits, is behind the players, and
 /// lasts, its two animations, and its speeds.
-const COIN_WAITS: u32 = 0x1_0D42;
-const COIN_BEHIND: u32 = 0x1_0D8C;
-const COIN_STEPS: u32 = 0x1_0E18;
-const COIN_POSES: [u32; 2] = [0x1_1030, 0x1_1064];
+const COIN_WAITS: Table = Table(0x1_0D42);
+const COIN_BEHIND: Table = Table(0x1_0D8C);
+const COIN_STEPS: Table = Table(0x1_0E18);
+const COIN_POSES: [Table; 2] = [Table(0x1_1030), Table(0x1_1064)];
 const COIN_KINDS: u16 = 0x5555;
-const COIN_SPEEDS: [u32; 4] = [0x1_0E20, 0x1_0E30, 0x1_0E40, 0x1_0E50];
+const COIN_SPEEDS: [Table; 4] =
+    [Table(0x1_0E20), Table(0x1_0E30), Table(0x1_0E40), Table(0x1_0E50)];
 
 /// The cape (`0x207EE`): its pose, where it starts, its speed, and its steps, those that it does not blink
 /// first.
-const CAPE: u32 = 0x2_08BC;
+const CAPE: Table = Table(0x2_08BC);
 const CAPE_PLACE: (i16, i16) = (-8, 0x60);
 const CAPE_SPEED: (i16, i16) = (0x200, 0x100);
 const CAPE_PULL: (i16, i16) = (2, 0x0C);
@@ -59,14 +60,14 @@ const CAPE_STEPS: (u8, u8) = (0x4B, 0x0C);
 
 /// The gloves (`0x202C2`): their poses, where they start from him, looking to the left and to the right, and
 /// their speed.
-const GLOVES: u32 = 0x2_0388;
+const GLOVES: Table = Table(0x2_0388);
 const GLOVE_COLUMNS: [(i16, i16); 2] = [(-0x28, -0x18), (0x1B, 0x2B)];
 const GLOVE_HEIGHT: i16 = 0x75;
 const GLOVE_SPEED: (i16, i16) = (0x100, 0x100);
 const GLOVE_GRAVITY: i16 = 0x18;
 
 /// The claw (`0x1CE5A`): its poses, how high it starts, and how it falls and bounces.
-const CLAW: u32 = 0x3_9F16;
+const CLAW: Table = Table(0x3_9F16);
 const CLAW_HEIGHT: i16 = 0x50;
 const CLAW_SPEED: (i16, i16) = (0x380, 0x400);
 const CLAW_GRAVITY: i16 = 0x40;
@@ -193,7 +194,7 @@ impl Effect {
                     (debris.velocity.0, debris.pull.0) = (-CAPE_SPEED.0, -CAPE_PULL.0);
                 }
                 debris.steps = CAPE_STEPS.0;
-                self.start(program, CAPE)?;
+                self.start(program, program.at(CAPE))?;
             }
             Thing::Cape { whole } => {
                 *whole = whole.saturating_sub(1);
@@ -212,7 +213,7 @@ impl Effect {
                 debris.velocity = (speed, GLOVE_SPEED.1);
                 debris.pull = (0, GLOVE_GRAVITY);
                 sounds.push(orders::SWING + 2);
-                self.show(program, GLOVES, (*right).into())?;
+                self.show(program, program.at(GLOVES), (*right).into())?;
                 self.phase = Phase::Moving;
             }
             &mut Thing::Glove { lies: true, .. } => {
@@ -236,7 +237,7 @@ impl Effect {
                 let speed = if self.faces_right { -CLAW_SPEED.0 } else { CLAW_SPEED.0 };
                 debris.velocity = (speed, CLAW_SPEED.1);
                 debris.pull = (0, CLAW_GRAVITY);
-                self.start(program, CLAW)?;
+                self.start(program, program.at(CLAW))?;
             }
             Thing::Claw(steps) => {
                 *steps -= 1;
@@ -259,17 +260,20 @@ impl Effect {
                 if GLASS_IN_FRONT >> (rng.next() % 16) & 1 == 0 {
                     self.layer = Layer::Stage;
                 }
-                self.show(program, GLASS_POSES, *shape)?;
+                self.show(program, program.at(GLASS_POSES), *shape)?;
                 self.phase = Phase::Moving;
             }
             Thing::Glass { floor, .. } if debris.steps == 0 => {
-                debris.velocity =
-                    (draw(program, rng, GLASS_SPEEDS[0])?, draw(program, rng, GLASS_SPEEDS[1])?);
+                debris.velocity = (
+                    draw(program, rng, program.at(GLASS_SPEEDS[0]))?,
+                    draw(program, rng, program.at(GLASS_SPEEDS[1]))?,
+                );
                 debris.pull = (0, GLASS_GRAVITY);
-                let x = draw(program, rng, GLASS_COLUMNS)?;
-                let y = word(program, GLASS_HEIGHTS + u32::from(rng.next() & 0x1E))? as i16;
+                let x = draw(program, rng, program.at(GLASS_COLUMNS))?;
+                let y =
+                    word(program, program.at(GLASS_HEIGHTS) + u32::from(rng.next() & 0x1E))? as i16;
                 self.move_pixels((x, y));
-                *floor = Fighter::GROUND + draw(program, rng, GLASS_FLOORS)?;
+                *floor = Fighter::GROUND + draw(program, rng, program.at(GLASS_FLOORS))?;
                 debris.steps = GLASS_STEPS;
                 self.visible = true;
             }
@@ -284,18 +288,18 @@ impl Effect {
                 self.visible = !*blinks || debris.steps.is_multiple_of(2);
                 self.fly(&mut debris);
                 if debris.velocity.1 < 0 && self.pixel_y() <= floor {
-                    debris.velocity.1 = draw(program, rng, GLASS_BOUNCES)?;
+                    debris.velocity.1 = draw(program, rng, program.at(GLASS_BOUNCES))?;
                     self.place_at((self.pixel_x(), floor));
                 }
             }
             Thing::Bill { way } if new && debris.steps == 0 => {
-                *way = byte(program, BILL_KINDS, rng.next() % 16)?;
-                debris.steps = byte(program, BILL_WAITS, rng.next() % 16)?;
+                *way = byte(program, program.at(BILL_KINDS), rng.next() % 16)?;
+                debris.steps = byte(program, program.at(BILL_WAITS), rng.next() % 16)?;
             }
             Thing::Bill { way } if new => {
                 debris.steps -= 1;
                 if debris.steps == 0 {
-                    self.show(program, BILL_POSES, *way)?;
+                    self.show(program, program.at(BILL_POSES), *way)?;
                     self.phase = Phase::Moving;
                 }
             }
@@ -303,8 +307,11 @@ impl Effect {
                 if debris.steps == 0 {
                     debris.steps = 1;
                     let of = |table| word(program, table + 2 * u32::from(*way));
-                    debris.velocity = (of(BILL_SPEEDS[0])? as i16, draw(program, rng, BILL_RISES)?);
-                    debris.pull = (of(BILL_SPEEDS[1])? as i16, BILL_PULL);
+                    debris.velocity = (
+                        of(program.at(BILL_SPEEDS[0]))? as i16,
+                        draw(program, rng, program.at(BILL_RISES))?,
+                    );
+                    debris.pull = (of(program.at(BILL_SPEEDS[1]))? as i16, BILL_PULL);
                 } else {
                     // It is slowed down after it has moved.
                     let pull = debris.pull;
@@ -326,24 +333,24 @@ impl Effect {
             }
             Thing::Coin { .. } if new && debris.steps == 0 => {
                 // The original waits for the next step, but does not look at this.
-                byte(program, COIN_WAITS, rng.next() % 16)?;
+                byte(program, program.at(COIN_WAITS), rng.next() % 16)?;
                 debris.steps = 1;
             }
             Thing::Coin { behind } if new => {
                 self.layer = Layer::Back;
                 let kind = COIN_KINDS.checked_shr((rng.next() % 32).into()).unwrap_or(0) & 1;
-                self.pose = Pose::read(program, COIN_POSES[usize::from(kind)])?;
+                self.pose = Pose::read(program, program.at(COIN_POSES[usize::from(kind)]))?;
                 self.timer = self.pose.duration;
-                *behind = byte(program, COIN_BEHIND, rng.next() % 8)?;
+                *behind = byte(program, program.at(COIN_BEHIND), rng.next() % 8)?;
                 debris.steps = 0;
                 self.phase = Phase::Moving;
             }
             Thing::Coin { .. } => {
                 if debris.steps == 0 {
-                    debris.steps = byte(program, COIN_STEPS, rng.next() % 8)?;
+                    debris.steps = byte(program, program.at(COIN_STEPS), rng.next() % 8)?;
                     let mut speeds = [0; 4];
                     for (speed, table) in speeds.iter_mut().zip(COIN_SPEEDS) {
-                        *speed = draw(program, rng, table)?;
+                        *speed = draw(program, rng, program.at(table))?;
                     }
                     debris.velocity = (speeds[0], speeds[1]);
                     debris.pull = (speeds[2], speeds[3]);
@@ -397,11 +404,11 @@ impl Effects {
         number: u8,
         rng: &mut Rng,
     ) -> Result<(), DataError> {
-        let at = LAMP_PLACES + 4 * u32::from(number);
+        let at = program.at(LAMP_PLACES) + 4 * u32::from(number);
         let (x, y) = (word(program, at)? as i16, word(program, at + 2)? as i16);
         for _ in 0..GLASS {
             let Some(place) = self.take_place() else { break };
-            let shape = byte(program, GLASS_KINDS, rng.next() % 16)?;
+            let shape = byte(program, program.at(GLASS_KINDS), rng.next() % 16)?;
             self.put(place, Effect::glass(shape, (x + GLASS_PLACE.0, y + GLASS_PLACE.1)));
         }
         Ok(())

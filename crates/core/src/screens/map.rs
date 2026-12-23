@@ -5,14 +5,14 @@ use super::{Canvas, Moving, entry, word};
 use crate::{
     DataError,
     hud::bonus::{VELOCITIES, direction},
-    rom::Program,
+    rom::{Program, Table},
     stage,
     video::TileLayer,
 };
 use alloc::vec::Vec;
 
 /// The objects of each screen (`0x83098`): how many, and 12 bytes for each one.
-const OBJECTS: u32 = 0x8_3098;
+const OBJECTS: Table = Table(0x8_3098);
 const OBJECT_BYTES: u32 = 12;
 const FLAG: u8 = 0x1E;
 const FACE: u8 = 0x2C;
@@ -20,14 +20,14 @@ const FACE: u8 = 0x2C;
 /// How the flags look, by character: the usual, that of who has a player on it, the ones where the first
 /// and the second player have chosen, that of who has been beaten, and a mark that opens (`0x13CF2`). The
 /// last one is also on the small faces of those that have been beaten.
-const FLAGS: u32 = 0x1_3CF2;
-const POINTED: u32 = 0x1_3D0A;
-const CHOSEN: [u32; 2] = [0x1_3D22, 0x1_3D32];
-const BEATEN: u32 = 0x1_3D42;
-const MARKS: u32 = 0x1_4DC8;
+const FLAGS: Table = Table(0x1_3CF2);
+const POINTED: Table = Table(0x1_3D0A);
+const CHOSEN: [Table; 2] = [Table(0x1_3D22), Table(0x1_3D32)];
+const BEATEN: Table = Table(0x1_3D42);
+const MARKS: Table = Table(0x1_4DC8);
 /// Steps until each one of the first three bosses appears, and until its flag is as the others, from
 /// Sagat on (`0x139F2`). Then, what is heard.
-const REVEALS: u32 = 0x1_39F2;
+const REVEALS: Table = Table(0x1_39F2);
 const REVEAL_SOUND: u16 = 0x23;
 /// Steps that M. Bison takes to appear.
 const LAST_REVEAL: u8 = 0xB4;
@@ -35,10 +35,10 @@ const LAST_REVEAL: u8 = 0xB4;
 const FIRST_WAIT: u8 = 60;
 
 /// The countries in the map (`0x13C08`), and how each one is called (`0x13C38`).
-const COUNTRIES: u32 = 0x1_3C08;
-const COUNTRY_NAMES: u32 = 0x1_3C38;
+const COUNTRIES: Table = Table(0x1_3C08);
+const COUNTRY_NAMES: Table = Table(0x1_3C38);
 /// How the plane looks, by direction.
-const PLANES: u32 = 0x1_4B6A;
+const PLANES: Table = Table(0x1_4B6A);
 const PLANE_SOUND: u16 = 0x3D;
 /// Steps until it moves, and from its arrival until the name of the country is said.
 const PLANE_WAIT: u8 = 0x32;
@@ -134,7 +134,7 @@ pub(crate) struct Map {
 impl Map {
     /// `screen` is 1 to choose the characters, and 17 before a fight.
     pub(super) fn new(program: &Program, screen: u32, beaten: Beaten) -> Result<Self, DataError> {
-        let list = super::long(program, OBJECTS + 4 * screen)?;
+        let list = super::long(program, program.at(OBJECTS) + 4 * screen)?;
         let (mut flags, mut marks) = (Vec::new(), Vec::new());
         for number in 0..=u32::from(word(program, list)?) {
             let address = list + 2 + OBJECT_BYTES * number;
@@ -154,7 +154,7 @@ impl Map {
                 FACE => marks.push((
                     character,
                     (at.0, at.1 - 0x700),
-                    Moving::of(program, MARKS, character)?,
+                    Moving::of(program, program.at(MARKS), character)?,
                 )),
                 _ => {}
             }
@@ -175,7 +175,7 @@ impl Map {
             return Ok(());
         }
         let place = |country: u8| {
-            let address = COUNTRIES + 4 * u32::from(country);
+            let address = program.at(COUNTRIES) + 4 * u32::from(country);
             Ok::<_, DataError>((word(program, address)? as i16, word(program, address + 2)? as i16))
         };
         let (start, to) = (place(from)?, place(to)?);
@@ -185,7 +185,7 @@ impl Map {
             to,
             country: self.beaten.next,
             phase: PlanePhase::Waiting(PLANE_WAIT),
-            look: Moving::of(program, PLANES, turn)?,
+            look: Moving::of(program, program.at(PLANES), turn)?,
         });
         Ok(())
     }
@@ -256,7 +256,7 @@ impl Flag {
         if self.phase == Phase::New {
             self.phase = self.first_phase(beaten);
             self.look = match self.phase {
-                Phase::Usual => Some(Moving::of(program, FLAGS, self.character)?),
+                Phase::Usual => Some(Moving::of(program, program.at(FLAGS), self.character)?),
                 _ => None,
             };
             return Ok(());
@@ -280,7 +280,7 @@ impl Flag {
                 }
             }
             Phase::LastReveal => {
-                self.look = Some(Moving::of(program, MARKS, character)?);
+                self.look = Some(Moving::of(program, program.at(MARKS), character)?);
                 self.phase = Phase::LastWait(LAST_REVEAL);
             }
             Phase::LastWait(left) => {
@@ -291,10 +291,10 @@ impl Flag {
                 }
             }
             Phase::Reveal => {
-                let address = REVEALS + 2 * u32::from(character - SAGAT);
+                let address = program.at(REVEALS) + 2 * u32::from(character - SAGAT);
                 let [hidden, shown] = word(program, address)?.to_be_bytes();
                 self.phase = Phase::Hidden(hidden, shown);
-                self.look = Some(Moving::of(program, MARKS, character)?);
+                self.look = Some(Moving::of(program, program.at(MARKS), character)?);
             }
             Phase::Hidden(hidden, shown) => {
                 *hidden -= 1;
@@ -307,7 +307,7 @@ impl Flag {
                 *left -= 1;
                 if *left == 0 {
                     self.phase = Phase::Usual;
-                    self.look = Some(Moving::of(program, POINTED, character)?);
+                    self.look = Some(Moving::of(program, program.at(POINTED), character)?);
                     if character == SAGAT {
                         *travel = Travel::Ready;
                     }
@@ -341,11 +341,15 @@ impl Flag {
         beaten: &Beaten,
         players: [Option<Pointer>; 2],
     ) -> Result<u32, DataError> {
-        let mut table = if beaten.who[usize::from(self.character)] { BEATEN } else { FLAGS };
+        let mut table = if beaten.who[usize::from(self.character)] {
+            program.at(BEATEN)
+        } else {
+            program.at(FLAGS)
+        };
         for (player, chosen) in players.into_iter().zip(CHOSEN) {
             match player.filter(|player| player.character == self.character) {
-                Some(Pointer { chosen: true, .. }) => table = chosen,
-                Some(_) => table = POINTED,
+                Some(Pointer { chosen: true, .. }) => table = program.at(chosen),
+                Some(_) => table = program.at(POINTED),
                 None => {}
             }
         }
@@ -380,7 +384,7 @@ impl Plane {
                 }
                 let way = u32::from(direction((x, y), self.to).wrapping_add(2) >> 2);
                 let speed = |axis: u32| {
-                    let speed = word(program, VELOCITIES + 4 * way + 2 * axis)?;
+                    let speed = word(program, program.at(VELOCITIES) + 4 * way + 2 * axis)?;
                     Ok::<_, DataError>(i32::from(speed as i16) << 8)
                 };
                 self.at = (self.at.0 + speed(0)?, self.at.1 + speed(1)?);
@@ -388,7 +392,10 @@ impl Plane {
             PlanePhase::Arrived(left) => {
                 *left = left.wrapping_sub(1);
                 if *left == 0 {
-                    sounds.push(word(program, COUNTRY_NAMES + 2 * u32::from(self.country))?);
+                    sounds.push(word(
+                        program,
+                        program.at(COUNTRY_NAMES) + 2 * u32::from(self.country),
+                    )?);
                 }
             }
         }

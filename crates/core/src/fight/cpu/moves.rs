@@ -131,7 +131,7 @@ impl Fighter {
         if self.direction < 2 {
             let variant = u32::from(self.relative_direction());
             let entry = 16 * u32::from(self.character.index) + 4 * variant;
-            let speed = word(world.program, WALK_TABLE + entry)? as i16;
+            let speed = word(world.program, world.program.at(WALK_TABLE) + entry)? as i16;
             self.x += i32::from(self.mirrored(speed)) << 8;
         }
         Ok(())

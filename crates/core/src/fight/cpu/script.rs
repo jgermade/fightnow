@@ -4,37 +4,37 @@ use super::{Fighter, World, byte, draw, follow, long};
 use crate::{
     DataError,
     fight::{Wall, word},
-    rom::Program,
+    rom::{Program, Table},
 };
 
 /// Scripts by character. Two offsets lead to those for waiting and for attacking, and each of them
 /// to a list by set and then by tier. Those for attacking are drawn.
-const SCRIPTS: u32 = 0x9_A144;
+const SCRIPTS: Table = Table(0x9_A144);
 /// Scripts of the reactions, by character and then by kind of attack.
-const REACTIONS: u32 = 0x9_A114;
+const REACTIONS: Table = Table(0x9_A114);
 /// The kinds of attacks with other scripts for when there is little health left.
 const SAVING: u32 = 0xFF07;
-const SAVING_HEALTH: u32 = 0x2_9490;
+const SAVING_HEALTH: Table = Table(0x2_9490);
 /// Those that come from a projectile.
 const FROM_PROJECTILES: u32 = 0x2007;
 /// When some controls of the scripts do what they say.
-const LUCKY_CHANGES: u32 = 0x9_7A0E;
+const LUCKY_CHANGES: Table = Table(0x9_7A0E);
 /// When the script goes on from the same order after something cut it.
-pub(super) const START_AGAIN: u32 = 0x9_926E;
+pub(super) const START_AGAIN: Table = Table(0x9_926E);
 
 /// Steps of the random waits, and of those for the opponent to go away.
-const RANDOM_WAITS: u32 = 0x2_8A94;
-const DISTANCE_WAITS: u32 = 0x2_8A74;
+const RANDOM_WAITS: Table = Table(0x2_8A94);
+const DISTANCE_WAITS: Table = Table(0x2_8A74);
 /// Distances to walk, and random ones in rows of 32.
-const WALKS: u32 = 0x2_8C28;
-const RANDOM_WALKS: u32 = 0x2_8C2E;
+const WALKS: Table = Table(0x2_8C28);
+const RANDOM_WALKS: Table = Table(0x2_8C2E);
 /// Distances to the opponent, and which ones to draw from in rows of 32.
-const GAPS: u32 = 0x2_8E22;
-const RANDOM_GAPS: u32 = 0x2_8E42;
+const GAPS: Table = Table(0x2_8E22);
+const RANDOM_GAPS: Table = Table(0x2_8E42);
 /// When the computer does an attack from a jump that could have it.
-const AIR_ATTACKS: u32 = 0x9_8026;
+const AIR_ATTACKS: Table = Table(0x9_8026);
 /// Steps of the guards that end on their own.
-const GUARD_STEPS: u32 = 0x2_9230;
+const GUARD_STEPS: Table = Table(0x2_9230);
 
 /// Attacks to the left of this point throw to the right.
 const LEFT_SIDE: i16 = 0x280;
@@ -341,7 +341,7 @@ impl Fighter {
     fn script(&self, program: &Program, mode: u32) -> Result<u32, DataError> {
         let set = u32::from(self.cpu.set);
         let tier = u32::from(self.cpu.tier);
-        let table = long(program, SCRIPTS + 4 * u32::from(self.character.index))?;
+        let table = long(program, program.at(SCRIPTS) + 4 * u32::from(self.character.index))?;
         let list = follow(program, table, mode)?;
         let list = follow(program, list, set)?;
         follow(program, list, tier)
@@ -493,7 +493,7 @@ impl Fighter {
             control::ATTACK => return self.start_attacking(world),
             control::WAIT => return self.start_waiting(),
             control::ATTACK_OR_WAIT => {
-                return if self.is_lucky(world, LUCKY_CHANGES)? {
+                return if self.is_lucky(world, program.at(LUCKY_CHANGES))? {
                     self.start_attacking(world)
                 } else {
                     self.start_waiting()
@@ -513,7 +513,9 @@ impl Fighter {
             control::MAYBE_ATTACK | control::ATTACK_AND_BACK | control::MAYBE_ATTACK_AND_BACK
                 if waits =>
             {
-                if control == control::ATTACK_AND_BACK || self.is_lucky(world, LUCKY_CHANGES)? {
+                if control == control::ATTACK_AND_BACK
+                    || self.is_lucky(world, program.at(LUCKY_CHANGES))?
+                {
                     self.cpu.script.keeps_place |= control != control::MAYBE_ATTACK;
                     self.cpu.sight.stop_waiting();
                     self.cpu.script.change(Mode::Attacking);
@@ -645,11 +647,12 @@ impl Fighter {
     fn choose_reaction(&mut self, world: &mut World) -> Result<(), DataError> {
         let program = world.program;
         let threat = self.cpu.script.threat;
-        let table = long(program, REACTIONS + 4 * u32::from(self.character.index))?;
+        let table = long(program, program.at(REACTIONS) + 4 * u32::from(self.character.index))?;
         let list = follow(program, table, threat.into())?;
         let mut rows = list;
         if is_one_of(threat, SAVING) {
-            let limit = byte(program, SAVING_HEALTH + u32::from(world.rng.next() % 16))?;
+            let limit =
+                byte(program, program.at(SAVING_HEALTH) + u32::from(world.rng.next() % 16))?;
             if self.health <= limit.into() {
                 rows += 32;
             }
@@ -710,7 +713,7 @@ impl Fighter {
                 STEPS
             } else if kind & 1 != 0 {
                 self.cpu.plan.distance = value.into();
-                self.cpu.plan.steps = draw(program, world.rng, DISTANCE_WAITS)?;
+                self.cpu.plan.steps = draw(program, world.rng, program.at(DISTANCE_WAITS))?;
                 DISTANCE
             } else if kind & 0x40 != 0 {
                 self.cpu.plan.height = u16::from(value) + GROUND;
@@ -720,7 +723,7 @@ impl Fighter {
             } else if kind & 2 != 0 {
                 RECOVERY
             } else if kind & 4 != 0 {
-                self.cpu.plan.steps = draw(program, world.rng, RANDOM_WAITS)?;
+                self.cpu.plan.steps = draw(program, world.rng, program.at(RANDOM_WAITS))?;
                 STEPS
             } else {
                 PROJECTILE
@@ -755,9 +758,9 @@ impl Fighter {
             let to_right = (value & 0x80 != 0) != self.faces_right;
             let row = u32::from(value & 0xF);
             let distance = if value & 0x40 != 0 {
-                draw(program, world.rng, RANDOM_WALKS + 32 * row)?
+                draw(program, world.rng, program.at(RANDOM_WALKS) + 32 * row)?
             } else {
-                byte(program, WALKS + row)?
+                byte(program, program.at(WALKS) + row)?
             };
             let distance = i16::from(distance as i8);
             self.cpu.plan.walk = to_right.into();
@@ -793,11 +796,15 @@ impl Fighter {
                 exact.into()
             } else {
                 let which = if value & 0x40 != 0 {
-                    draw(program, world.rng, RANDOM_GAPS + 32 * u32::from(value & 0x3F))?
+                    draw(
+                        program,
+                        world.rng,
+                        program.at(RANDOM_GAPS) + 32 * u32::from(value & 0x3F),
+                    )?
                 } else {
                     value & 0x7F
                 };
-                word(program, GAPS + 2 * u32::from(which & 0x7F))? as i16
+                word(program, program.at(GAPS) + 2 * u32::from(which & 0x7F))? as i16
             };
             self.cpu.plan.gap = if value & 0x80 != 0 { -gap } else { gap };
         }
@@ -835,7 +842,9 @@ impl Fighter {
         plan.air_distances = (to_jumper.into(), to_other.into());
         plan.attack =
             Asked { to_right, near: false, variant: false, is_special: false, ..plan.attack };
-        if jump & 0xF0 == 0 || attack & 0x10 != 0 && !self.is_lucky(world, AIR_ATTACKS)? {
+        if jump & 0xF0 == 0
+            || attack & 0x10 != 0 && !self.is_lucky(world, world.program.at(AIR_ATTACKS))?
+        {
             return Ok(Progress::Going);
         }
         let plan = &mut self.cpu.plan;
@@ -907,7 +916,8 @@ impl Fighter {
                 self.cpu.plan.guards_low = value & 0x7F != LOW;
                 self.cpu.plan.flips = value & 0x7F == LOW
                     && self.character.style == crate::fight::fighter::Style::Vega;
-                self.cpu.plan.guard_steps = draw(world.program, world.rng, GUARD_STEPS)?;
+                self.cpu.plan.guard_steps =
+                    draw(world.program, world.rng, world.program.at(GUARD_STEPS))?;
                 self.cpu.script.phase = 2;
                 if !self.keeps_guarding(world, opponent) {
                     self.cpu.plan.guards = false;

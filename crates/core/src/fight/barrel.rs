@@ -12,7 +12,7 @@ use crate::{
     animation::Pose,
     boxes::{AttackEffect, BoxTable},
     rng::Rng,
-    rom::Program,
+    rom::{Program, Table},
     sound::orders,
 };
 use alloc::vec::Vec;
@@ -21,14 +21,14 @@ use alloc::vec::Vec;
 const ROOM: usize = 8;
 pub(super) const ALL: u8 = 20;
 /// Steps after each one, by how many are left (`0x209B4`).
-const WAITS: u32 = 0x2_09B4;
+const WAITS: Table = Table(0x2_09B4);
 
-const POSES: u32 = 0x2_7D9E;
+const POSES: Table = Table(0x2_7D9E);
 /// The pose of those that nobody has hit.
 const ROLLED_AWAY: u8 = 3;
-const BOXES: u32 = 0x2_7FB4;
+const BOXES: Table = Table(0x2_7FB4);
 /// The hits that one stands, by a random number (`0x27A0C`).
-const RESISTANCES: u32 = 0x2_7A0C;
+const RESISTANCES: Table = Table(0x2_7A0C);
 
 /// Where they come from: from the left and from the right.
 const SIDES: [(i16, i16); 2] = [(0, 2), (0x180, -2)];
@@ -198,7 +198,7 @@ impl Barrels {
             return Ok(());
         }
         self.left -= 1;
-        let address = WAITS + u32::from(self.left);
+        let address = program.at(WAITS) + u32::from(self.left);
         self.wait = program.u8(address).ok_or(DataError { address })?;
         (one.thrown, one.side) = (true, usize::from(!self.left.is_multiple_of(2)));
         Ok(())
@@ -266,14 +266,15 @@ impl Barrel {
     }
 
     fn harden(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
-        let resistance = super::word(program, RESISTANCES + u32::from(rng.next() & 0x1E))? as i16;
+        let resistance =
+            super::word(program, program.at(RESISTANCES) + u32::from(rng.next() & 0x1E))? as i16;
         (self.resistance, self.settled) = (resistance, resistance);
         Ok(())
     }
 
     fn show(&mut self, program: &Program, number: u8) -> Result<(), DataError> {
-        let offset = super::word(program, POSES + 2 * u32::from(number))?;
-        self.pose = Pose::read(program, POSES + u32::from(offset))?;
+        let offset = super::word(program, program.at(POSES) + 2 * u32::from(number))?;
+        self.pose = Pose::read(program, program.at(POSES) + u32::from(offset))?;
         self.timer = self.pose.duration;
         Ok(())
     }
@@ -445,7 +446,8 @@ impl Barrel {
     /// Hits who is on its way (`0x7D6BE`).
     fn bump(&self, fighters: &mut [Fighter; 2], around: &mut Around) -> Result<(), DataError> {
         let program = around.program;
-        let Some(attack) = hit::attack_of(program, BoxTable::at(BOXES), &self.pose)? else {
+        let Some(attack) = hit::attack_of(program, BoxTable::at(program.at(BOXES)), &self.pose)?
+        else {
             return Ok(());
         };
         for fighter in fighters.iter_mut().filter(|one| !one.absent && one.shelter == 0) {
@@ -474,7 +476,7 @@ impl Barrel {
             let boxes = BoxTable::for_character(program, fighter.character.index)?;
             let attack = hit::attack_of(program, boxes, &fighter.pose)?;
             let (at, pose) = (self.anchor(), self.pose);
-            let target = (at, BoxTable::at(BOXES), &pose);
+            let target = (at, BoxTable::at(program.at(BOXES)), &pose);
             let last = &mut self.hit_by[player];
             let blow = hit::first_blow(program, &mut last[0], (fighter.anchor(), attack), target)?;
             if let Some(blow) = blow {
@@ -540,12 +542,12 @@ mod tests {
                 data[at as usize + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
             }
         };
-        put(WAITS, &[0x1010; 10]);
-        put(POSES, &[0x10; 4]);
-        put(POSES + 0x10, &[0xFFFF, 0x8000]);
-        put(RESISTANCES, &[resistance; 16]);
-        put(crate::boxes::CHARACTERS + 8 * u32::from(fighter::TEST.index), &[0, 0x4000]);
-        for boxes in [BOXES, 0x4000] {
+        put(WAITS.0, &[0x1010; 10]);
+        put(POSES.0, &[0x10; 4]);
+        put(POSES.0 + 0x10, &[0xFFFF, 0x8000]);
+        put(RESISTANCES.0, &[resistance; 16]);
+        put(crate::boxes::CHARACTERS.0 + 8 * u32::from(fighter::TEST.index), &[0, 0x4000]);
+        for boxes in [BOXES.0, 0x4000] {
             put(boxes + 2 * BoxKind::Head as u32, &[0x40]);
             put(boxes + 2 * BoxKind::Attack as u32, &[0x80]);
             put(boxes + 0x44, &[0, 0x1414]);

@@ -6,42 +6,46 @@ use super::{
     hit::reaction,
     input, word,
 };
-use crate::{DataError, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// How long nothing of a bonus stage hurts who gets up.
 const DOWN_SHELTER: u8 = 0x3C;
 /// Action of each reaction, 2 bytes each.
-const REACTION_ACTIONS: u32 = 0x2_B53A;
+const REACTION_ACTIONS: Table = Table(0x2_B53A);
 /// Displacements of a recoil on the ground: offsets for each strength.
-const RECOILS: u32 = 0x2_B6E2;
+const RECOILS: Table = Table(0x2_B6E2);
 /// Steps of an electric shock.
 const SHOCK: u8 = 60;
 /// How the player shakes meanwhile, and what marks the end.
-const SHAKES: u32 = 0x2_B6CA;
+const SHAKES: Table = Table(0x2_B6CA);
 const SHAKES_END: u8 = 0x11;
 /// Displacements in the air, given to the opponent against the edge of the screen.
-const AIR_RECOIL: u32 = 0x2_B6F4;
+const AIR_RECOIL: Table = Table(0x2_B6F4);
 /// The stars are not the same from this time on.
 const LONG_DIZZINESS: i16 = 0x8C;
 /// Whether a hit to the body of the strongest attacks makes something jump, and in which pose.
-const BODY_EFFECTS: u32 = 0x1_E700;
+const BODY_EFFECTS: Table = Table(0x1_E700);
 /// Steps without being thrown after getting up.
-const UNTHROWABLE: u32 = 0x2_B878;
+const UNTHROWABLE: Table = Table(0x2_B878);
 /// Steps of dizziness.
-const DIZZY_TIMES: u32 = 0x2_C502;
+const DIZZY_TIMES: Table = Table(0x2_C502);
 /// How much each strength dizzies, and for how long it is remembered.
-const STUN: u32 = 0x2_CBAA;
+const STUN: Table = Table(0x2_CBAA);
 /// The same for special moves.
-const SPECIAL_STUN: u32 = 0x2_CC2E;
+const SPECIAL_STUN: Table = Table(0x2_CC2E);
 /// Random changes of the dizziness by hits and by throws.
-const STUN_SPREAD: u32 = 0x2_CCCE;
-const THROW_STUN_SPREAD: u32 = 0x3358;
+const STUN_SPREAD: Table = Table(0x2_CCCE);
+const THROW_STUN_SPREAD: Table = Table(0x3358);
 /// Animations of Dhalsim when he is thrown up and to the other side, and how he flies.
 const THROWN_BACK: u16 = 0x52;
 const HIGH_BACK: Flight = Flight { speed: (-0x200, 0x760), gravity: 0x58 };
 /// What everybody looks like in flames.
-const FLAMES: u32 = 0x3642;
-const BLUE_FLAMES: u32 = 0x3766;
+const FLAMES: Table = Table(0x3642);
+const BLUE_FLAMES: Table = Table(0x3766);
 /// From here on, the player gets dizzy.
 const STUN_LIMIT: u16 = 30;
 
@@ -177,8 +181,8 @@ impl Fighter {
         }
         let program = world.program;
         let (amount, time) = if (0x20..0x80).contains(&self.hit_by) {
-            let list = SPECIAL_STUN + 4 * u32::from(self.hit_by & 0xF);
-            let list = SPECIAL_STUN + u32::from(word(program, list)?);
+            let list = program.at(SPECIAL_STUN) + 4 * u32::from(self.hit_by & 0xF);
+            let list = program.at(SPECIAL_STUN) + u32::from(word(program, list)?);
             (word(program, list)?, word(program, list + 2)?)
         } else if self.impact.special {
             (if self.impact.reaction == 0x16 { 8 } else { 15 }, 120)
@@ -187,12 +191,12 @@ impl Fighter {
                 reaction::LOW => (15, 50),
                 reaction::KNOCKDOWN => (8, 130),
                 _ => {
-                    let list = STUN + 4 * u32::from(self.impact.strength);
+                    let list = program.at(STUN) + 4 * u32::from(self.impact.strength);
                     (word(program, list)?, word(program, list + 2)?)
                 }
             }
         };
-        self.stun_by(world, amount, time, STUN_SPREAD)
+        self.stun_by(world, amount, time, program.at(STUN_SPREAD))
     }
 
     pub(super) fn add_throw_stun(&mut self, world: &mut World) -> Result<(), DataError> {
@@ -200,7 +204,7 @@ impl Fighter {
             (self.stun, self.stun_timer) = (0, 0);
             return Ok(());
         }
-        self.stun_by(world, 10, 100, THROW_STUN_SPREAD)
+        self.stun_by(world, 10, 100, world.program.at(THROW_STUN_SPREAD))
     }
 
     fn stun_by(
@@ -214,7 +218,7 @@ impl Fighter {
         self.stun = self.stun.wrapping_add(amount as i16).wrapping_add(change.into());
         self.stun_timer = self.stun_timer.wrapping_add(time as i16);
         if self.stun as u16 >= STUN_LIMIT {
-            if spread == STUN_SPREAD {
+            if spread == world.program.at(STUN_SPREAD) {
                 self.make_stunned();
             } else {
                 (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
@@ -302,7 +306,7 @@ impl Fighter {
             HurtPhase::Freeze => {
                 if self.shake_with_shock(world, Fall::Launch)? {
                     self.state = State::Hurt(HurtPhase::Recoil);
-                    self.recoil = AIR_RECOIL;
+                    self.recoil = world.program.at(AIR_RECOIL);
                 }
                 Ok(())
             }
@@ -353,14 +357,14 @@ impl Fighter {
             _ => self.impact.strength,
         };
         let strength = self.impact.strength;
-        let recoil = word(program, RECOILS + 2 * u32::from(strength))?;
-        self.recoil = RECOILS + u32::from(recoil);
-        (self.shake, self.shaking) = (SHAKES, 0);
+        let recoil = word(program, program.at(RECOILS) + 2 * u32::from(strength))?;
+        self.recoil = program.at(RECOILS) + u32::from(recoil);
+        (self.shake, self.shaking) = (program.at(SHAKES), 0);
         self.faces_right = !self.hit_to_right;
         let turned = if code == 0x16 && self.odd_hit { 2 } else { 0 };
-        let action = word(program, REACTION_ACTIONS + u32::from(code + turned))?;
+        let action = word(program, program.at(REACTION_ACTIONS) + u32::from(code + turned))?;
         self.show_entry(program, action, strength)?;
-        world.effects.push(Effect::slide_dust(strength, self));
+        world.effects.push(Effect::slide_dust(program, strength, self));
         // The strongest hits to the head or the body make something jump.
         if strength == 2
             && code <= 2
@@ -372,7 +376,7 @@ impl Fighter {
             let variant = if code == 0 {
                 Some(number % 2)
             } else {
-                byte(program, BODY_EFFECTS + u32::from(number % 32))?.checked_sub(1)
+                byte(program, program.at(BODY_EFFECTS) + u32::from(number % 32))?.checked_sub(1)
             };
             if let Some(variant) = variant {
                 world.effects.put(place, Effect::piece(code + variant, self));
@@ -465,7 +469,7 @@ impl Fighter {
                 self.state = State::Hurt(HurtPhase::Recoil);
                 self.start_flight(&KNOCKED, !self.faces_right);
                 (self.wall_hit, self.wall_pause) = (false, 0);
-                self.recoil = AIR_RECOIL;
+                self.recoil = program.at(AIR_RECOIL);
                 if in_air {
                     self.set_pixel_y(self.pixel_y() + 16);
                 }
@@ -507,7 +511,7 @@ impl Fighter {
         if phase == HurtPhase::Start {
             self.state = State::Hurt(HurtPhase::Recoil);
             self.tumble_phase = 0;
-            self.recoil = AIR_RECOIL;
+            self.recoil = world.program.at(AIR_RECOIL);
             if self.impact.reaction == reaction::LAUNCHED {
                 self.velocity.0 = 0;
             }
@@ -529,8 +533,8 @@ impl Fighter {
         // The flames, and the palette of the dust.
         let burns = match self.impact.reaction {
             _ if thrown => None,
-            reaction::BURNED => Some((FLAMES, effects::FIRE_PALETTE)),
-            reaction::CRUSHED => Some((BLUE_FLAMES, effects::BLUE_FIRE_PALETTE)),
+            reaction::BURNED => Some((program.at(FLAMES), effects::FIRE_PALETTE)),
+            reaction::CRUSHED => Some((program.at(BLUE_FLAMES), effects::BLUE_FIRE_PALETTE)),
             _ => None,
         };
         // Only Dhalsim falls his own way.
@@ -593,7 +597,11 @@ impl Fighter {
                     if thrown {
                         self.take_throw_damage();
                     }
-                    world.effects.push(Effect::fall_dust(self, burns.map(|(_, palette)| palette)));
+                    world.effects.push(Effect::fall_dust(
+                        program,
+                        self,
+                        burns.map(|(_, palette)| palette),
+                    ));
                     world.sounds.push(orders::FALL);
                     if thrown && self.toss == Toss::Down {
                         world.shake_ground();
@@ -708,7 +716,7 @@ impl Fighter {
     fn decide_dizzy(&mut self, world: &mut World) -> Result<(), DataError> {
         if core::mem::take(&mut self.stunned) {
             self.dizzy = true;
-            let entry = DIZZY_TIMES + u32::from(world.rng.next() & 0x3E);
+            let entry = world.program.at(DIZZY_TIMES) + u32::from(world.rng.next() & 0x3E);
             self.dizzy_timer = word(world.program, entry)? as i16;
             let long = self.dizzy_timer >= LONG_DIZZINESS;
             for number in 0..3 {
@@ -750,7 +758,7 @@ impl Fighter {
     }
 
     fn draw_unthrowable(&mut self, world: &mut World) -> Result<(), DataError> {
-        let entry = UNTHROWABLE + u32::from(world.rng.next() % 32);
+        let entry = world.program.at(UNTHROWABLE) + u32::from(world.rng.next() % 32);
         self.unthrowable = byte(world.program, entry)?;
         Ok(())
     }

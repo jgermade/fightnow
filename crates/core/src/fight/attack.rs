@@ -10,17 +10,22 @@ use super::{
     motion::Buttons,
     score, word,
 };
-use crate::{DataError, boxes::BoxKind, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    boxes::BoxKind,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 /// Distances up to which each punch and each kick is a close one, one word per strength.
-const CLOSE_PUNCH: u32 = 0x3_2556;
-const CLOSE_KICK: u32 = 0x3_255C;
+const CLOSE_PUNCH: Table = Table(0x3_2556);
+const CLOSE_KICK: Table = Table(0x3_255C);
 /// Area for throwing: center and half size, for punches and then for kicks.
-const THROW_AREA: u32 = 0x3_25AE;
+const THROW_AREA: Table = Table(0x3_25AE);
 /// Size of each character for being thrown: 8 bytes per character.
 const BODY_SIZE: u32 = 0x3486 + 4;
 /// Displacements and poses of somebody held, by who holds and who is held.
-const HOLDS: u32 = 0x9_392C;
+const HOLDS: Table = Table(0x9_392C);
 /// Damage of the throws of Ryu and Ken, as an entry of the table of damage.
 const THROW_DAMAGE: u8 = 13;
 /// Which of 32 random numbers turn a punch into a fireball and not into a dragon punch.
@@ -207,7 +212,8 @@ impl Fighter {
     }
 
     pub(super) fn is_close(&self, world: &World) -> Result<bool, DataError> {
-        let table = if self.kick { CLOSE_KICK } else { CLOSE_PUNCH };
+        let table =
+            if self.kick { world.program.at(CLOSE_KICK) } else { world.program.at(CLOSE_PUNCH) };
         let limit = word(world.program, table + 2 * u32::from(self.strength))?;
         Ok(world.distance <= limit as i16)
     }
@@ -256,7 +262,7 @@ impl Fighter {
         if self.strength == 0 || !world.sideways() {
             return Ok(false);
         }
-        let area = THROW_AREA + if self.kick { 8 } else { 0 };
+        let area = world.program.at(THROW_AREA) + if self.kick { 8 } else { 0 };
         let area = |at: u32| word(world.program, area + 2 * at).map(|word| word as i16);
         let area = [area(0)?, area(1)?, area(2)?, area(3)?];
         let holds = self.grab(opponent, world.program, area, false)?;
@@ -480,7 +486,8 @@ impl Fighter {
         holder: &Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let table = HOLDS + u32::from(word(program, HOLDS + 2 * holder_index(holder))?);
+        let table = program.at(HOLDS)
+            + u32::from(word(program, program.at(HOLDS) + 2 * holder_index(holder))?);
         let table = table + u32::from(word(program, table + 2 * holder_index(self))?);
         let address = table + 4 * u32::from(holder.pose.hold);
         let [x, y, flags, variant] = program.bytes::<4>(address).ok_or(DataError { address })?;

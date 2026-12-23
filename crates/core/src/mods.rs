@@ -226,7 +226,10 @@ fn number(text: &str) -> Result<usize, String> {
 /// Where the colors of a character are in the fights, or those of an address.
 fn colors_at(place: &str) -> Result<usize, String> {
     match CHARACTERS.iter().position(|name| *name == place) {
-        Some(character) => Ok(palette::character_address(character as u32) as usize),
+        Some(character) => {
+            let (table, offset) = palette::of_character(character as u32);
+            Ok((table.0 + offset) as usize)
+        }
         None => number(place),
     }
 }

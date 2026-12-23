@@ -6,15 +6,19 @@ use super::{
     input,
     numbered::{Kit, RAPID_STEPS, Repeat},
 };
-use crate::{DataError, rom::Program, sound::orders};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+    sound::orders,
+};
 
 pub(super) const KIT: Kit = Kit {
-    animations: 0x6_C5AA,
-    attacks: 0x3_19B8,
+    animations: Table(0x6_C5AA),
+    attacks: Table(0x3_19B8),
     rush: [0x46, 0x48, 0x4A],
     rapid: [0x3E, 0x40, 0x42],
     charge_again: 70,
-    release_waits: 0x3_1596,
+    release_waits: Table(0x3_1596),
     presses: 10,
     hold_damage: [7, 10],
     victories: [0x76, 0x78],
@@ -42,7 +46,7 @@ const HEADBUTT_DISTANCE: u16 = 0x60;
 const BITE_AREA: Area = [-32, 53, 32, 16];
 const BITE_SOUND: u16 = 0x27;
 /// Displacements of who he bites.
-const BITE_HOLDS: u32 = 0x9_3974;
+const BITE_HOLDS: Table = Table(0x9_3974);
 
 impl Fighter {
     /// Starts what he does from near with the stick and a button, if there is something.
@@ -269,8 +273,8 @@ impl Fighter {
 
     /// Goes where the opponent is, and not the other way round (`0x313A2`).
     fn go_to_bitten(&mut self, program: &Program, opponent: &Fighter) -> Result<(), DataError> {
-        let list = BITE_HOLDS + 2 * u32::from(opponent.character.index);
-        let list = BITE_HOLDS + u32::from(super::word(program, list)?);
+        let list = program.at(BITE_HOLDS) + 2 * u32::from(opponent.character.index);
+        let list = program.at(BITE_HOLDS) + u32::from(super::word(program, list)?);
         let address = list + 4 * u32::from(self.pose.hold);
         let [x, y] = program.bytes::<2>(address).ok_or(DataError { address })?;
         self.set_pixel_x(opponent.pixel_x() - self.mirrored((x as i8).into()));

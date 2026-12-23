@@ -2,12 +2,16 @@
 //! player does well, and worse when the player loses (`0x413C`).
 
 use super::{Fight, Fighter, Outcome, Skill, cpu::byte, input, word};
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// Limits, by the setting of the machine and the opponents that have been beaten.
-const LIMITS: u32 = 0x9_9A48;
+const LIMITS: Table = Table(0x9_9A48);
 /// The difficulty of the scripts for each rank.
-const DIFFICULTIES: u32 = 0x4652;
+const DIFFICULTIES: Table = Table(0x4652);
 /// It goes up with the time (`0x419E`).
 const STEPS: u8 = 0xF0;
 const BY_TIME: u16 = 3;
@@ -17,18 +21,18 @@ const HIGHEST: u16 = 0xFF;
 const PRAISE: u16 = 8;
 
 /// What is looked at after a round: how much each count is worth, up to a number of them.
-const PRESSES: (u32, u32, u16) = (0x4220, 0x3D, 4);
-const WEAK_HITS: (u32, u32, u16) = (0x440A, 9, 0x20);
+const PRESSES: (Table, u32, u16) = (Table(0x4220), 0x3D, 4);
+const WEAK_HITS: (Table, u32, u16) = (Table(0x440A), 9, 0x20);
 /// By the time left, as two decimal digits, if the player wins and if they do not.
-const TIMES: [u32; 2] = [0x4512, 0x45B2];
+const TIMES: [Table; 2] = [Table(0x4512), Table(0x45B2)];
 /// By the health of the winner: from how much, and what it is worth for each one.
 const HEALTHS: [(i16, u16, u16); 4] = [(0x71, 4, 12), (0x51, 3, 9), (0x11, 1, 3), (i16::MIN, 3, 6)];
 /// After several draws.
-const DRAWS: (u32, u32, u16) = (0x43B0, 9, 0x30);
+const DRAWS: (Table, u32, u16) = (Table(0x43B0), 9, 0x30);
 /// When an opponent is beaten, one of these is taken away (`0x4414`).
-const RELIEF: u32 = 0x4442;
+const RELIEF: Table = Table(0x4442);
 /// When the player continues after losing, the next one of these is (`0x4266`). There are 16.
-const RELIEFS: u32 = 0x428A;
+const RELIEFS: Table = Table(0x428A);
 const LAST_RELIEF: u8 = 15;
 
 /// What a player has done that counts.
@@ -154,11 +158,11 @@ impl Rank {
 
     /// The one of the computer, from 0 to 31.
     pub fn difficulty(&self, program: &Program) -> Result<u8, DataError> {
-        byte(program, DIFFICULTIES + u32::from(self.points))
+        byte(program, program.at(DIFFICULTIES) + u32::from(self.points))
     }
 
     fn change(&mut self, program: &Program, change: i16) -> Result<(), DataError> {
-        let limits = LIMITS + 64 * u32::from(self.setting) + 4 * u32::from(self.beaten);
+        let limits = program.at(LIMITS) + 64 * u32::from(self.setting) + 4 * u32::from(self.beaten);
         let (least, most) = (word(program, limits)?, word(program, limits + 2)?);
         let points = self.points.saturating_add_signed(change).min(HIGHEST);
         self.points = points.max(least).min(most);
@@ -193,9 +197,13 @@ impl Rank {
         fight: &Fight,
         outcome: Outcome,
     ) -> Result<(), DataError> {
-        let look = |(table, number, most): (u32, u32, u16), count: u16| {
+        let look = |(table, number, most): (Table, u32, u16), count: u16| {
             let count = u32::from(count);
-            if count < number { byte(program, table + count).map(u16::from) } else { Ok(most) }
+            if count < number {
+                byte(program, program.at(table) + count).map(u16::from)
+            } else {
+                Ok(most)
+            }
         };
         let Tally { attacks, hits, weak_hits, .. } = core::mem::take(&mut self.tally);
         let presses = core::mem::take(&mut self.presses);
@@ -219,7 +227,8 @@ impl Rank {
         let wins = !winner.cpu.plays;
         let sign = if wins { 1 } else { -1 };
         let left = u32::from(fight.time_left());
-        let time = byte(program, TIMES[usize::from(!wins)] + 16 * (left / 10) + left % 10)?;
+        let time =
+            byte(program, program.at(TIMES[usize::from(!wins)]) + 16 * (left / 10) + left % 10)?;
         self.change(program, sign * i16::from(time))?;
         let found = HEALTHS.iter().find(|(least, ..)| winner.health >= *least);
         let (_, up, down) = found.copied().unwrap_or(HEALTHS[3]);
@@ -228,7 +237,7 @@ impl Rank {
 
     /// An opponent was beaten.
     fn beat(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
-        let relief = word(program, RELIEF + u32::from(rng.next() & 0x3E))?;
+        let relief = word(program, program.at(RELIEF) + u32::from(rng.next() & 0x3E))?;
         self.beaten = (self.beaten + 1).min(15);
         self.change(program, -(relief as i16))
     }
@@ -236,7 +245,7 @@ impl Rank {
     /// The player lost, and tries again.
     fn go_on(&mut self, program: &Program) -> Result<(), DataError> {
         // After the last one the original takes away whatever was left in a register.
-        let relief = byte(program, RELIEFS + u32::from(self.continues))?;
+        let relief = byte(program, program.at(RELIEFS) + u32::from(self.continues))?;
         self.continues = (self.continues + 1).min(LAST_RELIEF);
         self.change(program, -i16::from(relief))
     }
@@ -346,14 +355,14 @@ mod tests {
             data[at as usize..][..bytes.len()].copy_from_slice(bytes);
         };
         for (beaten, limits) in [[0, 56, 0, 80], [0, 60, 0, 90]].iter().enumerate() {
-            put(LIMITS + 3 * 64 + 4 * beaten as u32, limits);
+            put(LIMITS.0 + 3 * 64 + 4 * beaten as u32, limits);
         }
-        (0..=255).for_each(|points| put(DIFFICULTIES + points, &[points as u8 / 8]));
-        put(PRESSES.0 + 2, &[1]);
-        put(TIMES[0] + 0x50, &[5]);
-        put(TIMES[1] + 0x50, &[7]);
-        (0..32).for_each(|entry| put(RELIEF + 2 * entry, &[0, 2]));
-        put(RELIEFS, &[4, 6]);
+        (0..=255).for_each(|points| put(DIFFICULTIES.0 + points, &[points as u8 / 8]));
+        put(PRESSES.0.0 + 2, &[1]);
+        put(TIMES[0].0 + 0x50, &[5]);
+        put(TIMES[1].0 + 0x50, &[7]);
+        (0..32).for_each(|entry| put(RELIEF.0 + 2 * entry, &[0, 2]));
+        put(RELIEFS.0, &[4, 6]);
         Program::new(data)
     }
 

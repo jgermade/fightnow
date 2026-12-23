@@ -8,12 +8,13 @@ use super::{
     hurt::Toss,
     input,
 };
+use crate::rom::Table;
 use crate::{DataError, sound::orders};
 
 /// Steps that down has to be held.
 const CHARGE: u8 = 60;
 /// How many steps can pass from there to up, one of 32.
-const RELEASE_WAITS: u32 = 0x2_F0B0;
+const RELEASE_WAITS: Table = Table(0x2_F0B0);
 /// Steps from the start of an attack in which a special move can replace it.
 const CANCEL_STEPS: u8 = 5;
 
@@ -143,7 +144,7 @@ impl Fighter {
             }
             ChargePhase::Holding => charge.charge = ChargePhase::Idle,
             ChargePhase::Charged => {
-                let address = RELEASE_WAITS + u32::from(world.rng.next() % 32);
+                let address = program.at(RELEASE_WAITS) + u32::from(world.rng.next() % 32);
                 charge.wait = program.u8(address).ok_or(DataError { address })?;
                 charge.charge = ChargePhase::Released;
             }

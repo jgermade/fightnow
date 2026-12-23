@@ -6,7 +6,7 @@ use crate::{
     DataError,
     animation::Pose,
     fight::{Fight, effects::STAGE_END, score},
-    rom::Program,
+    rom::{Program, Table},
     sound::orders,
     sprite::{Drawn, Placement, Sprite},
     stage,
@@ -20,13 +20,13 @@ const PERFECT: u32 = 0x1D;
 
 /// The points for who breaks everything (`0x20E48`): how they look, what they are as an entry of the table
 /// of points, where they appear, where they go, and the velocities in each direction.
-const PRIZE: u32 = 0x2_116C;
+const PRIZE: Table = Table(0x2_116C);
 const PRIZE_POINTS: u32 = 0x16;
 const PRIZE_AT: (i16, i16) = (0xC0, 0x90);
 const PRIZE_TO: (i16, i16) = (0x4A, 0xE0);
 /// They end at this height.
 const PRIZE_END: i16 = 0xD0;
-pub(crate) const VELOCITIES: u32 = 0xC_FE74;
+pub(crate) const VELOCITIES: Table = Table(0xC_FE74);
 /// Steps until they move.
 const PRIZE_WAIT: u8 = 0x29;
 
@@ -247,7 +247,7 @@ impl Bonus {
                 } else {
                     let way = (u32::from(direction(counting.at, PRIZE_TO)) + 2) >> 2;
                     let velocity = |axis| {
-                        let raw = super::word(program, VELOCITIES + 4 * way + axis)?;
+                        let raw = super::word(program, program.at(VELOCITIES) + 4 * way + axis)?;
                         Ok::<_, DataError>(i32::from(raw as i16) << 8)
                     };
                     counting.at = fight.move_text(counting.place, (velocity(0)?, velocity(2)?));
@@ -287,7 +287,7 @@ impl Bonus {
     pub fn prize(&self, program: &Program) -> Result<Option<(u8, Drawn)>, DataError> {
         let prize = |counting: &&Counting| counting.is_prize && counting.age > 1;
         let Some(counting) = self.counting.as_ref().filter(prize) else { return Ok(None) };
-        let pose = Pose::read(program, PRIZE)?;
+        let pose = Pose::read(program, program.at(PRIZE))?;
         let sprite = Sprite::read(program, pose.sprite)?;
         let placement = Placement::screen(counting.at, (0, 0));
         Ok(Some((counting.place, sprite.draw(&pose, &placement))))

@@ -3,7 +3,11 @@
 //! Every direction that fits draws a random number: how long the next one can take.
 
 use super::{input, special::Special};
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    rng::Rng,
+    rom::{Program, Table},
+};
 
 /// Directions of a movement, its buttons, and where its waiting times are.
 struct Shape {
@@ -12,7 +16,7 @@ struct Shape {
     directions: [u16; 3],
     buttons: u16,
     /// Address of 32 waiting times.
-    waits: u32,
+    waits: Table,
 }
 
 /// In the order in which they are checked: hurricane kick, dragon punch and fireball.
@@ -21,19 +25,19 @@ const SHAPES: [Shape; 3] = [
         special: Special::HurricaneKick,
         directions: [4, 5, 1],
         buttons: input::KICKS,
-        waits: 0x3_2C58,
+        waits: Table(0x3_2C58),
     },
     Shape {
         special: Special::DragonPunch,
         directions: [2, 4, 6],
         buttons: input::PUNCHES,
-        waits: 0x3_2C7A,
+        waits: Table(0x3_2C7A),
     },
     Shape {
         special: Special::Fireball,
         directions: [4, 6, 2],
         buttons: input::PUNCHES,
-        waits: 0x3_2C38,
+        waits: Table(0x3_2C38),
     },
 ];
 /// Steps in which the button can come after the last direction.
@@ -95,7 +99,7 @@ pub(super) fn follow(
         }
         if motion.done < 2 {
             motion.done += 1;
-            let address = shape.waits + u32::from(rng.next() % 32);
+            let address = program.at(shape.waits) + u32::from(rng.next() % 32);
             motion.wait = program.u8(address).ok_or(DataError { address })?;
             continue;
         }

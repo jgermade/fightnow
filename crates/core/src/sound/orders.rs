@@ -1,10 +1,13 @@
 //! What the game can ask the sound board, and how it does it. The names are ours, given by the
 //! code that asks for each one.
-use crate::{DataError, rom::Program};
+use crate::{
+    DataError,
+    rom::{Program, Table},
+};
 
 /// By stage: the music, and the people when somebody has little health (`0x116BA`).
-const MUSIC: u32 = 0x6378;
-const CROWDS: u32 = 0x1_16BA;
+const MUSIC: Table = Table(0x6378);
+const CROWDS: Table = Table(0x1_16BA);
 
 fn of_stage(program: &Program, table: u32, stage: u32) -> Result<u16, DataError> {
     let address = table + 2 * stage;
@@ -13,12 +16,12 @@ fn of_stage(program: &Program, table: u32, stage: u32) -> Result<u16, DataError>
 
 /// Music of a stage.
 pub fn music(program: &Program, stage: u32) -> Result<u16, DataError> {
-    of_stage(program, MUSIC, stage)
+    of_stage(program, program.at(MUSIC), stage)
 }
 
 /// The people of a stage.
 pub(crate) fn crowd(program: &Program, stage: u32) -> Result<u16, DataError> {
-    of_stage(program, CROWDS, stage)
+    of_stage(program, program.at(CROWDS), stage)
 }
 
 /// The points are added to the score.
