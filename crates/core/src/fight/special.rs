@@ -76,8 +76,9 @@ impl Fighter {
         kind: Special,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
-        // Dhalsim does not stop.
-        if self.hitstop > 0 && !matches!(kind, Special::YogaFire | Special::YogaFlame) {
+        // Dhalsim does not stop, unless the computer plays with him.
+        let stops = self.cpu.plays || !matches!(kind, Special::YogaFire | Special::YogaFlame);
+        if self.hitstop > 0 && stops {
             self.hitstop -= 1;
             return Ok(());
         }
@@ -119,7 +120,7 @@ impl Fighter {
             _ => {
                 self.special_timer -= 1;
                 if self.special_timer == 0 {
-                    return self.start_standing(world, opponent);
+                    return self.finish_attack(world, opponent);
                 }
             }
         }
@@ -173,7 +174,7 @@ impl Fighter {
                     return Ok(());
                 }
             }
-            _ => return self.start_standing(world, opponent),
+            _ => return self.finish_attack(world, opponent),
         }
         self.advance_pose(world.program)
     }
@@ -220,12 +221,18 @@ impl Fighter {
                 }
                 self.x += self.special_velocity.0;
             }
+            SpecialPhase::Land => return self.finish_attack(world, opponent),
             _ => {
                 self.x += self.special_velocity.0;
                 self.move_up();
                 if self.touches_ground() {
                     let address = THROW_WAITS + u32::from(world.rng.next() % 16);
                     self.throw_wait = program.u8(address).ok_or(DataError { address })?;
+                    if self.cpu.plays {
+                        self.state = state(SpecialPhase::Land);
+                        self.airborne = false;
+                        return Ok(());
+                    }
                     return self.land_on_feet(world, opponent);
                 }
             }

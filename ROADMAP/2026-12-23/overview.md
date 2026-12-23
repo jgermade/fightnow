@@ -140,7 +140,8 @@ with Ryu against Ken.)*
 - [x] Remaining characters, one at a time, each validated, with their stages and music. (Guile and
       Blanka are done, and their stages. Zangief and Dhalsim are done, and their stages. Chun-Li is done, and her
       stage. E. Honda is done, and his stage, and those of Ryu and Ken.)
-- [ ] Bosses, AI and bonus stages.
+- [ ] Bosses, AI and bonus stages. (The AI plays with the eight characters, compared with MAME, but the
+      game does not offer it yet. See the [record](../../RECORD/2026-12-23.cpu-player.WIP.md).)
 - [ ] Title, character select, map, continue and endings.
 - [ ] Training mode and rollback netcode.
 

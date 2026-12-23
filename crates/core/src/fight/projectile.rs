@@ -114,6 +114,11 @@ impl Projectile {
         self.phase == Phase::Flying
     }
 
+    /// It flies, or it has just ended.
+    pub fn has_flown(&self) -> bool {
+        matches!(self.phase, Phase::Flying | Phase::Ending)
+    }
+
     /// It has moved in the last step. The others are not drawn.
     pub fn is_visible(&self) -> bool {
         self.visible

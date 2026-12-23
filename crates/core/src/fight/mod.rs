@@ -8,6 +8,7 @@ mod bath;
 mod bats;
 mod blanka;
 mod chun_li;
+mod cpu;
 mod crates;
 mod dhalsim;
 pub(crate) mod effects;
@@ -30,6 +31,7 @@ mod victory;
 mod zangief;
 
 pub use bath::{Droplet, Water};
+pub use cpu::Skill;
 pub use crates::Crate;
 pub(crate) use effects::Seen;
 pub use effects::{Effect, Layer};
@@ -47,6 +49,7 @@ use effects::{Effects, Kind, Surroundings};
 use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
+use push::Contact;
 
 use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked, stage};
 use alloc::vec::Vec;
@@ -115,8 +118,12 @@ struct World<'a> {
     opponent_pressed: u16,
     /// To the opponent, without the room that they take.
     distance: i16,
-    /// See [`Fight::touching`].
-    touching: bool,
+    /// The same for the opponent.
+    opponent_distance: i16,
+    /// Difference between the heights of both.
+    height: i16,
+    /// See [`Fight::contact`].
+    contact: &'a mut Contact,
     /// Somebody is holding the opponent.
     throwing: bool,
     /// See [`Fight::hold`].
@@ -134,6 +141,8 @@ struct World<'a> {
     outcome: Option<Outcome>,
     /// See [`Fight::is_time_over`].
     time_over: bool,
+    /// See [`Fight::time_left`].
+    time_left: u8,
     /// Left edge of the screen.
     camera_x: i16,
     /// See [`Fight::clock`].
@@ -317,8 +326,9 @@ pub struct Fight {
     health: [i16; 2],
     /// Distance from each player to the other in the last step that measured it.
     distance: [i16; 2],
-    /// The players were touching at the end of the last step.
-    touching: bool,
+    /// Difference of their heights, then.
+    height: i16,
+    contact: Contact,
     /// Steps left before the camera moves.
     camera_rest: u8,
     /// Steps left, after a throw, in which the players neither turn nor push each other.
@@ -372,7 +382,8 @@ impl Fight {
             stage_camera_y: 0,
             health: [Fighter::HEALTH; 2],
             distance: [0; 2],
-            touching: false,
+            height: 0,
+            contact: Contact::default(),
             camera_rest: 0,
             hold: 0,
             effects: Effects::new(places),
@@ -403,16 +414,9 @@ impl Fight {
         next.rest_camera();
         for (fighter, last) in next.fighters.iter_mut().zip(&self.fighters) {
             fighter.score = last.score;
+            fighter.cpu = last.cpu.for_next_round();
         }
-        next.rest_charges();
         next
-    }
-
-    /// Gets the charged move of E. Honda ready. In the first round nothing does it.
-    pub fn rest_charges(&mut self) {
-        for fighter in &mut self.fighters {
-            fighter.rest_charge();
-        }
     }
 
     /// In the rounds after the first one, the camera does not go to its place until some steps
@@ -576,12 +580,14 @@ impl Fight {
         self.slow_motion.frames
     }
 
-    /// Advances one step with the input words of both players.
+    /// Advances one step with the input words of both players. The computer does not read its own.
     pub fn step(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
+        let inputs = [0, 1].map(|i| if self.fighters[i].cpu.plays { 0 } else { inputs[i] });
         let before = [self.fighters[0].x, self.fighters[1].x];
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.count_standing_still(program, input, &mut self.rng)?;
             fighter.throw_wait = fighter.throw_wait.saturating_sub(1);
+            (fighter.last_y, fighter.first_y) = (fighter.first_y, fighter.y);
         }
         let buttons = [0, 1].map(|i| {
             let (held, last) = (inputs[i], self.fighters[i].last_input);
@@ -611,11 +617,12 @@ impl Fight {
         self.clock = self.clock.wrapping_add(1);
         for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
             self.slow_motion.expected |= fighter.slows_down && !asked;
+            fighter.lost_with_hit |= fighter.slows_down && fighter.health < 0;
             // It waits for the pause of the hit to end.
             if (fighter.hitstop == 0 || fighter.grip_ended)
                 && core::mem::take(&mut fighter.slows_down)
             {
-                self.slow_motion.start(fighter.health < 0);
+                self.slow_motion.start(core::mem::take(&mut fighter.lost_with_hit));
             }
         }
         let camera = self.camera;
@@ -634,7 +641,7 @@ impl Fight {
             self.shaken = shake(&mut self.quake, &mut self.camera);
         }
         self.stage_camera_y = self.camera.y;
-        self.sounds.start_last();
+        self.sounds.start_stage();
         let cheering = self.has_celebration();
         let scenery = match &mut self.scenery {
             Some(scenery) => scenery,
@@ -642,6 +649,7 @@ impl Fight {
         };
         let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
         scenery.step(program, cheering, shown)?;
+        self.sounds.end_stage();
         self.effects.step(effects::STAGE_END..u8::MAX, &around, &mut self.rng)?;
         if !quakes_first {
             self.shaken = shake(&mut self.quake, &mut self.camera);
@@ -665,10 +673,14 @@ impl Fight {
         }
         for i in 0..2 {
             let points = core::mem::take(&mut self.fighters[i].given_points);
-            score::add(&mut self.fighters[1 - i].score, points);
+            // The computer does not score.
+            if !self.fighters[1 - i].cpu.plays {
+                score::add(&mut self.fighters[1 - i].score, points);
+            }
         }
-        for (fighter, asked) in self.fighters.iter().zip(asked) {
+        for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
             self.slow_motion.expected |= fighter.slows_down && !asked;
+            fighter.lost_with_hit |= fighter.slows_down && fighter.health < 0;
         }
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
@@ -703,13 +715,14 @@ impl Fight {
         }
         if self.hold > 0 {
             self.hold -= 1;
-            self.touching = false;
+            self.contact.touching = false;
             return Ok(());
         }
         self.update_order();
-        self.update_sides();
-        let moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
-        self.touching = push::separate(program, &mut self.fighters, moved)?;
+        self.contact.moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
+        let [one, two] = &mut self.fighters;
+        self.contact.update_sides(one, two);
+        self.contact.separate(program, one, two)?;
         self.measure();
         Ok(())
     }
@@ -726,7 +739,9 @@ impl Fight {
             buttons: buttons[index],
             opponent_pressed: buttons[1 - index].pressed,
             distance: self.distance[index],
-            touching: self.touching,
+            opponent_distance: self.distance[1 - index],
+            height: self.height,
+            contact: &mut self.contact,
             throwing: self.fighters.iter().any(|fighter| fighter.grip != Grip::None),
             hold: &mut self.hold,
             effects: &mut self.effects,
@@ -736,6 +751,7 @@ impl Fight {
             waiting: self.waiting,
             outcome: self.outcome,
             time_over: self.time.ended,
+            time_left: self.time.seconds,
             camera_x: self.camera.x,
             clock: self.clock,
             slow_motion: self.slow_motion,
@@ -758,6 +774,7 @@ impl Fight {
         let [one, two] = &self.fighters;
         let distance = (one.pixel_x() - two.pixel_x()).abs();
         self.distance = [two, one].map(|other| (distance - other.character.half_width).max(0));
+        self.height = (one.pixel_y() - two.pixel_y()).abs();
     }
 
     /// Chooses who is drawn over the other one (`0x28566`).
@@ -772,16 +789,6 @@ impl Fight {
     /// The same during a throw (`0x3554`).
     fn order_held(&mut self, holder: usize) {
         self.first_in_front = self.fighters[1 - holder].held_in_front == (holder == 1);
-    }
-
-    /// Decides which way each player should face (`0x285C0`). Too close, nothing changes.
-    fn update_sides(&mut self) {
-        let [one, two] = &mut self.fighters;
-        let distance = two.pixel_x() - one.pixel_x();
-        if !(-0x18..=0x18).contains(&distance) {
-            one.opponent_at_right = distance > 0;
-            two.opponent_at_right = distance < 0;
-        }
     }
 }
 
@@ -881,12 +888,13 @@ mod tests {
 
     #[test]
     fn the_players_turn_only_when_far_enough() {
-        for (two, sides) in
+        for (x, sides) in
             [(625, [true, false]), (624, [true, false]), (576, [true, false]), (575, [false, true])]
         {
-            let mut fight = fight(600, two);
-            fight.update_sides();
-            assert_eq!(fight.fighters.map(|f| f.opponent_at_right), sides, "{two}");
+            let mut fight = fight(600, x);
+            let [one, two] = &mut fight.fighters;
+            fight.contact.update_sides(one, two);
+            assert_eq!(fight.fighters.map(|f| f.opponent_at_right), sides, "{x}");
         }
     }
 

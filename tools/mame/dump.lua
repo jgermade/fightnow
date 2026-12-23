@@ -211,7 +211,7 @@ if os.getenv("FN_STEPS") == "1" then
     "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "sounds", "stage" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
-      "projectile_pose", "projectile_timer", "score" }) do header[#header + 1] = "p" .. p .. "_" .. name end
+      "projectile_pose", "projectile_timer", "score", "computer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
   end
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
@@ -287,6 +287,10 @@ if os.getenv("FN_STEPS") == "1" then
       row[#row + 1] = string.format("%06x", flying and mem:read_u32(projectile + 0x1A) or 0)
       row[#row + 1] = flying and mem:read_u16(projectile + 0x18) or 0
       row[#row + 1] = string.format("%x", mem:read_u32(player + 0x29A))
+      -- Its difficulty and its set of scripts, if the computer plays.
+      local human = mem:read_u8(player + 0x28E) ~= 0
+      row[#row + 1] = human and "" or
+        string.format("%d:%d", mem:read_u16(0xFF89CE), mem:read_u8(player + 0x2A2) % 8)
     end
     steps:write(table.concat(row, ","), "\n")
   end))

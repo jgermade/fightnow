@@ -1,0 +1,153 @@
+//! What the attacks of the computer have in common. Each character has its own ones in the
+//! original too.
+
+mod blanka;
+mod chun_li;
+mod dhalsim;
+mod guile;
+mod honda;
+mod numbered;
+mod ryu;
+mod zangief;
+
+use super::{Fighter, World, draw_luck};
+use crate::{
+    DataError,
+    fight::{Attack, State, fighter::Style},
+};
+
+/// When an attack that can start again does it, by level.
+const REPEATS: u32 = 0x2_9FBE;
+
+impl Fighter {
+    /// Advances an attack from the ground (`0x2A8AC`).
+    pub(super) fn advance_cpu_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        kind: Attack,
+        started: bool,
+    ) -> Result<(), DataError> {
+        if (started || !self.character.style.is_numbered()) && self.hitstop > 0 {
+            self.hitstop -= 1;
+            self.feel_hit();
+            return Ok(());
+        }
+        match self.character.style {
+            Style::Blanka => self.blanka_cpu(world, opponent, kind, started),
+            Style::ChunLi => self.chun_li_cpu(world, opponent, kind, started),
+            Style::Guile => self.guile_cpu(world, opponent, kind, started),
+            Style::Honda => self.honda_cpu(world, opponent, kind, started),
+            Style::Ryu => self.ryu_cpu(world, opponent, kind, started),
+            Style::Dhalsim => self.dhalsim_cpu(world, opponent, kind, started),
+            Style::Zangief => self.zangief_cpu(world, opponent, kind, started),
+        }
+    }
+
+    /// Starts an attack in the air (`0x2A612`). A throw takes the place of the jump.
+    pub(super) fn start_in_air(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        match self.character.style {
+            Style::Blanka | Style::Honda => {
+                let button = self.asked_button();
+                self.start_button_in_air(world, button)
+            }
+            Style::Ryu => self.ryu_cpu_in_air(world),
+            Style::Guile => self.guile_cpu_in_air(world, opponent),
+            Style::ChunLi => self.chun_li_cpu_in_air(world, opponent),
+            Style::Dhalsim => self.dhalsim_cpu_in_air(world),
+            Style::Zangief => self.zangief_cpu_in_air(world),
+        }
+    }
+
+    /// The button of the attack that its orders ask for.
+    fn asked_button(&self) -> u32 {
+        let attack = self.cpu.plan.attack;
+        u32::from(attack.strength / 2) + if attack.kind != 0 { 3 } else { 0 }
+    }
+
+    /// The attack ended, so it goes on with the next order.
+    pub(in crate::fight) fn end_cpu_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.forget_attack();
+        if matches!(self.state, State::Attack { kind: Attack::Crouching, .. }) {
+            self.crouch_again(world, opponent)
+        } else {
+            self.stand_again(world, opponent)
+        }
+    }
+
+    /// The same, falling on its feet.
+    pub(in crate::fight) fn land_from_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.forget_attack();
+        self.prepare_landing(world, opponent)?;
+        self.move_cpu(world, opponent)
+    }
+
+    pub(in crate::fight) fn forget_attack(&mut self) {
+        self.cpu.plan.attacks = false;
+        self.cpu.plan.attack.repeats = false;
+        self.numbered.has_hit = false;
+    }
+
+    /// Whether the attack can hit again (`0x29F80`).
+    fn repeats(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<bool, DataError> {
+        let attack = &mut self.cpu.plan.attack;
+        if !attack.repeats || attack.times == 0 {
+            attack.repeats = false;
+            return Ok(false);
+        }
+        if !draw_luck(world.program, world.rng, REPEATS, self.level)? {
+            return Ok(false);
+        }
+        self.cpu.plan.attack.times -= 1;
+        opponent.hit_by = 0;
+        Ok(true)
+    }
+
+    /// Leaves an attack that can start again to do something else, if there is anything
+    /// (`0x2A224`).
+    fn leave_repeated(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if self.celebrate(world)? {
+            return Ok(true);
+        }
+        let turns = self.opponent_at_right != self.faces_right;
+        let copies = self.cpu.plan.copies_crouch();
+        if self.pose.crouched {
+            // The original forgets here that it wanted to turn.
+            if self.cpu.plan.jumps {
+                self.start_jump(world)?;
+            } else if !self.cpu.plan.crouches {
+                self.rise_cpu(world, opponent)?;
+            } else {
+                return Ok(false);
+            }
+        } else if turns {
+            self.start_turn(world, opponent)?;
+        } else if self.cpu.plan.crouches {
+            self.start_crouch(world, opponent)?;
+        } else if copies && opponent.pose.crouched {
+            self.cpu.plan.crouches = true;
+            self.start_crouch(world, opponent)?;
+        } else if self.cpu.plan.jumps {
+            self.start_jump(world)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+}

@@ -40,6 +40,7 @@ pub(crate) const THROW: u16 = 0x47;
 pub(crate) const WINNER_NAME: u16 = 0x52;
 /// ...and that they win.
 pub(crate) const WINS: u16 = 0x53;
+pub(crate) const LOSES: u16 = 0x54;
 /// A voice, for who wins a round without losing health (`0x2059C`).
 pub(crate) const PERFECT: u16 = 0x55;
 /// `FIGHT`.
@@ -104,12 +105,12 @@ impl Queue {
     }
 }
 
-/// The orders of a step. Some are asked for later than others that go behind them.
+/// The orders of a step. The texts ask for theirs later than others that go behind them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Asked {
     orders: alloc::vec::Vec<u16>,
-    /// How many there were before looking for hits.
-    before_last: usize,
+    /// How many there are before those of the stage, and before those of the hits.
+    before: (usize, usize),
 }
 
 impl Asked {
@@ -117,19 +118,26 @@ impl Asked {
         self.orders.push(order);
     }
 
-    /// Those of the stage and the hits go from here on.
-    pub fn start_last(&mut self) {
-        self.before_last = self.orders.len();
+    /// Those of the stage go from here on.
+    pub fn start_stage(&mut self) {
+        self.before = (self.orders.len(), self.orders.len());
     }
 
-    /// Adds one before those of the stage and the hits.
-    pub fn insert(&mut self, order: u16) {
-        self.orders.insert(self.before_last, order);
-        self.before_last += 1;
+    /// Those of the hits go from here on.
+    pub fn end_stage(&mut self) {
+        self.before.1 = self.orders.len();
+    }
+
+    /// Adds one before those of the hits, and also of the stage or not.
+    pub fn insert(&mut self, order: u16, before_stage: bool) {
+        let (stage, hits) = &mut self.before;
+        self.orders.insert(if before_stage { *stage } else { *hits }, order);
+        *stage += usize::from(before_stage);
+        *hits += 1;
     }
 
     pub fn take(&mut self) -> alloc::vec::Vec<u16> {
-        self.before_last = 0;
+        self.before = (0, 0);
         core::mem::take(&mut self.orders)
     }
 }
@@ -160,14 +168,18 @@ mod tests {
     }
 
     #[test]
-    fn some_orders_go_last() {
+    fn the_texts_go_before_the_hits() {
         let mut asked = Asked::default();
         asked.push(1);
-        asked.start_last();
+        asked.start_stage();
         asked.push(4);
-        asked.insert(2);
-        asked.insert(3);
-        assert_eq!(asked.take(), [1, 2, 3, 4]);
+        asked.end_stage();
+        asked.push(7);
+        asked.insert(5, false);
+        asked.insert(2, true);
+        asked.insert(6, false);
+        asked.insert(3, true);
+        assert_eq!(asked.take(), [1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(asked.take(), []);
     }
 }

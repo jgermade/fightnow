@@ -7,7 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
-    fight::{Fight, Fighter, Outcome, score},
+    fight::{Fight, Fighter, Outcome, effects::STAGE_END, score},
     rom::Program,
     sound::orders::{self, Asked},
     sprite::{Drawn, Placement, Sprite},
@@ -45,6 +45,7 @@ const CLOCK_Y: u16 = 0xD0;
 /// Palettes: of the texts, of those that blink and of the bars. The bar of the first player is flipped.
 const TEXT: u16 = 0xD;
 const BLINK: u16 = 0xE;
+const LOSE_BLINK: u16 = 0xF;
 const BAR: u16 = 0xC;
 const FLIPPED: u16 = 0x20;
 
@@ -92,8 +93,10 @@ const LAST_ROUND: u8 = 9;
 const FIGHT: u32 = 0x1_B036;
 const BANNER_AT: (i16, i16) = (0xC0, 0x90);
 const CLOSED: i16 = -16;
-/// Poses of the winners, by character (`0x227D8`).
+/// Poses of the winners, by character, and of what is said to who plays alone (`0x227D8`).
 const WINNERS: u32 = 0x2_28AE;
+const YOU_WIN: u32 = 8;
+const YOU_LOSE: u32 = 9;
 const WINNER_AT: (i16, i16) = (0xC0, 0xA0);
 /// What the tallies are made of (`0x204DC`).
 const TALLY_X: i16 = 0xD8;
@@ -325,11 +328,14 @@ impl Banner {
                 BannerPhase::Opening { fight: false }
             }
             BannerPhase::Opening { fight } if self.spread == 0 => {
-                sounds.insert(match (fight, last) {
-                    (true, _) => orders::FIGHT,
-                    (_, true) => orders::FINAL,
-                    (_, false) => orders::ROUND,
-                });
+                sounds.insert(
+                    match (fight, last) {
+                        (true, _) => orders::FIGHT,
+                        (_, true) => orders::FINAL,
+                        (_, false) => orders::ROUND,
+                    },
+                    false,
+                );
                 BannerPhase::Waiting { fight, steps: if fight { 50 } else { 40 + 30 } }
             }
             BannerPhase::Opening { .. } => {
@@ -346,7 +352,7 @@ impl Banner {
             BannerPhase::Waiting { fight, steps } => {
                 if !fight && steps == 31 {
                     let number = orders::FIRST_ROUND + u16::from(round);
-                    sounds.insert(if last { orders::ROUND } else { number });
+                    sounds.insert(if last { orders::ROUND } else { number }, false);
                 }
                 BannerPhase::Waiting { fight, steps: steps - 1 }
             }
@@ -397,7 +403,7 @@ impl Sign {
             // They are not compared in the same way.
             SignPhase::Still if health[0] < LOW_HEALTH || health[1] <= LOW_HEALTH => {
                 self.phase = SignPhase::Blinking;
-                sounds.insert(orders::crowd(program, stage)?);
+                sounds.insert(orders::crowd(program, stage)?, false);
             }
             SignPhase::Blinking => {
                 self.timer -= 1;
@@ -453,6 +459,8 @@ struct Winner {
     /// See [`Fight::effects`].
     place: u8,
     pose: Pose,
+    /// The computer won.
+    lost: bool,
     blink: bool,
     timer: u8,
     /// It is not drawn in its first step.
@@ -645,11 +653,19 @@ impl Hud {
             Ending::TimeOver(frames) => Ending::TimeOver(frames - 1),
             Ending::Result => match outcome {
                 Some(Outcome::Winner(winner)) => {
-                    let character = fight.fighters[usize::from(winner)].character.index;
-                    let pose = Pose::read(program, entry(program, WINNERS, character.into())?)?;
+                    let lost = fight.fighters[usize::from(winner)].computer().is_some();
+                    let text = if lost {
+                        YOU_LOSE
+                    } else if fight.fighters.iter().any(|fighter| fighter.computer().is_some()) {
+                        YOU_WIN
+                    } else {
+                        fight.fighters[usize::from(winner)].character.index.into()
+                    };
+                    let pose = Pose::read(program, entry(program, WINNERS, text)?)?;
                     let place = fight.take_place().unwrap_or_default();
                     fight.sounds.push(orders::FADE);
-                    self.winner = Some(Winner { place, pose, blink: false, timer: 4, steps: 0 });
+                    self.winner =
+                        Some(Winner { place, pose, lost, blink: false, timer: 4, steps: 0 });
                     Ending::Announced(60)
                 }
                 _ => {
@@ -666,6 +682,11 @@ impl Hud {
             Ending::Announced(1) => {
                 if let Some(winner) = self.winner.take() {
                     fight.leave_place(winner.place);
+                    if winner.lost {
+                        // The computer does not count its points.
+                        self.ending = Ending::After(181);
+                        return Ok(());
+                    }
                 }
                 Ending::Before { tally: 0, frames: 4 }
             }
@@ -720,8 +741,14 @@ impl Hud {
         }
         if let Some(winner) = &mut self.winner {
             if let 0 | 10 = winner.steps {
-                let name = winner.steps == 0;
-                fight.sounds.insert(if name { orders::WINNER_NAME } else { orders::WINS });
+                fight.sounds.insert(
+                    match winner.steps {
+                        0 => orders::WINNER_NAME,
+                        _ if winner.lost => orders::LOSES,
+                        _ => orders::WINS,
+                    },
+                    winner.place < STAGE_END,
+                );
             }
             if winner.steps > 0 {
                 winner.timer -= 1;
@@ -746,7 +773,7 @@ impl Hud {
                 tally.left = match tally.kind {
                     0 => time.into(),
                     1 if fighter.health >= Fighter::HEALTH => {
-                        fight.sounds.insert(orders::PERFECT);
+                        fight.sounds.insert(orders::PERFECT, tally.place < STAGE_END);
                         PERFECT
                     }
                     1 => fighter.health.max(0) as u16,
@@ -760,7 +787,7 @@ impl Hud {
                 // The noise does not keep up with them.
                 if clock.is_multiple_of(4) && self.heard != self.total {
                     self.heard = self.total;
-                    fight.sounds.insert(orders::POINTS);
+                    fight.sounds.insert(orders::POINTS, tally.place < STAGE_END);
                 }
             } else if self.counting && tally.left > 0 {
                 tally.left -= 1;
@@ -827,7 +854,7 @@ impl Hud {
         let Some(winner) = self.winner.as_ref().filter(|winner| winner.steps > 1) else {
             return Ok(None);
         };
-        let palette = winner.blink.then_some(BLINK);
+        let palette = winner.blink.then_some(if winner.lost { LOSE_BLINK } else { BLINK });
         let placement = Placement { palette, ..Placement::screen(WINNER_AT, (0, 0)) };
         let sprite = Sprite::read(program, winner.pose.sprite)?;
         Ok(Some((winner.place, sprite.draw(&winner.pose, &placement))))
@@ -857,7 +884,7 @@ impl Hud {
 mod tests {
     use super::*;
     use crate::{
-        fight::{KEN, RYU},
+        fight::{KEN, RYU, Skill},
         rng::Rng,
     };
 
@@ -1052,6 +1079,27 @@ mod tests {
         let zero = LARGE_DIGITS;
         assert_eq!(codes(&tallies[0].1.objects), [zero + 9, zero + 9, zero, zero]);
         assert_eq!(codes(&tallies[2].1.objects), [zero + 3, zero + 9, zero + 9, zero, zero]);
+    }
+
+    #[test]
+    fn nothing_is_counted_when_the_computer_wins() {
+        let program = program();
+        let (mut fight, mut hud) = start(&program);
+        fight.fighters[1].give_to_computer(Skill { difficulty: 5, set: 0 });
+        hud.banner = None;
+        fight.wins = [0, 1];
+        fight.end_now(Outcome::Winner(1));
+        let mut frames = 0;
+        while !hud.has_ended() {
+            hud.frame(&program, &mut fight).unwrap();
+            hud.step(&program, &mut fight).unwrap();
+            frames += 1;
+            assert_eq!(hud.tallies(&program).unwrap().len(), 0);
+        }
+        let sounds = fight.take_sounds();
+        let count = |order| sounds.iter().filter(|other| **other == order).count();
+        assert_eq!([orders::WINNER_NAME, orders::WINS, orders::LOSES].map(count), [1, 0, 1]);
+        assert_eq!(frames, 63 + 181);
     }
 
     #[test]

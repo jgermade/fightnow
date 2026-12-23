@@ -27,26 +27,26 @@ const LIGHTNING_LEFT: [u8; 3] = [0, 5, 10];
 const LUCKY_LIGHTNING: u32 = 0x5BB1_654A;
 
 /// Distances up to which each attack is the close one, by strength.
-const CLOSE_PUNCH: [u16; 3] = [0x15, 0x24, 0x29];
-const CLOSE_KICK: [u16; 3] = [0x24, 0x29, 0x29];
-const THROW_DISTANCE: u16 = 0x23;
-const THROW_AREA: Area = [-32, 53, 32, 16];
+pub(super) const CLOSE_PUNCH: [u16; 3] = [0x15, 0x24, 0x29];
+pub(super) const CLOSE_KICK: [u16; 3] = [0x24, 0x29, 0x29];
+pub(super) const THROW_DISTANCE: u16 = 0x23;
+pub(super) const THROW_AREA: Area = [-32, 53, 32, 16];
 /// By strength.
-const AIR_THROW_AREAS: [Area; 2] = [[-30, 56, 53, 46], [-30, 56, 37, 36]];
+pub(super) const AIR_THROW_AREAS: [Area; 2] = [[-30, 56, 53, 46], [-30, 56, 37, 36]];
 /// How far from the floor those can be.
-const AIR_THROW_HEIGHT: u16 = 0x30;
+pub(super) const AIR_THROW_HEIGHT: u16 = 0x30;
 /// Entries of the table of damage.
 const THROW_DAMAGE: u8 = 13;
-const AIR_THROW_DAMAGE: u8 = 14;
-const THROW_SOUND: u16 = 0x48;
+pub(super) const AIR_THROW_DAMAGE: u8 = 14;
+pub(super) const THROW_SOUND: u16 = 0x48;
 /// Steps that she stays still after a throw.
 const THROW_WAIT: u8 = 10;
-const AIR_THROW_PAUSE: u8 = 12;
+pub(super) const AIR_THROW_PAUSE: u8 = 12;
 
 /// Speed and its loss after jumping on somebody or on the edge of the screen.
-const REBOUND: ((i16, i16), (i16, i16)) = ((0x400, 0x600), (5, 0x48));
+pub(super) const REBOUND: ((i16, i16), (i16, i16)) = ((0x400, 0x600), (5, 0x48));
 /// Near the edges she goes to the other side.
-const EDGES: (i16, i16) = (0x60, 0x120);
+pub(super) const EDGES: (i16, i16) = (0x60, 0x120);
 /// For jumping on the edge: height, steps there, and steps until the next time.
 const WALL_HEIGHT: i16 = 0x68;
 const WALL_STEPS: u8 = 6;
@@ -60,14 +60,14 @@ const SPIN_POSES: [(u16, u16, u8); 3] =
 const SPIN_FASTEST: u16 = 0x100;
 const SPIN_END: u8 = 12;
 const SPIN_FALL: (i16, i16) = (-0x400, -0x60);
-const SPIN_SHOUT: u16 = 0x73;
+pub(super) const SPIN_SHOUT: u16 = 0x73;
 
 /// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
 const SECOND_POSE: [u16; 2] = [0x1044, 0xEFBB];
 
 /// Actions that are not at the same place as those of Ryu.
 #[derive(Clone, Copy)]
-enum ChunLiAction {
+pub(super) enum ChunLiAction {
     WallJump = 38,
     LeaveWall = 39,
     /// Two variants.
@@ -91,10 +91,10 @@ pub(super) struct ChunLi {
     /// Steps left in which a special move can start.
     window: u8,
     /// Part of the special move, or of a throw.
-    phase: u8,
-    timer: i8,
+    pub(super) phase: u8,
+    pub(super) timer: i8,
     /// Which lightning kick.
-    strength: u8,
+    pub(super) strength: u8,
     /// The spinning kick: variant, steps left of it, and 256 times the steps of each one.
     turn: u8,
     turn_left: u8,
@@ -370,7 +370,7 @@ impl Fighter {
     }
 
     /// The throws on the ground (`0x2F7B8`).
-    fn advance_chun_li_throw(
+    pub(super) fn advance_chun_li_throw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -400,7 +400,7 @@ impl Fighter {
             ThrowPhase::End => {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
-                    return self.start_standing(world, opponent);
+                    return self.finish_attack(world, opponent);
                 }
                 Ok(())
             }
@@ -490,7 +490,7 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
-    fn turn_back(&mut self) {
+    pub(super) fn turn_back(&mut self) {
         self.velocity.0 = -self.velocity.0;
         self.deceleration.0 = -self.deceleration.0;
     }
@@ -503,7 +503,8 @@ impl Fighter {
         }
         let (Some(wall), true) = (self.wall, self.pixel_y() >= WALL_HEIGHT) else { return Ok(()) };
         let away = if wall == Wall::Right { input::LEFT } else { input::RIGHT };
-        if self.velocity.0 == 0 || world.buttons.held & away == 0 {
+        let asks = self.cpu.plays || world.buttons.held & away != 0;
+        if self.velocity.0 == 0 || !asks {
             return Ok(());
         }
         self.faces_right = wall == Wall::Right;
@@ -546,7 +547,10 @@ impl Fighter {
                     (self.velocity, self.deceleration) = (SPIN_SPEED.0, (0, SPIN_SPEED.1));
                     self.velocity.0 = self.mirrored(-self.velocity.0);
                     self.airborne = true;
-                    world.sounds.push(SPIN_SHOUT);
+                    // The computer shouts before.
+                    if !self.cpu.plays {
+                        world.sounds.push(SPIN_SHOUT);
+                    }
                 }
                 self.advance_pose(program)
             }
@@ -595,7 +599,7 @@ impl Fighter {
             _ if self.animation_ended() => {
                 world.sounds.push(orders::LAND);
                 self.airborne = false;
-                self.start_standing(world, opponent)
+                self.finish_attack(world, opponent)
             }
             _ => self.advance_pose(program),
         }
@@ -637,6 +641,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.lightning_cpu(world, opponent);
+        }
         let program = world.program;
         let ends = self.pose.flags >> 8 != 0;
         match self.chun_li.phase {

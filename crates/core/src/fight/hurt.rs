@@ -396,7 +396,9 @@ impl Fighter {
         if push < 0 {
             self.untouchable = false;
             self.shaking = 0;
-            return if self.pose.guard != 0 {
+            return if self.pose.guard != 0 && self.cpu.plays {
+                self.resume_guard(world, opponent)
+            } else if self.pose.guard != 0 {
                 self.state = State::Guard { crouching: self.pose.crouched, ending: false };
                 Ok(())
             } else if self.pose.crouched {
@@ -420,8 +422,16 @@ impl Fighter {
         }
         if matches!(self.impact.reaction, reaction::GUARD | reaction::GUARD_LOW) {
             // The stick can change how the player guards.
-            let action = if world.down() { Action::GuardLowHit } else { Action::GuardHit };
-            self.show(program, action, 0)?;
+            let action = if self.cpu.plays {
+                self.choose_guard(opponent)
+            } else if world.down() {
+                Some(Action::GuardLowHit)
+            } else {
+                Some(Action::GuardHit)
+            };
+            if let Some(action) = action {
+                self.show(program, action, 0)?;
+            }
         }
         self.advance_pose(program)
     }
@@ -752,7 +762,10 @@ impl Fighter {
         self.advance_pose(program)?;
         if self.dizzy_timer != 0 {
             let buttons = world.buttons;
-            if self.last_input & input::DIRECTIONS == 0 && buttons.pressed & input::DIRECTIONS != 0
+            if self.cpu.plays {
+                self.shaken += self.shake_off(world)?;
+            } else if self.last_input & input::DIRECTIONS == 0
+                && buttons.pressed & input::DIRECTIONS != 0
             {
                 self.shaken += 2;
             }

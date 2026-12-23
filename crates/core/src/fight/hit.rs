@@ -140,7 +140,8 @@ pub(super) fn test(
         return Ok(None);
     };
     let shocks = matches!(effect.reaction, 0x16 | reaction::SHOCKED);
-    if victim.untouchable || effect.id == victim.hit_by || shocks && victim.shock_wait > 0 {
+    let untouchable = victim.untouchable || victim.cpu.untouchable || victim.cpu.unhittable > 0;
+    if untouchable || effect.id == victim.hit_by || shocks && victim.shock_wait > 0 {
         return Ok(None);
     }
     let striker = Striker { level: attacker.level, health: attacker.health as u16 };
@@ -190,7 +191,7 @@ pub(super) fn test_projectile(
     };
     // It does not look at who threw it.
     let striker = Striker { level: 0, health: 0x100 };
-    if victim.untouchable {
+    if victim.untouchable || victim.cpu.untouchable || victim.cpu.unhittable > 0 {
         return Ok(None);
     }
     let attack = (projectile.anchor(), attack);
@@ -327,7 +328,8 @@ fn guard(
     victim: &Fighter,
     rng: &mut Rng,
 ) -> Result<Guard, DataError> {
-    let ready = !victim.airborne
+    let ready = !victim.cpu.plays
+        && !victim.airborne
         && !matches!(victim.state, State::Hurt(_) | State::Thrown(_))
         && !victim.blocked
         && victim.health >= 0

@@ -3,6 +3,7 @@
 use super::{
     World,
     chun_li::ChunLi,
+    cpu::Cpu,
     dhalsim::Dhalsim,
     guile::Charge,
     hit::Anchor,
@@ -17,7 +18,7 @@ use super::{
 use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders};
 
 /// Walking speeds: 16 bytes per character.
-const WALK_TABLE: u32 = 0x2_D1E6;
+pub(super) const WALK_TABLE: u32 = 0x2_D1E6;
 /// Jumps: 4 per character, 8 bytes each.
 const JUMP_TABLE: u32 = 0x2_D066;
 /// How a player falls from the height where a hit left them.
@@ -295,6 +296,12 @@ pub enum JumpPhase {
     Landing(u8),
 }
 
+impl JumpPhase {
+    pub(super) fn is_in_air(self) -> bool {
+        matches!(self, Self::Air | Self::Attack | Self::Wall(_))
+    }
+}
+
 /// Parts of the time in which a player cannot move after a hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HurtPhase {
@@ -385,6 +392,8 @@ pub struct Fighter {
     pub(super) hit_from_far: bool,
     /// Slow motion starts after the pause of the last hit.
     pub(super) slows_down: bool,
+    /// That hit left no health. Somebody who has already won gets it back later.
+    pub(super) lost_with_hit: bool,
     /// Without that pause, because it was a throw.
     pub(super) grip_ended: bool,
     /// Their part of the scene after a round is over.
@@ -469,11 +478,17 @@ pub struct Fighter {
     /// Steps on the floor or before a bounce.
     pub(super) down_timer: u8,
     /// Stick, as [`read_direction`](Self::read_direction) leaves it.
-    direction: u8,
+    pub(super) direction: u8,
     /// The direction that the animation shows.
-    shown_direction: u8,
+    pub(super) shown_direction: u8,
     motions: [Motion; 3],
     still_timer: u8,
+    /// Whether they have stood still for long enough for the computer to notice it.
+    pub(super) stands_still: bool,
+    /// Heights at the start of this step and of the one before.
+    pub(super) first_y: i32,
+    pub(super) last_y: i32,
+    pub(super) cpu: Cpu,
     /// Input of the last step. Buttons are pressed or released since then.
     pub last_input: u16,
 }
@@ -511,6 +526,7 @@ impl Fighter {
             hit_to_right: false,
             hit_from_far: false,
             slows_down: false,
+            lost_with_hit: false,
             grip_ended: false,
             scene_ended: false,
             hit_by: 0,
@@ -562,6 +578,10 @@ impl Fighter {
             shown_direction: 2,
             motions: [Motion::default(); 3],
             still_timer: 0,
+            stands_still: false,
+            first_y: 0,
+            last_y: 0,
+            cpu: Cpu::default(),
             last_input: 0,
         }
     }
@@ -608,8 +628,7 @@ impl Fighter {
         if self.faces_right { -value } else { value }
     }
 
-    /// Draws a random number from time to time while the player does not walk (`0x28750`). Its
-    /// result is only for the computer player.
+    /// Draws a random number from time to time while the player does not walk (`0x28750`).
     pub(super) fn count_standing_still(
         &mut self,
         program: &Program,
@@ -620,9 +639,10 @@ impl Fighter {
         let up = held & input::UP != 0;
         let sideways = held & (input::LEFT | input::RIGHT) != 0;
         if self.pixel_y() != Self::GROUND || (!down && (up || (sideways && self.wall.is_none()))) {
-            self.still_timer = 0;
+            (self.still_timer, self.stands_still) = (0, false);
             return Ok(());
         }
+        self.stands_still |= self.still_timer == 1;
         self.still_timer = self.still_timer.saturating_sub(1);
         if self.still_timer == 0 {
             let address = STILL_TABLE + u32::from(rng.next() % 16);
@@ -637,6 +657,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.step_cpu(world, opponent);
+        }
         if let State::Defeated(phase) = self.state {
             return self.advance_defeat(world, phase);
         }
@@ -714,7 +737,8 @@ impl Fighter {
 
     /// A special move could start (`0x2E4A`).
     pub(super) fn is_free(&self, world: &World) -> bool {
-        world.outcome.is_none()
+        !self.cpu.plays
+            && world.outcome.is_none()
             && !world.waiting
             && !self.airborne
             && !world.throwing
@@ -750,6 +774,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.resume_standing(world, opponent);
+        }
         self.state = State::Stand;
         self.attacking = false;
         self.airborne = false;
@@ -760,7 +787,7 @@ impl Fighter {
         self.stand(world, opponent)
     }
 
-    fn show_standing(&mut self, world: &World) -> Result<(), DataError> {
+    pub(super) fn show_standing(&mut self, world: &World) -> Result<(), DataError> {
         self.show(world.program, Action::Stand, self.relative_direction())
     }
 
@@ -850,6 +877,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.resume_crouching(world, opponent);
+        }
         self.attacking = false;
         self.state = State::Crouch { rising: false };
         self.show(world.program, Action::Crouch, 2)?;
@@ -1007,8 +1037,13 @@ impl Fighter {
 
     /// Prepares a jump (`0x2D008`).
     pub(super) fn jump(&mut self, world: &World) -> Result<(), DataError> {
-        self.state = State::Jump(JumpPhase::Start);
         self.read_direction(world.buttons.held);
+        self.jump_to(world)
+    }
+
+    /// The same, once the direction is known.
+    pub(super) fn jump_to(&mut self, world: &World) -> Result<(), DataError> {
+        self.state = State::Jump(JumpPhase::Start);
         let variant = self.relative_direction();
         let entry = 32 * u32::from(self.character.index) + 8 * u32::from(variant);
         let value = |at| word(world.program, JUMP_TABLE + entry + at).map(|word| word as i16);
@@ -1071,6 +1106,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.resume_landing(world, opponent);
+        }
         self.attacking = false;
         self.airborne = false;
         world.sounds.push(orders::LAND);
@@ -1164,7 +1202,7 @@ impl Fighter {
     }
 
     /// The direction as variant of an animation: 0 forward, 1 back, 2 and 3 none.
-    fn relative_direction(&self) -> u8 {
+    pub(super) fn relative_direction(&self) -> u8 {
         self.direction ^ u8::from(self.faces_right)
     }
 
@@ -1210,7 +1248,11 @@ impl Fighter {
     }
 
     /// Changes to the matching pose of another animation, without starting its time again.
-    fn continue_as(&mut self, program: &Program, action: Action) -> Result<(), DataError> {
+    pub(super) fn continue_as(
+        &mut self,
+        program: &Program,
+        action: Action,
+    ) -> Result<(), DataError> {
         let timer = self.timer;
         self.show(program, action, self.pose_mark())?;
         self.timer = timer;

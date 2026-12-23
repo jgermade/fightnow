@@ -21,7 +21,9 @@ compare() {
   FN_STEPS=1 "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out"
   "$root/tools/check_steps.py" "$out"
   case $name in
-    ryu-* | guile-* | blanka-* | honda-* | chun-li-* | zangief-* | dhalsim-* | move-* | fight-* | special-* | rounds-*) "$viewer" steps "$rom" "$out.steps" ;;
+    cpu-* | ryu-* | ken-* | guile-* | blanka-* | honda-* | chun-li-* | zangief-* | dhalsim-* |\
+      move-* | fight-* | special-* | rounds-*) "$viewer" steps "$rom" "$out.steps" ;;
+    *) echo "The simulation is not compared with scripts of this name." && return 1 ;;
   esac
   if [[ $name == ryu-jump-hadouken ]]; then
     "$root/tools/check_motion.py" "$rom" "$out.steps"

@@ -1,0 +1,465 @@
+//! What the computer does from each state (`0x29EC4`). It is as [`Fighter::step`], but instead of
+//! at the buttons it looks at what its orders ask for.
+
+use super::{Fighter, World};
+use crate::{
+    DataError,
+    fight::{
+        Attack, JumpPhase, State,
+        fighter::{Action, Style, WALK_TABLE},
+        word,
+    },
+    sound::orders,
+};
+
+/// Under this height, the opponent does not count as jumping.
+const LOW: i16 = 0x38;
+/// Steps after a jump before it can walk.
+const LANDING: u8 = 7;
+/// Pose of the crouch from which nobody gets up yet.
+const ALREADY_DOWN: u8 = 2;
+
+impl Fighter {
+    /// Advances one step of the states that are not an attack or its consequences.
+    pub(super) fn move_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        match self.state {
+            State::Ready => {
+                self.state = State::Stand;
+                self.airborne = false;
+                self.show_standing(world)?;
+                self.stand_cpu(world, opponent)
+            }
+            State::Stand => self.stand_cpu(world, opponent),
+            State::Crouch { rising } => self.crouch_cpu(world, opponent, rising),
+            State::Jump(phase) => self.jump_cpu(world, opponent, phase),
+            State::Turn { crouching } => self.turn_cpu(world, opponent, crouching),
+            State::Guard { crouching, ending } => {
+                self.guard_cpu(world, opponent, crouching, ending)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Stops what it was doing and stands, without moving yet (`0x2A03E`).
+    pub(super) fn prepare_standing(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        world.contact.face(self, opponent);
+        self.direction |= 2;
+        self.shown_direction = self.direction;
+        self.attacking = false;
+        self.state = State::Ready;
+        world.contact.separate_from(world.program, self, opponent)
+    }
+
+    /// The same, crouching (`0x2A09E`).
+    pub(super) fn prepare_crouching(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        world.contact.face(self, opponent);
+        self.attacking = false;
+        self.state = State::Crouch { rising: false };
+        self.show(world.program, Action::Crouch, 2)?;
+        world.contact.separate_from(world.program, self, opponent)
+    }
+
+    /// The same, after falling on its feet (`0x2A176`).
+    pub(super) fn prepare_landing(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        world.contact.face(self, opponent);
+        self.attacking = false;
+        self.airborne = false;
+        self.state = State::Jump(JumpPhase::Landing(LANDING));
+        world.sounds.push(orders::LAND);
+        self.show(world.program, Action::Land, 0)?;
+        world.contact.separate_from(world.program, self, opponent)
+    }
+
+    pub(in crate::fight) fn stand_again(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.prepare_standing(world, opponent)?;
+        self.move_cpu(world, opponent)
+    }
+
+    pub(in crate::fight) fn crouch_again(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.prepare_crouching(world, opponent)?;
+        self.move_cpu(world, opponent)
+    }
+
+    fn stand_cpu(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        self.direction = self.cpu.plan.walk;
+        if self.celebrate(world)? {
+            return Ok(());
+        } else if self.opponent_at_right != self.faces_right {
+            return self.start_turn(world, opponent);
+        } else if self.cpu.plan.crouches {
+            return self.start_crouch(world, opponent);
+        } else if self.has_to_react() {
+            return self.react(world, opponent);
+        } else if self.cpu.plan.attacks {
+            self.start_asked(false);
+            return Ok(());
+        } else if self.cpu.plan.jumps {
+            return self.start_jump(world);
+        } else if self.cpu.plan.guards {
+            return self.start_guard(world);
+        }
+        if self.direction != self.shown_direction {
+            self.shown_direction = self.direction;
+            self.show_standing(world)?;
+        }
+        self.advance_pose(world.program)?;
+        if self.direction < 2 {
+            let variant = u32::from(self.relative_direction());
+            let entry = 16 * u32::from(self.character.index) + 4 * variant;
+            let speed = word(world.program, WALK_TABLE + entry)? as i16;
+            self.x += i32::from(self.mirrored(speed)) << 8;
+        }
+        Ok(())
+    }
+
+    /// Attacks in the next step, if nothing else happens (`0x2AA3C`).
+    fn start_asked(&mut self, crouching: bool) {
+        self.start_attack(if crouching { Attack::Crouching } else { Attack::Standing });
+        self.cpu.plan.is_busy = true;
+    }
+
+    /// What it can do from any pose standing, if it does not react to an attack. Returns true if
+    /// it does something.
+    fn act_standing_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if self.has_to_react() {
+            self.react(world, opponent)?;
+        } else if self.cpu.plan.attacks {
+            self.start_asked(false);
+        } else if self.cpu.plan.jumps {
+            self.start_jump(world)?;
+        } else if self.cpu.plan.guards {
+            self.start_guard(world)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// The same from any pose crouching.
+    fn act_crouching_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        if self.has_to_react() {
+            self.react(world, opponent)?;
+        } else if self.cpu.plan.attacks {
+            self.start_asked(true);
+        } else if self.cpu.plan.guards {
+            self.start_guard(world)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn crouch_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        rising: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        self.advance_pose(program)?;
+        if self.celebrate(world)? {
+            return Ok(());
+        } else if self.opponent_at_right != self.faces_right {
+            return self.start_turn(world, opponent);
+        }
+        if self.cpu.plan.crouches {
+            if !self.act_crouching_cpu(world, opponent)? && rising {
+                self.state = State::Crouch { rising: false };
+                self.continue_as(program, Action::Crouch)?;
+            }
+        } else if self.act_standing_cpu(world, opponent)? {
+        } else if rising {
+            if self.animation_ended() {
+                self.stand_again(world, opponent)?;
+            }
+        } else if self.pose_mark() != ALREADY_DOWN {
+            self.state = State::Crouch { rising: true };
+            self.continue_as(program, Action::Rise)?;
+        }
+        Ok(())
+    }
+
+    /// Gets up from an attack (`0x2A106`).
+    pub(super) fn rise_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        world.contact.face(self, opponent);
+        self.attacking = false;
+        self.state = State::Crouch { rising: true };
+        self.show(world.program, Action::Rise, 0)?;
+        world.contact.separate_from(world.program, self, opponent)?;
+        self.move_cpu(world, opponent)
+    }
+
+    /// (`0x2AB06`)
+    pub(super) fn start_crouch(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.has_to_react() {
+            return self.react(world, opponent);
+        } else if self.cpu.plan.guards {
+            return self.start_guard(world);
+        }
+        self.state = State::Crouch { rising: false };
+        self.show(world.program, Action::Crouch, 0)
+    }
+
+    /// (`0x2AA94`)
+    pub(super) fn start_turn(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.faces_right = self.opponent_at_right;
+        let crouching = self.cpu.plan.crouches;
+        if self.has_to_react() {
+            return self.react(world, opponent);
+        } else if !crouching && self.cpu.plan.jumps {
+            return self.start_jump(world);
+        } else if self.cpu.plan.guards {
+            return self.start_guard(world);
+        } else if !crouching && self.cpu.plan.walk < 2 {
+            return self.stand_again(world, opponent);
+        }
+        self.state = State::Turn { crouching };
+        self.show(world.program, if crouching { Action::TurnCrouching } else { Action::Turn }, 0)
+    }
+
+    fn turn_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        crouching: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        self.advance_pose(program)?;
+        if self.celebrate(world)? {
+            return Ok(());
+        }
+        if self.cpu.plan.crouches {
+            self.state = State::Turn { crouching: true };
+            if self.act_crouching_cpu(world, opponent)? {
+            } else if self.animation_ended() {
+                self.crouch_again(world, opponent)?;
+            } else if !crouching {
+                self.continue_as(program, Action::TurnCrouching)?;
+            }
+        } else if !crouching && self.cpu.plan.walk < 2 {
+            self.stand_again(world, opponent)?;
+        } else if self.act_standing_cpu(world, opponent)? {
+        } else if self.animation_ended() {
+            self.stand_again(world, opponent)?;
+        } else if crouching {
+            self.state = State::Turn { crouching: false };
+            self.continue_as(program, Action::Turn)?;
+        }
+        Ok(())
+    }
+
+    /// (`0x2A9E2`)
+    fn start_guard(&mut self, world: &World) -> Result<(), DataError> {
+        // Starting a low one, the original takes the state in which another one ends.
+        let low = self.cpu.plan.guards_low;
+        self.state = State::Guard { crouching: false, ending: low };
+        self.show(world.program, if low { Action::GuardLow } else { Action::Guard }, 0)
+    }
+
+    fn guard_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        crouching: bool,
+        ending: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        if !crouching && !ending {
+            if self.celebrate(world)? {
+                return Ok(());
+            } else if self.opponent_at_right != self.faces_right {
+                return self.start_turn(world, opponent);
+            }
+        }
+        self.advance_pose(program)?;
+        if ending && self.animation_ended() {
+            return if crouching {
+                self.crouch_again(world, opponent)
+            } else {
+                self.stand_again(world, opponent)
+            };
+        } else if self.has_to_react() {
+            return self.react(world, opponent);
+        }
+        let guards = self.cpu.plan.guards;
+        let low = self.cpu.plan.guards_low;
+        if (guards, low) != (!ending, crouching) {
+            self.state = State::Guard { crouching: low, ending: !guards };
+            let action = match (low, guards) {
+                (false, true) => Action::Guard,
+                (false, false) => Action::GuardEnd,
+                (true, true) => Action::GuardLow,
+                (true, false) => Action::GuardLowEnd,
+            };
+            self.continue_as(program, action)?;
+        }
+        if self.cpu.plan.attacks {
+            self.start_asked(low);
+        } else if self.cpu.plan.jumps {
+            return self.start_jump(world);
+        }
+        Ok(())
+    }
+
+    /// (`0x2AB2E`)
+    pub(super) fn start_jump(&mut self, world: &World) -> Result<(), DataError> {
+        self.direction = self.cpu.plan.jump ^ u8::from(self.faces_right);
+        self.jump_to(world)
+    }
+
+    fn jump_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        phase: JumpPhase,
+    ) -> Result<(), DataError> {
+        match phase {
+            JumpPhase::Start => {
+                self.advance_pose(world.program)?;
+                if self.pose_mark() == 0 {
+                    self.state = State::Jump(JumpPhase::Air);
+                    self.airborne = true;
+                }
+                Ok(())
+            }
+            JumpPhase::Air => {
+                if self.attacks_in_air(opponent, world) {
+                    self.start_in_air(world, opponent)?;
+                    self.attacking = true;
+                    if self.state == State::Jump(JumpPhase::Air) {
+                        self.state = State::Jump(JumpPhase::Attack);
+                    }
+                } else if self.cpu.plan.air_attack
+                    && self.cpu.plan.attack.near
+                    && self.character.style == Style::Dhalsim
+                {
+                    self.drill_cpu(world)?;
+                }
+                if matches!(self.state, State::Attack { .. }) {
+                    // A throw, which starts now.
+                    if self.hitstop > 0 {
+                        return Ok(());
+                    }
+                    self.move_in_air();
+                    return self.advance_pose(world.program);
+                }
+                self.fly_cpu(world)
+            }
+            JumpPhase::Attack if self.hitstop > 0 => {
+                self.hitstop -= 1;
+                Ok(())
+            }
+            JumpPhase::Attack => self.fly_cpu(world),
+            JumpPhase::Wall(left) => self.leave_wall(world, left),
+            JumpPhase::Landing(left) => self.land_cpu(world, opponent, left),
+        }
+    }
+
+    /// Whether the opponent is near enough to attack in the air (`0x2A3FE`).
+    fn attacks_in_air(&self, opponent: &Fighter, world: &World) -> bool {
+        let plan = &self.cpu.plan;
+        let distance = world.distance as u16;
+        if !plan.air_attack {
+            false
+        } else if opponent.pixel_y() >= LOW {
+            distance <= plan.air_distances.0
+        } else {
+            let (most, least) = plan.air_reach;
+            (self.velocity.1 < 0 || self.pixel_y() as u16 >= least)
+                && distance <= plan.air_distances.1
+                && world.height as u16 <= most
+        }
+    }
+
+    fn fly_cpu(&mut self, world: &mut World) -> Result<(), DataError> {
+        if self.cpu.plan.air_wait > 0 {
+            self.cpu.plan.air_wait -= 1;
+            self.cpu.plan.air_attack |= self.cpu.plan.air_wait == 0;
+        }
+        self.move_in_air();
+        let falls = self.velocity.1 < 0;
+        if falls && self.touches_ground() {
+            self.state = State::Jump(JumpPhase::Landing(LANDING));
+            self.airborne = false;
+            self.attacking = false;
+            self.cpu.plan.jumps = false;
+            world.sounds.push(orders::LAND);
+            return self.show(world.program, Action::Land, 0);
+        } else if falls && self.cpu.plan.jumps_on_wall && self.character.style == Style::ChunLi {
+            self.jump_on_wall(world)?;
+            if matches!(self.state, State::Jump(JumpPhase::Wall(_))) {
+                return Ok(());
+            }
+        }
+        self.advance_pose(world.program)
+    }
+
+    fn land_cpu(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        left: u8,
+    ) -> Result<(), DataError> {
+        if self.celebrate(world)? {
+            Ok(())
+        } else if self.opponent_at_right != self.faces_right {
+            self.start_turn(world, opponent)
+        } else if self.cpu.plan.crouches {
+            if self.act_crouching_cpu(world, opponent)? {
+                return Ok(());
+            }
+            self.start_crouch(world, opponent)
+        } else if self.act_standing_cpu(world, opponent)? {
+            Ok(())
+        } else if left == 1 {
+            self.stand_again(world, opponent)
+        } else {
+            self.state = State::Jump(JumpPhase::Landing(left - 1));
+            Ok(())
+        }
+    }
+}

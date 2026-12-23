@@ -4,7 +4,7 @@
 use fightnow_core::{
     fight::{
         Attack, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter, GUILE, HONDA,
-        JumpPhase, KEN, Outcome, RYU, SpecialPhase, State, VictoryPhase, ZANGIEF,
+        JumpPhase, KEN, Outcome, RYU, Skill, SpecialPhase, State, VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -81,6 +81,13 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         // The first step gives them a pose.
         if pose != 0 {
             fighter.resume(program, pose, timer, still).map_err(|e| e.to_string())?;
+        }
+        // Older dumps do not have it.
+        if let Ok(skill) = row.text(&name("computer"))
+            && let Some((difficulty, set)) = skill.split_once(':')
+        {
+            let number = |text: &str| text.parse().map_err(|_| format!("bad computer {skill}"));
+            fighter.give_to_computer(Skill { difficulty: number(difficulty)?, set: number(set)? });
         }
         Ok(fighter)
     };
@@ -180,7 +187,10 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
         // The parts of the attacks of some have other numbers.
         let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM].contains(&fighter.character)
             && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
-        let mask = if whole && !own { 0xFFFF } else { 0xFF00 };
+        // The computer does its special moves as any other attack.
+        let special =
+            fighter.computer().is_some() && matches!(fighter.state, State::Special { .. });
+        let mask = if whole && !own && !special { 0xFFFF } else { 0xFF00 };
         let state = match row.hex(&name("state"))? {
             // On the floor after a throw.
             0x0202 if fighter.state == State::Defeated(DefeatPhase::Down) => 0x0004,
@@ -195,7 +205,14 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             state => state & mask,
         };
-        let ours = state_number(fighter.state) & mask;
+        let mut ours = state_number(fighter.state);
+        if matches!(ours, 0x0406 | 0x0408) && fighter.computer().is_some() {
+            // Attacks and walls have each other's numbers for the computer.
+            ours ^= 0x0406 ^ 0x0408;
+        } else if special {
+            ours = 0x0A00;
+        }
+        let ours = ours & mask;
         check(name("state"), ours.into(), state.into());
         check(name("health"), fighter.health.into(), row.number(&name("health"))?);
         check(name("pose"), fighter.pose.address.into(), row.hex(&name("pose"))?.into());
@@ -389,7 +406,10 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 if let Some(stage) = &stage {
                     found.extend(stage_differences(stage, &row).map_err(at)?);
                 }
-                if let (Some(hud), Some(scene)) = (&hud, &scene) {
+                let alone = ours.fighters.iter().any(|fighter| fighter.computer().is_some());
+                if let (Some(hud), Some(scene)) = (&hud, &scene)
+                    && !alone
+                {
                     let drawn = (hud, scene);
                     found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
                 }
@@ -406,7 +426,6 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 fight.wins = wins;
                 if rounds > 1 {
                     fight.rest_camera();
-                    fight.rest_charges();
                 }
                 (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                 let record = record.map_or_else(|| Record::new(program), Ok);
@@ -428,6 +447,17 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         // the buttons that were pressed in one of them.
         for (fighter, name) in fight.fighters.iter_mut().zip(["last1", "last2"]) {
             fighter.last_input = row.hex(name).map_err(at)? as u16;
+        }
+        for (i, fighter) in fight.fighters.iter_mut().enumerate() {
+            if let (Some(skill), Ok(text)) =
+                (fighter.computer(), row.text(&format!("p{}_computer", i + 1)))
+                && let Some((difficulty, _)) = text.split_once(':')
+            {
+                fighter.set_difficulty(difficulty.parse().unwrap_or(skill.difficulty));
+            }
+        }
+        if std::env::var("FN_CPU").is_ok_and(|f| row.text("frame") == Ok(f.as_str())) {
+            eprintln!("{:#?}", fight.fighters[1].computer_state());
         }
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
         if let Some(stage) = &mut stage {

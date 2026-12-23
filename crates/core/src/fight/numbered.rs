@@ -34,7 +34,7 @@ pub(super) struct Kit {
 }
 
 const CROUCHING: u32 = 1;
-const JUMPING: u32 = 2;
+pub(super) const JUMPING: u32 = 2;
 
 /// Steps that away has to be held.
 const CHARGE: u8 = 60;
@@ -127,7 +127,7 @@ impl Default for Numbered {
 }
 
 impl Numbered {
-    /// At the start of the fight. The original forgets to get the charge of E. Honda ready
+    /// At the start of a round. The original forgets to get the charge of E. Honda ready
     /// (`0x31F56`), so if he already holds away then, he has to wait much longer.
     pub fn new(style: Style) -> Self {
         let wait = if style == Style::Honda { 0 } else { CHARGE };
@@ -231,13 +231,8 @@ impl Style {
 }
 
 impl Fighter {
-    fn kit(&self) -> &'static Kit {
+    pub(super) fn kit(&self) -> &'static Kit {
         if self.character.style == Style::Honda { &honda::KIT } else { &blanka::KIT }
-    }
-
-    /// See [`Fight::rest_charges`](super::Fight::rest_charges).
-    pub(super) fn rest_charge(&mut self) {
-        self.numbered.end_charge();
     }
 
     /// Follows the stick and the punches (`0x31464`, `0x31F56`).
@@ -286,9 +281,17 @@ impl Fighter {
         if !ready || !self.is_free(world) {
             return Ok(false);
         }
-        self.velocity.0 = self.mirrored(-RUSH_SPEEDS[usize::from(strength)]);
-        self.start_move(world.program, self.kit().rush[usize::from(strength)])?;
+        self.start_rush(world.program, strength.into())?;
         Ok(true)
+    }
+
+    pub(super) fn start_rush(
+        &mut self,
+        program: &Program,
+        strength: usize,
+    ) -> Result<(), DataError> {
+        self.velocity.0 = self.mirrored(-RUSH_SPEEDS[strength]);
+        self.start_move(program, self.kit().rush[strength])
     }
 
     /// Starts the move of many presses, if they can (`0x31684`, `0x32188`).
@@ -333,12 +336,23 @@ impl Fighter {
     /// Starts the attack of a button, from one of the lists of [`Kit::attacks`] (`0x31940`,
     /// `0x3236C`).
     fn use_button(&mut self, world: &mut World, list: u32) -> Result<bool, DataError> {
-        let attacks = self.kit().attacks;
         let numbered = &mut self.numbered;
         let again = core::mem::take(&mut numbered.repeats);
         let buttons = if again { numbered.buttons } else { world.buttons.pressed & input::ATTACKS };
         let Some(button) = first_button(buttons) else { return Ok(false) };
         numbered.buttons = buttons;
+        self.start_button(world, list, button)?;
+        Ok(true)
+    }
+
+    /// Starts the attack of a button, from one of the lists of the [`Kit`].
+    pub(super) fn start_button(
+        &mut self,
+        world: &mut World,
+        list: u32,
+        button: u32,
+    ) -> Result<(), DataError> {
+        let attacks = self.kit().attacks;
         let program = world.program;
         let list = attacks + 4 * list;
         let address = program.u32(list).ok_or(DataError { address: list })? + 4 * button;
@@ -346,8 +360,7 @@ impl Fighter {
         let [distance, sound, close, far] = entry;
         let near = world.distance as u16 <= distance as i8 as u16;
         world.sounds.push(orders::SWING + u16::from(sound) - 1);
-        self.start_move(program, if near { close } else { far }.into())?;
-        Ok(true)
+        self.start_move(program, if near { close } else { far }.into())
     }
 
     /// Chooses an attack standing (`0x313E2`, `0x31EF4`).
@@ -475,24 +488,35 @@ impl Fighter {
 
     /// Returns false if the hold ends, because its time does or the opponent gets away. The
     /// buttons make the poses faster.
-    pub(super) fn keeps_holding(&mut self, world: &World, opponent: &Fighter) -> bool {
+    pub(super) fn keeps_holding(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<bool, DataError> {
         self.numbered.timer -= 1;
-        if self.numbered.timer == 0 {
-            return false;
+        if self.numbered.timer == 0 || world.outcome.is_some() {
+            return Ok(false);
         }
-        self.numbered.efforts.0 -= effort(opponent.last_input, world.opponent_pressed);
-        if world.outcome.is_some() || self.numbered.efforts.0 < 0 {
-            return false;
+        self.numbered.efforts.0 -= if opponent.cpu.plays {
+            opponent.draw_hold_effort(world, false)?.into()
+        } else {
+            effort(opponent.last_input, world.opponent_pressed)
+        };
+        if self.numbered.efforts.0 < 0 {
+            return Ok(false);
         }
-        self.numbered.efforts.1 -= effort(self.last_input, world.buttons.pressed);
+        self.numbered.efforts.1 -= if self.cpu.plays {
+            self.draw_hold_effort(world, true)?.into()
+        } else {
+            effort(self.last_input, world.buttons.pressed)
+        };
         if self.numbered.efforts.1 < 0 {
             self.numbered.efforts.1 = self.numbered.own_effort;
             self.timer = 1;
         }
-        true
+        Ok(true)
     }
 
-    /// Lets the opponent go, who falls like after a hit in the air (`0x3232`).
     pub(super) fn drop_held(&mut self, world: &mut World, opponent: &mut Fighter) {
         opponent.state = State::Hurt(HurtPhase::Start);
         opponent.impact.reaction = if opponent.stunned { reaction::TUMBLE } else { reaction::AIR };

@@ -24,12 +24,12 @@ const LUCKY_LARIAT: u32 = 0x2284_4224;
 
 const PILEDRIVER_AREA: Area = [-47, 56, 64, 63];
 /// The same for all the other holds.
-const AREA: Area = [-37, 53, 37, 16];
+pub(super) const AREA: Area = [-37, 53, 37, 16];
 /// Distances up to which he throws, and up to which he claws. Those of the kicks, and the ones up to
 /// which the punches and the kicks are close.
-const THROW_DISTANCE: u16 = 0x28;
-const CLAW_DISTANCE: u16 = 0x38;
-const KICK_THROW_DISTANCE: u16 = 0x30;
+pub(super) const THROW_DISTANCE: u16 = 0x28;
+pub(super) const CLAW_DISTANCE: u16 = 0x38;
+pub(super) const KICK_THROW_DISTANCE: u16 = 0x30;
 const CLOSE_PUNCH: u16 = 0x28;
 const CLOSE_KICK: [u16; 3] = [0x20, 0x38, 0x38];
 
@@ -45,7 +45,7 @@ const CLAW_STEPS: [u8; 4] = [180, 150, 180, 180];
 const CLAW_SPARKS: [(u8, (i16, i16), u16); 4] =
     [(1, (-85, 85), 0x46), (2, (-42, 82), 0x2C), (1, (-79, 72), 0x47), (2, (-79, 72), 0x47)];
 
-const LARIAT_STEPS: u8 = 60;
+pub(super) const LARIAT_STEPS: u8 = 60;
 const LARIAT_SOUND: u16 = 0x3C;
 /// Steps with the opponent already thrown.
 const THROW_STEPS: u8 = 20;
@@ -59,8 +59,8 @@ const PILEDRIVER_REBOUND: (i16, i16) = (0x280, 0x300);
 const HIGHEST_SOUND: u16 = 0x27;
 
 /// His voice, for the throws from the side and from the front, and the rest.
-const SIDE_SHOUT: u16 = 0x46;
-const SHOUT: u16 = 0x47;
+pub(super) const SIDE_SHOUT: u16 = 0x46;
+pub(super) const SHOUT: u16 = 0x47;
 
 /// Poses after winning one and two rounds: which of 16 random numbers choose the first one.
 const FIRST_POSE: [u16; 2] = [0x1044, 0xEFBB];
@@ -81,14 +81,14 @@ pub(super) struct Zangief {
     /// Steps left in which the piledriver can start.
     window: u8,
     /// Its strength, and to which side.
-    strength: u8,
-    to_right: bool,
-    crouching: bool,
+    pub(super) strength: u8,
+    pub(super) to_right: bool,
+    pub(super) crouching: bool,
     /// The attack can start again with the same button.
-    repeats: bool,
+    pub(super) repeats: bool,
     /// Part of a throw.
-    phase: u8,
-    timer: u8,
+    pub(super) phase: u8,
+    pub(super) timer: u8,
     /// The pose of the suplex waits for the floor.
     waits: bool,
 }
@@ -357,7 +357,7 @@ impl Fighter {
         Ok(true)
     }
 
-    fn swing_as(&self, world: &mut World, strength: u8) {
+    pub(super) fn swing_as(&self, world: &mut World, strength: u8) {
         world.sounds.push(orders::SWING + u16::from(strength));
     }
 
@@ -370,6 +370,7 @@ impl Fighter {
         started: bool,
     ) -> Result<(), DataError> {
         self.zangief.window = self.zangief.window.saturating_sub(1);
+        let kind = if self.cpu.plays && self.zangief.crouching { Attack::Crouching } else { kind };
         self.state = State::Attack { kind, started: true };
         let action = match (self.zangief.crouching, self.kick) {
             (false, false) => Action::Punch,
@@ -391,6 +392,7 @@ impl Fighter {
                 self.advance_side_throw(world, opponent, action, started)
             }
             (true, false, 3 | 4) => self.advance_low_throw(world, opponent, started),
+            _ if self.cpu.plays => self.advance_zangief_button_cpu(world, opponent),
             _ if started => self.advance_zangief_button(world, opponent, kind, action),
             _ => self.show(world.program, action, self.variant),
         }
@@ -419,12 +421,19 @@ impl Fighter {
         self.show(world.program, action, self.variant)
     }
 
-    fn end_zangief_attack(
+    pub(super) fn end_zangief_attack(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        if self.pose.crouched {
+        if self.cpu.plays {
+            self.forget_attack();
+            if self.pose.crouched {
+                self.crouch_again(world, opponent)
+            } else {
+                self.stand_again(world, opponent)
+            }
+        } else if self.pose.crouched {
             self.stay_down(world, opponent)
         } else {
             self.start_standing(world, opponent)
@@ -450,7 +459,7 @@ impl Fighter {
         }
         self.zangief.timer -= 1;
         if self.zangief.timer == 0 {
-            return self.start_standing(world, opponent);
+            return self.finish_attack(world, opponent);
         }
         if world.clock.is_multiple_of(16) {
             world.sounds.push(LARIAT_SOUND);
@@ -472,7 +481,7 @@ impl Fighter {
             self.numbered.timer = CLAW_STEPS[number];
             return self.show(world.program, action, self.variant);
         }
-        if !self.keeps_holding(world, opponent) {
+        if !self.keeps_holding(world, opponent)? {
             self.drop_held(world, opponent);
             return self.end_zangief_attack(world, opponent);
         }
@@ -507,7 +516,11 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.pose_mark() != 0 {
                     (self.zangief.phase, self.zangief.waits) = (1, false);
-                    let to_right = world.buttons.held & input::RIGHT != 0;
+                    let to_right = if self.cpu.plays {
+                        self.cpu.throws_to_right()
+                    } else {
+                        world.buttons.held & input::RIGHT != 0
+                    };
                     self.leap(SUPLEX, to_right);
                 }
             }
@@ -546,7 +559,7 @@ impl Fighter {
     fn come_back(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
-            return self.land_on_feet(world, opponent);
+            return self.finish_on_feet(world, opponent);
         }
         Ok(())
     }
@@ -589,7 +602,7 @@ impl Fighter {
                 self.zangief.phase = 2;
                 self.skip_pose(program)
             }
-            _ if self.animation_ended() => self.start_standing(world, opponent),
+            _ if self.animation_ended() => self.finish_attack(world, opponent),
             _ => self.advance_pose(program),
         }
     }
@@ -638,9 +651,17 @@ impl Fighter {
                 }
                 self.opponent_at_right = !self.faces_right;
                 if !turns {
+                    if self.cpu.plays {
+                        self.forget_attack();
+                        return self.crouch_again(world, opponent);
+                    }
                     return self.stay_down(world, opponent);
                 }
                 self.faces_right = !self.faces_right;
+                if self.cpu.plays {
+                    self.forget_attack();
+                    return self.stand_again(world, opponent);
+                }
                 return self.start_standing(world, opponent);
             }
         }
@@ -662,23 +683,33 @@ impl Fighter {
                 self.show_entry(program, action, 0)?;
             }
             1 => {
-                if self.pose_mark() != 0 {
+                let leaps = self.pose_mark() != 0;
+                if leaps {
                     self.zangief.phase = 2;
                     self.airborne = true;
                     self.leap(PILEDRIVER, self.zangief.to_right);
                 }
-                self.advance_pose(program)?;
+                if leaps && self.cpu.plays {
+                    self.pose.flags = 0;
+                    world.sounds.push(HIGHEST_SOUND);
+                } else {
+                    self.advance_pose(program)?;
+                }
             }
             2 => {
                 self.move_in_air();
-                if self.velocity.1 < 0 {
-                    if self.touches_ground() {
+                if self.velocity.1 < 0 || self.cpu.plays {
+                    if self.velocity.1 < 0 && self.touches_ground() {
                         self.zangief.phase = 3;
                         self.show_entry(program, action, 1)?;
                         return Ok(());
                     } else if self.pose_mark() != 0 {
                         self.pose.flags &= 0xFF00;
                         world.sounds.push(HIGHEST_SOUND);
+                        if self.cpu.plays {
+                            self.pose.flags = 0;
+                            return Ok(());
+                        }
                     }
                 }
                 self.advance_pose(program)?;

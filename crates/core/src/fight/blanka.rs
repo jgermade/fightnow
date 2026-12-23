@@ -183,7 +183,7 @@ impl Fighter {
                 if self.wall == Some(edge) {
                     return self.end_roll(world, opponent);
                 }
-                if world.touching {
+                if world.contact.touching {
                     self.rebound();
                     return Ok(());
                 }
@@ -210,7 +210,7 @@ impl Fighter {
     }
 
     /// Goes back after touching somebody (`0x311AE`).
-    fn rebound(&mut self) {
+    pub(super) fn rebound(&mut self) {
         self.numbered.phase = 8;
         self.velocity = (self.mirrored(REBOUND.0), REBOUND.1);
         self.deceleration = (0, REBOUND_GRAVITY);
@@ -224,7 +224,7 @@ impl Fighter {
     }
 
     /// The bite (`0x312CE`), which goes on until the opponent gets away.
-    fn advance_bite(
+    pub(super) fn advance_bite(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -233,6 +233,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         if !started {
+            self.numbered.phase = 2;
             self.start_hold(world)?;
             return self.go_to_bitten(program, opponent);
         }
@@ -242,9 +243,12 @@ impl Fighter {
             }
             world.sounds.push(orders::LAND);
             self.set_pixel_y(Self::GROUND);
+            if self.cpu.plays {
+                return self.end_cpu_attack(world, opponent);
+            }
             return self.start_standing(world, opponent);
         }
-        if !self.keeps_holding(world, opponent) {
+        if !self.keeps_holding(world, opponent)? {
             self.drop_held(world, opponent);
         } else if self.pose_mark() == 0 || !self.bite(world, opponent)? {
             self.advance_pose(program)?;

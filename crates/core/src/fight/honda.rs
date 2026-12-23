@@ -21,23 +21,24 @@ pub(super) const KIT: Kit = Kit {
     victories: [0x6C, 0x88],
 };
 /// Numbers of the other moves with something more than an animation.
-const LOW_PUNCHES: [u16; 2] = [0x00, 0x02];
-const CROUCHED_PUNCHES: [u16; 2] = [0x1C, 0x1E];
+pub(super) const LOW_PUNCHES: [u16; 2] = [0x00, 0x02];
+pub(super) const CROUCHED_PUNCHES: [u16; 2] = [0x1C, 0x1E];
 const KNEE: u16 = 0x0C;
 const KNEE_HOLD: u16 = 0x0E;
-const OICHO: u16 = 0x32;
+pub(super) const OICHO: u16 = 0x32;
 const HUG: u16 = 0x40;
-const SLAPS_END: u16 = 0x6E;
+pub(super) const SLAPS_END: u16 = 0x6E;
 
 const KNEE_DISTANCE: u16 = 0x60;
 /// The same for everything that he holds with.
 const AREA: Area = [-32, 53, 32, 16];
+const CPU_AREA: Area = [0, 80, 64, 64];
 /// The spark of each hold, from his feet.
 const HUG_SPARK: (i16, i16) = (-0x28, 0x4D);
 const KNEE_SPARK: (i16, i16) = (-0x39, 0x40);
-const OICHO_DAMAGE: u8 = 14;
+pub(super) const OICHO_DAMAGE: u8 = 14;
 /// How far he goes when he gets up from it.
-const OICHO_STEP: i16 = 0x28;
+pub(super) const OICHO_STEP: i16 = 0x28;
 
 /// Steps of the headbutt before it can stop, and after that.
 const HEADBUTT_STEPS: [u8; 2] = [10, 40];
@@ -47,11 +48,11 @@ const REBOUND: i16 = 0x400;
 /// Not mirrored: to the right he goes faster and faster.
 const REBOUND_SLOWDOWN: i16 = -0x20;
 
-const HEADBUTT_SOUND: u16 = 0x6C;
+pub(super) const HEADBUTT_SOUND: u16 = 0x6C;
 /// Of the slaps and the holds.
-const SLAP_SOUND: u16 = 0x47;
+pub(super) const SLAP_SOUND: u16 = 0x47;
 /// The pose of the slaps with it.
-const SLAP_MARK: u16 = 0x60;
+pub(super) const SLAP_MARK: u16 = 0x60;
 
 impl Fighter {
     /// Starts what he does from near with the stick and a button (`0x32212`), if there is something.
@@ -73,7 +74,8 @@ impl Fighter {
             Some(5) => KNEE_HOLD,
             _ => return Ok(None),
         };
-        if !self.grab(opponent, program, AREA, false)? {
+        let area = if self.cpu.plays { CPU_AREA } else { AREA };
+        if !self.grab(opponent, program, area, false)? {
             return Ok(None);
         }
         self.start_move(program, number)?;
@@ -178,7 +180,7 @@ impl Fighter {
                 let edge = if self.faces_right { Wall::Right } else { Wall::Left };
                 if self.wall == Some(edge) {
                     self.numbered.phase = 8;
-                } else if world.touching {
+                } else if world.contact.touching {
                     self.rebound_from_headbutt();
                     return Ok(());
                 } else {
@@ -210,23 +212,24 @@ impl Fighter {
         Ok(())
     }
 
-    fn rebound_from_headbutt(&mut self) {
+    pub(super) fn rebound_from_headbutt(&mut self) {
         self.numbered.phase = 6;
         self.velocity = (self.mirrored(REBOUND), 0);
         self.deceleration = (REBOUND_SLOWDOWN, 0);
     }
 
     /// The hug and the knees (`0x31DCE`), which go on until the opponent gets away.
-    fn advance_hug(
+    pub(super) fn advance_hug(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
         started: bool,
     ) -> Result<(), DataError> {
         if !started {
+            self.numbered.phase = 2;
             self.start_hold(world)?;
         }
-        if !self.keeps_holding(world, opponent) {
+        if !self.keeps_holding(world, opponent)? {
             self.drop_held(world, opponent);
         } else {
             let (x, y) = if self.pose_mark() == 2 { HUG_SPARK } else { KNEE_SPARK };
@@ -236,7 +239,7 @@ impl Fighter {
             }
         }
         self.numbered.has_hit = false;
-        self.start_standing(world, opponent)
+        self.finish_attack(world, opponent)
     }
 
     /// The throw that ends with him over the opponent (`0x31E72`).

@@ -31,20 +31,20 @@ const SHAPES: [Shape; 2] = [
 const LUCKY_FLAME: u32 = 0x5555;
 
 /// Distances up to which each attack is the close one, by strength.
-const CLOSE_PUNCH: [u16; 3] = [0x33, 0x30, 0x3C];
-const CLOSE_KICK: [u16; 3] = [0x33, 0x38, 0x42];
-const CLOSE_LOW_PUNCH: [u16; 3] = [0x2F, 0x2F, 0x29];
-const CLOSE_LOW_KICK: [u16; 3] = [0x32, 0x3C, 0x33];
+pub(super) const CLOSE_PUNCH: [u16; 3] = [0x33, 0x30, 0x3C];
+pub(super) const CLOSE_KICK: [u16; 3] = [0x33, 0x38, 0x42];
+pub(super) const CLOSE_LOW_PUNCH: [u16; 3] = [0x2F, 0x2F, 0x29];
+pub(super) const CLOSE_LOW_KICK: [u16; 3] = [0x32, 0x3C, 0x33];
 
 /// Horizontal speed of a slide, by strength, and what it loses in each step.
 const SLIDE_SPEED: [i32; 3] = [0xA_0000, 0xC_0000, 0xE_0000];
 const SLIDE_BRAKE: i32 = 0x1_0000;
 /// The strong attacks in the air go down when the vertical speed is less than this one.
-const DRILL_LIMIT: i16 = 0x100;
+pub(super) const DRILL_LIMIT: i16 = 0x100;
 /// Speed of the drill with a punch and with a kick, with 8 fractional bits.
 const DRILLS: [(i16, i16); 2] = [(0x49D, -0x1AB), (0x427, -0x26D)];
 
-const HOLD_AREA: Area = [-32, 53, 32, 16];
+pub(super) const HOLD_AREA: Area = [-32, 53, 32, 16];
 const HOLD_STEPS: u8 = 180;
 /// How much longer than usual the opponent needs to get away.
 const HOLD_EFFORT: i16 = 2;
@@ -168,7 +168,7 @@ impl Fighter {
         Ok(())
     }
 
-    fn start_dhalsim_special(&mut self, kind: Special) {
+    pub(super) fn start_dhalsim_special(&mut self, kind: Special) {
         self.state = State::Special { kind, phase: SpecialPhase::Start };
         self.dhalsim.window = 1;
     }
@@ -300,13 +300,21 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
-    fn end_dhalsim_attack(
+    pub(super) fn end_dhalsim_attack(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
         kind: Attack,
     ) -> Result<(), DataError> {
         self.dhalsim.window = 0;
+        if self.cpu.plays {
+            self.forget_attack();
+            return if kind == Attack::Crouching {
+                self.crouch_again(world, opponent)
+            } else {
+                self.stand_again(world, opponent)
+            };
+        }
         if kind == Attack::Crouching {
             self.stay_down(world, opponent)
         } else {
@@ -315,7 +323,7 @@ impl Fighter {
     }
 
     /// Slides on the floor (`0x2D684`).
-    fn advance_slide(
+    pub(super) fn advance_slide(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -324,7 +332,9 @@ impl Fighter {
         if !started {
             self.dhalsim.phase = 0;
             self.dhalsim.speed = SLIDE_SPEED[usize::from(self.strength)];
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            if !self.cpu.plays {
+                world.sounds.push(orders::SWING + u16::from(self.strength));
+            }
             return self.show(world.program, Action::CrouchKick, self.variant);
         }
         match self.dhalsim.phase {
@@ -362,7 +372,8 @@ impl Fighter {
         if self.touches_ground() {
             // It sounds twice.
             world.sounds.push(orders::LAND);
-            return self.land_on_feet(world, opponent);
+            self.cpu.stop_jumping();
+            return self.finish_on_feet(world, opponent);
         }
         self.advance_pose(world.program)
     }
@@ -381,7 +392,7 @@ impl Fighter {
             self.numbered.timer = HOLD_STEPS;
             return self.show_entry(world.program, action, self.variant).map(drop);
         }
-        if !self.keeps_holding(world, opponent) {
+        if !self.keeps_holding(world, opponent)? {
             self.drop_held(world, opponent);
             return self.end_dhalsim_attack(world, opponent, Attack::Standing);
         }
@@ -405,7 +416,12 @@ impl Fighter {
         let program = world.program;
         if !started {
             self.dhalsim.phase = 0;
-            self.faces_right = world.buttons.held & input::RIGHT == 0;
+            let to_right = if self.cpu.plays {
+                self.cpu.throws_to_right()
+            } else {
+                world.buttons.held & input::RIGHT != 0
+            };
+            self.faces_right = !to_right;
             opponent.faces_right = !self.faces_right;
             let action = 2 * DhalsimAction::Hold as u16;
             return self.show_entry(program, action, self.variant).map(drop);

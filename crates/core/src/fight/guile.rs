@@ -18,7 +18,7 @@ const CHARGE: u8 = 60;
 const RELEASE_WAITS: [u32; 2] = [0x2_FF34, 0x3_00A2];
 
 /// Areas for throwing: center and half size.
-const THROW_AREA: Area = [-24, 53, 24, 16];
+pub(super) const THROW_AREA: Area = [-24, 53, 24, 16];
 const AIR_THROW_AREA: Area = [-30, 56, 37, 36];
 /// Entries of the table of damage, for throws.
 const THROW_DAMAGE: u8 = 13;
@@ -37,10 +37,10 @@ const NO_FLASH_KICK: u8 = 0x24;
 const RECOVERY: u8 = 15;
 
 /// Distances up to which each attack is the close one, by strength.
-const CLOSE_PUNCH: [u16; 3] = [0x14, 0x28, 0x3D];
-const CLOSE_KICK: [u16; 3] = [0, 0x26, 0x28];
+pub(super) const CLOSE_PUNCH: [u16; 3] = [0x14, 0x28, 0x3D];
+pub(super) const CLOSE_KICK: [u16; 3] = [0, 0x26, 0x28];
 /// The same for the two kicks that need a direction.
-const SIDE_KICK: [u16; 3] = [0, 0x33, 0x47];
+pub(super) const SIDE_KICK: [u16; 3] = [0, 0x33, 0x47];
 
 /// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
 pub(super) const SECOND_POSE: [u16; 2] = [0x1110, 0xEEEF];
@@ -202,7 +202,7 @@ impl Fighter {
 
     /// Shows an action and asks for its sound. The original leaves part of the address of the
     /// animation in the high byte of the order.
-    fn swing_with(
+    pub(super) fn swing_with(
         &mut self,
         world: &mut World,
         action: u16,
@@ -274,9 +274,19 @@ impl Fighter {
         if !self.choose_attack(world)? {
             return Ok(false);
         }
+        let aims = world.sideways() || world.down();
+        self.start_guile_in_air(world, opponent, aims)?;
+        Ok(true)
+    }
+
+    pub(super) fn start_guile_in_air(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        aims: bool,
+    ) -> Result<(), DataError> {
         let height = self.pixel_y() - Self::GROUND;
         let high = !(0..if self.velocity.1 < 0 { 0x30 } else { 0x20 }).contains(&height);
-        let aims = world.sideways() || world.down();
         if self.strength > 0
             && high
             && aims
@@ -284,7 +294,7 @@ impl Fighter {
         {
             self.variant = self.kick.into();
             self.start_attack(Attack::AirThrow(AirThrowPhase::Hold));
-            return Ok(true);
+            return Ok(());
         }
         let straight = self.velocity.0 == 0;
         let (action, variants) = if self.kick {
@@ -295,7 +305,7 @@ impl Fighter {
         self.variant = variants[usize::from(self.strength)][usize::from(straight)];
         self.show(world.program, action, self.variant)?;
         self.swing(world);
-        Ok(true)
+        Ok(())
     }
 
     /// Advances an attack (`0x30626`).
@@ -364,7 +374,7 @@ impl Fighter {
     }
 
     /// Throws on the ground (`0x3072A` and `0x3079E`): over the shoulder, or against the floor.
-    fn advance_guile_throw(
+    pub(super) fn advance_guile_throw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -391,16 +401,29 @@ impl Fighter {
             self.faces_right ^= !slams;
             self.opponent_at_right = self.faces_right;
             self.attack_steps = 0;
-            return self.start_standing(world, opponent);
+            return self.finish_attack(world, opponent);
         }
         self.advance_pose(world.program)
+    }
+
+    fn end_air_throw(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.attack_steps = 0;
+        self.cpu.stop_jumping();
+        self.finish_on_feet(world, opponent)
     }
 
     /// Holds somebody in the air, turning to the side of the stick.
     fn hold_in_air(&mut self, world: &World) -> Result<(), DataError> {
         self.state = State::Attack { kind: Attack::AirThrow(AirThrowPhase::Hold), started: true };
         let stick = world.buttons.mirrored;
-        if stick & (input::LEFT | input::RIGHT | input::UP) != 0 && stick & input::LEFT == 0 {
+        if self.cpu.plays {
+            self.faces_right = self.cpu.throws_to_right() != self.kick;
+        } else if stick & (input::LEFT | input::RIGHT | input::UP) != 0 && stick & input::LEFT == 0
+        {
             self.faces_right = !self.faces_right;
         }
         self.opponent_at_right = self.faces_right;
@@ -409,7 +432,7 @@ impl Fighter {
     }
 
     /// The throw in the air with a punch (`0x30A9A`).
-    fn advance_air_throw(
+    pub(super) fn advance_air_throw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -439,8 +462,7 @@ impl Fighter {
             }
             AirThrowPhase::Fall => {
                 if self.velocity.1 < 0 && self.touches_ground() {
-                    self.attack_steps = 0;
-                    return self.land_on_feet(world, opponent);
+                    return self.end_air_throw(world, opponent);
                 }
                 self.move_in_air();
                 Ok(())
@@ -450,8 +472,7 @@ impl Fighter {
                 if self.animation_ended() {
                     let to_right = self.faces_right;
                     self.release(world, opponent, to_right, CRASH_DAMAGE, Toss::Normal)?;
-                    self.attack_steps = 0;
-                    return self.land_on_feet(world, opponent);
+                    return self.end_air_throw(world, opponent);
                 }
                 Ok(())
             }
@@ -459,7 +480,7 @@ impl Fighter {
     }
 
     /// The throw in the air with a kick (`0x30B66`), which goes down with the opponent.
-    fn advance_air_slam(
+    pub(super) fn advance_air_slam(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -491,7 +512,8 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
                     self.attack_steps = 0;
-                    self.start_standing(world, opponent)?;
+                    self.cpu.stop_jumping();
+                    self.finish_attack(world, opponent)?;
                 }
             }
         }
@@ -555,11 +577,18 @@ impl Fighter {
             }
             _ if self.special_timer == 0 => {
                 self.attack_steps = 0;
-                return self.start_standing(world, opponent);
+                return self.finish_attack(world, opponent);
             }
             _ => self.special_timer -= 1,
         }
         self.advance_pose(world.program)
+    }
+
+    fn leave_ground_with_kick(&mut self) {
+        let speed = 0x800 + 0x100 * i16::from(self.special_strength);
+        self.velocity = (self.mirrored(-0x180), speed);
+        self.deceleration = (0, 0x60);
+        self.airborne = true;
     }
 
     /// The flash kick (`0x30CE6`).
@@ -572,16 +601,18 @@ impl Fighter {
         if phase == SpecialPhase::Start {
             let kind = Special::FlashKick;
             self.state = State::Special { kind, phase: SpecialPhase::Rise };
+            self.leave_ground_with_kick();
             let strength = self.special_strength;
-            self.velocity = (self.mirrored(-0x180), 0x800 + 0x100 * i16::from(strength));
-            self.deceleration = (0, 0x60);
-            self.airborne = true;
             self.swing_with(world, 2 * GuileAction::FlashKick as u16, strength, 2)?;
+        } else if phase == SpecialPhase::Prepare {
+            // Only the computer has this part.
+            self.state = State::Special { kind: Special::FlashKick, phase: SpecialPhase::Rise };
+            self.leave_ground_with_kick();
         } else if self.pose.flags >> 8 != 1 {
             self.move_in_air();
             if self.velocity.1 < 0 && self.touches_ground() {
                 self.attack_steps = 0;
-                return self.land_on_feet(world, opponent);
+                return self.finish_on_feet(world, opponent);
             }
         }
         self.advance_pose(world.program)

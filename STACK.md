@@ -51,7 +51,7 @@ tools/compare_random.sh
 tools/compare_sound.sh
 ```
 
-`compare_graphics.sh` replays every script in `tools/mame/inputs`, but `rounds-*`, and compares
+`compare_graphics.sh` replays every script in `tools/mame/inputs`, but `rounds-*` and `cpu-*`, and compares
 the stage, sprites, boxes and whole pictures frame by frame. It needs up to 500 MB in `dumps/` per script while it runs.
 
 `compare_steps.sh` checks which frames advance the game and that the simulation goes through

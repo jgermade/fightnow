@@ -121,11 +121,15 @@ impl Fighter {
         }
         // No special move can start until another button is looked for, on the ground.
         self.cancel_timer = 0;
+        self.show_jump_attack(world)?;
+        Ok(true)
+    }
+
+    pub(super) fn show_jump_attack(&mut self, world: &mut World) -> Result<(), DataError> {
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
         let variant = 2 * self.strength + u8::from(self.velocity.0 != 0);
-        self.show(world.program, action, variant)?;
         world.sounds.push(orders::SWING + u16::from(self.strength));
-        Ok(true)
+        self.show(world.program, action, variant)
     }
 
     /// Any attack from the ground can turn into a special move (`0x32698`).
@@ -200,13 +204,13 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
-    fn is_close(&self, world: &World) -> Result<bool, DataError> {
+    pub(super) fn is_close(&self, world: &World) -> Result<bool, DataError> {
         let table = if self.kick { CLOSE_KICK } else { CLOSE_PUNCH };
         let limit = word(world.program, table + 2 * u32::from(self.strength))?;
         Ok(world.distance <= limit as i16)
     }
 
-    fn show_attack(&mut self, world: &World, kind: Attack) -> Result<(), DataError> {
+    pub(super) fn show_attack(&mut self, world: &World, kind: Attack) -> Result<(), DataError> {
         let (action, variant) = match (kind, self.kick) {
             (Attack::Crouching, false) => (Action::CrouchPunch, self.strength),
             (Attack::Crouching, true) => (Action::CrouchKick, self.strength),
@@ -279,6 +283,7 @@ impl Fighter {
             || (opponent.airborne && !in_air)
             || opponent.unthrowable > 0
             || opponent.untouchable
+            || opponent.cpu.untouchable
             || boxes.iter().all(|&index| index == 0)
             || !self.reaches(program, opponent, area)?
         {
@@ -305,7 +310,7 @@ impl Fighter {
         Ok(dx.abs() <= width + body(0)? && dy.abs() <= height)
     }
 
-    fn advance_throw(
+    pub(super) fn advance_throw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -359,9 +364,35 @@ impl Fighter {
             ThrowPhase::End if self.animation_ended() => {
                 self.faces_right = !self.faces_right;
                 self.opponent_at_right = self.faces_right;
-                self.start_standing(world, opponent)
+                self.finish_attack(world, opponent)
             }
             ThrowPhase::End => self.advance_pose(program),
+        }
+    }
+
+    /// Stands after an attack.
+    pub(super) fn finish_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            self.end_cpu_attack(world, opponent)
+        } else {
+            self.start_standing(world, opponent)
+        }
+    }
+
+    /// Lands after an attack in the air.
+    pub(super) fn finish_on_feet(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            self.land_from_attack(world, opponent)
+        } else {
+            self.land_on_feet(world, opponent)
         }
     }
 

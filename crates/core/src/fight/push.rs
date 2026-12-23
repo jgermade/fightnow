@@ -7,15 +7,76 @@ use crate::{
     rom::Program,
 };
 
-/// Moves the players apart. `moved` is how many pixels each one moved in this step. Returns true
-/// if they were touching.
-pub(super) fn separate(
+/// What the players know about how they touch each other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Contact {
+    /// They were touching the last time that it was looked at.
+    pub touching: bool,
+    /// Pixels that each one moved in the last step.
+    pub moved: [i16; 2],
+    /// The last time that both moved apart, the first one went to the right.
+    first_at_right: bool,
+}
+
+/// Closer than this, who is at which side does not change.
+const CLOSE: i16 = 0x18;
+
+impl Contact {
+    /// Moves the players apart, if they touch.
+    pub fn separate(
+        &mut self,
+        program: &Program,
+        one: &mut Fighter,
+        two: &mut Fighter,
+    ) -> Result<(), DataError> {
+        self.touching = separate(program, (one, two), self)?;
+        Ok(())
+    }
+
+    /// The computer does the same in the middle of a step, for one of them (`0x7E50A`).
+    pub fn separate_from(
+        &mut self,
+        program: &Program,
+        fighter: &mut Fighter,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
+        if fighter.player == 0 {
+            self.separate(program, fighter, opponent)
+        } else {
+            self.separate(program, opponent, fighter)
+        }
+    }
+
+    /// Decides which way each player should face (`0x285C0`). Too close, nothing changes.
+    pub fn update_sides(&self, one: &mut Fighter, two: &mut Fighter) {
+        let distance = two.pixel_x() - one.pixel_x();
+        if !(-CLOSE..=CLOSE).contains(&distance) {
+            one.opponent_at_right = distance > 0;
+            two.opponent_at_right = distance < 0;
+        }
+    }
+
+    /// The same when the computer needs it, which decides it always (`0x2AF0`).
+    pub fn face(&self, fighter: &mut Fighter, opponent: &mut Fighter) {
+        let distance = opponent.pixel_x() - fighter.pixel_x();
+        let far = !(-CLOSE..=CLOSE).contains(&distance);
+        let first = fighter.player == 0;
+        let at_right = if far || !self.touching {
+            if first { distance >= 0 } else { distance > 0 }
+        } else {
+            first != self.first_at_right
+        };
+        (fighter.opponent_at_right, opponent.opponent_at_right) = (at_right, !at_right);
+    }
+}
+
+fn separate(
     program: &Program,
-    fighters: &mut [Fighter; 2],
-    moved: [i16; 2],
+    (one, two): (&mut Fighter, &mut Fighter),
+    contact: &mut Contact,
 ) -> Result<bool, DataError> {
     let mut boxes = [None; 2];
-    for (found, fighter) in boxes.iter_mut().zip(&*fighters) {
+    for (found, fighter) in boxes.iter_mut().zip([&*one, &*two]) {
         let index = fighter.pose.boxes[BoxKind::Push as usize];
         *found = BoxTable::for_character(program, fighter.character.index)?.get(
             program,
@@ -23,21 +84,19 @@ pub(super) fn separate(
             index,
         )?;
     }
-    let [Some(one), Some(two)] = boxes else { return Ok(false) };
-    let [first, second] = &*fighters;
+    let [Some(first), Some(second)] = boxes else { return Ok(false) };
     // How far the first player has to go to the left, or to the right if negative.
-    let Some((overlap, _)) = hit::overlap((first.anchor(), one), (second.anchor(), two)) else {
+    let Some((overlap, _)) = hit::overlap((one.anchor(), first), (two.anchor(), second)) else {
         return Ok(false);
     };
-    let [one, two] = fighters;
     // The original keeps in the same byte that they are in the air and why. Its bits make the
     // first flight after a throw go only with other falls.
     let together = one.air_bits() & two.air_bits() != 0;
     let both_move = one.velocity.0 != 0 && two.velocity.0 != 0;
     match (one.wall, two.wall) {
-        _ if !one.airborne && !two.airborne => share(one, two, overlap, moved),
+        _ if !one.airborne && !two.airborne => contact.share(one, two, overlap),
         (None, None) if together && both_move => {
-            share(one, two, overlap, moved);
+            contact.share(one, two, overlap);
         }
         // In the air the correction is gradual, but only in one direction.
         (one_wall, two_wall) => {
@@ -79,17 +138,20 @@ impl Fighter {
     }
 }
 
-/// Moves each player half of the way. If it is odd, the last pixel is for the one that moved
-/// less.
-fn share(one: &mut Fighter, two: &mut Fighter, overlap: i16, moved: [i16; 2]) {
-    let half = overlap / 2;
-    let rest = overlap % 2;
-    if moved[1].abs() >= moved[0].abs() {
-        two.move_pixels(half + rest);
-        one.move_pixels(-half);
-    } else {
-        one.move_pixels(-half - rest);
-        two.move_pixels(half);
+impl Contact {
+    /// Moves each player half of the way. If it is odd, the last pixel is for the one that moved
+    /// less.
+    fn share(&mut self, one: &mut Fighter, two: &mut Fighter, overlap: i16) {
+        let half = overlap / 2;
+        let rest = overlap % 2;
+        self.first_at_right = half < 0;
+        if self.moved[1].abs() >= self.moved[0].abs() {
+            two.move_pixels(half + rest);
+            one.move_pixels(-half);
+        } else {
+            one.move_pixels(-half - rest);
+            two.move_pixels(half);
+        }
     }
 }
 
@@ -134,7 +196,7 @@ mod tests {
     fn the_odd_pixel_is_for_the_one_that_moved_less() {
         let result = |overlap, moved| {
             let [mut one, mut two] = pair(100, 130);
-            share(&mut one, &mut two, overlap, moved);
+            Contact { moved, ..Contact::default() }.share(&mut one, &mut two, overlap);
             (one.pixel_x(), two.pixel_x())
         };
         assert_eq!(result(5, [3, 0]), (97, 132));

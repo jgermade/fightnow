@@ -40,6 +40,10 @@ pub struct Pose {
     pub crouched: bool,
     /// Entry of the table of extra damage for hits on the fourth box.
     pub weakness: u8,
+    /// The computer stops guarding.
+    pub ends_guard: bool,
+    /// How the computer sees it as an attack. Above 0x7F it is not one.
+    pub threat: u8,
 }
 
 impl Pose {
@@ -61,6 +65,8 @@ impl Pose {
             guard: raw[0x11],
             crouched: raw[0x12] != 0,
             weakness: raw[0x15],
+            ends_guard: raw[0x16] != 0,
+            threat: raw[0x17],
         })
     }
 
