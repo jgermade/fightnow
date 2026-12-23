@@ -6,7 +6,7 @@ use super::{
     hit::reaction,
     input, word,
 };
-use crate::{DataError, rom::Program};
+use crate::{DataError, rom::Program, sound::orders};
 
 /// Action of each reaction, 2 bytes each.
 const REACTION_ACTIONS: u32 = 0x2_B53A;
@@ -331,7 +331,9 @@ impl Fighter {
             return Ok(());
         }
         self.move_in_air();
-        self.bounce_on_wall();
+        if self.bounce_on_wall() && !in_air {
+            world.sounds.push(orders::FALL);
+        }
         if !self.touches_ground() {
             self.push_from_wall(program, opponent)?;
             return self.advance_pose(program);
@@ -341,6 +343,7 @@ impl Fighter {
             self.untouchable = false;
             self.attacking = false;
             self.airborne = false;
+            world.sounds.push(orders::LAND);
             self.show(program, Action::Land, 0)?;
             self.state = State::Jump(JumpPhase::Landing(7));
             return self.land(world, opponent, 7);
@@ -348,6 +351,7 @@ impl Fighter {
         self.state = State::Hurt(HurtPhase::Down);
         self.down_timer = 10;
         self.airborne = false;
+        world.sounds.push(orders::FALL);
         self.show(program, Action::KnockedDown, 1)?;
         self.decide_dizzy(world)
     }
@@ -413,15 +417,19 @@ impl Fighter {
                     return Ok(false);
                 }
                 self.move_in_air();
-                if self.bounce_on_wall() && thrown {
-                    self.resumes_late = true;
-                    self.take_throw_damage();
+                if self.bounce_on_wall() {
+                    world.sounds.push(orders::FALL);
+                    if thrown {
+                        self.resumes_late = true;
+                        self.take_throw_damage();
+                    }
                 }
                 if self.velocity.1 < 0 && self.touches_ground() {
                     if thrown {
                         self.take_throw_damage();
                     }
                     world.effects.push(Effect::fall_dust(self));
+                    world.sounds.push(orders::FALL);
                     self.tumble_phase = 3;
                     self.down_timer = 4;
                     self.airborne = false;

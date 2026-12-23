@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use crate::demo::{Demo, SCREEN};
-use fightnow_core::rom::RomSet;
+use fightnow_core::{rom::RomSet, sound::SAMPLE_RATE};
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ struct State {
     upload: Vec<u8>,
     demo: Option<Demo>,
     picture: Vec<u8>,
+    sound: Vec<i16>,
     error: String,
 }
 
@@ -52,7 +53,11 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         state.picture.resize(SCREEN.0 * SCREEN.1 * 4, 0);
         let result = match &mut state.demo {
-            Some(demo) => demo.step(inputs).and_then(|()| demo.draw(&mut state.picture)),
+            Some(demo) => {
+                let result = demo.step(inputs).and_then(|()| demo.draw(&mut state.picture));
+                state.sound = demo.take_samples();
+                result
+            }
             None => return finish(state, Err("no ROM loaded".into())),
         };
         finish(state, result.map_err(|e| e.to_string()))
@@ -63,6 +68,24 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn picture() -> *const u8 {
     STATE.with_borrow(|state| state.picture.as_ptr())
+}
+
+/// Where the sound of the last frame is: one channel of signed 16-bit samples.
+#[unsafe(no_mangle)]
+pub extern "C" fn sound() -> *const i16 {
+    STATE.with_borrow(|state| state.sound.as_ptr())
+}
+
+/// How many samples the last frame has. It changes a bit from one to another.
+#[unsafe(no_mangle)]
+pub extern "C" fn sound_length() -> usize {
+    STATE.with_borrow(|state| state.sound.len())
+}
+
+/// Samples per second.
+#[unsafe(no_mangle)]
+pub extern "C" fn sound_rate() -> u32 {
+    SAMPLE_RATE
 }
 
 /// Where the text of the last error is, in UTF-8.

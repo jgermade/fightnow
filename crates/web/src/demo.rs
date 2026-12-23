@@ -9,6 +9,10 @@ use fightnow_core::{
     rng::Rng,
     rom::RomSet,
     scene::Scene,
+    sound::{
+        Board,
+        orders::{self, Queue},
+    },
     stage::{self, Stage},
     video::{ObjectLayer, SCREEN_ORIGIN},
 };
@@ -24,6 +28,8 @@ const ROUNDS_TO_WIN: u8 = 2;
 /// to begin to fade.
 const PAUSE: u32 = 55;
 const FADE_DELAY: u32 = 2;
+/// Frames from the end of a round until its music stops.
+const SILENCE_DELAY: u32 = 44;
 /// Levels of the light of the screen. The lowest one is not black (see
 /// [`palette::decode_color`]).
 const FULL_LIGHT: u32 = 15;
@@ -37,6 +43,8 @@ pub struct Demo {
     fight: Fight,
     stage: Stage,
     hud: Hud,
+    board: Board,
+    orders: Queue,
     /// Frames since the start of the round, and since its end.
     frames: u32,
     ended: u32,
@@ -49,14 +57,32 @@ impl Demo {
         let stage = Stage::new(&rom.program, true)?;
         let fight = Fight::new([RYU, KEN], Rng::POWER_ON);
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
-        Ok(Self { rom, palettes, fight, stage, hud, frames: 0, ended: 0 })
+        let board = Board::new(&rom.sound_program, &rom.samples);
+        let mut orders = Queue::default();
+        // The board misses the first one, as it is still starting.
+        orders::SILENCE.into_iter().for_each(|order| orders.push(order));
+        orders.push(orders::MUSIC);
+        Ok(Self { rom, palettes, fight, stage, hud, board, orders, frames: 0, ended: 0 })
     }
 
     /// Advances one frame. The inputs are those of [`fightnow_core::fight::input`].
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
+        if let Some((order, fade)) = self.orders.pop() {
+            self.board.send(order, fade);
+        }
+        self.play(inputs)?;
+        self.fight.take_sounds().into_iter().for_each(|order| self.orders.push(order));
+        self.board.frame();
+        Ok(())
+    }
+
+    fn play(&mut self, inputs: u32) -> Result<(), DataError> {
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
         if self.hud.has_ended() {
             self.ended += 1;
+            if self.ended == SILENCE_DELAY {
+                orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
+            }
             if self.ended < PAUSE {
                 return Ok(());
             }
@@ -75,6 +101,7 @@ impl Demo {
 
     /// Starts the next round, or another fight if somebody has won this one.
     fn start_round(&mut self) -> Result<(), DataError> {
+        self.orders.push(orders::MUSIC);
         let program = &self.rom.program;
         let mut record = self.hud.record().next_round();
         let clock = self.fight.clock;
@@ -145,7 +172,13 @@ impl Demo {
         Ok(())
     }
 
-    /// Checksum of the pictures of a fixed sequence of inputs, to compare the web build with
+    /// The sound since the last call: one channel, with
+    /// [`SAMPLE_RATE`](fightnow_core::sound::SAMPLE_RATE) samples per second.
+    pub fn take_samples(&mut self) -> Vec<i16> {
+        self.board.take_samples()
+    }
+
+    /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with
     /// the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
         // Frames, and what each player holds in them.
@@ -176,6 +209,7 @@ impl Demo {
                 self.step(inputs)?;
                 self.draw(&mut picture)?;
                 checksums.extend(crc32(&picture).to_le_bytes());
+                checksums.extend(self.take_samples().into_iter().flat_map(i16::to_le_bytes));
             }
         }
         Ok(crc32(&checksums))

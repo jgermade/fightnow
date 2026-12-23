@@ -8,7 +8,7 @@ use super::{
     motion::Buttons,
     score, word,
 };
-use crate::{DataError, boxes::BoxKind, rom::Program};
+use crate::{DataError, boxes::BoxKind, rom::Program, sound::orders};
 
 /// Distances up to which each punch and each kick is a close one, one word per strength.
 const CLOSE_PUNCH: u32 = 0x3_2556;
@@ -122,6 +122,7 @@ impl Fighter {
         }
         if !started {
             self.state = State::Attack { kind, started: true };
+            world.sounds.push(orders::SWING + u16::from(self.strength));
             self.show_attack(world, kind)?;
         } else if self.animation_ended() {
             match kind {
@@ -240,6 +241,7 @@ impl Fighter {
                 self.special_velocity =
                     (if self.faces_right { -0x4_8000 } else { 0x4_8000 }, 0x2_0000);
             }
+            world.sounds.push(orders::THROW);
             return self.show(program, Action::Throw, self.kick.into());
         }
         match phase {
@@ -312,6 +314,7 @@ impl Fighter {
             opponent.given_points += core::mem::take(&mut opponent.throw_points);
             (opponent.slows_down, opponent.grip_ended) = (true, true);
             world.effects.push(Effect::hidden(Kind::SlowMotion, opponent.player.into()));
+            world.sounds.push(orders::DEFEAT);
         }
         opponent.state = State::Thrown(HurtPhase::Start);
         if !core::mem::take(&mut opponent.held_dizzy) {

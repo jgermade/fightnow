@@ -31,7 +31,7 @@ build: build-native build-web ## Build everything in dist/
 build-native: ## Build the programs for this computer in dist/bin
 	cargo build --locked --release -p fightnow-viewer
 	mkdir -p dist/bin
-	cp target/release/fightnow-viewer$(EXE) dist/bin/
+	cp target/release/fightnow-viewer$(EXE) LICENSE-ymfm.txt dist/bin/
 
 build-web: ## Build the web version in dist/web
 	tools/build_web.sh

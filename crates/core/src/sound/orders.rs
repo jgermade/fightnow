@@ -1,0 +1,152 @@
+//! What the game can ask the sound board, and how it does it. The names are ours, given by the
+//! code that asks for each one.
+
+/// Music of the stage where Ryu and Ken fight (`0x636A`).
+pub const MUSIC: u16 = 0x03;
+/// The points are added to the score.
+pub const POINTS: u16 = 0x24;
+/// A punch or a kick in the air, by strength. The hits have their own number in the ROM.
+pub(crate) const SWING: u16 = 0x25;
+/// Falling to the floor, or flying into the edge of the screen.
+pub(crate) const FALL: u16 = 0x2E;
+/// Landing on the feet.
+pub(crate) const LAND: u16 = 0x2F;
+/// Each turn of a hurricane kick.
+pub(crate) const SPIN: u16 = 0x3C;
+/// Shout of who loses. One character has another one.
+pub(crate) const DEFEAT: u16 = 0x43;
+/// Holding the opponent.
+pub(crate) const THROW: u16 = 0x47;
+/// A voice says the name of the winner...
+pub(crate) const WINNER_NAME: u16 = 0x52;
+/// ...and that they win.
+pub(crate) const WINS: u16 = 0x53;
+/// `FIGHT`.
+pub(crate) const FIGHT: u16 = 0x56;
+/// `ROUND`, and then its number.
+pub(crate) const ROUND: u16 = 0x5F;
+/// Number of the first round.
+pub(crate) const FIRST_ROUND: u16 = 0x60;
+/// The last round has another name, and after it comes [`ROUND`].
+pub(crate) const FINAL: u16 = 0x69;
+/// Shout of a dragon punch.
+pub(crate) const DRAGON_PUNCH: u16 = 0x6A;
+/// Shout of a hurricane kick.
+pub(crate) const HURRICANE_KICK: u16 = 0x6B;
+/// A hit that is blocked.
+pub(crate) const BLOCKED: u16 = 0x72;
+/// Shout of a fireball.
+pub(crate) const FIREBALL: u16 = 0x74;
+/// The people of the stage, when somebody has little health (`0x116BA`).
+pub(crate) const CROWD: u16 = 0x7B;
+/// What stops everything, before another round (`0x62CC`).
+pub const SILENCE: [u16; 2] = [0xF0, 0xF7];
+/// The music fades. The first byte is how fast, and it is asked for in every frame.
+pub(crate) const FADE: u16 = 0x30F9;
+
+/// After each order goes this one, so that the board sees a change even if the next is equal.
+const NOTHING: u16 = 0xFF;
+const PLACES: usize = 64;
+
+/// The orders that wait to be sent, one per frame (`0x6264` and `0x62A4`). If too many come, they
+/// go over the ones that wait, as in the original. It happens while the music fades.
+#[derive(Debug, Clone)]
+pub struct Queue {
+    orders: [u16; PLACES],
+    first: usize,
+    end: usize,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self { orders: [NOTHING; PLACES], first: 0, end: 0 }
+    }
+}
+
+impl Queue {
+    /// Asks for a sound.
+    pub fn push(&mut self, order: u16) {
+        for order in [order, NOTHING] {
+            self.orders[self.end] = order;
+            self.end = (self.end + 1) % PLACES;
+        }
+    }
+
+    /// What has to be sent in this frame: the order, and how fast the music fades.
+    pub fn pop(&mut self) -> Option<(u8, u8)> {
+        if self.first == self.end {
+            return None;
+        }
+        let [fade, order] = self.orders[self.first].to_be_bytes();
+        self.first = (self.first + 1) % PLACES;
+        Some((order, fade))
+    }
+}
+
+/// The orders of a step. Some are asked for later than others that go behind them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    orders: alloc::vec::Vec<u16>,
+    /// How many there were before looking for hits.
+    before_hits: usize,
+}
+
+impl Asked {
+    pub fn push(&mut self, order: u16) {
+        self.orders.push(order);
+    }
+
+    /// Those of the hits go from here on.
+    pub fn start_hits(&mut self) {
+        self.before_hits = self.orders.len();
+    }
+
+    /// Adds one before those of the hits.
+    pub fn insert(&mut self, order: u16) {
+        self.orders.insert(self.before_hits, order);
+        self.before_hits += 1;
+    }
+
+    pub fn take(&mut self) -> alloc::vec::Vec<u16> {
+        self.before_hits = 0;
+        core::mem::take(&mut self.orders)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sends_one_order_per_frame_with_nothing_between_them() {
+        let mut queue = Queue::default();
+        assert_eq!(queue.pop(), None);
+        queue.push(POINTS);
+        queue.push(FADE);
+        let sent: [_; 5] = core::array::from_fn(|_| queue.pop());
+        let expected = [Some((0x24, 0)), Some((0xFF, 0)), Some((0xF9, 0x30)), Some((0xFF, 0))];
+        assert_eq!((&sent[..4], sent[4]), (&expected[..], None));
+    }
+
+    #[test]
+    fn a_full_queue_loses_what_was_waiting() {
+        let mut queue = Queue::default();
+        (0..32).for_each(|order| queue.push(order));
+        assert_eq!(queue.pop(), None);
+        queue.push(0x40);
+        assert_eq!((queue.pop(), queue.pop()), (Some((0x40, 0)), Some((0xFF, 0))));
+        assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn the_orders_of_the_hits_go_last() {
+        let mut asked = Asked::default();
+        asked.push(1);
+        asked.start_hits();
+        asked.push(4);
+        asked.insert(2);
+        asked.insert(3);
+        assert_eq!(asked.take(), [1, 2, 3, 4]);
+        assert_eq!(asked.take(), []);
+    }
+}

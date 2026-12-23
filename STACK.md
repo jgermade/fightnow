@@ -8,14 +8,14 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 
-## Stack (planned; so far: MAME tooling, ROM data in the core, a viewer, the movement of the fighters, and a web prototype)
+## Stack (planned; so far: MAME tooling, a viewer, and a web prototype with the fight between Ryu and Ken and its sound)
 
 | Piece | Choice |
 |---|---|
 | Core simulation | Rust, no platform dependencies |
 | Desktop | SDL3 |
 | Web | WebAssembly and browser APIs, without SDL3 or Emscripten |
-| FM synthesis (YM2151) | [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) over FFI, copied into the repository with its license |
+| FM synthesis (YM2151) | The part of [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) that it needs, translated to Rust. `LICENSE-ymfm.txt` goes with every package |
 | Sound board (Z80, OKI MSM6295) | Emulated |
 
 ## Verification commands
@@ -44,6 +44,7 @@ These need MAME (0.264 was used so far; Ubuntu package `mame`) and the user's se
 tools/compare_steps.sh
 tools/compare_graphics.sh
 tools/compare_random.sh
+tools/compare_sound.sh
 ```
 
 `compare_graphics.sh` replays every script in `tools/mame/inputs`, but `rounds-*`, and compares
@@ -59,6 +60,10 @@ the game draws (`RECORD/2026-12-22.hud`).
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
+`compare_sound.sh` checks what the program of the sound board writes to its chips, and when. The
+orders that the fight sends to the board are checked by `compare_steps.sh`, step by step. See
+`RECORD/2026-12-23.sound`.
+
 ### Viewer
 
 ```bash
@@ -67,6 +72,13 @@ cargo run --release -p fightnow-viewer -- html roms/sf2.zip dumps/ryu.html
 
 Writes a page with Ryu's animations and boxes, to open in a browser. It contains graphics
 from the ROM: keep it in `dumps/`.
+
+```bash
+FN_SOUND=1 tools/mame/dump.sh tools/mame/inputs/ryu-ko.txt 3250 dumps/ko.csv
+cargo run --release -p fightnow-viewer -- sound roms/sf2.zip dumps/ko.csv.sound dumps/ko.wav
+```
+
+Plays on our sound board what the game asked for in MAME, compares it, and writes what is heard.
 
 ### Web
 

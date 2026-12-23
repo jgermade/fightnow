@@ -355,6 +355,12 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                     }
                 }
                 let mut found = differences(ours, &row).map_err(at)?;
+                let sounds: Vec<_> =
+                    ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
+                let expected = row.text("sounds").map_err(at)?;
+                if sounds.join(" ") != expected {
+                    found.push(format!("sounds are {sounds:?}, expected {expected}"));
+                }
                 if let Some(stage) = &stage {
                     found.extend(stage_differences(stage, &row).map_err(at)?);
                 }

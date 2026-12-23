@@ -4,7 +4,7 @@ use super::{
     Fighter, JumpPhase, State, World,
     fighter::{Action, State::Special as Doing},
 };
-use crate::DataError;
+use crate::{DataError, sound::orders};
 
 /// Steps that the player stays still after throwing the fireball.
 const RECOVERY: u8 = 0x28;
@@ -88,6 +88,7 @@ impl Fighter {
                     self.state = state(SpecialPhase::End);
                     self.special_timer = RECOVERY;
                     world.projectiles.throw(self);
+                    world.sounds.push(orders::FIREBALL);
                 }
             }
             _ => {
@@ -110,6 +111,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Prepare);
+                world.sounds.push(orders::DRAGON_PUNCH);
                 let strength = i32::from(self.strength);
                 self.special_velocity = ((4 + 2 * strength) << 16, (5 + 2 * strength) << 16);
                 return self.show(world.program, Action::DragonPunch, self.strength);
@@ -134,6 +136,7 @@ impl Fighter {
                 if self.special_velocity.1 < 0 && self.touches_ground() {
                     self.state = state(SpecialPhase::Land);
                     self.airborne = false;
+                    world.sounds.push(orders::LAND);
                 } else if self.pose_mark() != 0 {
                     // The pose for the ground waits until the player gets there.
                     return Ok(());
@@ -165,6 +168,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Rise);
+                world.sounds.push(orders::HURRICANE_KICK);
                 self.special_timer = self.strength + 2;
                 let speed = 0x2_8000 + 0x8000 * i32::from(self.strength);
                 self.special_velocity = (if self.faces_right { speed } else { -speed }, 0x4_0000);
@@ -181,6 +185,7 @@ impl Fighter {
             }
             SpecialPhase::Spin => {
                 if self.animation_ended() {
+                    world.sounds.push(orders::SPIN);
                     if self.special_timer == 0 {
                         self.state = state(SpecialPhase::Fall);
                         self.show(program, Action::HurricaneKick, FALL)?;
@@ -198,6 +203,7 @@ impl Fighter {
                     self.throw_wait = program.u8(address).ok_or(DataError { address })?;
                     self.airborne = false;
                     self.attacking = false;
+                    world.sounds.push(orders::LAND);
                     self.show(program, Action::Land, 0)?;
                     self.state = State::Jump(JumpPhase::Landing(7));
                     return self.land(world, opponent, 7);

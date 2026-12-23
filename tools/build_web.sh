@@ -7,4 +7,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --quiet --locked --release -p fightnow-web --target wasm32-unknown-unknown
 mkdir -p dist/web
-cp crates/web/index.html target/wasm32-unknown-unknown/release/fightnow_web.wasm dist/web/
+cp LICENSE-ymfm.txt crates/web/{index.html,sound.js} \
+  target/wasm32-unknown-unknown/release/fightnow_web.wasm dist/web/

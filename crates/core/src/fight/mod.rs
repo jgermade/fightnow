@@ -29,7 +29,8 @@ use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
 
-use crate::{DataError, rng::Rng, rom::Program};
+use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked};
+use alloc::vec::Vec;
 
 /// Input words of a player, as the original keeps them.
 pub mod input {
@@ -102,6 +103,8 @@ struct World<'a> {
     /// See [`Fight::quake`].
     quake: &'a mut Option<Quake>,
     projectiles: &'a mut Projectiles,
+    /// See [`Fight::take_sounds`].
+    sounds: &'a mut Asked,
     /// See [`Fight::waiting`].
     waiting: bool,
     /// See [`Fight::outcome`].
@@ -263,6 +266,8 @@ pub struct Fight {
     quake: Option<Quake>,
     projectiles: Projectiles,
     slow_motion: SlowMotion,
+    /// See [`take_sounds`](Self::take_sounds).
+    pub(crate) sounds: Asked,
 }
 
 impl Fight {
@@ -297,6 +302,7 @@ impl Fight {
             quake: None,
             projectiles: Projectiles::new(),
             slow_motion: SlowMotion::default(),
+            sounds: Asked::default(),
         };
         fight.fighters[1].player = 1;
         fight.measure();
@@ -424,6 +430,12 @@ impl Fight {
         self.effects.end(place);
     }
 
+    /// The orders for the sound board since the last call, in the order of the original. They
+    /// have to go to a [`Queue`](orders::Queue).
+    pub fn take_sounds(&mut self) -> Vec<u16> {
+        self.sounds.take()
+    }
+
     /// Whether the first player is drawn over the second one.
     pub fn first_in_front(&self) -> bool {
         self.first_in_front
@@ -465,7 +477,7 @@ impl Fight {
             &self.camera,
             !self.clock.is_multiple_of(2),
             throwing,
-            (&mut self.rng, &mut self.effects),
+            (&mut self.rng, &mut self.effects, &mut self.sounds),
         )?;
         self.clock = self.clock.wrapping_add(1);
         for fighter in &mut self.fighters {
@@ -487,12 +499,15 @@ impl Fight {
         self.shaken = self.shake();
         self.camera.follow(&self.fighters, throwing || self.shaken);
         self.health = [0, 1].map(|i| self.fighters[i].health);
+        self.sounds.start_hits();
         if !throwing && !self.ended {
             let [one, two] = &mut self.fighters;
             if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {
+                self.sounds.push(hit.sound);
                 self.effects.push_hit(hit);
             }
             if let Some(hit) = hit::test(program, two, one, &mut self.rng)? {
+                self.sounds.push(hit.sound);
                 self.effects.push_hit(hit);
             }
         }
@@ -560,6 +575,7 @@ impl Fight {
             effects: &mut self.effects,
             quake: &mut self.quake,
             projectiles: &mut self.projectiles,
+            sounds: &mut self.sounds,
             waiting: self.waiting,
             outcome: self.outcome,
             slow_motion: self.slow_motion,
@@ -665,6 +681,7 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound::orders;
     use alloc::{vec, vec::Vec};
 
     fn fight(one: i16, two: i16) -> Fight {
@@ -771,6 +788,56 @@ mod tests {
         assert_eq!(play([0, 0], 15)[1], (134, 642, hurt));
         assert_eq!(play([0, 0], 2)[1], (134, 647, hurt));
         assert_eq!(play([0, 0], 1), [(144, 552, State::Stand), (134, 647, State::Stand)]);
+    }
+
+    /// What is asked for in some steps, with the inputs only in the first one.
+    fn sounds(program: &Program, fight: &mut Fight, input: u16, steps: usize) -> Vec<u16> {
+        for step in 0..steps {
+            fight.step(program, [if step == 0 { input } else { 0 }, 0]).unwrap();
+        }
+        fight.take_sounds()
+    }
+
+    #[test]
+    fn moves_and_hits_have_sounds() {
+        use orders::{BLOCKED, DEFEAT, FALL, LAND, SWING, THROW};
+        let (program, mut fight) = close_fight(90);
+        // The sound of the hit is in the made-up box.
+        assert_eq!(sounds(&program, &mut fight, input::LOW_PUNCH, 40), [SWING, 0x33]);
+        assert_eq!(sounds(&program, &mut fight, 0, 40), []);
+        let (_, mut fight) = close_fight(90);
+        fight.step(&program, [input::LOW_PUNCH, 0]).unwrap();
+        fight.fighters[1].state = State::Guard { crouching: false, ending: false };
+        fight.fighters[1].pose.guard = 1;
+        (0..5).for_each(|_| fight.step(&program, [0, input::RIGHT]).unwrap());
+        assert_eq!(fight.take_sounds(), [SWING, BLOCKED]);
+        let (_, mut fight) = close_fight(300);
+        assert_eq!(sounds(&program, &mut fight, input::UP, 90), [LAND]);
+        let (_, mut fight) = close_fight(50);
+        let throw = input::RIGHT | input::MIDDLE_PUNCH;
+        assert_eq!(sounds(&program, &mut fight, throw, 200), [THROW, FALL]);
+        let (_, mut fight) = close_fight(90);
+        (fight.fighters[1].health, fight.fighters[1].settled_health) = (5, 5);
+        assert_eq!(
+            sounds(&program, &mut fight, input::LOW_PUNCH, 200),
+            [SWING, 0x33, DEFEAT, FALL]
+        );
+    }
+
+    #[test]
+    fn special_moves_have_sounds() {
+        use orders::{DRAGON_PUNCH, FIREBALL, HURRICANE_KICK, LAND};
+        for (special, first, last) in [
+            (Special::DragonPunch, DRAGON_PUNCH, LAND),
+            (Special::HurricaneKick, HURRICANE_KICK, LAND),
+            // Its hit has no sound here.
+            (Special::Fireball, FIREBALL, 0),
+        ] {
+            let (program, mut fight) = close_fight(300);
+            fight.fighters[0].start_special(special);
+            let sounds = sounds(&program, &mut fight, 0, 100);
+            assert_eq!((sounds.first(), sounds.last()), (Some(&first), Some(&last)), "{special:?}");
+        }
     }
 
     #[test]
@@ -1060,11 +1127,12 @@ mod tests {
         put(0x2_D066 + 16, &[0, 0, 0x800, 0x100, 0, 0, 0x800, 0x100]);
         put(0x2_87A0, &[0x0808; 8]);
         put(0x3_2C38, &[0x0808; 49]);
-        // Its boxes: a body, and an attack that does the damage number 1.
+        // Its boxes: a body, and an attack that does the damage number 1, with the
+        // sound 33.
         put(0x3486, &[0, 0x4000, 20, 0]);
         put(0x4000, &[0x100, 0x20, 0x100, 0x100, 0x40, 0x60]);
         put(0x4000 + 0x20 + 4, &[0x0028, 0x2828]);
-        put(0x4000 + 0x40 + 12, &[0xD028_u16 as i16, 0x0C28, 0x0101, 0, 0, 0]);
+        put(0x4000 + 0x40 + 12, &[0xD028_u16 as i16, 0x0C28, 0x0101, 0x3300, 0, 0]);
         // Damage 1 and that of throws, and the guard of a standing pose.
         put(0x9_9E2A + 32, &[0x0A00]);
         put(0x9_9E2A + 32 * 13, &[0x1E00]);

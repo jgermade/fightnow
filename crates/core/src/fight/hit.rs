@@ -8,6 +8,7 @@ use crate::{
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
     rom::Program,
+    sound::orders,
 };
 
 /// Damage of each attack, 32 bytes per attack: one per level.
@@ -134,7 +135,12 @@ pub(super) fn test(
         effect.strength
     };
     let spark = Effect::spark(kind, attacker.player.into(), strike.at, attacker.faces_right);
-    Ok(Some(Hit { spark, victim: victim.player.into(), slows_down: victim.health < 0 }))
+    Ok(Some(Hit {
+        spark,
+        sound: strike.sound,
+        victim: victim.player.into(),
+        slows_down: victim.health < 0,
+    }))
 }
 
 /// Tests a projectile against a player (`0x7D472`). It returns the same as [`test`].
@@ -166,7 +172,12 @@ pub(super) fn test_projectile(
     victim.hit_from_far = true;
     let (owner, to_right) = (projectile.owner.into(), projectile.faces_right);
     let spark = Effect::spark(effects::FIREBALL, owner, strike.at, to_right);
-    Ok(Some(Hit { spark, victim: victim.player.into(), slows_down: victim.slows_down }))
+    Ok(Some(Hit {
+        spark,
+        sound: strike.sound,
+        victim: victim.player.into(),
+        slows_down: victim.slows_down,
+    }))
 }
 
 /// What the damage depends on, of who hits.
@@ -180,6 +191,8 @@ struct Striker {
 /// A hit that touches the victim.
 struct Strike {
     guard: Guard,
+    /// See [`Hit::sound`].
+    sound: u16,
     /// The point between both boxes.
     at: (i16, i16),
 }
@@ -244,7 +257,8 @@ fn strike(
         strength: effect.strength,
         special: is_special(effect, victim),
     };
-    Ok(Some(Strike { guard, at }))
+    let sound = if victim.blocked { orders::BLOCKED } else { effect.sound.into() };
+    Ok(Some(Strike { guard, sound, at }))
 }
 
 /// Chooses where the hit is: where the boxes overlap the most. The order of the comparisons

@@ -11,17 +11,19 @@
   canvas { width: min(100vw - 2rem, 768px, max(20rem, (100vh - 27rem) * 4 / 3));
     justify-self: center; aspect-ratio: 4 / 3; image-rendering: pixelated;
     background: #000; }
+  a { color: inherit; }
   h1 { margin: 0; font-size: 1.5rem; }
   p { margin: 0; max-width: 768px; }
   table { justify-self: start; border-spacing: 1.5rem 0; margin-left: -1.5rem; }
   th { text-align: left; font-weight: 600; }
   fieldset { justify-self: start; border: 0; margin: 0; padding: 0; }
   legend { float: left; margin-right: 1rem; font-weight: 600; }
+  #volume { display: flex; align-items: center; gap: 1rem; font-weight: 600; }
   fieldset label { margin-right: 1rem; }
   #status { white-space: pre-wrap; min-height: 1.5em; color: #a5a9b4; }
 </style>
 <h1>fightnow</h1>
-<p>An early prototype: Ryu and Ken with all their moves, without sound.
+<p>An early prototype: Ryu and Ken with all their moves.
   To play you need your own ROM set of
   <em>Street Fighter II: The World Warrior</em> (World 910522), the one that MAME calls
   <code>sf2</code>, in a zip file. It is not included here, and your file never leaves your
@@ -33,6 +35,7 @@
   <label><input type="radio" name="players" value="1" checked> One</label>
   <label><input type="radio" name="players" value="2"> Two</label>
 </fieldset>
+<label id="volume">Volume <input type="range" min="0" max="100" value="100"></label>
 <table>
   <tr><th></th><th>Move</th><th>Punches</th><th>Kicks</th></tr>
   <tr data-setups="one keyboard-pad"><th>Ryu</th><td>Arrows</td><td>A S D</td><td>Z X C</td></tr>
@@ -46,6 +49,8 @@
 <p>Whoever wins two rounds wins the fight, and then another one starts. When the time ends, the
   player with more health wins the round.</p>
 <p>A gamepad is found when you press one of its buttons.</p>
+<p>The music chip is emulated with a translation of ymfm, by Aaron Giles
+  (<a href="LICENSE-ymfm.txt">license</a>).</p>
 <p id="status" role="status">Choose the ROM set to start.</p>
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
@@ -122,6 +127,31 @@ function inputs() {
   return held;
 }
 
+// The browser only lets a page make noise after the user does something in it.
+const volume = document.querySelector("#volume input");
+let speaker, gain;
+async function openSpeaker() {
+  if (speaker || !window.AudioWorkletNode) return; // it needs https, or this same machine
+  try {
+    speaker = new AudioContext({ sampleRate: core.sound_rate(), latencyHint: "interactive" });
+    await speaker.audioWorklet.addModule("sound.js");
+    const player = new AudioWorkletNode(speaker, "player",
+      { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { rate: core.sound_rate() } });
+    const level = gain = new GainNode(speaker, { gain: volume.value / 100 });
+    player.connect(level).connect(speaker.destination);
+    speaker.player = player.port;
+  } catch (error) { console.warn("There is no sound:", error); }
+}
+function play() {
+  if (speaker?.state !== "running" || !speaker.player) return;
+  const samples = new Int16Array(core.memory.buffer, core.sound(), core.sound_length()).slice();
+  speaker.player.postMessage(samples, [samples.buffer]);
+}
+const wake = () => { if (speaker && speaker.state !== "running") speaker.resume(); };
+for (const kind of ["keydown", "pointerdown", "pointerup"]) addEventListener(kind, wake);
+volume.addEventListener("input", () => { if (gain) gain.gain.value = volume.value / 100; });
+volume.addEventListener("change", () => volume.blur()); // the arrows are for playing
+
 let before = 0, pending = 0, running = false;
 let frames = 0, busy = 0, since = 0;
 function tick(now) {
@@ -133,6 +163,7 @@ function tick(now) {
   let drawn = false;
   for (; pending >= FRAME_MS; pending -= FRAME_MS, frames++, drawn = true) {
     if (!core.frame(inputs())) { status.textContent = failure(); running = false; return; }
+    play();
   }
   if (drawn) context.putImageData(new ImageData(bytes(core.picture(), 384 * 224 * 4), 384), 0, 0);
   busy += performance.now() - start;
@@ -147,6 +178,7 @@ function tick(now) {
 document.getElementById("file").addEventListener("change", async event => {
   const file = event.target.files[0];
   if (!file) return;
+  openSpeaker();
   running = false;
   const data = new Uint8Array(await file.arrayBuffer());
   const at = core.upload_buffer(data.length);

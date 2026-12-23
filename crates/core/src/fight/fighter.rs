@@ -8,7 +8,7 @@ use super::{
     special::{Special, SpecialPhase},
     word,
 };
-use crate::{DataError, animation::Pose, rng::Rng, rom::Program};
+use crate::{DataError, animation::Pose, rng::Rng, rom::Program, sound::orders};
 
 /// Walking speeds: 16 bytes per character.
 const WALK_TABLE: u32 = 0x2_D1E6;
@@ -897,12 +897,13 @@ impl Fighter {
                 if self.attack_in_air(world)? {
                     self.state = State::Jump(JumpPhase::Attack);
                     self.attacking = true;
-                    self.fly_unless_frozen(world.program)
+                    world.sounds.push(orders::SWING + u16::from(self.strength));
+                    self.fly_unless_frozen(world)
                 } else {
-                    self.fly(world.program)
+                    self.fly(world)
                 }
             }
-            JumpPhase::Attack => self.fly_unless_frozen(world.program),
+            JumpPhase::Attack => self.fly_unless_frozen(world),
             JumpPhase::Landing(left) => self.land(world, opponent, left),
         }
     }
@@ -930,23 +931,24 @@ impl Fighter {
         }
     }
 
-    fn fly_unless_frozen(&mut self, program: &Program) -> Result<(), DataError> {
+    fn fly_unless_frozen(&mut self, world: &mut World) -> Result<(), DataError> {
         if self.hitstop > 0 {
             self.hitstop -= 1;
             return Ok(());
         }
-        self.fly(program)
+        self.fly(world)
     }
 
-    fn fly(&mut self, program: &Program) -> Result<(), DataError> {
+    fn fly(&mut self, world: &mut World) -> Result<(), DataError> {
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
             self.state = State::Jump(JumpPhase::Landing(7));
             self.airborne = false;
             self.attacking = false;
-            return self.show(program, Action::Land, 0);
+            world.sounds.push(orders::LAND);
+            return self.show(world.program, Action::Land, 0);
         }
-        self.advance_pose(program)
+        self.advance_pose(world.program)
     }
 
     pub(super) fn move_in_air(&mut self) {

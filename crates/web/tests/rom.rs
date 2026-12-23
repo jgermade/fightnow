@@ -54,3 +54,21 @@ fn a_round_follows_a_knockout() {
     }
     assert!(wins.starts_with(&[[0, 0], [1, 0], [2, 0], [0, 0]]), "{wins:?}");
 }
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_music_plays_in_each_round() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let mut demo = Demo::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    // Nobody moves: the time ends, and another round starts.
+    let loudness: Vec<_> = (0..4200)
+        .map(|_| {
+            demo.step(0).unwrap();
+            demo.take_samples().iter().map(|sample| sample.unsigned_abs()).max().unwrap()
+        })
+        .collect();
+    let loudest = |frames: std::ops::Range<usize>| *loudness[frames].iter().max().unwrap();
+    // It fades after the end.
+    let parts = [loudest(100..3100), loudest(3660..3680), loudest(3800..4200)];
+    assert!(parts[0] > 10_000 && parts[1] < 4_000 && parts[2] > 10_000, "{parts:?}");
+}

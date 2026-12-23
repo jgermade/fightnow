@@ -6,7 +6,14 @@ use super::{
     hit,
     hit::Anchor,
 };
-use crate::{DataError, animation::Pose, boxes::BoxKind, boxes::BoxTable, rng::Rng, rom::Program};
+use crate::{
+    DataError,
+    animation::Pose,
+    boxes::{BoxKind, BoxTable},
+    rng::Rng,
+    rom::Program,
+    sound::orders::Asked,
+};
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
 const VELOCITIES: u32 = 0x2_4362;
@@ -192,7 +199,7 @@ impl Projectiles {
         camera: &Camera,
         odd: bool,
         throwing: bool,
-        (rng, effects): (&mut Rng, &mut Effects),
+        (rng, effects, sounds): (&mut Rng, &mut Effects, &mut Asked),
     ) -> Result<(), DataError> {
         for place in [1, 0] {
             // Out of its place, to compare it with the other one.
@@ -215,6 +222,7 @@ impl Projectiles {
                             one.hits(program, &mut fighters[usize::from(opponent)], rng)?
                     {
                         one.stop = Some(Stop::Hit);
+                        sounds.push(hit.sound);
                         effects.push_hit(hit);
                     }
                     if one.stop == Some(Stop::Clash) {

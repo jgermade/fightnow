@@ -18,6 +18,7 @@ pub mod palette;
 pub mod rng;
 pub mod rom;
 pub mod scene;
+pub mod sound;
 pub mod sprite;
 pub mod stage;
 pub mod video;

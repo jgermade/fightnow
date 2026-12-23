@@ -19,6 +19,9 @@
 --              Any other write to the state is listed with its address and the new state
 --   FN_STEPS   set to 1 to write the state in which every step of the fight starts to
 --              `FN_OUT.steps`, as CSV. Not every frame has a step: see tools/check_steps.py
+--   FN_SOUND   set to 1 to write to `FN_OUT.sound` what goes in and out of the sound board, as
+--              CSV: microseconds since power-on, kind, address and value. The kinds are `main`,
+--              what the main program sends, and `board`, what the board sends to its chips
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
@@ -152,8 +155,34 @@ if os.getenv("FN_RNG") == "1" then
   end))
 end
 
+local sound
+if os.getenv("FN_SOUND") == "1" then
+  sound = assert(io.open(out_path .. ".sound", "w"))
+  sound:write("time,kind,address,value\n")
+  local function write(kind, address, value)
+    local now = machine.time
+    sound:write(string.format("%d.%09d,%s,%x,%02x\n", now.seconds * 1000000 + now.attoseconds // 1000000000000,
+      now.attoseconds // 1000 % 1000000000, kind, address, value))
+  end
+  FN_SOUND_MAIN = mem:install_write_tap(0x800180, 0x80018F, "fn_sound_main", guarded(function(address, data)
+    write("main", address, data & 0xFF)
+  end))
+  FN_SOUND_BOARD = machine.devices[":audiocpu"].spaces["program"]:install_write_tap(0xF000, 0xF006, "fn_sound_board",
+    guarded(function(address, data) write("board", address, data) end))
+end
+
 local function game_mode()
   return string.format("%02x%02x%02x", mem:read_u8(0xFF8001), mem:read_u8(0xFF8005), mem:read_u8(0xFF8009))
+end
+
+-- What the game asks the sound board, since the last step. It goes to a queue at 0xFF81A2, from
+-- the code at 0x62A4, and the board gets one order every frame. After each order goes 0xFF.
+local asked = {}
+local function watch_orders()
+  local pc = machine.devices[":maincpu"].state["CURPC"]
+  FN_ORDERS_TAP = mem:install_write_tap(0xFF81A2, 0xFF8221, "fn_orders", guarded(function(_, data)
+    if pc.value == 0x62AC and data ~= 0xFF then asked[#asked + 1] = string.format("%x", data) end
+  end))
 end
 
 local steps
@@ -173,7 +202,7 @@ if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
-    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free" })
+    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "sounds" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer", "score" }) do header[#header + 1] = "p" .. p .. "_" .. name end
@@ -182,6 +211,7 @@ if os.getenv("FN_STEPS") == "1" then
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
   local last_board
+  watch_orders()
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
   FN_STEPS_TAP = mem:install_read_tap(0xFF8596, 0xFF8597, "fn_steps", guarded(function()
     if pc.value ~= 0x283FA then return end
@@ -231,6 +261,8 @@ if os.getenv("FN_STEPS") == "1" then
       free[#free + 1] = (mem:read_u16(first + 2 * i) - 0xA58A) // 0xC0
     end
     row[#row + 1] = table.concat(free, " ")
+    row[#row + 1] = table.concat(asked, " ")
+    asked = {}
     player_values(row)
     for _, player in ipairs(PLAYERS) do
       row[#row + 1] = mem:read_u8(player + 0x291)
@@ -289,6 +321,7 @@ local function on_frame()
     if trace then trace:close() end
     if rng then rng:close() end
     if steps then steps:close() end
+    if sound then sound:close() end
     machine:exit()
   end
 end

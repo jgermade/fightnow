@@ -436,6 +436,8 @@ impl Effects {
 /// What a hit shows.
 pub(super) struct Hit {
     pub spark: Effect,
+    /// Order for the sound board.
+    pub sound: u16,
     pub victim: usize,
     pub slows_down: bool,
 }

@@ -54,6 +54,8 @@ pub struct AttackEffect {
     pub damage: u8,
     /// Boxes in a row with the same number hit only once.
     pub id: u8,
+    /// Sound of the hit, unless it is blocked.
+    pub sound: u8,
     /// 0 to 2 say which guards stop it and how a standing opponent reacts. From 3 on, the
     /// reaction is the one in `reaction`.
     pub height: u8,
@@ -143,10 +145,11 @@ impl BoxTable {
         }
         let address = self.entry(program, BoxKind::Attack, index)? + 4;
         let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
-        let [damage, id, _sound, height, strength, spread, spread_hurt, reaction] = raw;
+        let [damage, id, sound, height, strength, spread, spread_hurt, reaction] = raw;
         Ok(Some(AttackEffect {
             damage: damage & 0x7F,
             id: if id & 0x80 == 0 { id } else { 1 },
+            sound,
             height,
             strength,
             spread,

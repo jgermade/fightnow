@@ -3,7 +3,7 @@
 use super::{
     DefeatPhase, Fighter, Outcome, State, VictoryPhase, World, fighter::Action, hurt::Fall,
 };
-use crate::DataError;
+use crate::{DataError, sound::orders};
 
 /// Steps standing, before and after waiting for the slow motion.
 const STAND: u8 = 5;
@@ -92,6 +92,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         match phase {
             DefeatPhase::Start | DefeatPhase::Fall => {
+                if phase == DefeatPhase::Start {
+                    world.sounds.push(orders::DEFEAT);
+                }
                 self.state = State::Defeated(DefeatPhase::Fall);
                 if self.tumble(world, Fall::LastHit)? {
                     self.state = State::Defeated(DefeatPhase::Down);

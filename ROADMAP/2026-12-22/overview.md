@@ -96,8 +96,9 @@ therefore needed from this phase on, as the only exception to "Ryu first".)*
 
 ### 3. Audio
 
-- [ ] Emulate the Z80, YM2151 and OKI.
-- [ ] Send from the core the same commands as the 68000.
+- [x] Emulate the Z80, YM2151 and OKI.
+- [x] Send from the core the same commands as the 68000. (Those of a fight. The other screens
+      are not in the game yet.) See the [record](../../RECORD/2026-12-23.sound.completed.md).
 
 **Done when:** the command sequence matches MAME's.
 
@@ -133,7 +134,7 @@ therefore needed from this phase on, as the only exception to "Ryu first".)*
 | Excessive scope | Do not go beyond Ryu until Phase 4 is closed |
 | Capcom claim | Own name, no assets or logos, no monetization (reduces the risk, does not remove it) |
 | *Added:* the original slows down with 68000 load, which a reimplementation does not model | Compare step by step (open decision 2, closed). No slowdown seen so far in Ryu vs. Ken |
-| *Added:* linking ymfm (C++) and SDL3 with Rust for the web may not work on the usual Rust WebAssembly target | Prototyped on 2026-12-22 ([record](../../RECORD/2026-12-22.web-prototype.WIP.md)): core and ymfm work there; SDL3 was not tried and is not needed on the web |
+| *Added:* linking ymfm (C++) and SDL3 with Rust for the web may not work on the usual Rust WebAssembly target | Prototyped on 2026-12-22 ([record](../../RECORD/2026-12-22.web-prototype.WIP.md)): core and ymfm work there; SDL3 was not tried and is not needed on the web. ymfm was then translated to Rust, which avoids the C++ |
 
 ## Open decisions
 
@@ -154,7 +155,9 @@ Added on 2026-12-22 from the first research pass
 Done on 2026-12-22: recorded jumps, a hadouken and walking by Ryu in MAME, and located the
 ROM tables that produce the movement and the animation. See the record.
 
-**Next:** the sound (phase 3). The [HUD](../../RECORD/2026-12-22.hud.completed.md), the
+**Next:** the desktop version with SDL3, and remapping the controls (phase 4). The
+[sound](../../RECORD/2026-12-23.sound.completed.md), the
+[HUD](../../RECORD/2026-12-22.hud.completed.md), the
 [stage](../../RECORD/2026-12-22.stage.completed.md), what follows a knockout and the clock are
 done: see also the records of the
 [knockout](../../RECORD/2026-12-22.phase-2-knockout.completed.md) and the

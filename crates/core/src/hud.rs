@@ -9,6 +9,7 @@ use crate::{
     animation::Pose,
     fight::{Fight, Fighter, Outcome, score},
     rom::Program,
+    sound::orders::{self, Asked},
     sprite::{Placement, Sprite},
     video::Object,
 };
@@ -307,7 +308,9 @@ impl Banner {
         board: &mut Board,
         battle: u32,
         round: u8,
+        sounds: &mut Asked,
     ) -> Result<bool, DataError> {
+        let last = round >= LAST_ROUND;
         self.phase = match self.phase {
             BannerPhase::New => {
                 board.small_text(program, BATTLE)?;
@@ -322,6 +325,11 @@ impl Banner {
                 BannerPhase::Opening { fight: false }
             }
             BannerPhase::Opening { fight } if self.spread == 0 => {
+                sounds.insert(match (fight, last) {
+                    (true, _) => orders::FIGHT,
+                    (_, true) => orders::FINAL,
+                    (_, false) => orders::ROUND,
+                });
                 BannerPhase::Waiting { fight, steps: if fight { 50 } else { 40 + 30 } }
             }
             BannerPhase::Opening { .. } => {
@@ -336,6 +344,10 @@ impl Banner {
                 }
             }
             BannerPhase::Waiting { fight, steps } => {
+                if !fight && steps == 31 {
+                    let number = orders::FIRST_ROUND + u16::from(round);
+                    sounds.insert(if last { orders::ROUND } else { number });
+                }
                 BannerPhase::Waiting { fight, steps: steps - 1 }
             }
             BannerPhase::Closing => {
@@ -374,11 +386,17 @@ enum SignPhase {
 }
 
 impl Sign {
-    fn step(&mut self, program: &Program, health: [i16; 2]) -> Result<(), DataError> {
+    fn step(
+        &mut self,
+        program: &Program,
+        health: [i16; 2],
+        sounds: &mut Asked,
+    ) -> Result<(), DataError> {
         match self.phase {
             // They are not compared in the same way.
             SignPhase::Still if health[0] < LOW_HEALTH || health[1] <= LOW_HEALTH => {
                 self.phase = SignPhase::Blinking;
+                sounds.insert(orders::CROWD);
             }
             SignPhase::Blinking => {
                 self.timer -= 1;
@@ -525,6 +543,8 @@ pub struct Hud {
     tallies: Vec<Tally>,
     /// Hundreds of points scored by the tally.
     total: u16,
+    /// What it was when the last noise was asked for.
+    heard: u16,
     /// The points are going to the score.
     counting: bool,
     ending: Ending,
@@ -544,6 +564,7 @@ impl Hud {
             winner: None,
             tallies: Vec::new(),
             total: 0,
+            heard: 0,
             counting: false,
             ending: Ending::None,
         };
@@ -626,6 +647,7 @@ impl Hud {
                     let character = fight.fighters[usize::from(winner)].character.index;
                     let pose = Pose::read(program, entry(program, WINNERS, character.into())?)?;
                     let place = fight.take_place().unwrap_or_default();
+                    fight.sounds.push(orders::FADE);
                     self.winner = Some(Winner { place, pose, blink: false, timer: 4, steps: 0 });
                     Ending::Announced(60)
                 }
@@ -646,7 +668,10 @@ impl Hud {
                 }
                 Ending::Before { tally: 0, frames: 4 }
             }
-            Ending::Announced(frames) => Ending::Announced(frames - 1),
+            Ending::Announced(frames) => {
+                fight.sounds.push(orders::FADE);
+                Ending::Announced(frames - 1)
+            }
             Ending::Before { tally, frames: 1 } => Ending::Tally(tally),
             Ending::Before { tally, frames } => Ending::Before { tally, frames: frames - 1 },
             Ending::Tally(kind) => {
@@ -678,15 +703,19 @@ impl Hud {
                 let pose = Pose::read(program, SIGN)?;
                 self.sign = Some(Sign { timer: pose.duration, pose, phase: SignPhase::Still });
             }
-            Some(sign) => sign.step(program, fight.health_before_hits())?,
+            Some(sign) => sign.step(program, fight.health_before_hits(), &mut fight.sounds)?,
         }
         if let Some(banner) = &mut self.banner {
             let Record { battle, round, .. } = self.record;
-            if !banner.step(program, &mut self.board, battle, round)? {
+            if !banner.step(program, &mut self.board, battle, round, &mut fight.sounds)? {
                 self.banner = None;
             }
         }
         if let Some(winner) = &mut self.winner {
+            if let 0 | 10 = winner.steps {
+                let name = winner.steps == 0;
+                fight.sounds.insert(if name { orders::WINNER_NAME } else { orders::WINS });
+            }
             if winner.steps > 0 {
                 winner.timer -= 1;
                 if winner.timer == 0 {
@@ -702,7 +731,7 @@ impl Hud {
     /// Moves the points of the time and the health to the score, a hundred of each one per step.
     fn count(&mut self, program: &Program, fight: &mut Fight) -> Result<(), DataError> {
         let Some(Outcome::Winner(winner)) = fight.outcome() else { return Ok(()) };
-        let time = fight.time_left();
+        let (time, clock) = (fight.time_left(), fight.clock.wrapping_sub(1));
         let fighter = &mut fight.fighters[usize::from(winner)];
         for tally in &mut self.tallies {
             tally.steps = tally.steps.saturating_add(1);
@@ -718,6 +747,11 @@ impl Hud {
                 // They wait for the sum to be seen.
                 self.counting = true;
                 tally.shown = self.total;
+                // The noise does not keep up with them.
+                if clock.is_multiple_of(4) && self.heard != self.total {
+                    self.heard = self.total;
+                    fight.sounds.insert(orders::POINTS);
+                }
             } else if self.counting && tally.left > 0 {
                 tally.left -= 1;
                 self.total += 1;
@@ -902,6 +936,7 @@ mod tests {
             widths.push(hud.messages(&program).unwrap().get(1).map(|object| object.x));
         }
         assert_eq!(steps, 1 + 1 + 9 + 70 + 16 + 9 + 50 + 2);
+        assert_eq!(fight.take_sounds(), [orders::ROUND, orders::FIRST_ROUND, orders::FIGHT]);
         // It opens from its center.
         let start = 0xC0 + 0x40;
         assert_eq!(widths[..4], [None, Some(start - 8), Some(start - 7), Some(start - 6)]);
@@ -992,6 +1027,11 @@ mod tests {
             announced += u32::from(hud.winner(&program).unwrap().is_some());
             hurry += u32::from(hud.can_hurry());
         }
+        let sounds = fight.take_sounds();
+        let count = |order| sounds.iter().filter(|other| **other == order).count();
+        assert_eq!([orders::WINNER_NAME, orders::WINS, orders::FADE].map(count), [1, 1, 60]);
+        // The clock of the fight does not go on here.
+        assert_eq!(count(orders::POINTS), 0);
         assert_eq!(hud.board()[33].code, MARK);
         assert_eq!((announced, fight.fighters[0].score), (59, 1 + 100 * (99 + 300)));
         assert_eq!(hud.record().best, 50_000);

@@ -1,7 +1,7 @@
 //! Command line of the viewer. Everything it writes is derived from the user's ROM set:
 //! keep it out of the repository.
 
-use fightnow_viewer::{compare::compare, html, load::load_rom, random, steps, trace};
+use fightnow_viewer::{compare::compare, html, load::load_rom, random, sound, steps, trace};
 use std::{env, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "\
@@ -13,6 +13,9 @@ usage: fightnow-viewer html ROM OUT.html
   Checks the random numbers of a list made with FN_RNG=1 and tools/mame/dump.sh.
        fightnow-viewer steps ROM STEPS
   Plays a fight made with FN_STEPS=1 and tools/mame/dump.sh, and compares every step.
+       fightnow-viewer sound ROM LIST [OUT.wav]
+  Checks our sound board with a list made with FN_SOUND=1 and tools/mame/dump.sh, and writes
+  what it plays.
 ROM is a zip file or a folder.";
 
 fn run(arguments: &[&str]) -> Result<bool, String> {
@@ -42,6 +45,17 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let dump = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
             let summary = steps::check(&rom.program, &dump).map_err(|e| format!("{path}: {e}"))?;
             println!("OK: {summary}");
+            Ok(true)
+        }
+        ["sound", rom, path, out @ ..] if out.len() < 2 => {
+            let rom = load_rom(Path::new(rom))?;
+            let list = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            let report = sound::check(&rom, &list).map_err(|e| format!("{path}: {e}"))?;
+            println!("OK: {}", report.summary);
+            if let [out] = out {
+                fs::write(out, sound::wav(&report.samples)).map_err(|e| format!("{out}: {e}"))?;
+                println!("{out}: contains sounds from the ROM, do not share or commit it");
+            }
             Ok(true)
         }
         _ => Err(USAGE.into()),
