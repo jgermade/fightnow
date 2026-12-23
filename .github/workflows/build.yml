@@ -27,7 +27,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux-x86_64 }
+          # Not the latest one: a program needs at least the glibc of where it was built.
+          - { os: ubuntu-24.04, name: linux-x86_64 }
           - { os: macos-latest, name: macos-arm64 }
           - { os: windows-latest, name: windows-x86_64 }
     runs-on: ${{ matrix.os }}
@@ -43,6 +44,9 @@ jobs:
         run: make install-sdl
       - run: make install
       - run: make build-native
+      - name: Check that it starts on Ubuntu 24.04
+        if: runner.os == 'Linux'
+        run: tools/check_glibc.sh 2.39 dist/bin/fightnow dist/bin/fightnow-viewer
       - name: Pack
         run: |
           mkdir packages
