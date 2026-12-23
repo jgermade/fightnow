@@ -434,7 +434,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         if let Some(stage) = &mut stage {
             let camera = (fight.camera.x, fight.camera.y);
             stage
-                .step(program, camera, fight.has_quake(), fight.has_celebration())
+                .step(
+                    program,
+                    camera,
+                    fight.has_quake(),
+                    fight.has_celebration(),
+                    fight.performers(),
+                )
                 .map_err(|e| at(e.to_string()))?;
         }
         if let Some(hud) = &mut hud {

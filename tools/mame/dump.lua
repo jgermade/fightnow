@@ -105,7 +105,7 @@ local function guarded(callback)
 end
 
 -- One record per frame: frame number (u32), CPS-A object and palette base registers (u16),
--- work RAM 0xFF8000-0xFFBFFF, both object lists, sprite palettes (all big-endian), and the
+-- work RAM 0xFF8000-0xFFDFFF, both object lists, sprite palettes (all big-endian), and the
 -- picture (384 x 224 x 32-bit little-endian xRGB).
 local trace, trace_first, trace_last
 if os.getenv("FN_TRACE") then
@@ -196,7 +196,7 @@ local function player_header(row)
   return row
 end
 -- The kinds of objects of the stages that are people.
-local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x08] = true, [0x15] = true }
+local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x07] = true, [0x08] = true, [0x15] = true }
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
@@ -240,7 +240,9 @@ if os.getenv("FN_STEPS") == "1" then
     local people = {}
     -- The first ones of the list are in the last places.
     for object = 0xFFD1CA, 0xFFC20A, -0xC0 do
-      if mem:read_u8(object) ~= 0 and PEOPLE[mem:read_u8(object + 0x20)] then
+      local kind, index = mem:read_u8(object + 0x20), mem:read_u8(object + 0x21)
+      -- That of the kind 7 without an index only tells the others what to do.
+      if mem:read_u8(object) ~= 0 and PEOPLE[kind] and (kind ~= 7 or index ~= 0) then
         people[#people + 1] =
           string.format("%x:%d", mem:read_u32(object + 0x1A), mem:read_u16(object + 0x18))
       end
@@ -293,7 +295,7 @@ local function write_trace()
   local pixels, width, height = screen:pixels()
   assert(width == 384 and height == 224, "unexpected screen size")
   trace:write(string.pack(">I4I2I2", frame, registers[0x800100] or 0, registers[0x80010A] or 0),
-    mem:read_range(0xFF8000, 0xFFBFFF, 8), mem:read_range(0x910000, 0x9107FF, 8),
+    mem:read_range(0xFF8000, 0xFFDFFF, 8), mem:read_range(0x910000, 0x9107FF, 8),
     mem:read_range(0x918000, 0x9187FF, 8), mem:read_range(0x900000, 0x9003FF, 8), pixels)
 end
 

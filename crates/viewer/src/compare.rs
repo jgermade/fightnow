@@ -15,13 +15,13 @@ use fightnow_core::{
     DataError,
     animation::Pose,
     boxes::{BoxKind, BoxTable},
-    fight::{Fight, Fighter},
+    fight::{Fight, Fighter, Performer},
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::RomSet,
     sprite::{Placement, Sprite},
-    stage::{self, Stage},
+    stage::{self, Animation, Stage},
     video::{Object, ObjectLayer},
 };
 use std::{
@@ -43,6 +43,11 @@ const STEP: u32 = 0xFF_801D;
 /// Whether there is an earthquake, and whether people cheer.
 const QUAKE: u32 = 0xFF_8ADB;
 const CHEERING: u32 = 0xFF_8AE1;
+/// Places of the elephants of Dhalsim's stage, from the first one. Then, where the kind
+/// and the number of an object are.
+const ELEPHANTS: [u32; 4] = [0xFF_CBCA, 0xFF_CC8A, 0xFF_CD4A, 0xFF_CE0A];
+const KIND: u32 = 0x20;
+const ELEPHANT: u8 = 7;
 const PICTURE_DELAY: usize = 3;
 const LIST_DELAY: usize = 2;
 const LINES_DELAY: usize = 2;
@@ -219,6 +224,26 @@ fn first_steps(frames: &[Frame]) -> usize {
     (STEPS_BEFORE_CLOCK + clock(runs)).saturating_sub(since.into())
 }
 
+/// The people of the stage that depend on the random numbers of the fight, which are not in the trace.
+fn performers(rom: &RomSet, number: u32, frame: &Frame) -> Result<Vec<Performer>, DataError> {
+    if number != stage::DHALSIM {
+        return Ok(Vec::new());
+    }
+    let elephants = ELEPHANTS.iter().filter(|&&at| frame.u8(at + KIND) == ELEPHANT);
+    let performer = |&at: &u32| {
+        let (pose, timer) = (frame.u32(at + 0x1A), frame.u16(at + 0x18));
+        let duration = rom.program.u16(pose).ok_or(DataError { address: pose })?;
+        let sky = frame.u8(at + KIND + 1) == 1 && frame.u8(CHEERING) != 0;
+        Ok(Performer {
+            position: (frame.i16(at + 6), frame.i16(at + 10)),
+            far: frame.u8(at + 0x25) != 0,
+            animation: Animation { pose, timer, changed: pose != 0 && timer == duration },
+            sky_y: sky.then(|| frame.i16(SKY + 4)),
+        })
+    };
+    elephants.map(performer).collect()
+}
+
 /// The stage at the end of each frame. Before the first one, only what does not depend on the
 /// camera has moved.
 fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, DataError> {
@@ -240,10 +265,21 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
         } else {
             last_step.map_or_else(|| first_steps(frames), |last| step.wrapping_sub(last).into())
         };
+        let mut performers = performers(rom, number, frame)?;
+        // What they did before is not known, but if they did something they were drawn.
+        if last_step.is_none() {
+            performers.iter_mut().for_each(|one| one.animation.changed = one.animation.pose != 0);
+        }
         for left in (0..steps).rev() {
             let camera = (frame.i16(CAMERA.0), frame.i16(CAMERA.1));
             let camera = if left > 0 && last_step.is_none() { still } else { camera };
-            stage.step(&rom.program, camera, frame.u8(QUAKE) != 0, frame.u8(CHEERING) != 0)?;
+            stage.step(
+                &rom.program,
+                camera,
+                frame.u8(QUAKE) != 0,
+                frame.u8(CHEERING) != 0,
+                &performers,
+            )?;
         }
         last_step = Some(step);
         stages.push(stage.clone());

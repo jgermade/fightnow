@@ -109,7 +109,7 @@ impl Queue {
 pub(crate) struct Asked {
     orders: alloc::vec::Vec<u16>,
     /// How many there were before looking for hits.
-    before_hits: usize,
+    before_last: usize,
 }
 
 impl Asked {
@@ -117,19 +117,19 @@ impl Asked {
         self.orders.push(order);
     }
 
-    /// Those of the hits go from here on.
-    pub fn start_hits(&mut self) {
-        self.before_hits = self.orders.len();
+    /// Those of the stage and the hits go from here on.
+    pub fn start_last(&mut self) {
+        self.before_last = self.orders.len();
     }
 
-    /// Adds one before those of the hits.
+    /// Adds one before those of the stage and the hits.
     pub fn insert(&mut self, order: u16) {
-        self.orders.insert(self.before_hits, order);
-        self.before_hits += 1;
+        self.orders.insert(self.before_last, order);
+        self.before_last += 1;
     }
 
     pub fn take(&mut self) -> alloc::vec::Vec<u16> {
-        self.before_hits = 0;
+        self.before_last = 0;
         core::mem::take(&mut self.orders)
     }
 }
@@ -160,10 +160,10 @@ mod tests {
     }
 
     #[test]
-    fn the_orders_of_the_hits_go_last() {
+    fn some_orders_go_last() {
         let mut asked = Asked::default();
         asked.push(1);
-        asked.start_hits();
+        asked.start_last();
         asked.push(4);
         asked.insert(2);
         asked.insert(3);

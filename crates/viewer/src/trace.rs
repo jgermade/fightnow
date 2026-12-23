@@ -9,10 +9,10 @@ use std::ops::Range;
 pub use fightnow_core::video::{SCREEN, SCREEN_ORIGIN};
 
 const RAM_START: u32 = 0xFF_8000;
-const RAM: Range<usize> = 8..0x4008;
-const LISTS: [Range<usize>; 2] = [0x4008..0x4808, 0x4808..0x5008];
-const PALETTES: Range<usize> = 0x5008..0x5408;
-const PICTURE: Range<usize> = 0x5408..0x5408 + SCREEN.0 * SCREEN.1 * 4;
+const RAM: Range<usize> = 8..0x6008;
+const LISTS: [Range<usize>; 2] = [0x6008..0x6808, 0x6808..0x7008];
+const PALETTES: Range<usize> = 0x7008..0x7408;
+const PICTURE: Range<usize> = 0x7408..0x7408 + SCREEN.0 * SCREEN.1 * 4;
 const RECORD: usize = PICTURE.end;
 
 /// State of the machine at the end of a frame.

@@ -18,6 +18,7 @@ mod motion;
 mod numbered;
 mod projectile;
 mod push;
+mod scenery;
 pub(crate) mod score;
 mod special;
 mod victory;
@@ -31,6 +32,7 @@ pub use fighter::{
 };
 pub use motion::Motion;
 pub use projectile::Projectile;
+pub use scenery::{Performer, Scenery};
 pub use special::{Special, SpecialPhase};
 
 use effects::{Effects, Kind, Surroundings};
@@ -303,6 +305,8 @@ pub struct Fight {
     pub stage: u32,
     /// Read in the first step.
     crates: Option<Vec<Crate>>,
+    /// See [`performers`](Self::performers). Read in the first step.
+    scenery: Option<Scenery>,
     /// See [`take_sounds`](Self::take_sounds).
     pub(crate) sounds: Asked,
 }
@@ -341,6 +345,7 @@ impl Fight {
             effects: Effects::new(places),
             stage,
             crates: None,
+            scenery: None,
             first_in_front: true,
             usually_first: true,
             quake: None,
@@ -386,6 +391,11 @@ impl Fight {
     /// The crates of the stage, if it has any.
     pub fn crates(&self) -> impl DoubleEndedIterator<Item = &Crate> {
         self.crates.iter().flatten()
+    }
+
+    /// Those of the stage that depend on the random numbers of the fight.
+    pub fn performers(&self) -> &[Performer] {
+        self.scenery.as_ref().map_or(&[], Scenery::performers)
     }
 
     /// The projectiles in the air.
@@ -577,6 +587,14 @@ impl Fight {
             shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
         };
         self.effects.step(&around, &mut self.rng)?;
+        self.sounds.start_last();
+        let cheering = self.has_celebration();
+        let scenery = match &mut self.scenery {
+            Some(scenery) => scenery,
+            none => none.insert(Scenery::all(program, self.stage)?),
+        };
+        let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
+        scenery.step(program, cheering, shown)?;
         self.shaken = self.shake();
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
@@ -584,7 +602,6 @@ impl Fight {
             self.camera.follow(&self.fighters, throwing || self.shaken);
         }
         self.health = [0, 1].map(|i| self.fighters[i].health);
-        self.sounds.start_hits();
         if !throwing && !self.ended {
             let [one, two] = &mut self.fighters;
             if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {

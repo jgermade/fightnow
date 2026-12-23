@@ -7,7 +7,7 @@
 use crate::{
     DataError,
     animation::Pose,
-    fight::Quake,
+    fight::{Performer, Quake},
     palette::{self, Rgb},
     rom::Program,
     sprite::{Placement, Sprite},
@@ -21,6 +21,8 @@ pub const BLANKA: u32 = 2;
 pub const GUILE: u32 = 3;
 /// See [`BLANKA`].
 pub const ZANGIEF: u32 = 6;
+/// See [`BLANKA`].
+pub const DHALSIM: u32 = 7;
 
 /// For each layer, pointers to the numbers of its pages, by stage.
 const PAGES: [u32; 3] = [0x8_A2CA, 0x8_A31A, 0x8_A36A];
@@ -66,7 +68,7 @@ const PROPS: u32 = 0xFAE6;
 const PROP_ORDERS: u32 = 0xFACE;
 const FRONT: u8 = 2;
 /// What each kind of object is. The first number is the list where the original keeps it.
-const KINDS: [((u8, u8), Kind); 8] = [
+const KINDS: [((u8, u8), Kind); 9] = [
     ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Cheering::Poses(PEOPLE_CHEERING) }),
     ((8, 0x00), Kind::Person { poses: 0x1_0330, cheering: Cheering::Never }),
     ((8, 0x04), Kind::Alone(0xE7F4)),
@@ -74,6 +76,7 @@ const KINDS: [((u8, u8), Kind); 8] = [
     ((8, 0x01), Kind::Prop(PROPS)),
     ((8, 0x19), Kind::Prop(0x1_A88C)),
     ((8, 0x33), Kind::Prop(0x1_E0E6)),
+    ((8, 0x07), Kind::Fight),
     ((6, 0x07), Kind::Crate),
 ];
 /// Set in the last pose of an animation. The address of the next one follows.
@@ -122,6 +125,9 @@ enum Kind {
     Prop(u32),
     /// They can be broken, so they are part of the fight.
     Crate,
+    /// They are part of the fight too, for their random numbers or their sounds. See
+    /// [`Scenery`](crate::fight::Scenery).
+    Fight,
 }
 
 /// How the first layer moves.
@@ -131,6 +137,17 @@ enum Sky {
     Wind,
     /// With the camera, like this line above the middle of the floor.
     Line(i32),
+}
+
+/// See [`Layout::ends`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// The second layer.
+    Floor,
+    /// What the second layer has above the floor.
+    Wall,
+    /// The third layer.
+    Far,
 }
 
 /// Some lines, one over the other, that do not move the same. In the middle of the floor they
@@ -165,12 +182,11 @@ pub(crate) struct Layout {
     rise: i32,
     /// Lines of the second layer, from the middle of the floor up. The last ones have no end.
     lines: &'static [Run],
-    /// Columns of the second layer with something to see: from the first one, up to the last one,
-    /// which can be after going around. The original camera never shows the others. Measured in
-    /// the pages.
+    /// Columns with something to see: from the first one, up to the last one, which can be after
+    /// going around. The original camera never shows the others. Measured in the pages.
     ends: (i32, i32),
-    /// Whether the floor is over there too, and not only what is above it.
-    floor_ends: bool,
+    /// What ends there. The rest goes on.
+    ending: Ending,
     /// Which layer is drawn over the others, from the back to the front (`0x83E9A`).
     order: [usize; 3],
     /// The first layer is also over the sprites.
@@ -193,7 +209,7 @@ const GUILE_LAYOUT: Layout = Layout {
         Run { lines: i32::MAX, first: 25, change: -1 },
     ],
     ends: NO_ENDS,
-    floor_ends: false,
+    ending: Ending::Wall,
     order: [0, 1, 2],
     covers: false,
     shakes: (true, true),
@@ -205,7 +221,7 @@ const ZANGIEF_LAYOUT: Layout = Layout {
     rise: 8,
     lines: &[floor(34), wall(34)],
     ends: (256, 967),
-    floor_ends: false,
+    ending: Ending::Wall,
     order: [2, 1, 0],
     covers: true,
     shakes: (true, false),
@@ -217,10 +233,25 @@ const BLANKA_LAYOUT: Layout = Layout {
     rise: 4,
     lines: &[floor(24), wall(40)],
     ends: (192, 1024 + 64),
-    floor_ends: true,
+    ending: Ending::Floor,
     order: [0, 1, 2],
     covers: false,
     shakes: (false, true),
+};
+
+const DHALSIM_LAYOUT: Layout = Layout {
+    // Four are of the elephants, who are not in the list.
+    places: 7,
+    far: 24,
+    sky: Sky::Line(0),
+    rise: 8,
+    lines: &[floor(40), wall(40)],
+    // Of the nearest elephants, only what the original shows is drawn.
+    ends: (300, 979),
+    ending: Ending::Far,
+    order: [1, 2, 0],
+    covers: false,
+    shakes: (true, true),
 };
 
 /// See [`Layout`].
@@ -228,6 +259,7 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
     match number {
         GUILE => &GUILE_LAYOUT,
         ZANGIEF => &ZANGIEF_LAYOUT,
+        DHALSIM => &DHALSIM_LAYOUT,
         _ => &BLANKA_LAYOUT,
     }
 }
@@ -311,10 +343,50 @@ struct Person {
     faster: bool,
     position: (i16, i16),
     far: bool,
-    /// Address of the current pose.
-    pose: u32,
+    animation: Animation,
+}
+
+/// The poses of somebody drawn with the tiles of a layer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Animation {
+    /// Address of the current pose. Zero if it has not started.
+    pub pose: u32,
     /// Steps until the next one.
-    timer: u16,
+    pub timer: u16,
+    /// The pose is new, so it has to be drawn.
+    pub changed: bool,
+}
+
+impl Animation {
+    /// Starts from a pose (`0x4860`).
+    pub(crate) fn start(program: &Program, pose: u32) -> Result<Self, DataError> {
+        Ok(Self { pose, timer: word(program, pose)?, changed: true })
+    }
+
+    /// Starts one of a table (`0x4850`).
+    pub(crate) fn entry(program: &Program, table: u32, index: u8) -> Result<Self, DataError> {
+        Self::start(program, entry(program, table, index)?)
+    }
+
+    /// Goes on with it (`0x4872`).
+    pub(crate) fn step(&mut self, program: &Program) -> Result<(), DataError> {
+        if self.timer > 1 {
+            self.timer -= 1;
+            self.changed = false;
+            return Ok(());
+        }
+        let mut next = self.pose + 8;
+        if word(program, self.pose + 2)? & LAST != 0 {
+            next = long(program, next)?;
+        }
+        *self = Self::start(program, next)?;
+        Ok(())
+    }
+
+    /// What the code looks at in the current pose, without [`LAST`].
+    pub(crate) fn flags(&self, program: &Program) -> Result<u16, DataError> {
+        Ok(word(program, self.pose + 2)? & !LAST)
+    }
 }
 
 /// What a step of the comparison with the original looks at.
@@ -343,6 +415,8 @@ pub struct Stage {
     palettes: [Vec<[Rgb; 16]>; 3],
     props: Vec<Prop>,
     people: Vec<Person>,
+    /// Those of the last step.
+    performers: Vec<Performer>,
     cheering: bool,
     camera: (i16, i16),
     /// Where the camera is for the lines of the second layer.
@@ -403,6 +477,7 @@ impl Stage {
             ],
             props: Vec::new(),
             people: Vec::new(),
+            performers: Vec::new(),
             cheering: false,
             camera,
             line_camera: camera.0,
@@ -425,9 +500,9 @@ impl Stage {
         };
         stage.read_objects(program, number)?;
         for i in 0..stage.people.len() {
-            stage.pose(program, i, stage.people[i].pose)?;
+            stage.draw_person(program, i)?;
             // The time starts to count after the first step.
-            stage.people[i].timer += 1;
+            stage.people[i].animation.timer += 1;
         }
         Ok(stage)
     }
@@ -436,8 +511,8 @@ impl Stage {
         for object in placed(program, number)? {
             let Placed { index, position, layer, line, in_front, .. } = object;
             let person = |pose, cheering, faster| {
-                let far = layer == 2;
-                Person { cheering, faster, position, far, pose, timer: 0 }
+                let (far, animation) = (layer == 2, Animation::start(program, pose)?);
+                Ok::<_, DataError>(Person { cheering, faster, position, far, animation })
             };
             match object.kind {
                 Kind::Person { poses, cheering } => {
@@ -446,14 +521,14 @@ impl Stage {
                         _ => None,
                     };
                     let faster = cheering == Cheering::Faster;
-                    self.people.push(person(entry(program, poses, index)?, first, faster));
+                    self.people.push(person(entry(program, poses, index)?, first, faster)?);
                 }
-                Kind::Alone(pose) => self.people.push(person(pose, None, true)),
+                Kind::Alone(pose) => self.people.push(person(pose, None, true)?),
                 Kind::Prop(poses) => {
                     let pose = Pose::read(program, entry(program, poses, index)?)?;
                     self.props.push(Prop { pose, position, layer, line, in_front, near: true });
                 }
-                Kind::Crate => {}
+                Kind::Crate | Kind::Fight => {}
             }
         }
         Ok(())
@@ -461,26 +536,39 @@ impl Stage {
 
     /// Goes on, after a step of the fight that left the camera there. `quake` says if there is an
     /// [earthquake](crate::fight::Fight::has_quake). People cheer from the pose of the winner on.
+    /// `performers` are those of the [fight](crate::fight::Fight::performers).
     pub fn step(
         &mut self,
         program: &Program,
         camera: (i16, i16),
         quake: bool,
         cheering: bool,
+        performers: &[Performer],
     ) -> Result<(), DataError> {
         let starts = cheering && !self.cheering;
         self.cheering |= cheering;
         for i in 0..self.people.len() {
             let Person { cheering, faster, .. } = self.people[i];
             if starts && let Some(first) = cheering {
-                self.pose(program, i, first)?;
+                self.people[i].animation = Animation::start(program, first)?;
+                self.draw_person(program, i)?;
                 continue;
             }
-            if faster && self.cheering {
-                self.animate(program, i)?;
+            for _ in 0..if faster && self.cheering { 2 } else { 1 } {
+                self.people[i].animation.step(program)?;
+                self.draw_person(program, i)?;
             }
-            self.animate(program, i)?;
         }
+        for one in performers {
+            if one.animation.changed {
+                self.draw_pose(program, one.position, one.far, one.animation.pose)?;
+            }
+            if let Some(y) = one.sky_y {
+                self.sky.1 = i32::from(y) << 16;
+            }
+        }
+        self.performers.clear();
+        self.performers.extend_from_slice(performers);
         // They, like the people, are looked for before the camera moves.
         for i in 0..self.props.len() {
             let ((x, _), camera) = self.place(&self.props[i]);
@@ -536,41 +624,34 @@ impl Stage {
         }
     }
 
-    /// Goes on with the pose of somebody (`0x4872`).
-    fn animate(&mut self, program: &Program, index: usize) -> Result<(), DataError> {
-        let Person { pose, timer, .. } = self.people[index];
-        if timer > 1 {
-            self.people[index].timer -= 1;
-            return Ok(());
+    /// Draws the new pose of somebody, unless they are far from the screen, so they can come in with
+    /// an older one.
+    fn draw_person(&mut self, program: &Program, index: usize) -> Result<(), DataError> {
+        let Person { position, far, animation, .. } = self.people[index];
+        let camera = if far { self.far } else { self.camera };
+        let from_edge = |at: i16, camera: i16| at.wrapping_sub(camera).wrapping_add(0x80) as u16;
+        if animation.changed
+            && from_edge(position.0, camera.0) <= 0x280
+            && from_edge(position.1, camera.1) <= 0x200
+        {
+            self.draw_pose(program, position, far, animation.pose)?;
         }
-        let mut next = pose + 8;
-        if word(program, pose + 2)? & LAST != 0 {
-            next = long(program, next)?;
-        }
-        self.pose(program, index, next)
+        Ok(())
     }
 
-    /// Changes the pose of somebody (`0x4850`). It is not drawn if they are far from the
-    /// screen, so they can come in with an older one.
-    fn pose(&mut self, program: &Program, index: usize, address: u32) -> Result<(), DataError> {
-        let person = &mut self.people[index];
-        person.pose = address;
-        person.timer = word(program, address)?;
-        let camera = if person.far { self.far } else { self.camera };
-        let from_edge = |at: i16, camera: i16| at.wrapping_sub(camera).wrapping_add(0x80) as u16;
-        if from_edge(person.position.0, camera.0) > 0x280
-            || from_edge(person.position.1, camera.1) > 0x200
-        {
-            return Ok(());
-        }
-        let (layer, codes) = if person.far {
-            (&mut self.layers[2], FAR_CODES)
-        } else {
-            (&mut self.layers[1], NEAR_CODES)
-        };
+    /// Draws a pose with the tiles of a layer (`0x489E`).
+    fn draw_pose(
+        &mut self,
+        program: &Program,
+        position: (i16, i16),
+        far: bool,
+        address: u32,
+    ) -> Result<(), DataError> {
+        let (layer, codes) =
+            if far { (&mut self.layers[2], FAR_CODES) } else { (&mut self.layers[1], NEAR_CODES) };
         // In the layers, y grows downwards.
-        let column = person.position.0 as u16 as usize / layer.side();
-        let row = usize::from(!(person.position.1 as u16)) % layer.height() / layer.side();
+        let column = position.0 as u16 as usize / layer.side();
+        let row = usize::from(!(position.1 as u16)) % layer.height() / layer.side();
         let mut at = long(program, address + 4)?;
         let (columns, rows) = (word(program, at)?, word(program, at + 2)?);
         let own_attributes = word(program, at + 4)? != 0;
@@ -656,8 +737,11 @@ impl Stage {
     pub fn wide_left(&self) -> i32 {
         let camera = i32::from(self.camera.0);
         let wall = FLOOR_MIDDLE - 1 - self.layout.lines[0].lines;
-        let ends = [wall, if self.layout.floor_ends { FLOOR_END - 1 } else { wall }];
-        let ends = ends.map(|line| self.line(line));
+        let ends = match self.layout.ending {
+            Ending::Floor => [self.line(wall), self.line(FLOOR_END - 1)],
+            Ending::Wall => [self.line(wall); 2],
+            Ending::Far => [i32::from(self.far.0 - self.camera.0); 2],
+        };
         let first = self.layout.ends.0 - camera - ends[0].min(ends[1]);
         let last = self.layout.ends.1 - camera - ends[0].max(ends[1]);
         let (extra, wide) = ((WIDE_SCREEN.0 - SCREEN.0) as i32, WIDE_SCREEN.0 as i32);
@@ -750,7 +834,11 @@ impl Stage {
             sky_x: self.sky.0,
             sky_y: (self.sky.1 >> 16) as i16,
             far: self.far,
-            people: self.people.iter().map(|person| (person.pose, person.timer)).collect(),
+            people: (self.people.iter().map(|person| &person.animation))
+                // As the original has them in memory.
+                .chain(self.performers.iter().rev().map(|one| &one.animation))
+                .map(|animation| (animation.pose, animation.timer))
+                .collect(),
         }
     }
 }
@@ -840,13 +928,13 @@ mod tests {
         let mut codes = Vec::new();
         for _ in 0..6 {
             codes.push((person(&mut stage).code - NEAR_CODES, stage.state().people[0].1));
-            stage.step(&program, (0x1C0, 0), false, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false, &[]).unwrap();
         }
         assert_eq!(codes, [(5, 3), (5, 2), (5, 1), (6, 1), (5, 2), (5, 1)]);
         assert_eq!(person(&mut stage).attributes, 3);
-        stage.step(&program, (0x1C0, 0), false, true).unwrap();
+        stage.step(&program, (0x1C0, 0), false, true, &[]).unwrap();
         assert_eq!(stage.state().people, [(PEOPLE_CHEERING + 0x200, 9)]);
-        stage.step(&program, (0x1C0, 0), false, false).unwrap();
+        stage.step(&program, (0x1C0, 0), false, false, &[]).unwrap();
         assert_eq!(stage.state().people[0].1, 8, "they do not stop");
     }
 
@@ -855,7 +943,7 @@ mod tests {
         let program = program();
         let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         for _ in 0..3 {
-            stage.step(&program, (0x300, 0), false, false).unwrap();
+            stage.step(&program, (0x300, 0), false, false, &[]).unwrap();
         }
         assert_eq!((stage.state().people[0].1, person(&mut stage).code), (1, NEAR_CODES + 5));
     }
@@ -868,13 +956,13 @@ mod tests {
         // It is not seen at once.
         for _ in 0..2 {
             assert!(stage.objects(&program, true).unwrap().is_empty());
-            stage.step(&program, (0x1C0, 0), false, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false, &[]).unwrap();
         }
         assert!(stage.objects(&program, false).unwrap().is_empty());
         assert_eq!((stage.state().sky_x, post(&stage)), (0x100_C000, 0x1F0 - 0x1C0 + 0x40));
         // 64 pixels to the left. A line moves 1/256 more than the next one: the middle does
         // not, the third layer is 24 lines above it, and the post 61.
-        stage.step(&program, (0x180, 13), false, false).unwrap();
+        stage.step(&program, (0x180, 13), false, false, &[]).unwrap();
         assert_eq!((stage.line(FLOOR_MIDDLE), stage.line(FLOOR_MIDDLE - 8)), (0, 2));
         assert_eq!((stage.line(FLOOR_MIDDLE + 8), stage.line(0)), (-2, 10));
         let state = stage.state();
@@ -882,7 +970,7 @@ mod tests {
         assert_eq!(post(&stage), 0x1F0 - 0x180 + 0x40 - 10);
         // When the camera comes back from far, it appears one step later.
         for (camera, seen) in [(0x260, 0), (0x1C0, 0), (0x1C0, 1)] {
-            stage.step(&program, (camera, 0), false, false).unwrap();
+            stage.step(&program, (camera, 0), false, false, &[]).unwrap();
             assert_eq!(stage.objects(&program, true).unwrap().len(), seen);
         }
     }
@@ -892,7 +980,7 @@ mod tests {
         let program = program();
         let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         let mut step = |height, quake| {
-            stage.step(&program, (0x1C0, height), quake, false).unwrap();
+            stage.step(&program, (0x1C0, height), quake, false, &[]).unwrap();
             stage.state().sky_y
         };
         // Half a pixel, and another one when the earthquake starts. The camera goes back.
@@ -909,7 +997,7 @@ mod tests {
         let mut stage = Stage::new(&program, BLANKA, false, 448).unwrap();
         let mut sky = Vec::new();
         for _ in 0..5 {
-            stage.step(&program, (0x1C0, 0), false, false).unwrap();
+            stage.step(&program, (0x1C0, 0), false, false, &[]).unwrap();
             sky.push(stage.state().sky_x - 0x100_0000);
         }
         assert_eq!(sky, [0, 0, 0, WIND, 2 * WIND]);
@@ -935,7 +1023,7 @@ mod tests {
         let mut stage = Stage::new(&program, GUILE, true, 448).unwrap();
         // 64 pixels to the left. The sky is 42 lines above the middle of the floor.
         for _ in 0..4 {
-            stage.step(&program, (0x180, 8), false, false).unwrap();
+            stage.step(&program, (0x180, 8), false, false, &[]).unwrap();
         }
         let state = stage.state();
         assert_eq!((state.sky_x >> 16, state.sky_y, state.far), (0x180 + 10, 4, (0x180 + 2, 8)));
@@ -944,7 +1032,7 @@ mod tests {
         assert_eq!(lines, [6, 6, 6, -2]);
         // In an earthquake, all of it goes up and down.
         let mut step = |height| {
-            stage.step(&program, (0x180, height), true, false).unwrap();
+            stage.step(&program, (0x180, height), true, false, &[]).unwrap();
             stage.state().sky_y
         };
         assert_eq!([step(8), step(8), step(11), step(8), step(11)], [4, 4, 7, 4, 7]);
@@ -973,13 +1061,13 @@ mod tests {
         assert!(stage.pixel(&graphics, 0, 0).is_some(), "the others are still behind");
         // It is nearer than the floor, and goes up as much as the camera.
         for _ in 0..4 {
-            stage.step(&program, (0x180, 8), false, false).unwrap();
+            stage.step(&program, (0x180, 8), false, false, &[]).unwrap();
         }
         assert_eq!((stage.state().sky_x >> 16, stage.state().sky_y), (0x180 - 6, 8));
         // Who watches the fight goes twice as fast when somebody wins.
         assert_eq!(stage.state().people, [(0xE7F4, 9)]);
         for _ in 0..4 {
-            stage.step(&program, (0x180, 8), false, true).unwrap();
+            stage.step(&program, (0x180, 8), false, true, &[]).unwrap();
         }
         assert_eq!(stage.state().people, [(0xE7F4, 1)]);
     }
@@ -989,11 +1077,11 @@ mod tests {
         let program = program();
         let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
         // Somebody who does not move for long.
-        stage.people[0].timer = 100;
+        stage.people[0].animation.timer = 100;
         stage.layers[1].tile_mut(0x20, 23).unwrap().code = 0x1234;
         // Going to the left, the column 0x200 is written at 0x29F.
         for x in (0x290..0x2B0).rev() {
-            stage.step(&program, (x, 0), false, false).unwrap();
+            stage.step(&program, (x, 0), false, false, &[]).unwrap();
         }
         assert_eq!(person(&mut stage).code, 0);
     }

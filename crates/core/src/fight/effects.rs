@@ -528,6 +528,11 @@ impl Effects {
         self.free.pop()
     }
 
+    /// Something that is not an effect leaves its place.
+    pub fn leave_place(&mut self, place: u8) {
+        self.free.push(place);
+    }
+
     /// Starts an effect in a place that was taken.
     pub fn put(&mut self, place: u8, mut effect: Effect) {
         if !matches!(effect.kind, Kind::Star { .. }) {

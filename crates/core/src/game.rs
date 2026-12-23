@@ -43,7 +43,7 @@ const FADE_STEP: u32 = 2;
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
 /// The stages that there are. The original takes the stage from the list of opponents that the
 /// machine has for the first player, which starts in one of several places.
-pub const STAGES: [u32; 3] = [stage::BLANKA, stage::GUILE, stage::ZANGIEF];
+pub const STAGES: [u32; 4] = [stage::BLANKA, stage::GUILE, stage::ZANGIEF, stage::DHALSIM];
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +203,13 @@ impl Game {
         if has_step {
             fight.step(program, inputs)?;
             let camera = (fight.camera.x, fight.camera.y);
-            stage.step(program, camera, fight.has_quake(), fight.has_celebration())?;
+            stage.step(
+                program,
+                camera,
+                fight.has_quake(),
+                fight.has_celebration(),
+                fight.performers(),
+            )?;
             hud.step(program, fight)?;
         } else {
             for (fighter, input) in fight.fighters.iter_mut().zip(inputs) {

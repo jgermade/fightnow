@@ -90,7 +90,7 @@ fn the_scene_goes_from_front_to_back() {
     fight.waiting = true;
     for _ in 0..30 {
         fight.step(program, [0, 0]).unwrap();
-        stage.step(program, (fight.camera.x, fight.camera.y), false, false).unwrap();
+        stage.step(program, (fight.camera.x, fight.camera.y), false, false, &[]).unwrap();
         hud.step(program, &mut fight).unwrap();
     }
     let scene = Scene::new(program, &fight, &stage, &hud).unwrap();
@@ -107,10 +107,10 @@ fn the_scene_goes_from_front_to_back() {
 fn the_stage_fills_a_wide_view() {
     let rom = RomSet::from_zip(&rom_bytes()).unwrap_or_else(|e| panic!("{e}"));
     // The drawing itself lacks a pixel of the hut of Blanka.
-    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0]) {
+    for (number, lacking) in STAGES.into_iter().zip([1, 0, 0, 0]) {
         let mut stage = Stage::new(&rom.program, number, true, 448).unwrap();
         for (x, y) in (256..=640).step_by(6).flat_map(|x| [(x, 0), (x, 16)]) {
-            stage.step(&rom.program, (x, y), false, false).unwrap();
+            stage.step(&rom.program, (x, y), false, false, &[]).unwrap();
             let left = stage.wide_left();
             // The view always has the original screen inside.
             assert!((-128..=0).contains(&left), "{left}");
