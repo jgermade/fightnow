@@ -786,7 +786,11 @@ impl Fighter {
             self.follow_dhalsim(world)?;
             Followed::default()
         } else if self.character.style.is_numbered() {
-            self.follow_numbered(world)?;
+            if program.is_champion() {
+                self.follow_reworked(world)?;
+            } else {
+                self.follow_numbered(world)?;
+            }
             Followed::default()
         } else if self.scene_ended {
             Followed::default()
@@ -899,6 +903,8 @@ impl Fighter {
             self.start_kicks(world.program, special, input::strength(button))?;
         } else if self.character.style == Style::Guile {
             self.start_charged(world, special, input::strength(button));
+        } else if self.character.style.is_numbered() {
+            self.start_reworked_special(special, input::strength(button));
         } else {
             self.read_button(button);
             self.start_special(special);
@@ -1174,7 +1180,12 @@ impl Fighter {
     /// Guards when away from the opponent is held and there is an attack near (`0x2CCEE`).
     fn should_guard(&self, world: &World, opponent: &Fighter) -> bool {
         let projectile = world.projectiles.of(opponent.player);
-        let near = projectile.is_some_and(|p| (p.pixel_x() - self.pixel_x()).abs() <= 0xE0);
+        let near = projectile.is_some_and(|p| {
+            let away = p.pixel_x() - self.pixel_x();
+            // In *Champion Edition* the ones that go away have to be nearer (`0x39F60` there).
+            let leaves = world.program.is_champion() && p.faces_right == (away >= 0);
+            away.abs() <= if leaves { 0x70 } else { 0xE0 }
+        });
         (near || opponent.attacking && world.distance <= 0xE0)
             && mirror(world.buttons.held, self.faces_right) & input::RIGHT != 0
     }
@@ -1187,9 +1198,10 @@ impl Fighter {
         ending: bool,
     ) -> Result<(), DataError> {
         let program = world.program;
-        if !crouching && !ending && self.celebrate(world)? {
+        let looks = !ending && (!crouching || program.is_champion());
+        if looks && self.celebrate(world)? {
             return Ok(());
-        } else if !crouching && !ending && self.opponent_at_right != self.faces_right {
+        } else if looks && self.opponent_at_right != self.faces_right {
             return self.turn(world, opponent);
         }
         self.advance_pose(program)?;
@@ -1292,13 +1304,13 @@ impl Fighter {
                     }
                     self.state = State::Jump(JumpPhase::Attack);
                     self.attacking = true;
-                    self.fly_unless_frozen(world)
+                    self.fly_unless_frozen(world, opponent)
                 } else {
-                    self.fly(world)
+                    self.fly(world, opponent)
                 }
             }
             JumpPhase::Wall(left) => self.leave_wall(world, left),
-            JumpPhase::Attack => self.fly_unless_frozen(world),
+            JumpPhase::Attack => self.fly_unless_frozen(world, opponent),
             JumpPhase::Landing(left) => self.land(world, opponent, left),
         }
     }
@@ -1346,22 +1358,32 @@ impl Fighter {
         }
     }
 
-    fn fly_unless_frozen(&mut self, world: &mut World) -> Result<(), DataError> {
+    fn fly_unless_frozen(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         if self.hitstop > 0 {
             self.hitstop -= 1;
             return Ok(());
         }
-        self.fly(world)
+        self.fly(world, opponent)
     }
 
-    fn fly(&mut self, world: &mut World) -> Result<(), DataError> {
+    fn fly(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
             self.state = State::Jump(JumpPhase::Landing(7));
             self.airborne = false;
             self.attacking = false;
             world.sounds.push(orders::LAND);
-            return self.show(world.program, Action::Land, 0);
+            self.show(world.program, Action::Land, 0)?;
+            // *Champion Edition* does not wait to look at the opponent (`0x3828C` there).
+            return if world.program.is_champion() && self.opponent_at_right != self.faces_right {
+                self.turn(world, opponent)
+            } else {
+                Ok(())
+            };
         }
         self.advance_pose(world.program)?;
         if self.character.style == Style::ChunLi { self.jump_on_wall(world) } else { Ok(()) }
@@ -1448,6 +1470,20 @@ impl Fighter {
         self.pose = Pose::read(program, list + u32::from(first))?;
         self.timer = self.pose.duration;
         Ok(first)
+    }
+
+    /// Shows a variant of an action from a pose that is not the first one.
+    pub(super) fn show_entry_from(
+        &mut self,
+        program: &Program,
+        action: u16,
+        variant: u8,
+        offset: u32,
+    ) -> Result<(), DataError> {
+        let actions = program.at(self.character.actions);
+        let list = actions + u32::from(word(program, actions + u32::from(action))?);
+        let first = word(program, list + 2 * u32::from(variant))?;
+        self.show_at(program, list + u32::from(first) + offset)
     }
 
     /// Shows a pose by its address.

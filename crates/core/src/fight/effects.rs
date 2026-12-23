@@ -8,6 +8,7 @@ mod debris;
 mod barrel;
 pub(super) mod car;
 pub(super) mod drum;
+pub(super) mod trail;
 use super::{Camera, Fighter, State, word};
 use crate::{
     DataError,
@@ -218,6 +219,11 @@ pub(super) enum Kind {
         velocity: i16,
         floor: i16,
         seen: Seen,
+    },
+    /// See [`trail`].
+    Trail(trail::Trail),
+    TrailDust {
+        to_right: bool,
     },
     /// Steps before it starts, for those who slide.
     Dust {
@@ -544,6 +550,11 @@ impl Effect {
             }
             (_, Kind::DrumPiece(one)) => self.step_drum_piece(one, program, rng)?,
             (_, Kind::Embers(one)) => self.step_embers(one, program)?,
+            (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
+            (_, Kind::TrailDust { to_right }) => {
+                let odd = !(clock ^ place_number).is_multiple_of(2);
+                self.step_trail_dust(program, to_right, odd || in_bath)?;
+            }
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),
             (Phase::New, Kind::Spark(kind)) => {
@@ -612,6 +623,10 @@ impl Effect {
                 self.visible = blinks();
             }
             (Phase::New, Kind::Star { number, long, waits: true, velocity, center, last }) => {
+                if program.is_champion() {
+                    // It checks that nobody has changed the program, but only sometimes (`0x29552` there).
+                    rng.next();
+                }
                 self.kind = Kind::Star { number, long, waits: false, velocity, center, last };
             }
             (Phase::New, Kind::Star { number, long, .. }) => {
@@ -643,7 +658,10 @@ impl Effect {
                 self.x += i32::from(velocity.0) << 8;
                 self.y += i32::from(velocity.1) << 8;
                 if !long {
-                    self.palette = Some(STAR_PALETTES[usize::from(clock / 2 % 4)]);
+                    let first = if program.is_champion() { 0xB } else { STAR_PALETTES[0] };
+                    let [_, second, third, fourth] = STAR_PALETTES;
+                    let palettes = [first, second, third, fourth];
+                    self.palette = Some(palettes[usize::from(clock / 2 % 4)]);
                 }
                 self.kind = Kind::Star { number, long, waits, velocity, center, last: now };
                 self.visible = true;
@@ -1016,6 +1034,11 @@ impl Effects {
             };
             if let Some(lamp) = effect.breaks_lamp() {
                 self.break_lamp(around.program, lamp, rng)?;
+                next = self.placed.partition_point(|(other, _)| *other <= place);
+                continue;
+            }
+            if let Some(dust) = effect.raises_dust(&around.fighters[effect.owner]) {
+                self.push(dust);
                 next = self.placed.partition_point(|(other, _)| *other <= place);
                 continue;
             }

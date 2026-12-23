@@ -693,7 +693,7 @@ impl Fighter {
                 self.state = state(SpecialPhase::Land);
                 self.airborne = false;
                 world.sounds.push(orders::LAND);
-            } else if self.pose_mark() != 0 {
+            } else if self.velocity.1 < 0 && self.pose_mark() != 0 {
                 // The pose for the ground waits until he gets there.
                 return Ok(());
             }

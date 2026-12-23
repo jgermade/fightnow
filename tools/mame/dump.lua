@@ -237,6 +237,13 @@ if os.getenv("FN_STEPS") == "1" then
   local step = 0
   local last_board
   watch_orders()
+  -- *Champion Edition* chooses the list with this when it draws, and changes it only once per frame.
+  local drawn = 0x910000
+  if champion then
+    FN_DRAWN_TAP = mem:install_read_tap(0xFF833C, 0xFF833D, "fn_drawn", guarded(function(_, data)
+      drawn = data & 0x80 ~= 0 and 0x910000 or 0x918000
+    end))
+  end
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
   FN_STEPS_TAP = mem:install_read_tap(ram(0xFF8596), ram(0xFF8597), "fn_steps", guarded(function()
     if pc.value ~= code(0x283FA, 0x378CA) then return end
@@ -273,6 +280,7 @@ if os.getenv("FN_STEPS") == "1" then
     -- The first 72 places of the object list are only written when they change. After them goes
     -- what the last step drew. Here, the first ones are empty if they have not changed.
     local list = mem:read_u16(ram(0xFF802A)) & 0x80 ~= 0 and 0x918000 or 0x910000
+    if champion then list = drawn end
     local function objects(first, last)
       local found = {}
       for at = list + 8 * first, list + 8 * last, 8 do

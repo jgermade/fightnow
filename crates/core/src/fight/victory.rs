@@ -118,6 +118,10 @@ impl Fighter {
             VictoryPhase::Prepare if numbered => {
                 self.state = State::Victory(VictoryPhase::Pose);
                 let at_right = opponent.pixel_x() > self.pixel_x();
+                if world.program.is_champion() {
+                    self.faces_right = at_right;
+                    return self.show_reworked_victory(world, wins);
+                }
                 return self.show_numbered_victory(world, at_right, wins);
             }
             VictoryPhase::Prepare if boss => {

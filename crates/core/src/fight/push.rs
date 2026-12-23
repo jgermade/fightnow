@@ -12,7 +12,7 @@ use crate::{
 pub(super) struct Contact {
     /// They were touching the last time that it was looked at.
     pub touching: bool,
-    /// Pixels that each one moved in the last step.
+    /// Pixels that each one moved in the last step. In *Champion Edition*, 256 times them.
     pub moved: [i16; 2],
     /// The last time that they moved apart, the first one went to the right.
     first_at_right: bool,
@@ -94,9 +94,11 @@ fn separate(
     let together = one.air_bits() & two.air_bits() != 0;
     let both_move = one.velocity.0 != 0 && two.velocity.0 != 0;
     match (one.wall, two.wall) {
-        _ if !one.airborne && !two.airborne => contact.share(one, two, overlap),
+        _ if !one.airborne && !two.airborne => {
+            contact.share(one, two, overlap, program.is_champion())
+        }
         (None, None) if together && both_move => {
-            contact.share(one, two, overlap);
+            contact.share(one, two, overlap, program.is_champion());
         }
         // In the air the correction is gradual, but only in one direction.
         (one_wall, two_wall) => {
@@ -153,11 +155,13 @@ impl Fighter {
 
 impl Contact {
     /// Moves each player half of the way. If it is odd, the last pixel is for the one that moved
-    /// less.
-    fn share(&mut self, one: &mut Fighter, two: &mut Fighter, overlap: i16) {
+    /// less. In *Champion Edition*, for nobody if they moved the same (`0x96350` there).
+    fn share(&mut self, one: &mut Fighter, two: &mut Fighter, overlap: i16, champion: bool) {
         let half = overlap / 2;
         let rest = overlap % 2;
         self.first_at_right = half < 0;
+        let same = self.moved[1].abs() == self.moved[0].abs();
+        let rest = if champion && same { 0 } else { rest };
         if self.moved[1].abs() >= self.moved[0].abs() {
             two.move_pixels(half + rest);
             one.move_pixels(-half);
@@ -207,14 +211,18 @@ mod tests {
 
     #[test]
     fn the_odd_pixel_is_for_the_one_that_moved_less() {
-        let result = |overlap, moved| {
+        let result = |overlap, moved, champion| {
             let [mut one, mut two] = pair(100, 130);
-            Contact { moved, ..Contact::default() }.share(&mut one, &mut two, overlap);
+            Contact { moved, ..Contact::default() }.share(&mut one, &mut two, overlap, champion);
             (one.pixel_x(), two.pixel_x())
         };
-        assert_eq!(result(5, [3, 0]), (97, 132));
-        assert_eq!(result(5, [0, -3]), (98, 133));
-        assert_eq!(result(-5, [3, 0]), (103, 128));
+        assert_eq!(result(5, [3, 0], false), (97, 132));
+        assert_eq!(result(5, [0, -3], false), (98, 133));
+        assert_eq!(result(-5, [3, 0], false), (103, 128));
+        // If both moved the same, *Champion Edition* gives it to nobody.
+        assert_eq!(result(5, [3, -3], false), (98, 133));
+        assert_eq!(result(5, [3, -3], true), (98, 132));
+        assert_eq!(result(5, [3, 0], true), (97, 132));
     }
 
     #[test]

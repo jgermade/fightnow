@@ -29,6 +29,7 @@ mod numbered;
 mod projectile;
 mod push;
 mod rank;
+mod reworked;
 mod scenery;
 pub(crate) mod score;
 mod ship;
@@ -400,6 +401,7 @@ pub struct Fight {
     scenery: Option<Scenery>,
     /// See [`take_sounds`](Self::take_sounds).
     pub(crate) sounds: Asked,
+    prepared: bool,
 }
 
 impl Fight {
@@ -454,6 +456,7 @@ impl Fight {
             projectiles: Projectiles::new(),
             slow_motion: SlowMotion::default(),
             sounds: Asked::default(),
+            prepared: false,
         };
         fight.fighters[1].player = 1;
         if fight.bonus.is_some() {
@@ -705,8 +708,22 @@ impl Fight {
         self.slow_motion.frames
     }
 
+    /// Before the first step, what *Champion Edition* has from there on and the other variant does not. Doing it
+    /// again changes nothing.
+    pub fn prepare(&mut self, program: &Program) {
+        if core::mem::replace(&mut self.prepared, true) || !program.is_champion() {
+            return;
+        }
+        for (owner, fighter) in self.fighters.iter().enumerate() {
+            if fighter.character == fighter::HONDA {
+                self.effects.push(Effect::trail(owner));
+            }
+        }
+    }
+
     /// Advances one step with the input words of both players. The computer does not read its own.
     pub fn step(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
+        self.prepare(program);
         let inputs = [0, 1].map(|i| if self.fighters[i].cpu.plays { 0 } else { inputs[i] });
         let before = [self.fighters[0].x, self.fighters[1].x];
         self.update_rank(program)?;
@@ -868,7 +885,8 @@ impl Fight {
             return Ok(());
         }
         self.update_order();
-        self.contact.moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> 16) as i16);
+        let fraction = if program.is_champion() { 8 } else { 16 };
+        self.contact.moved = [0, 1].map(|i| ((self.fighters[i].x - before[i]) >> fraction) as i16);
         let [one, two] = &mut self.fighters;
         self.contact.update_sides(one, two);
         self.contact.separate(program, one, two)?;

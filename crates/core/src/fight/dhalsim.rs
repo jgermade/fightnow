@@ -185,9 +185,6 @@ impl Fighter {
                     }
                     continue;
                 }
-                if new {
-                    motion.done = 0;
-                }
                 self.read_button(button);
                 if in_time {
                     self.start_dhalsim_special(shape.special);

@@ -265,14 +265,22 @@ impl Fighter {
     }
 
     /// Bites once. Returns true if it is the last time.
-    fn bite(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<bool, DataError> {
+    pub(super) fn bite(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
         world.effects.push(Effect::bite(self));
         // This spark is too low to be seen.
         self.hurt_held(world, opponent, (0, (0, -0x100), BITE_SOUND), KIT.hold_damage)
     }
 
     /// Goes where the opponent is, and not the other way round (`0x313A2`).
-    fn go_to_bitten(&mut self, program: &Program, opponent: &Fighter) -> Result<(), DataError> {
+    pub(super) fn go_to_bitten(
+        &mut self,
+        program: &Program,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
         let list = program.at(BITE_HOLDS) + 2 * u32::from(opponent.character.index);
         let list = program.at(BITE_HOLDS) + u32::from(super::word(program, list)?);
         let address = list + 4 * u32::from(self.pose.hold);

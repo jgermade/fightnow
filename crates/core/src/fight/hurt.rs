@@ -424,6 +424,7 @@ impl Fighter {
             let number = world.rng.next();
             // One of two poses. From the body it can also be nothing: then the original forgets
             // to leave the place, which is lost until the end of the round (`0x1E6B2`).
+            // *Champion Edition* does not take it.
             let variant = if code == 0 {
                 Some(number % 2)
             } else {
@@ -431,6 +432,8 @@ impl Fighter {
             };
             if let Some(variant) = variant {
                 world.effects.put(place, Effect::piece(code + variant, self));
+            } else if program.is_champion() {
+                world.effects.leave_place(place);
             }
         }
         Ok(())

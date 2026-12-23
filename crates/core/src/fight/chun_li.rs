@@ -37,6 +37,12 @@ pub(super) const CLOSE_PUNCH: [u16; 3] = [0x15, 0x24, 0x29];
 pub(super) const CLOSE_KICK: [u16; 3] = [0x24, 0x29, 0x29];
 pub(super) const THROW_DISTANCE: u16 = 0x23;
 pub(super) const THROW_AREA: Area = [-32, 53, 32, 16];
+/// Variants of her kicks that jump, and their horizontal speed and the loss of the vertical one. Only
+/// in *Champion Edition*.
+const FLIP_BACK: u8 = 3;
+const FLIP_OVER: u8 = 6;
+const FLIP_BACK_SPEED: (i16, i16) = (0x180, 0x68);
+const FLIP_OVER_SPEED: (i16, i16) = (-0x180, 0x50);
 /// By strength.
 pub(super) const AIR_THROW_AREAS: [Area; 2] = [[-30, 56, 53, 46], [-30, 56, 37, 36]];
 const CHAMPION_AIR_THROW_AREA: Area = [-30, 56, 34, 32];
@@ -134,21 +140,33 @@ impl Fighter {
             self.start_lightning(world, pressed, false)?;
             return Ok(());
         }
-        self.follow_champion_spin(world)?;
+        let stick = (world.down(), world.buttons.held & input::UP != 0);
+        self.follow_champion_charge(world, stick, RELEASE_WAITS, Special::SpinningKick)?;
         let (presses, waits, _) = CHAMPION_PRESSES;
-        self.numbered.count_presses(pressed, true, waits);
-        let kick = |strength| input::attack(true, strength);
+        self.start_by_presses(world, pressed, (presses, waits), Special::LightningKick)
+    }
+
+    /// Counts the presses of each button, and starts the special move that needs many.
+    pub(super) fn start_by_presses(
+        &mut self,
+        world: &World,
+        pressed: u16,
+        (presses, waits): (u8, [u8; 3]),
+        kind: Special,
+    ) -> Result<(), DataError> {
+        let kick = kind == Special::LightningKick;
+        self.numbered.count_presses(pressed, kick, waits);
         let strength = (0..3).find(|&strength| {
-            pressed & kick(strength) != 0
+            pressed & input::attack(kick, strength) != 0
                 && self.numbered.presses[usize::from(strength)].1 >= presses
         });
         if let Some(strength) = strength {
-            self.start_or_wait(world, Special::LightningKick, strength)?;
+            self.start_or_wait(world, kind, strength)?;
         }
         Ok(())
     }
 
-    /// Starts a special move, or remembers it until she recovers. Returns whether it starts. Only in
+    /// Starts a special move, or remembers it until the player recovers. Returns whether it starts. Only in
     /// *Champion Edition*.
     fn start_or_wait(
         &mut self,
@@ -158,11 +176,16 @@ impl Fighter {
     ) -> Result<bool, DataError> {
         match self.readiness(world) {
             Readiness::Free => {
-                self.start_kicks(world.program, kind, strength)?;
+                if matches!(kind, Special::Rush | Special::Rapid) {
+                    self.start_reworked_special(kind, strength);
+                } else {
+                    self.start_kicks(world.program, kind, strength)?;
+                }
                 return Ok(true);
             }
             Readiness::Hurt => {
-                let button = input::attack(true, strength);
+                let kick = !matches!(kind, Special::Rush | Special::Rapid);
+                let button = input::attack(kick, strength);
                 self.waiting_special = self.waiting_special.or(Some((kind, button)));
             }
             Readiness::Busy => {}
@@ -170,26 +193,34 @@ impl Fighter {
         Ok(false)
     }
 
-    /// Follows the spinning kick as Guile does with his charges (`0x409A0` of *Champion Edition*).
-    fn follow_champion_spin(&mut self, world: &mut World) -> Result<(), DataError> {
+    /// Follows a move as Guile does with his charges (`0x409A0`, `0x3EC06` and `0x3E0B6` of
+    /// *Champion Edition*). The stick is whether it is in the direction to hold, and in the
+    /// opposite one.
+    pub(super) fn follow_champion_charge(
+        &mut self,
+        world: &mut World,
+        (holds, opposite): (bool, bool),
+        waits: Table,
+        kind: Special,
+    ) -> Result<(), DataError> {
         use guile::ChargePhase;
         let buttons = world.buttons;
-        let (down, up) = (world.down(), buttons.held & input::UP != 0);
+        let attacks = if kind == Special::Rush { input::PUNCHES } else { input::KICKS };
         let mut charge = self.charges[0];
         match charge.phase {
             ChargePhase::Idle => {
                 charge = Charge { phase: ChargePhase::Holding, hold: CHARGE, ..Charge::default() };
             }
-            ChargePhase::Holding if down => {
+            ChargePhase::Holding if holds => {
                 charge.hold -= 1;
                 if charge.hold == 0 {
                     charge.phase = ChargePhase::Charged;
                 }
             }
             ChargePhase::Holding => charge.hold = CHARGE,
-            ChargePhase::Charged if down => {}
+            ChargePhase::Charged if holds => {}
             ChargePhase::Charged => {
-                let address = world.program.at(RELEASE_WAITS) + u32::from(world.rng.next() % 32);
+                let address = world.program.at(waits) + u32::from(world.rng.next() % 32);
                 charge.wait = world.program.u8(address).ok_or(DataError { address })?;
                 charge.phase = ChargePhase::Released;
             }
@@ -199,19 +230,24 @@ impl Fighter {
                     charge.wait -= 1;
                     if charge.wait == 0 {
                         charge.phase = ChargePhase::Idle;
-                    } else if up {
+                    } else if opposite {
                         (charge.phase, charge.left, charge.reach) = (ChargePhase::Button, 8, 6);
                     }
                 }
-                let button = match buttons.pressed & input::KICKS {
-                    0 => buttons.released & input::KICKS,
+                let button = match buttons.pressed & attacks {
+                    0 => buttons.released & attacks,
                     pressed => pressed,
                 };
+                // Blanka and Honda never get there, because the original adds two to the wrong
+                // number: they need the button while the stick is still in that direction.
+                let stuck = kind == Special::Rush && charge.phase == ChargePhase::Button;
                 if charge.phase == ChargePhase::Button {
                     let strength = input::strength(button);
                     let tries = button != 0 && 2 * strength + 2 <= charge.reach;
-                    if tries && self.start_or_wait(world, Special::SpinningKick, strength)? {
+                    if tries && self.start_or_wait(world, kind, strength)? {
                         charge.phase = ChargePhase::Idle;
+                    } else if stuck {
+                        charge.phase = ChargePhase::Released;
                     } else if button != 0 || !released {
                         charge.count();
                     }
@@ -473,7 +509,9 @@ impl Fighter {
             Attack::Crouching if self.kick => Action::CrouchKick,
             Attack::Crouching => Action::CrouchPunch,
         };
-        if !started {
+        if kind == Attack::Standing && self.kick && [FLIP_BACK, FLIP_OVER].contains(&self.variant) {
+            return self.advance_flip(world, opponent, started);
+        } else if !started {
             self.state = State::Attack { kind, started: true };
             return self.show(world.program, action, self.variant);
         }
@@ -497,6 +535,47 @@ impl Fighter {
         } else {
             self.start_standing(world, opponent)
         }
+    }
+
+    /// The kicks of *Champion Edition* that jump: one goes back, and the other to the other side of
+    /// the opponent (`0x41192` and `0x4120E` there).
+    fn advance_flip(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        started: bool,
+    ) -> Result<(), DataError> {
+        let over = self.variant == FLIP_OVER;
+        if !started {
+            self.state = State::Attack { kind: Attack::Standing, started: true };
+            if over {
+                self.leave_ground_flipping(FLIP_OVER_SPEED);
+            }
+            return self.show(world.program, Action::Kick, self.variant);
+        } else if !self.airborne {
+            self.advance_pose(world.program)?;
+            if self.pose_mark() == 0 {
+                self.leave_ground_flipping(FLIP_BACK_SPEED);
+            }
+            return Ok(());
+        }
+        self.move_in_air();
+        if !self.touches_ground() {
+            return self.advance_pose(world.program);
+        }
+        world.sounds.push(orders::LAND);
+        self.airborne = false;
+        if over {
+            self.faces_right = !self.faces_right;
+        }
+        self.start_standing(world, opponent)
+    }
+
+    fn leave_ground_flipping(&mut self, (x, loss): (i16, i16)) {
+        self.velocity = (self.mirrored(x), 0x780);
+        self.deceleration = (0, loss);
+        self.airborne = true;
+        self.y += 0x10 << 16;
     }
 
     /// The throws on the ground (`0x2F7B8`).

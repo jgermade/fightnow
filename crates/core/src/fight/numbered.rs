@@ -95,6 +95,11 @@ pub(super) struct Numbered {
     /// See [`EFFORTS`]. The last one is where their own starts again.
     pub efforts: (i16, i16),
     own_effort: i16,
+    /// For the special moves of *Champion Edition*: which one, and steps left before it starts.
+    pub strength: u8,
+    pub pause: u8,
+    /// Honda is moving while he slaps, and to which side.
+    pub slides: Option<bool>,
     has_hurt: bool,
 }
 
@@ -126,6 +131,9 @@ impl Default for Numbered {
             sound_timer: 0,
             efforts: (0, 0),
             own_effort: 0,
+            strength: 0,
+            pause: 0,
+            slides: None,
             has_hurt: false,
         }
     }
@@ -562,8 +570,12 @@ impl Fighter {
         if world.outcome.is_none() {
             let entry = damage[usize::from(again)];
             let (damage, points) = self.throw_damage(world.program, opponent, entry)?;
-            // With little health left, the original reduces it twice.
-            let damage = hit::spare(world.program, damage, opponent.health)?;
+            // With little health left, *The World Warrior* reduces it twice.
+            let damage = if world.program.is_champion() {
+                damage
+            } else {
+                hit::spare(world.program, damage, opponent.health)?
+            };
             opponent.health -= damage;
             opponent.settled_health -= damage;
             opponent.given_points += points;

@@ -35,8 +35,8 @@ const KNEE_DISTANCE: u16 = 0x60;
 const AREA: Area = [-32, 53, 32, 16];
 const CPU_AREA: Area = [0, 80, 64, 64];
 /// The spark of each hold, from his feet.
-const HUG_SPARK: (i16, i16) = (-0x28, 0x4D);
-const KNEE_SPARK: (i16, i16) = (-0x39, 0x40);
+pub(super) const HUG_SPARK: (i16, i16) = (-0x28, 0x4D);
+pub(super) const KNEE_SPARK: (i16, i16) = (-0x39, 0x40);
 pub(super) const OICHO_DAMAGE: u8 = 14;
 /// How far he goes when he gets up from it.
 pub(super) const OICHO_STEP: i16 = 0x28;

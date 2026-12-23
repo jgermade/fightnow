@@ -4,8 +4,8 @@
 use fightnow_core::{
     fight::{
         Attack, BALROG, BISON, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter,
-        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, Rank, SAGAT, Skill, SpecialPhase, State, VEGA,
-        VictoryPhase, ZANGIEF,
+        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, Rank, SAGAT, Skill, Special, SpecialPhase,
+        State, VEGA, VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -160,7 +160,7 @@ fn state_number(state: State) -> u32 {
 }
 
 /// Lists what is different between our fight and a row.
-fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
+fn differences(champion: bool, fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     let mut check = |name: String, ours: i64, theirs: i64| {
         if ours != theirs {
@@ -217,6 +217,19 @@ fn differences(fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
             state => state & mask,
         };
         let mut ours = state_number(fighter.state);
+        // In *Champion Edition* he first waits for a pose, and it has its own number.
+        ours += match fighter.state {
+            State::Special { kind: Special::FlashKick, phase }
+                if champion && fighter.computer().is_none() =>
+            {
+                match phase {
+                    SpecialPhase::Aim | SpecialPhase::Rise => 2,
+                    SpecialPhase::Land | SpecialPhase::End => 4,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        };
         if matches!(ours, 0x0406 | 0x0408) && fighter.computer().is_some() {
             // Attacks and walls have each other's numbers for the computer.
             ours ^= 0x0406 ^ 0x0408;
@@ -509,7 +522,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                         break;
                     }
                 }
-                let mut found = differences(ours, &row).map_err(at)?;
+                let mut found = differences(program.is_champion(), ours, &row).map_err(at)?;
                 found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
                 found.extend(bonus_difference(ours, &row).map_err(at)?);
                 let sounds: Vec<_> =

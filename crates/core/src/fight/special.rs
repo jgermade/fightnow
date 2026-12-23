@@ -38,6 +38,10 @@ pub enum Special {
     Piledriver,
     /// Zangief's turns with his arms open. In *The World Warrior* it is one more punch.
     Lariat,
+    /// Blanka's roll and Honda's headbutt. In *The World Warrior* they are attacks, as the next.
+    Rush,
+    /// Blanka's electricity and Honda's slaps.
+    Rapid,
     /// Dhalsim's projectile.
     YogaFire,
     /// Dhalsim's fire that stays at his mouth.
@@ -81,8 +85,13 @@ impl Fighter {
         kind: Special,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
-        // Dhalsim does not stop, unless the computer plays with him.
-        let stops = self.cpu.plays || !matches!(kind, Special::YogaFire | Special::YogaFlame);
+        if matches!(kind, Special::Rush | Special::Rapid) {
+            return self.advance_reworked_special(world, opponent, kind);
+        }
+        // Dhalsim does not stop in *The World Warrior*, unless the computer plays with him.
+        let stops = self.cpu.plays
+            || world.program.is_champion()
+            || !matches!(kind, Special::YogaFire | Special::YogaFlame);
         if self.hitstop > 0 && stops {
             self.hitstop -= 1;
             return Ok(());
@@ -97,6 +106,7 @@ impl Fighter {
             Special::LightningKick => self.advance_lightning_kick(world, opponent),
             Special::Piledriver => self.advance_piledriver(world, opponent),
             Special::Lariat => self.advance_new_lariat(world, opponent),
+            Special::Rush | Special::Rapid => Ok(()),
             Special::YogaFire | Special::YogaFlame => {
                 self.advance_fire(world, opponent, kind, phase)
             }

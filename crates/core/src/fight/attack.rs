@@ -65,6 +65,9 @@ impl Fighter {
         } else if self.character.style == Style::Dhalsim {
             return self.dhalsim_standing(world, opponent);
         } else if self.character.style.is_numbered() {
+            if world.program.is_champion() {
+                return self.reworked_standing(world, opponent);
+            }
             return self.numbered_standing(world, opponent);
         }
         if !self.read_attack(world.buttons) {
@@ -95,6 +98,9 @@ impl Fighter {
         } else if self.character.style == Style::Dhalsim {
             return self.dhalsim_crouching(world);
         } else if self.character.style.is_numbered() {
+            if world.program.is_champion() {
+                return Ok(self.reworked_crouching(world));
+            }
             return self.numbered_crouching(world);
         }
         if !self.read_attack(world.buttons) {
@@ -120,6 +126,9 @@ impl Fighter {
         } else if self.character.style == Style::Dhalsim {
             return self.dhalsim_in_air(world);
         } else if self.character.style.is_numbered() {
+            if world.program.is_champion() {
+                return self.reworked_in_air(world);
+            }
             return self.numbered_in_air(world);
         }
         if !self.read_attack(world.buttons) {
@@ -187,6 +196,9 @@ impl Fighter {
         } else if self.character.style == Style::Dhalsim {
             return self.advance_dhalsim_attack(world, opponent, kind, started);
         } else if self.character.style.is_numbered() {
+            if world.program.is_champion() {
+                return self.advance_reworked_attack(world, opponent, kind, started);
+            }
             return self.advance_numbered_attack(world, opponent, kind, started);
         }
         if let Attack::Throw(phase) = kind {
