@@ -6,8 +6,8 @@ use crate::{
     DataError,
     checksum::crc32,
     fight::{
-        self, BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, Fight, GUILE, HONDA, KEN, RYU,
-        Rank, SAGAT, VEGA, ZANGIEF, input, score,
+        self, BALROG, BISON, BLANKA, CAMMY, CHUN_LI, Character, DEE_JAY, DHALSIM, FEI_LONG, Fight,
+        GUILE, HAWK, HONDA, KEN, RYU, Rank, SAGAT, VEGA, ZANGIEF, input, score,
     },
     hud::{Hud, Record},
     ladder::Ladder,
@@ -57,6 +57,8 @@ const SCREEN_PAUSE: u32 = FADE_DELAY + FADE_STEP * FULL_LIGHT + 4;
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
 /// Those that only the computer uses in *The World Warrior*. In *Champion Edition* everybody can.
 pub const BOSSES: [Character; 4] = [BISON, SAGAT, BALROG, VEGA];
+/// Those that came with *Super Street Fighter II*.
+pub const CHALLENGERS: [Character; 4] = [CAMMY, HAWK, FEI_LONG, DEE_JAY];
 /// Instead of the number of an opponent: all of them, one after another, as in the arcade.
 pub const EVERYONE: u32 = 12;
 /// Instead of the number of the first player: the game as in the arcade, with its title.
@@ -90,7 +92,7 @@ pub struct Match {
     pub players: [Character; 2],
     /// Who wears the other colors, which only *Champion Edition* has. If both players have the same character and
     /// colors, the second one changes them.
-    pub other_colors: [bool; 2],
+    pub outfits: [u8; 2],
     /// One of the [`STAGES`]. The colors of a boss are among those of his stage, so he is always in it.
     pub stage: u32,
     /// Its level, up to the [`HARDEST`] one, if the computer moves the second player.
@@ -128,7 +130,7 @@ impl Match {
             let one = find(players[0])?;
             return Some(Self {
                 players: [one; 2],
-                other_colors: [false; 2],
+                outfits: [0; 2],
                 stage: 0,
                 computer: Some(level),
                 everyone: true,
@@ -142,7 +144,7 @@ impl Match {
         let stage = boss.map_or(stage, |boss| boss.index.into());
         possible.then_some(Self {
             players: characters,
-            other_colors: [false; 2],
+            outfits: [0; 2],
             stage,
             computer,
             everyone: false,
@@ -157,7 +159,7 @@ impl Match {
 
     /// One of all of them, by number.
     fn character(number: u8) -> Option<Character> {
-        CHARACTERS.into_iter().chain(BOSSES).find(|one| one.index == number)
+        CHARACTERS.into_iter().chain(BOSSES).chain(CHALLENGERS).find(|one| one.index == number)
     }
 
     /// With the current opponent of a list.
@@ -166,8 +168,8 @@ impl Match {
         let opponent = Self::character(number).unwrap_or(BISON);
         Self {
             players: [self.players[0], opponent],
-            other_colors: [self.other_colors[0], false],
-            stage: opponent.index.into(),
+            outfits: [self.outfits[0], 0],
+            stage: stage::from_super(opponent.index.into()),
             ..self
         }
     }
@@ -188,9 +190,9 @@ impl Match {
             Fight::new(self.players, self.stage, rng)
         };
         let [one, two] = &mut fight.fighters;
-        (one.other_colors, two.other_colors) = self.other_colors.into();
-        if one.character == two.character && one.other_colors == two.other_colors {
-            two.other_colors = !one.other_colors;
+        (one.outfit, two.outfit) = self.outfits.into();
+        if one.character == two.character && one.outfit == two.outfit {
+            two.outfit = u8::from(one.outfit == 0);
         }
         if let Some(level) = self.computer {
             fight.play_alone(rank.map_or_else(|| Rank::new(program, level), Ok)?, set);
@@ -218,7 +220,7 @@ impl Default for Match {
     fn default() -> Self {
         Self {
             players: [RYU, KEN],
-            other_colors: [false; 2],
+            outfits: [0; 2],
             stage: STAGES[0],
             computer: None,
             everyone: false,
@@ -308,7 +310,7 @@ impl Game {
         let mut orders = Queue::default();
         // The board misses the first one, as it is still starting.
         orders::SILENCE.into_iter().for_each(|order| orders.push(order));
-        let arcade = playing.arcade.then(|| Arcade::new(&rom.program)).transpose()?;
+        let arcade = playing.arcade.then(|| Arcade::new(&rom.program, &fight.rng)).transpose()?;
         if arcade.is_none() {
             orders.push(orders::music(&rom.program, number)?);
         }
@@ -347,7 +349,7 @@ impl Game {
         self.stage = Stage::new(program, current.stage, true, fight.camera.x)?;
         (self.playing, self.ladder, self.bonuses, self.current) = (playing, ladder, 0, current);
         (self.fight, self.frames, self.ended) = (fight, 0, 0);
-        self.arcade = playing.arcade.then(|| Arcade::new(program)).transpose()?;
+        self.arcade = playing.arcade.then(|| Arcade::new(program, &self.fight.rng)).transpose()?;
         self.rank = None;
         orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
         if self.arcade.is_none() {

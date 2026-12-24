@@ -2080,26 +2080,10 @@ impl Stage {
         program: &Program,
         position: (i16, i16),
         layer: usize,
-        (mut at, (columns, rows), own_attributes): (u32, (u16, u16), bool),
+        (at, sides, own_attributes): (u32, (u16, u16), bool),
     ) -> Result<(), DataError> {
         let codes = if program.is_super() { 0 } else { [SKY_CODES, NEAR_CODES, FAR_CODES][layer] };
-        let layer = &mut self.layers[layer];
-        // In the layers, y grows downwards.
-        let column = position.0 as u16 as usize / layer.side();
-        let row = usize::from(!(position.1 as u16)) % layer.height() / layer.side();
-        for x in 0..usize::from(columns) {
-            for y in 0..usize::from(rows) {
-                let code = word(program, at)?;
-                let attributes = if own_attributes { Some(word(program, at + 2)?) } else { None };
-                at += if own_attributes { 4 } else { 2 };
-                let Some(tile) = layer.tile_mut(column + x, row + y) else { continue };
-                if code < 0x8000 {
-                    tile.code = code + codes;
-                    tile.attributes = attributes.unwrap_or(tile.attributes);
-                }
-            }
-        }
-        Ok(())
+        put_tiles(program, &mut self.layers[layer], codes, position, (at, sides, own_attributes))
     }
 
     /// Position of a line some lines above the middle of the floor, with 16 bits of fraction.
@@ -2378,13 +2362,53 @@ fn page(program: &Program, number: u32, layer: usize, index: usize) -> Result<u3
     word(program, list + 2 * index as u32).map(u32::from)
 }
 
+/// Writes a list of tiles in a layer, with so many columns and rows. This is added to its codes.
+pub(crate) fn put_tiles(
+    program: &Program,
+    layer: &mut TileLayer,
+    codes: u16,
+    position: (i16, i16),
+    (mut at, (columns, rows), own_attributes): (u32, (u16, u16), bool),
+) -> Result<(), DataError> {
+    // In the layers, y grows downwards.
+    let column = position.0 as u16 as usize / layer.side();
+    let row = usize::from(!(position.1 as u16)) % layer.height() / layer.side();
+    for x in 0..usize::from(columns) {
+        for y in 0..usize::from(rows) {
+            let code = word(program, at)?;
+            let attributes = if own_attributes { Some(word(program, at + 2)?) } else { None };
+            at += if own_attributes { 4 } else { 2 };
+            let Some(tile) = layer.tile_mut(column + x, row + y) else { continue };
+            if code < 0x8000 {
+                tile.code = code + codes;
+                tile.attributes = attributes.unwrap_or(tile.attributes);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Height of the first layer that shows what is left of the car.
 const WRECK: i32 = 0x100;
 
 /// The first layer (`0x84236`).
 fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
-    TileLayer::new(8, (128, 64), 0, |column, row| {
-        let page = page(program, number, 0, row / 32 * 4 + column / 32)?;
+    sky_pages(program, number, (4, 2))
+}
+
+/// The same in the screens of *Super Street Fighter II*, where it has eight rows of eight pages, as the others in
+/// [`whole`].
+pub(crate) fn whole_sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
+    sky_pages(program, number, (8, 8))
+}
+
+fn sky_pages(
+    program: &Program,
+    number: u32,
+    (columns, rows): (usize, usize),
+) -> Result<TileLayer, DataError> {
+    TileLayer::new(8, (32 * columns, 32 * rows), 0, |column, row| {
+        let page = page(program, number, 0, row / 32 * columns + column / 32)?;
         let block = (column % 32 / 4 * 8 + row % 32 / 4) as u32;
         let block = u32::from(word(program, program.at(SKY_PAGES) + 0x80 * page + 2 * block)?);
         let tile = (column % 4 * 4 + row % 4) as u32;

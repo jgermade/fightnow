@@ -543,7 +543,7 @@ impl Fight {
         for (index, fighter) in next.fighters.iter_mut().enumerate() {
             let last = &self.fighters[index];
             fighter.score = last.score;
-            fighter.other_colors = last.other_colors;
+            fighter.outfit = last.outfit;
             fighter.cpu = last.cpu.for_next_round();
             fighter.cpu.remember(next.round, next.wins[index] > 0);
         }

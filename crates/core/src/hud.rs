@@ -73,6 +73,7 @@ const PARTLY_FULL: Table = Table(0x969E);
 /// Texts of each font.
 pub(crate) const SMALL_TEXTS: Table = Table(0x8_D6BA);
 const MEDIUM_TEXTS: Table = Table(0x8_DFD4);
+const QUOTES: Table = Table::only_super(0x1_B400);
 const LARGE_TEXTS: Table = Table(0x8_E37C);
 /// Those of the endings, in the medium font too.
 const ENDING_TEXTS: Table = Table(0x9_0770);
@@ -154,8 +155,10 @@ fn down(y: u16) -> u16 {
 }
 
 /// The part with a fixed place in the object list.
+#[derive(Clone)]
 pub(crate) struct Board {
     places: Vec<Object>,
+    is_backwards: bool,
 }
 
 const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
@@ -163,12 +166,26 @@ const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
 impl Board {
     /// The other sprites go after these places, and the list has an end.
     pub fn new(places: usize) -> Self {
-        Self { places: vec![NOTHING; places] }
+        Self { places: vec![NOTHING; places], is_backwards: false }
+    }
+
+    /// That of *Super Street Fighter II*, whose board shows the last ones in front.
+    pub fn backwards(places: usize) -> Self {
+        Self { places: vec![NOTHING; places], is_backwards: true }
     }
 
     /// What there is, from front to back.
     pub fn objects(&self) -> impl Iterator<Item = Object> {
-        self.places.iter().copied().filter(|object| *object != NOTHING)
+        let last = self.places.len().saturating_sub(1);
+        let places = 0..self.places.len();
+        let in_order =
+            places.map(move |i| self.places[if self.is_backwards { last - i } else { i }]);
+        in_order.filter(|object| *object != NOTHING)
+    }
+
+    /// Something that is already where it goes.
+    pub fn set(&mut self, place: usize, object: Object) {
+        self.places[place] = object;
     }
 
     pub fn put(&mut self, place: usize, (x, y): (u16, u16), code: u16, attributes: u16) {
@@ -219,6 +236,16 @@ impl Board {
         most: usize,
     ) -> Result<bool, DataError> {
         self.medium_letters_of(program, (program.at(MEDIUM_TEXTS), text, most))
+    }
+
+    /// The same with what the winners say in *Super Street Fighter II* (`0x6E18` there).
+    pub fn quote_letters(
+        &mut self,
+        program: &Program,
+        text: u32,
+        most: usize,
+    ) -> Result<bool, DataError> {
+        self.medium_letters_of(program, (program.at(QUOTES), text, most))
     }
 
     /// The first letters of a text of the endings (`0x5280`). Returns whether that is all.
@@ -331,7 +358,7 @@ impl Board {
             other => other.into(),
         };
         let x = [0x20, word(program, program.at(SECOND_NAME_X) + 2 * character)?][player];
-        let at = if fighter.other_colors && program.is_champion() {
+        let at = if fighter.outfit != 0 && program.is_champion() {
             entry(program, program.at(OTHER_NAME_TEXTS), fighter.character.index.into())?
         } else {
             entry(program, program.at(NAME_TEXTS), character)?
@@ -728,7 +755,11 @@ impl Hud {
     /// The start of a round.
     pub fn new(program: &Program, record: Record, fight: &Fight) -> Result<Self, DataError> {
         let mut hud = Self {
-            board: Board::new(if program.is_super() { SUPER_PLACES } else { PLACES }),
+            board: if program.is_super() {
+                Board::backwards(SUPER_PLACES)
+            } else {
+                Board::new(PLACES)
+            },
             record,
             health: [Fighter::HEALTH; 2],
             last_health: None,
@@ -1380,6 +1411,17 @@ mod tests {
         let count = |order| sounds.iter().filter(|other| **other == order).count();
         assert_eq!([orders::WINNER_NAME, orders::WINS, orders::LOSES].map(count), [1, 0, 1]);
         assert_eq!(frames, 63 + 181);
+    }
+
+    #[test]
+    fn the_last_places_can_go_in_front() {
+        let codes = |mut board: Board| {
+            board.put(0, (0, 0), 1, 0);
+            board.put(2, (0, 0), 3, 0);
+            board.objects().map(|object| object.code).collect::<Vec<_>>()
+        };
+        assert_eq!(codes(Board::new(4)), [1, 3]);
+        assert_eq!(codes(Board::backwards(4)), [3, 1]);
     }
 
     #[test]

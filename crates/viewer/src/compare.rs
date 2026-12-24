@@ -184,7 +184,8 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
         if let Some(playing) = Match::choose(true, characters, 0, None) {
             let mut fight = Fight::new(playing.players, number, Rng::POWER_ON);
             for (fighter, address) in fight.fighters.iter_mut().zip(players) {
-                fighter.other_colors = frame.u8(address + 0x2B4) != 0;
+                fighter.outfit =
+                    frame.u8(address + if rom.program.is_super() { 0x3B1 } else { 0x2B4 });
             }
             fight.dress(&rom.program, &mut palettes)?;
         }

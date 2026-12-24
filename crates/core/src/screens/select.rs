@@ -2,12 +2,13 @@
 //! the others is the same (`0x7C60`).
 
 use super::{
-    Beaten, Canvas, Colors, Map, Moving, PORTRAITS, SHADOW_PLACES, Shown,
+    Beaten, CORNER_PLACES, Canvas, Colors, Map, Moving, SHADOW_PLACES, SMALL_CORNERS, Shown, entry,
     map::{Pointer, Travel},
 };
 use crate::{
     DataError,
     fight::input,
+    ladder::Ladder,
     palette,
     rom::{Program, Table},
 };
@@ -15,6 +16,8 @@ use alloc::vec::Vec;
 
 /// The portraits (`0x1552A`), where they are and their shadows.
 const FACES: [Table; 2] = [Table(0x1_552A), Table::champion(0x1_DE2A)];
+const SUPER_FACES: [Table; 2] = [Table::only_super(0x3_8DBE), Table::only_super(0x3_8DDE)];
+const SUPER_SHADE: u16 = 0xF008;
 const FACES_AT: [(i16, i16); 2] = [(-0x10, 0x68), (0x128, 0x68)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0, 0x20), (0x120, 0x20)];
 const SHADOWS_WIDTH: u16 = 0x50;
@@ -45,23 +48,57 @@ const CHARACTERS: u8 = 8;
 /// Those of each row of *Champion Edition*, and who is in each place of both (`0x884C` there).
 const CHAMPIONS: u8 = 6;
 const CHAMPION_PLACES: [u8; 12] = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 9, 8];
+/// Those of *Super Street Fighter II*, in three rows: the first place of each one, and that of what comes after the last
+/// (`0xD242` and `0xD252` there).
+const SUPER_PLACES: [u8; 16] = [0, 1, 2, 3, 10, 4, 5, 6, 7, 9, 11, 13, 14, 15, 12, 8];
+const SUPER_ROWS: [u8; 4] = [0, 4, 10, 16];
+/// The set of colors that each button chooses there, and those of the start button and of who holds a button for this long
+/// (`0xCF44` and `0xCF78`).
+const SETS: [u16; 6] = [
+    input::LOW_PUNCH,
+    input::MIDDLE_PUNCH,
+    input::HIGH_PUNCH,
+    input::LOW_KICK,
+    input::MIDDLE_KICK,
+    input::HIGH_KICK,
+];
+const START_SET: u8 = 6;
+const HELD_SET: u8 = 7;
+const HOLD: u8 = 68;
+const SUPER_TIME: u16 = 26 * 60;
+const SUPER_CHOICE_WAIT: u8 = 70;
 
 const MUSIC: u16 = 0xE;
+const SUPER_MUSIC: u16 = 0x34;
 const MOVE_SOUND: u16 = 0x21;
 const CHOOSE_SOUND: u16 = 0x22;
 
 #[derive(Clone, Copy)]
 struct Player {
     character: u8,
-    other_colors: bool,
+    outfit: u8,
     /// Frames until the choice counts.
     chosen: Option<u8>,
     held: u16,
+    /// The button that they chose with, while it is held, and the frames until it gives them other colors.
+    holding: Option<(u16, u8)>,
 }
 
 impl Player {
     fn shown(self) -> Shown {
-        Shown { character: self.character, other_colors: self.other_colors }
+        Shown { character: self.character, outfit: self.outfit }
+    }
+
+    /// Takes the next colors in *Super Street Fighter II* if they are those of who the other player has already chosen
+    /// (`0xD02E` there). It never gives those of who holds a button.
+    fn avoid(&mut self, other: Option<Player>) {
+        let is_taken = |other: Player| {
+            other.chosen.is_some()
+                && (other.character, other.outfit) == (self.character, self.outfit)
+        };
+        if other.is_some_and(is_taken) {
+            self.outfit = if self.outfit + 1 < HELD_SET { self.outfit + 1 } else { 0 };
+        }
     }
 
     fn pointer(&self) -> Pointer {
@@ -94,6 +131,7 @@ pub(crate) struct Select {
     phase: Phase,
     /// From where the plane leaves.
     from: Option<u8>,
+    music: u16,
 }
 
 impl Select {
@@ -103,7 +141,9 @@ impl Select {
         players: [Option<u8>; 2],
         beaten: Beaten,
     ) -> Result<Self, DataError> {
-        let mut screen = Self::with(program, 1, players, beaten, Phase::Choosing(TIME))?;
+        let players = players.map(|one| one.map(|character| Shown { character, outfit: 0 }));
+        let time = if program.is_super() { SUPER_TIME } else { TIME };
+        let mut screen = Self::with(program, 1, players, beaten, Phase::Choosing(time), None)?;
         screen.can_choose = true;
         Ok(screen)
     }
@@ -111,12 +151,13 @@ impl Select {
     /// The travel from the last fight to the next one.
     pub fn travel(
         program: &Program,
-        player: u8,
+        player: Shown,
         from: u8,
         beaten: Beaten,
+        ladder: Option<&Ladder>,
     ) -> Result<Self, DataError> {
         let players = [Some(player), None];
-        let mut screen = Self::with(program, 17, players, beaten, Phase::Traveling)?;
+        let mut screen = Self::with(program, 17, players, beaten, Phase::Traveling, ladder)?;
         screen.from = Some(from);
         screen.players.iter_mut().flatten().for_each(|player| player.chosen = Some(0));
         Ok(screen)
@@ -125,23 +166,27 @@ impl Select {
     fn with(
         program: &Program,
         screen: u32,
-        players: [Option<u8>; 2],
+        players: [Option<Shown>; 2],
         beaten: Beaten,
         phase: Phase,
+        ladder: Option<&Ladder>,
     ) -> Result<Self, DataError> {
-        let mut colors = Colors::new(program, PORTRAITS)?;
-        if screen == 1 {
+        let mut colors = Colors::of_portraits(program)?;
+        if program.is_super() {
+            colors.shade(SUPER_SHADE);
+        } else if screen == 1 {
             colors.sprites[FLAG_COLORS.0] = palette::read(program, program.at(FLAG_COLORS.1))?;
         }
-        Ok(Self {
+        let mut screen = Self {
             colors,
-            map: Map::new(program, screen, beaten)?,
+            map: Map::new(program, screen, beaten, ladder)?,
             players: players.map(|one| {
-                one.map(|character| Player {
+                one.map(|Shown { character, outfit }| Player {
                     character,
-                    other_colors: false,
+                    outfit,
                     chosen: None,
                     held: !0,
+                    holding: None,
                 })
             }),
             marks: [
@@ -152,11 +197,14 @@ impl Select {
             locked: LOCKED,
             phase,
             from: None,
-        })
+            music: if program.is_super() { SUPER_MUSIC } else { MUSIC },
+        };
+        screen.dress(program)?;
+        Ok(screen)
     }
 
     pub fn music(&self) -> u16 {
-        MUSIC
+        self.music
     }
 
     /// Who each player has.
@@ -204,10 +252,15 @@ impl Select {
             Phase::Arrived(left) => {
                 *left = left.saturating_sub(1);
                 if *left == 0 {
-                    return Ok(Some(Event::Done));
+                    if !program.is_super() {
+                        return Ok(Some(Event::Done));
+                    }
+                    // There everything moves once more.
+                    event = Some(Event::Done);
                 }
             }
         }
+        self.dress(program)?;
         self.map.step(program, self.pointers(), sounds)?;
         for ((number, player), mark) in (0..).zip(&self.players).zip(&mut self.marks) {
             match player.map(|player| player.chosen) {
@@ -218,6 +271,14 @@ impl Select {
             }
         }
         Ok(event)
+    }
+
+    fn dress(&mut self, program: &Program) -> Result<(), DataError> {
+        for (number, shown) in self.chosen().into_iter().enumerate() {
+            let Some(shown) = shown else { continue };
+            self.colors.dress(program, number, shown)?;
+        }
+        Ok(())
     }
 
     fn pointers(&self) -> [Option<Pointer>; 2] {
@@ -239,32 +300,55 @@ impl Select {
         if self.locked > 0 {
             return false;
         }
-        if let Some(left) = &mut player.chosen {
-            *left = left.saturating_sub(1);
+        if let Some(left) = player.chosen {
+            if left > 0
+                && let Some((button, wait)) = &mut player.holding
+            {
+                *wait -= 1;
+                if input & *button == 0 {
+                    player.holding = None;
+                } else if *wait == 0 {
+                    player.holding = None;
+                    player.outfit = HELD_SET;
+                    player.avoid(other);
+                }
+            }
+            player.chosen = Some(left.saturating_sub(1));
             return false;
         }
         let before = player.character;
-        player.character = if program.is_champion() {
+        player.character = if program.is_super() {
+            moved_super(before, pressed)
+        } else if program.is_champion() {
             moved_champion(before, pressed)
         } else {
             moved(before, pressed, other.map(|other| other.character))
         };
         if player.character != before {
             sounds.push(MOVE_SOUND);
+            player.outfit = 0;
         }
         if !is_over && pressed & !input::DIRECTIONS == 0 {
             return false;
         }
-        if program.is_champion() {
+        if program.is_super() {
+            let mut buttons = (0..).zip(SETS).chain([(START_SET, input::START)]);
+            let button = buttons.find(|(_, button)| pressed & button != 0).filter(|_| !is_over);
+            if let Some((set, button)) = button {
+                (player.outfit, player.holding) = (set, Some((button, HOLD)));
+            }
+            player.avoid(other);
+        } else if program.is_champion() {
             let same = other.filter(|other| other.character == player.character);
-            player.other_colors = if !is_over && pressed & input::START != 0 {
-                same.is_none_or(|other| !other.other_colors)
+            let is_other = if !is_over && pressed & input::START != 0 {
+                same.is_none_or(|other| other.outfit == 0)
             } else {
-                same.is_some_and(|other| other.chosen.is_some() && !other.other_colors)
+                same.is_some_and(|other| other.chosen.is_some() && other.outfit == 0)
             };
+            player.outfit = is_other.into();
         }
         sounds.push(CHOOSE_SOUND);
-        player.chosen = Some(CHOICE_WAIT);
+        player.chosen = Some(if program.is_super() { SUPER_CHOICE_WAIT } else { CHOICE_WAIT });
         true
     }
 
@@ -283,15 +367,46 @@ impl Select {
             }
             let at = program.at(SMALL_FACES) + 4 * index;
             let at = (super::word(program, at)? as i16, super::word(program, at + 2)? as i16);
-            canvas.sprite(program, &self.marks[number], at)?;
+            if self.can_choose || !program.is_super() {
+                canvas.sprite(program, &self.marks[number], at)?;
+            }
             let x = super::word(program, program.at(NAMES_X[number]) + 2 * index)?;
             canvas.name(program, character, NAME_PLACES[number], (x, NAMES_Y))?;
-            canvas.shadows(SHADOW_PLACES[number], SHADOWS_AT[number], SHADOWS_WIDTH, SHADOW_TILE);
-            let face = player.shown().portrait(program, FACES, index)?;
+            let at = SHADOWS_AT[number];
+            let face = if program.is_super() {
+                let place = CORNER_PLACES[number];
+                canvas.corners(program, SMALL_CORNERS, place, at, character, number == 1)?;
+                entry(program, program.at(SUPER_FACES[number]), index)?
+            } else {
+                canvas.shadows(SHADOW_PLACES[number], at, SHADOWS_WIDTH, SHADOW_TILE);
+                player.shown().portrait(program, FACES, index)?
+            };
             canvas.portrait(program, face, FACES_AT[number], number == 0)?;
         }
         Ok(canvas)
     }
+}
+
+/// The same in *Super Street Fighter II*, where the rows do not have the same length (`0xD252` there).
+fn moved_super(from: u8, pressed: u16) -> u8 {
+    let is = |direction| pressed & direction != 0;
+    let place = (0..).zip(SUPER_PLACES).find(|(_, character)| *character == from);
+    let mut place: u8 = place.map_or(0, |(place, _)| place);
+    let row = SUPER_ROWS.windows(2).find(|row| place < row[1]).unwrap_or(&[0, 4]);
+    if is(input::RIGHT) {
+        place = if place + 1 == row[1] { row[0] } else { place + 1 };
+    } else if is(input::LEFT) {
+        place = if place == row[0] { row[1] - 1 } else { place - 1 };
+    }
+    // There is nobody over the ends of the second row.
+    place = match place {
+        5..=8 if is(input::UP) => place - 5,
+        10.. if is(input::UP) => place - 6,
+        ..4 if !is(input::UP) && is(input::DOWN) => place + 5,
+        4..10 if !is(input::UP) && is(input::DOWN) => place + 6,
+        _ => place,
+    };
+    SUPER_PLACES[usize::from(place)]
 }
 
 /// The same in *Champion Edition*, where both players can be in the same place, and the rows have no ends (`0x8828`

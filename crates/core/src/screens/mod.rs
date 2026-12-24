@@ -24,15 +24,17 @@ use crate::{
     DataError,
     animation::Pose,
     hud::Board,
-    palette::{self, Rgb, SPRITE_PALETTES},
+    palette::{self, Rgb, SPRITE_PALETTES, decode_color},
     rom::{Program, Table},
     sprite::{Placement, Sprite},
+    stage,
     video::{FLIP_X, Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
 };
 use alloc::vec::Vec;
 
 /// Number of the palettes and the layers of the screens with portraits. They go after those of the stages.
 const PORTRAITS: u32 = 0x11;
+const SUPER_PORTRAITS: u32 = 0x15;
 /// Side of the tiles of the layer of the portraits, and how many it has in each direction.
 const SIDE: usize = 16;
 const TILES: usize = 64;
@@ -41,11 +43,31 @@ const EMPTY: u16 = 0x2800;
 /// The names of the players in large letters, 16 bytes each (`0x153EC`).
 const NAMES: Table = Table(0x1_53EC);
 
+/// Where the third layer usually starts.
+const BACK_TOP: i32 = 0x700;
+const PORTRAITS_TOP: i32 = 0x300;
+
 /// Fixed places of the object list. They are more than in the fights.
 const PLACES: usize = 88;
+const SUPER_PLACES: usize = 192;
 /// The palette of the shadows of the portraits, their place in the list and their tiles.
 const SHADOW: u16 = 0x1F;
 const SHADOW_PLACES: [usize; 2] = [14, 16];
+/// In *Super Street Fighter II* the shadows have another palette, whose last color is that of what is behind.
+const SUPER_SHADOW: u16 = 0xA;
+const SUPER_SHADOW_PENS: [usize; 2] = [6, 7];
+const BLACK: u16 = 0xF000;
+/// What covers the corners of the small portraits, and of the large ones, by character.
+const SMALL_CORNERS: Table = Table::only_super(0x3_6CBE);
+const PORTRAIT_CORNERS: Table = Table::only_super(0x3_6EBE);
+/// Each one has four places.
+const CORNER_PLACES: [usize; 2] = [84, 88];
+/// The colors of the portraits there, for each set of each character: four palettes (`0x2E338` there). Each player
+/// has a place for theirs.
+const PORTRAIT_COLORS: Table = Table::only_super(0x2_E372);
+const PORTRAIT_PALETTES: usize = 4;
+const PORTRAIT_SETS: u32 = 8;
+const SECOND_PORTRAIT: usize = 16;
 
 fn word(program: &Program, address: u32) -> Result<u16, DataError> {
     program.u16(address).ok_or(DataError { address })
@@ -93,20 +115,62 @@ impl Moving {
     }
 }
 
+/// Something drawn with the tiles of a layer that changes, in *Super Street Fighter II* (`0x4E84` there).
+struct Painted {
+    frame: u32,
+    timer: u16,
+}
+
+impl Painted {
+    const FRAME: u32 = 8;
+
+    fn new(
+        program: &Program,
+        frame: u32,
+        at: (i16, i16),
+        layer: &mut TileLayer,
+    ) -> Result<Self, DataError> {
+        let tiles = long(program, frame + 4)?;
+        let sides = (word(program, tiles)?, word(program, tiles + 2)?);
+        let own_attributes = word(program, tiles + 4)? != 0;
+        stage::put_tiles(program, layer, 0, at, (tiles + 6, sides, own_attributes))?;
+        Ok(Self { frame, timer: word(program, frame)? })
+    }
+
+    fn step(
+        &mut self,
+        program: &Program,
+        at: (i16, i16),
+        layer: &mut TileLayer,
+    ) -> Result<(), DataError> {
+        self.timer = self.timer.wrapping_sub(1);
+        if self.timer == 0 {
+            let is_last = word(program, self.frame + 2)? & 0x8000 != 0;
+            let next = self.frame + Self::FRAME;
+            let next = if is_last { long(program, next)? } else { next };
+            *self = Self::new(program, next, at, layer)?;
+        }
+        Ok(())
+    }
+}
+
 /// The colors of everything.
 #[derive(Clone)]
 pub(crate) struct Colors {
     sprites: [[Rgb; 16]; SPRITE_PALETTES],
     portraits: Vec<[Rgb; 16]>,
     back: Vec<[Rgb; 16]>,
+    /// Those of the layer of the smallest tiles, which only *Super Street Fighter II* uses.
+    front: Vec<[Rgb; 16]>,
 }
 
 /// Somebody that a screen shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub character: u8,
-    /// With the other colors, which only *Champion Edition* has.
-    pub other_colors: bool,
+    /// Which of their sets of colors they wear: the usual one is the first, *Champion Edition* has two, and *Super
+    /// Street Fighter II* eight.
+    pub outfit: u8,
 }
 
 impl Shown {
@@ -117,7 +181,7 @@ impl Shown {
 
     /// Which of those tables has theirs.
     fn table(self, program: &Program) -> usize {
-        usize::from(self.other_colors && program.is_champion())
+        usize::from(self.outfit != 0 && program.is_champion())
     }
 }
 
@@ -127,13 +191,68 @@ impl Colors {
             sprites: palette::screen(program, number)?,
             portraits: palette::stage_layer(program, number, 1)?,
             back: palette::stage_layer(program, number, 2)?,
+            front: if program.is_super() {
+                palette::stage_layer(program, number, 0)?
+            } else {
+                Vec::new()
+            },
         })
+    }
+
+    /// Those of a screen with portraits.
+    fn of_portraits(program: &Program) -> Result<Self, DataError> {
+        let mut colors = Self::new(program, portraits(program))?;
+        if program.is_super() {
+            colors.shade(BLACK);
+        }
+        Ok(colors)
+    }
+
+    /// Where those of a portrait start in *Super Street Fighter II*.
+    fn own(program: &Program, shown: Shown) -> u32 {
+        let set = PORTRAIT_SETS * u32::from(shown.character) + u32::from(shown.outfit);
+        program.at(PORTRAIT_COLORS) + 32 * PORTRAIT_PALETTES as u32 * set
+    }
+
+    /// Gives the portrait of a player the colors that it has in *Super Street Fighter II*.
+    fn dress(&mut self, program: &Program, player: usize, shown: Shown) -> Result<(), DataError> {
+        if !program.is_super() {
+            return Ok(());
+        }
+        let first = Self::own(program, shown);
+        let places = self.portraits.iter_mut().skip(SECOND_PORTRAIT * player);
+        for (palette, address) in places.take(PORTRAIT_PALETTES).zip((first..).step_by(32)) {
+            *palette = palette::read(program, address)?;
+        }
+        Ok(())
+    }
+
+    /// The color of the shadows of the portraits in *Super Street Fighter II*, which is that of what is behind.
+    fn shade(&mut self, color: u16) {
+        let palette = &mut self.sprites[usize::from(SUPER_SHADOW)];
+        SUPER_SHADOW_PENS.iter().for_each(|pen| palette[*pen] = decode_color(color));
+    }
+
+    /// Hides a part of the sprites of the faces that should not be seen, as from the first flash on.
+    fn hide(&mut self) {
+        self.sprites[usize::from(SUPER_SHADOW)][0] = decode_color(BLACK);
     }
 }
 
+/// Which are the palettes and the layers of the screens with portraits.
+fn portraits(program: &Program) -> u32 {
+    if program.is_super() { SUPER_PORTRAITS } else { PORTRAITS }
+}
+
+/// The first code of the tiles of the layer of the portraits.
+fn first_code(program: &Program) -> u16 {
+    if program.is_super() { 0 } else { EMPTY }
+}
+
 /// The layer of the portraits, without them.
-fn no_portraits() -> TileLayer {
-    let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code: EMPTY, attributes: 0 });
+fn no_portraits(program: &Program) -> TileLayer {
+    let code = first_code(program);
+    let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code, attributes: 0 });
     match TileLayer::new(SIDE, (TILES, TILES), 0, empty) {
         Ok(layer) => layer,
         Err(never) => match never {},
@@ -167,7 +286,7 @@ fn put_portrait(
             let column = (left + column as i16).rem_euclid(TILES as i16) as usize;
             let row = usize::from(top as u16 + row) % TILES;
             if let Some(tile) = layer.tile_mut(column, row) {
-                *tile = Tile { code: EMPTY + code, attributes };
+                *tile = Tile { code: first_code(program) + code, attributes };
             }
         }
     }
@@ -182,8 +301,12 @@ pub(crate) struct Canvas<'a> {
     /// From front to back.
     objects: Vec<Object>,
     portraits: Option<TileLayer>,
-    /// What is behind, and its first column.
-    back: Option<(&'a TileLayer, i32)>,
+    /// Something else in the place of the portraits, and where its first column and its first line are.
+    middle: Option<(&'a TileLayer, (i32, i32))>,
+    /// What is behind, and where its first column and its first line are.
+    back: Option<(&'a TileLayer, (i32, i32))>,
+    /// The layer of the smallest tiles, and its first line. It goes over the portraits.
+    front: Option<(&'a TileLayer, i32)>,
     /// A color that covers what is behind the portraits.
     flash: Option<Rgb>,
     /// How much everything goes down, while it shakes.
@@ -194,10 +317,16 @@ impl<'a> Canvas<'a> {
     fn new(colors: &'a Colors) -> Self {
         Self {
             colors,
-            board: Board::new(PLACES),
+            board: if colors.front.is_empty() {
+                Board::new(PLACES)
+            } else {
+                Board::backwards(SUPER_PLACES)
+            },
             objects: Vec::new(),
             portraits: None,
+            middle: None,
             back: None,
+            front: None,
             flash: None,
             drop: 0,
         }
@@ -212,7 +341,7 @@ impl<'a> Canvas<'a> {
         (x, y): (i16, i16),
         flipped: bool,
     ) -> Result<(), DataError> {
-        let layer = self.portraits.get_or_insert_with(no_portraits);
+        let layer = self.portraits.get_or_insert_with(|| no_portraits(program));
         put_portrait(program, layer, address, (x, y), flipped)
     }
 
@@ -220,6 +349,32 @@ impl<'a> Canvas<'a> {
     fn shadows(&mut self, place: usize, (x, y): (u16, u16), width: u16, code: u16) {
         self.board.put(place, (x, y), code, SHADOW | FLIP_X);
         self.board.put(place + 1, (x + width, y), code, SHADOW);
+    }
+
+    /// What covers the corners of a portrait in *Super Street Fighter II*, which depends on whose it is (`0x36C1E`
+    /// there). Those that look to the right have it the other way round.
+    fn corners(
+        &mut self,
+        program: &Program,
+        table: Table,
+        place: usize,
+        (x, y): (u16, u16),
+        character: u8,
+        flipped: bool,
+    ) -> Result<(), DataError> {
+        const EACH: u32 = 8;
+        let corners = program.at(table) + 4 * EACH * u32::from(character);
+        for corner in 0..4 {
+            let part = |corner, at| word(program, corners + EACH * corner + at);
+            let (code, attributes) = (part(corner, 4)?, part(corner, 6)?);
+            // The other one of its row has the other side.
+            let (side, flip) = if flipped { (corner ^ 1, FLIP_X) } else { (corner, 0) };
+            let at = (x + part(side, 0)?, y.wrapping_sub(part(corner, 2)?));
+            if code != 0 {
+                self.board.put(place + corner as usize, at, code, attributes ^ flip);
+            }
+        }
+        Ok(())
     }
 
     /// Writes the name of a player from this place of the list (`0x153DA`).
@@ -264,16 +419,24 @@ impl<'a> Canvas<'a> {
             let color = sprite
                 .map(|(palette, pen)| self.colors.sprites[usize::from(palette)][usize::from(pen)])
                 .or_else(|| {
-                    let portraits = self.portraits.as_ref().filter(|_| seen.is_some())?;
-                    let (palette, pen) = portraits.get(graphics, x, 0x300 + line)?;
+                    let (front, first) = self.front.filter(|_| seen.is_some())?;
+                    let (palette, pen) = front.get(graphics, x, first + line)?;
+                    Some(self.colors.front[usize::from(palette)][usize::from(pen)])
+                })
+                .or_else(|| {
+                    let portraits =
+                        self.portraits.as_ref().map(|layer| (layer, (0, PORTRAITS_TOP)));
+                    let shown = portraits.or(self.middle).filter(|_| seen.is_some());
+                    let (layer, (left, top)) = shown?;
+                    let (palette, pen) = layer.get(graphics, left + x, top + line)?;
                     Some(self.colors.portraits[usize::from(palette)][usize::from(pen)])
                 })
                 .or(self.flash)
                 .or_else(|| {
-                    let (back, first) = self.back?;
+                    let (back, (left, top)) = self.back?;
                     // The sea goes on at both sides, and the layer does not.
-                    let column = first + x.clamp(0, SCREEN.0 as i32 - 1);
-                    let (palette, pen) = back.get(graphics, column, 0x700 + line)?;
+                    let column = left + x.clamp(0, SCREEN.0 as i32 - 1);
+                    let (palette, pen) = back.get(graphics, column, top + line)?;
                     Some(self.colors.back[usize::from(palette)][usize::from(pen)])
                 });
             put(i, color.unwrap_or_default());

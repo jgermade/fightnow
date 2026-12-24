@@ -106,10 +106,10 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
     };
     let mut fighters = [fighter(1)?, fighter(2)?];
     // Older dumps do not have it. *Champion Edition* gives them to the second one if both are the same.
-    fighters[0].other_colors = row.number("p1_other").unwrap_or(0) != 0;
-    fighters[1].other_colors = match row.number::<u8>("p2_other") {
-        Ok(other) => other != 0,
-        Err(_) => program.is_champion() && fighters[0].character == fighters[1].character,
+    fighters[0].outfit = row.number("p1_other").unwrap_or(0);
+    fighters[1].outfit = match row.number::<u8>("p2_other") {
+        Ok(other) => other,
+        Err(_) => u8::from(program.is_champion() && fighters[0].character == fighters[1].character),
     };
     let camera = Camera {
         x: row.number("camera_x")?,

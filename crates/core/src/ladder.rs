@@ -11,7 +11,7 @@ use crate::{
 /// even: the odd lists are the second halves of the others.
 const CHOICES: Table = Table(0x9_56CC);
 const LISTS: Table = Table(0x9_574C);
-/// Bytes that the lists of a character take, and each one of them.
+/// Bytes that the lists of a character take, and each one of them. In *Super Street Fighter II* they are twice as long.
 const PER_CHARACTER: u32 = 128;
 const PER_LIST: u32 = 16;
 
@@ -35,9 +35,11 @@ impl Ladder {
         };
         let index = u32::from(character.index);
         // It counts the character twice, probably by mistake: it does not change the chances.
+        let size = if program.is_super() { 2 } else { 1 };
         let choices = program.at(CHOICES) + if program.is_champion() { 16 } else { 2 } * index;
         let choice = byte(choices + u32::from(rng.next() % 16))?;
-        let list = program.at(LISTS) + PER_CHARACTER * index + PER_LIST * u32::from(choice);
+        let list =
+            program.at(LISTS) + size * (PER_CHARACTER * index + PER_LIST * u32::from(choice));
         let mut opponents = [0; Self::LONGEST];
         let length = if program.is_champion() { Self::LONGEST } else { Self::LONGEST - 1 };
         for (opponent, at) in opponents.iter_mut().take(length).zip((list + 1..).step_by(2)) {
@@ -49,6 +51,11 @@ impl Ladder {
     /// The number of the current opponent.
     pub fn opponent(&self) -> u8 {
         self.opponents[self.beaten]
+    }
+
+    /// All of them, in order.
+    pub fn opponents(&self) -> &[u8] {
+        &self.opponents[..self.length]
     }
 
     /// How many opponents there are.

@@ -34,7 +34,7 @@ impl Fight {
         }
         let characters = [0, 1].map(|index| self.fighters[index].character.index);
         let mut palettes = [None; 2];
-        let nobody = self.fighters.iter().all(|fighter| !fighter.other_colors);
+        let nobody = self.fighters.iter().all(|fighter| fighter.outfit == 0);
         if self.is_bonus() || characters[0] == characters[1] && nobody {
         } else if characters[0] == characters[1] {
             let palette = if is_boss(characters[0]) {
@@ -43,7 +43,7 @@ impl Fight {
                 // That of the next character.
                 usual((characters[0] + 1) % 8)
             };
-            palettes[usize::from(!self.fighters[0].other_colors)] = Some(palette);
+            palettes[usize::from(self.fighters[0].outfit == 0)] = Some(palette);
         } else if characters.into_iter().all(is_boss) {
             palettes[1] = Some(SECOND_BOSS);
         }
@@ -72,7 +72,7 @@ impl Fight {
         if program.is_super() {
             for (fighter, place) in self.fighters.iter().zip(SUPER_PLACES) {
                 let mut list = program.at(SUPER_COLORS);
-                for index in [fighter.character.index, u8::from(fighter.other_colors)] {
+                for index in [fighter.character.index, fighter.outfit] {
                     list += u32::from(word(list + 2 * u32::from(index))?);
                 }
                 load(list, usize::from(place))?;
@@ -83,7 +83,7 @@ impl Fight {
         for (fighter, other) in self.fighters.iter().zip(other) {
             let character = fighter.character.index;
             let has_others =
-                if same && !self.is_bonus() { other.is_some() } else { fighter.other_colors };
+                if same && !self.is_bonus() { other.is_some() } else { fighter.outfit != 0 };
             // The usual ones of who is not a boss are already there.
             if fighter.absent || !has_others && !is_boss(character) {
                 continue;
@@ -108,7 +108,7 @@ mod tests {
 
     fn palettes(characters: [crate::fight::Character; 2], other: [bool; 2]) -> [Option<u16>; 2] {
         let mut fight = Fight::new(characters, stage::BLANKA, Rng::POWER_ON);
-        fight.fighters.iter_mut().zip(other).for_each(|(one, other)| one.other_colors = other);
+        fight.fighters.iter_mut().zip(other).for_each(|(one, other)| one.outfit = other.into());
         fight.other_palettes(&Program::new(alloc::vec::Vec::new()))
     }
 
@@ -141,7 +141,7 @@ mod tests {
         }
         let program = Program::super_game(data);
         let mut fight = Fight::new([RYU, KEN], stage::RYU, Rng::POWER_ON);
-        fight.fighters[0].other_colors = true;
+        fight.fighters[0].outfit = 1;
         let mut palettes = [[[1; 3]; 16]; SPRITE_PALETTES];
         fight.dress(&program, &mut palettes).unwrap();
         let first = |palette: usize| palettes[palette][0];

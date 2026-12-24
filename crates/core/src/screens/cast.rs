@@ -72,7 +72,7 @@ impl Cast {
         }
         let act = Act::new(program, character)?;
         act.dress(program, &mut colors.sprites)?;
-        let mut portrait = no_portraits();
+        let mut portrait = no_portraits(program);
         let face = entry(program, program.at(PORTRAITS_TABLE), character.into())?;
         put_portrait(program, &mut portrait, face, PORTRAIT_AT, true)?;
         let number = word(program, program.at(NAME_NUMBERS) + 2 * page as u32)?;

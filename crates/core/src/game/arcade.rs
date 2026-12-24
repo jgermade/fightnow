@@ -7,11 +7,13 @@ use crate::{
     fight::{BALROG, BISON, Character, Fight, KEN, RYU, input, score},
     hud::Record,
     ladder::Ladder,
+    rng::Rng,
     rom::Program,
     screens::{
         Beaten, Canvas, Continue, Decision, Ending, Event, Quote, Select, Shown, Title, Versus,
     },
     sound::orders,
+    stage,
 };
 use alloc::vec::Vec;
 
@@ -55,9 +57,9 @@ pub(super) struct Arcade {
 }
 
 impl Arcade {
-    pub fn new(program: &Program) -> Result<Self, DataError> {
+    pub fn new(program: &Program, rng: &Rng) -> Result<Self, DataError> {
         Ok(Self {
-            screen: Some(Screen::Title(Title::new(program)?)),
+            screen: Some(Screen::Title(Title::new(program, rng)?)),
             next: None,
             is_duel: false,
             beaten: Beaten::default(),
@@ -102,7 +104,7 @@ fn shown(fight: &Fight) -> [Shown; 2] {
     fight
         .fighters
         .each_ref()
-        .map(|one| Shown { character: one.character.index, other_colors: one.other_colors })
+        .map(|one| Shown { character: one.character.index, outfit: one.outfit })
 }
 
 fn character(index: u8) -> Character {
@@ -150,7 +152,8 @@ impl Game {
         let Self { rom, fight, ladder, bonuses, arcade, palettes, stage, .. } = self;
         let (program, Some(arcade)) = (&rom.program, arcade) else { return Ok(None) };
         Ok(match &mut arcade.screen {
-            Some(Screen::Title(_)) => {
+            Some(Screen::Title(title)) => {
+                title.step(program)?;
                 let starts = inputs.map(|input| input & input::START);
                 let pressed = starts[0] | starts[1] << 1;
                 let is_new = arcade.held == 0 && pressed != 0;
@@ -179,7 +182,7 @@ impl Game {
                 }
                 Some(Event::Done) => {
                     let [one, two] = select.chosen();
-                    let colors = [one, two].map(|one| one.is_some_and(|one| one.other_colors));
+                    let colors = [one, two].map(|one| one.map_or(0, |one| one.outfit));
                     let [one, two] = [one, two].map(|one| one.map(|one| one.character));
                     let one = one.unwrap_or(RYU.index);
                     // Before *Champion Edition* nobody fights against themselves: the opponent takes the last character of the
@@ -198,8 +201,8 @@ impl Game {
                         None => next,
                     });
                     self.current.players = [character(one), character(rival)];
-                    self.current.other_colors = colors;
-                    self.current.stage = next.into();
+                    self.current.outfits = colors;
+                    self.current.stage = stage::from_super(next.into());
                     self.current.computer =
                         if arcade.is_duel { None } else { self.playing.computer };
                     self.fight = self.current.start_after(program, &self.fight, self.rank)?;
@@ -212,7 +215,7 @@ impl Game {
                 arcade.beaten.is_last_known |= is_done && arcade.beaten.next == BISON.index;
                 is_done.then_some(Next::Versus)
             }
-            Some(Screen::Versus(versus)) => versus.step().then_some(Next::Fight),
+            Some(Screen::Versus(versus)) => versus.step(program)?.then_some(Next::Fight),
             Some(Screen::Quote(quote, winner)) => quote.step(program)?.then_some({
                 if arcade.is_duel {
                     Next::Select(fight.fighters.each_ref().map(|one| Some(one.character.index)))
@@ -286,14 +289,13 @@ impl Game {
         }
         let Self { rom, fight, arcade, .. } = self;
         let (program, Some(arcade)) = (&rom.program, arcade) else { return Ok(()) };
-        let characters = self.current.players.map(|one| one.index);
         let (screen, music) = match next {
             Next::Title => {
                 self.hud.set_record(self.hud.record().next_game());
                 fight.fighters.iter_mut().for_each(|fighter| fighter.score = 0);
                 self.rank = None;
                 arcade.held = !0;
-                (Some(Screen::Title(Title::new(program)?)), None)
+                (Some(Screen::Title(Title::new(program, &fight.rng)?)), None)
             }
             Next::Select(players) => {
                 let select = Select::new(program, players, arcade.beaten)?;
@@ -301,8 +303,9 @@ impl Game {
                 (Some(Screen::Select(select)), Some(music))
             }
             Next::Travel => {
-                let from = self.last_stage as u8;
-                let map = Select::travel(program, characters[0], from, arcade.beaten)?;
+                let from = stage::number_in(program, self.last_stage) as u8;
+                let ladder = self.ladder.as_ref();
+                let map = Select::travel(program, shown(fight)[0], from, arcade.beaten, ladder)?;
                 (Some(Screen::Travel(map)), None)
             }
             Next::Versus => {
@@ -313,7 +316,7 @@ impl Game {
             Next::Continue => {
                 let own = arcade.lost.map_or(shown(fight)[0], |[own, _]| own);
                 let screen = Continue::new(program, own)?;
-                let music = screen.music();
+                let music = screen.music(program);
                 (Some(Screen::Continue(screen)), Some(music))
             }
             Next::Fight => (None, None),

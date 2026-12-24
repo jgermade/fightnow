@@ -183,7 +183,9 @@ to close it is open decision 5.)
 - [ ] Separate what is common to the games from what is only of the first one.
 - [x] What the game changes and adds in the fights: characters, stages, board and computer, compared
   with MAME as in the first one.
-- [ ] The same for its screens, the bonus stages and the endings.
+- [x] The same for its screens from the title to the end of the game: characters, trip, versus, what the winner
+  says, and going on.
+- [ ] The same for the bonus stages and the endings.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.

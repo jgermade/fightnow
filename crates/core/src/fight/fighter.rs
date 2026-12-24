@@ -535,7 +535,7 @@ pub struct Fighter {
     pub(super) boss: Boss,
     pub(super) chosen: Chosen,
     /// Whoever plays has asked for the other colors, which only *Champion Edition* has.
-    pub other_colors: bool,
+    pub outfit: u8,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -680,7 +680,7 @@ impl Fighter {
             dhalsim: Dhalsim::default(),
             boss: Boss::default(),
             chosen: Chosen::default(),
-            other_colors: false,
+            outfit: 0,
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,

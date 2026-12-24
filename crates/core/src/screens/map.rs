@@ -1,15 +1,17 @@
 //! The map with the flags of the characters, and the plane that flies between them. It is seen when the
 //! characters are chosen and before each fight.
 
-use super::{Canvas, Moving, entry, word};
+use super::{BACK_TOP, Canvas, Moving, Painted, entry, portraits, word};
 use crate::{
     DataError,
     hud::bonus::{VELOCITIES, direction},
+    ladder::Ladder,
     rom::{Program, Table},
     stage,
-    video::TileLayer,
+    video::{Tile, TileLayer},
 };
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 /// The objects of each screen (`0x83098`): how many, and 12 bytes for each one.
 const OBJECTS: Table = Table(0x8_3098);
@@ -40,6 +42,31 @@ const GRAY_FACES: Table = Table::champion(0x2_3F4C);
 const USUAL_FACES: Table = Table::champion(0x2_3F64);
 const FACES_TOP: u16 = 0x7E0;
 
+/// In *Super Street Fighter II* the third layer is this much lower, and the first one too.
+const SUPER_DROP: i32 = 0x10;
+/// The title of the screen there and what is on the oceans, which are sprites (`0x4DFD6`).
+const DECORATION: u8 = 0x57;
+const DECORATIONS: Table = Table::only_super(0x4_E00E);
+/// The opponents under the map before a fight, in order: how each one is seen before its fight, at that moment, and
+/// after it (`0x54046`). Before them, a line of tiles is removed.
+const OPPONENT: u8 = 0x62;
+const UNKNOWN: Table = Table::only_super(0x5_409A);
+const NEXT: Table = Table::only_super(0x5_409C);
+const PAST: Table = Table::only_super(0x5_40BC);
+const REMOVED: (u16, u16, u16) = (0x70, 0x770, 6);
+const NO_TILE: Tile = Tile { code: 1, attributes: 0x17 };
+/// How a flag looks if both players have chosen it, and that of the last boss when he appears.
+const BOTH_CHOSEN: Table = Table::only_super(0x2_D6C2);
+const LAST_FLAG: Table = Table::only_super(0x2_E28A);
+const LAST_FLAG_REVEAL: u8 = 60;
+/// The name of each country, in the first layer: how many tiles it takes, and where (`0x2C544`). They have the first of
+/// these palettes while the flag has colors, and usually the second one.
+const LABEL_SIZES: Table = Table::encrypted(0x2_C592);
+const LABELS: Table = Table::encrypted(0x2_C5B2);
+/// Where that part of the layer starts.
+const LABELS_TOP: i32 = 0x600;
+const LABEL_PALETTES: [u16; 2] = [0x10, 0x11];
+
 /// The countries in the map (`0x13C08`), and how each one is called (`0x13C38`).
 const COUNTRIES: Table = Table(0x1_3C08);
 const COUNTRY_NAMES: Table = Table(0x1_3C38);
@@ -49,10 +76,11 @@ const PLANE_SOUND: u16 = 0x3D;
 /// Steps until it moves, and from its arrival until the name of the country is said.
 const PLANE_WAIT: u8 = 0x32;
 
+const CHAMPIONS: usize = 12;
 const BISON: u8 = 8;
 const SAGAT: u8 = 9;
 const BALROG: u8 = 10;
-const CHARACTERS: usize = 12;
+const CHARACTERS: usize = 16;
 
 /// Who has been beaten, which changes what there is in the map.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -102,6 +130,9 @@ struct Flag {
     /// Steps until the plane can leave. It is the first flag that counts them.
     wait: Option<u8>,
     look: Option<Moving>,
+    /// Its picture had colors in the last frame.
+    was_lit: bool,
+    starts: bool,
 }
 
 struct Plane {
@@ -131,19 +162,39 @@ pub(super) enum Travel {
 
 pub(crate) struct Map {
     land: TileLayer,
+    /// The names of the countries, in *Super Street Fighter II*.
+    labels: Option<TileLayer>,
+    decorations: Vec<(Moving, (i16, i16))>,
     flags: Vec<Flag>,
     /// Those that have been beaten, over the small faces.
     marks: Vec<(u8, (i16, i16), Moving)>,
     plane: Option<Plane>,
     pub(super) travel: Travel,
     beaten: Beaten,
+    /// In the place of the small faces.
+    has_opponents: bool,
 }
 
 impl Map {
-    /// `screen` is 1 to choose the characters, and 17 before a fight.
-    pub(super) fn new(program: &Program, screen: u32, beaten: Beaten) -> Result<Self, DataError> {
+    /// `screen` is 1 to choose the characters, and 17 before a fight. Then, the opponents are those of the list.
+    pub(super) fn new(
+        program: &Program,
+        screen: u32,
+        beaten: Beaten,
+        ladder: Option<&Ladder>,
+    ) -> Result<Self, DataError> {
         let list = super::long(program, program.at(OBJECTS) + 4 * screen)?;
+        let mut land = stage::far(program, portraits(program), 0)?;
+        if program.is_super() && screen != 1 {
+            let (x, y, count) = REMOVED;
+            for column in x / 32..x / 32 + count {
+                if let Some(tile) = land.tile_mut(column.into(), usize::from(!y % 0x100) / 32) {
+                    *tile = NO_TILE;
+                }
+            }
+        }
         let (mut flags, mut marks) = (Vec::new(), Vec::new());
+        let mut decorations = Vec::new();
         for number in 0..=u32::from(word(program, list)?) {
             let address = list + 2 + OBJECT_BYTES * number;
             let bytes: [u8; 6] = program.bytes(address).ok_or(DataError { address })?;
@@ -158,7 +209,18 @@ impl Map {
                     wait: (character == 0 && (starts == 0 || program.is_champion()))
                         .then_some(FIRST_WAIT),
                     look: None,
+                    was_lit: false,
+                    starts: starts != 0,
                 }),
+                DECORATION if program.is_super() => {
+                    decorations.push((Moving::of(program, program.at(DECORATIONS), kind)?, at));
+                }
+                OPPONENT if program.is_super() => {
+                    if let Some(ladder) = ladder {
+                        let frame = opponent(program, ladder, kind.into())?;
+                        Painted::new(program, frame, at, &mut land)?;
+                    }
+                }
                 // It moves with the third layer, which starts at this height.
                 FACE if !program.is_champion() => marks.push((
                     character,
@@ -168,8 +230,21 @@ impl Map {
                 _ => {}
             }
         }
-        let land = stage::far(program, super::PORTRAITS, 0)?;
-        Ok(Self { land, flags, marks, plane: None, travel: Travel::Not, beaten })
+        let labels = program
+            .is_super()
+            .then(|| stage::whole_sky(program, portraits(program)))
+            .transpose()?;
+        Ok(Self {
+            land,
+            labels,
+            decorations,
+            flags,
+            marks,
+            plane: None,
+            travel: Travel::Not,
+            beaten,
+            has_opponents: program.is_super() && screen != 1,
+        })
     }
 
     pub(super) fn set_next(&mut self, next: u8) {
@@ -179,7 +254,7 @@ impl Map {
     /// The plane leaves from the country of a character to that of the next fight.
     pub(super) fn leave(&mut self, program: &Program, from: u8) -> Result<(), DataError> {
         let to = self.beaten.next;
-        if from == to {
+        if from == to || program.is_super() && (from, to) == (SAGAT, BISON) {
             self.reach(to);
             return Ok(());
         }
@@ -188,7 +263,12 @@ impl Map {
             Ok::<_, DataError>((word(program, address)? as i16, word(program, address + 2)? as i16))
         };
         let (start, to) = (place(from)?, place(to)?);
-        let turn = (direction(start, to).wrapping_add(2) >> 2).wrapping_add(1) >> 3;
+        let way = direction(start, to);
+        let turn = if program.is_super() {
+            way.wrapping_add(0x10) >> 5
+        } else {
+            (way.wrapping_add(2) >> 2).wrapping_add(1) >> 3
+        };
         self.plane = Some(Plane {
             at: (i32::from(start.0) << 16, i32::from(start.1) << 16),
             to,
@@ -215,11 +295,14 @@ impl Map {
         players: [Option<Pointer>; 2],
         sounds: &mut Vec<u16>,
     ) -> Result<(), DataError> {
-        if program.is_champion() {
+        if program.is_champion() && !self.has_opponents {
             self.color_faces(program, players)?;
         }
         for flag in &mut self.flags {
             flag.step(program, &self.beaten, players, &mut self.travel, sounds)?;
+            if let Some(labels) = &mut self.labels {
+                flag.color_label(program, labels)?;
+            }
         }
         self.flags.retain(|flag| flag.phase != Phase::Gone);
         let Some(plane) = &mut self.plane else { return Ok(()) };
@@ -236,9 +319,11 @@ impl Map {
         program: &Program,
         players: [Option<Pointer>; 2],
     ) -> Result<(), DataError> {
-        for (character, is_beaten) in (0..).zip(self.beaten.who) {
+        let count = if program.is_super() { CHARACTERS } else { CHAMPIONS };
+        for (character, is_beaten) in (0..).zip(self.beaten.who).take(count) {
             let is_there = players.iter().flatten().any(|one| one.character == character);
-            let palettes = if is_beaten && !is_there { GRAY_FACES } else { USUAL_FACES };
+            let is_gray = is_beaten && !is_there && !program.is_super();
+            let palettes = if is_gray { GRAY_FACES } else { USUAL_FACES };
             let index = u32::from(character);
             let palette = word(program, program.at(palettes) + 2 * index)?;
             let x = word(program, program.at(FACES) + 4 * index)?;
@@ -257,7 +342,9 @@ impl Map {
         players: [Option<Pointer>; 2],
         canvas: &mut Canvas<'a>,
     ) -> Result<(), DataError> {
-        canvas.back = Some((&self.land, 0));
+        let drop = if program.is_super() { SUPER_DROP } else { 0 };
+        canvas.back = Some((&self.land, (0, BACK_TOP - drop)));
+        canvas.front = self.labels.as_ref().map(|labels| (labels, LABELS_TOP - drop));
         if let Some(plane) = self.plane.as_ref().filter(|plane| plane.is_seen()) {
             canvas.sprite(program, &plane.look, plane.position())?;
         }
@@ -265,6 +352,9 @@ impl Map {
             if let (Some(look), false) = (&flag.look, matches!(flag.phase, Phase::Hidden(..))) {
                 canvas.sprite(program, look, flag.at)?;
             }
+        }
+        for (look, at) in &self.decorations {
+            canvas.sprite(program, look, *at)?;
         }
         for (character, at, look) in &self.marks {
             let is_there = players.iter().flatten().any(|one| one.character == *character);
@@ -287,7 +377,11 @@ impl Flag {
         sounds: &mut Vec<u16>,
     ) -> Result<(), DataError> {
         if self.phase == Phase::New {
-            self.phase = if program.is_champion() {
+            self.phase = if program.is_super() {
+                let is_last = self.kind != 0 && beaten.next == BISON;
+                let is_new = self.starts && is_last && !beaten.is_last_known;
+                if is_new { Phase::LastReveal } else { Phase::Usual }
+            } else if program.is_champion() {
                 self.first_champion_phase(beaten)
             } else {
                 self.first_phase(beaten)
@@ -319,13 +413,23 @@ impl Flag {
                 }
             }
             Phase::LastReveal => {
-                self.look = Some(Moving::of(program, program.at(MARKS), character)?);
-                self.phase = Phase::LastWait(LAST_REVEAL);
+                (self.look, self.phase) = if program.is_super() {
+                    let look = Moving::new(program, program.at(LAST_FLAG))?;
+                    (Some(look), Phase::LastWait(LAST_FLAG_REVEAL))
+                } else {
+                    let look = Moving::of(program, program.at(MARKS), character)?;
+                    (Some(look), Phase::LastWait(LAST_REVEAL))
+                };
             }
             Phase::LastWait(left) => {
                 *left -= 1;
                 if *left == 0 {
-                    self.phase = Phase::Still;
+                    self.phase = if program.is_super() {
+                        self.look = Some(Moving::of(program, program.at(POINTED), character)?);
+                        Phase::Reached
+                    } else {
+                        Phase::Still
+                    };
                     // In *Champion Edition* the plane also flies to him.
                     if !program.is_champion() {
                         *travel = Travel::Arrived;
@@ -385,6 +489,54 @@ impl Flag {
         }
     }
 
+    /// The last two bosses share a flag there (`0x2C3B0` and `0x2C43A` there).
+    fn super_usual(
+        &self,
+        program: &Program,
+        beaten: &Beaten,
+        players: [Option<Pointer>; 2],
+    ) -> Result<u32, DataError> {
+        let is_here =
+            |character: u8| character == self.character || self.kind != 0 && character == BISON;
+        let is_beaten = if self.kind != 0 {
+            beaten.next != BISON
+                && (beaten.who[usize::from(BISON)] || beaten.who[usize::from(SAGAT)])
+        } else {
+            beaten.who[usize::from(self.character)]
+        };
+        let mut table = if is_beaten { BEATEN } else { FLAGS };
+        let mut has_chosen = false;
+        for (player, chosen) in players.into_iter().zip(CHOSEN) {
+            match player.filter(|player| is_here(player.character)) {
+                Some(Pointer { chosen: true, .. }) => {
+                    table = if has_chosen { BOTH_CHOSEN } else { chosen };
+                    has_chosen = true;
+                }
+                Some(_) if !has_chosen => table = POINTED,
+                _ => {}
+            }
+        }
+        entry(program, program.at(table), self.character.into())
+    }
+
+    /// Gives its name the colors that go with the picture of the last frame.
+    fn color_label(&mut self, program: &Program, labels: &mut TileLayer) -> Result<(), DataError> {
+        let is_lit = self.look.is_some_and(|look| look.pose.flags & 0xFF != 0);
+        let palette = LABEL_PALETTES[usize::from(!core::mem::replace(&mut self.was_lit, is_lit))];
+        let index = u32::from(self.character);
+        let size = word(program, program.at(LABEL_SIZES) + 2 * index)?;
+        let place = program.at(LABELS) + 4 * index;
+        let (x, y) = (word(program, place)?, word(program, place + 2)?);
+        for column in x / 8..x / 8 + size {
+            if let Some(tile) =
+                labels.tile_mut(column.into(), (LABELS_TOP as usize + usize::from(!y % 0x100)) / 8)
+            {
+                tile.attributes = palette;
+            }
+        }
+        Ok(())
+    }
+
     /// `0x13916`.
     fn usual(
         &self,
@@ -392,6 +544,9 @@ impl Flag {
         beaten: &Beaten,
         players: [Option<Pointer>; 2],
     ) -> Result<u32, DataError> {
+        if program.is_super() {
+            return self.super_usual(program, beaten, players);
+        }
         let mut table = if beaten.who[usize::from(self.character)] {
             program.at(BEATEN)
         } else {
@@ -406,6 +561,17 @@ impl Flag {
         }
         entry(program, table, self.character.into())
     }
+}
+
+/// The first frame of one of the pictures of the opponents.
+fn opponent(program: &Program, ladder: &Ladder, place: usize) -> Result<u32, DataError> {
+    let character = u32::from(ladder.opponents().get(place).copied().unwrap_or_default());
+    let (table, index) = match place.cmp(&ladder.beaten()) {
+        Ordering::Less => (PAST, character),
+        Ordering::Equal => (NEXT, character),
+        Ordering::Greater => (UNKNOWN, 0),
+    };
+    entry(program, program.at(table), index)
 }
 
 impl Plane {
