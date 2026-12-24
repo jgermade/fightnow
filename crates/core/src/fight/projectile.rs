@@ -2,7 +2,7 @@
 
 use super::{
     Camera, Effect, Fighter, State,
-    effects::{Effects, FIRE, FIREBALL, Hit},
+    effects::{Effects, FIRE, FIREBALL, FIREBALL_RED, FIREBALL_SUPER, Hit},
     fighter::{Grip, Style},
     hit,
     hit::Anchor,
@@ -170,8 +170,25 @@ impl Projectile {
         matches!(self.phase, Phase::Flying | Phase::Ending)
     }
 
-    pub(crate) fn is_tiger(&self) -> bool {
-        matches!(self.shot, Shot::Tiger { .. })
+    /// Its palette, if it is not that of its sprite. In *Champion Edition*, `first` is that of whoever has the other
+    /// colors.
+    pub(crate) fn palette(&self, program: &Program, first: Option<u16>) -> Option<u16> {
+        const RED: u16 = 15;
+        let is_tiger = matches!(self.shot, Shot::Tiger { .. });
+        if !program.is_super() {
+            return match first.filter(|_| is_tiger) {
+                Some(first) => Some(first + 2),
+                None => self.red.then_some(RED),
+            };
+        }
+        // There, most of them have a palette of their player (`0x61E7E`).
+        match self.shot {
+            Shot::Fire | Shot::Flame => None,
+            Shot::Changing { red: true } => Some(RED),
+            Shot::Tiger { .. } if self.pose.flags & 0xFF != 0 => Some(14),
+            _ if self.fades => None,
+            _ => Some([3, 0x12][usize::from(self.owner)]),
+        }
     }
 
     /// It has moved in the last step. The others are not drawn.
@@ -219,8 +236,19 @@ impl Projectile {
         self.stop = Some(Stop::Hit);
     }
 
+    /// What is seen where it hits somebody (`0x92D0C` in *Super Street Fighter II*).
+    pub(super) fn hit_spark(&self) -> u8 {
+        match self.shot {
+            Shot::Changing { red: false } => FIREBALL_SUPER,
+            _ => self.spark(),
+        }
+    }
+
     /// What is seen where it ends.
     pub(super) fn spark(&self) -> u8 {
+        if self.shot == (Shot::Changing { red: true }) {
+            return FIREBALL_RED;
+        }
         if matches!(self.shot, Shot::Fire | Shot::Flame | Shot::Tiger { .. }) {
             FIRE
         } else {

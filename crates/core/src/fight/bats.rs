@@ -68,6 +68,8 @@ mod tests {
             camera: &fight.camera,
             clock: 0,
             shaking: false,
+            cheering: false,
+            is_over: false,
             in_bath: false,
         };
         let (mut bats, mut effects, mut rng) = (Bats::New, Effects::new(3, true), Rng::POWER_ON);

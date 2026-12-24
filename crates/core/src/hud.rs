@@ -5,8 +5,9 @@
 //! writes them only when they change.
 
 pub(crate) mod bonus;
+mod praise;
 
-use self::bonus::Bonus;
+use self::{bonus::Bonus, praise::Praise};
 use crate::{
     DataError,
     animation::Pose,
@@ -21,6 +22,7 @@ use alloc::{vec, vec::Vec};
 
 /// Places of the object list, and the ones where each thing starts.
 const PLACES: usize = 72;
+const SUPER_PLACES: usize = 84;
 const SCORES: [usize; 2] = [0, 7];
 const CLOCK: usize = 14;
 const RECORD_NAME: usize = 16;
@@ -28,9 +30,11 @@ const RECORD: usize = 19;
 const NAMES: [usize; 2] = [28, 37];
 /// First and second round won by each player.
 const MARKS: [[usize; 2]; 2] = [[33, 34], [42, 43]];
+const SUPER_MARKS: [[usize; 2]; 2] = [[80, 81], [82, 83]];
 const BAR_ENDS: [usize; 2] = [44, 54];
 const BARS: [usize; 2] = [45, 55];
 const MESSAGE: usize = 64;
+const MESSAGE_END: usize = 80;
 
 /// Horizontal positions of all that.
 const SCORES_X: [u16; 2] = [0x20, 0x128];
@@ -75,6 +79,7 @@ const ENDING_TEXTS: Table = Table(0x9_0770);
 /// Numbers of the texts: `1P` and `2P`, and `BATTLE`.
 const PLAYERS: [u32; 2] = [0, 2];
 const BATTLE: u32 = 0x14;
+const SUPER_BATTLE: u32 = 0x1E;
 const BATTLE_AT: (usize, u16, u16) = (70, 0xD8, 0x78);
 const DRAW: u32 = 0xA;
 const DOUBLE_KNOCKOUT: u32 = 0xB;
@@ -122,6 +127,9 @@ const WINNER_AT: (i16, i16) = (0xC0, 0xA0);
 /// What the tallies are made of (`0x204DC`).
 const TALLY_X: i16 = 0xD8;
 const TALLIES_Y: [i16; 3] = [0xB0, 0xA0, 0x88];
+/// The same in *Super Street Fighter II* (`0x47076` there).
+const SUPER_TALLY_X: i16 = 0xE8;
+const SUPER_TALLIES_Y: [i16; 3] = [0xA8, 0x90, 0x70];
 const TALLY_LAYOUT: u16 = 0x2D;
 /// Points of each unit, as an entry of the table of points, and what all the health is worth.
 const TALLY_POINTS: u32 = 2;
@@ -332,10 +340,11 @@ impl Board {
         self.codes(program, &mut place, at + 2, (x, CLOCK_Y), word(program, at)?).map(|_| ())
     }
 
-    fn marks(&mut self, wins: [u8; 2]) {
+    fn marks(&mut self, program: &Program, wins: [u8; 2]) {
+        let places = if program.is_super() { SUPER_MARKS } else { MARKS };
         for (player, wins) in wins.into_iter().enumerate() {
             for i in 0..usize::from(wins).min(2) {
-                self.put(MARKS[player][i], (MARKS_X[player][i], MARKS_Y), MARK, TEXT);
+                self.put(places[player][i], (MARKS_X[player][i], MARKS_Y), MARK, TEXT);
             }
         }
     }
@@ -356,12 +365,17 @@ impl Board {
             let x = 0x10 * piece as u16;
             let x = if player == 0 { BARS_X[0] - x } else { BARS_X[1] + x };
             self.put(BARS[player] + piece, (x, BARS_Y), code, attributes);
+            if program.is_super() && player == 0 && (0..16).contains(&left) {
+                // There, the original writes the rest of the bar of the first player in the wrong place.
+                break;
+            }
         }
         Ok(())
     }
 
     fn clear_message(&mut self) {
-        self.places[MESSAGE..].fill(NOTHING);
+        let end = self.places.len().min(MESSAGE_END);
+        self.places[MESSAGE..end].fill(NOTHING);
     }
 }
 
@@ -439,7 +453,8 @@ impl Banner {
                 }
             }
             BannerPhase::New => {
-                board.small_text(program, BATTLE)?;
+                let text = if program.is_super() { SUPER_BATTLE } else { BATTLE };
+                board.small_text(program, text)?;
                 let (place, x, y) = BATTLE_AT;
                 board.number(place, (x, y), battle.min(99), 2, (SMALL_FONT, 8), true);
                 BannerPhase::Round
@@ -459,7 +474,8 @@ impl Banner {
                     },
                     false,
                 );
-                BannerPhase::Waiting { fight, steps: if fight { 50 } else { 40 + 30 } }
+                let fight_steps = if program.is_super() { 49 } else { 50 };
+                BannerPhase::Waiting { fight, steps: if fight { fight_steps } else { 40 + 30 } }
             }
             BannerPhase::Opening { .. } => {
                 self.spread += 2;
@@ -693,6 +709,7 @@ pub struct Hud {
     sign: Option<Sign>,
     banner: Option<Banner>,
     winner: Option<Winner>,
+    praises: [Option<Praise>; 2],
     /// Steps since [`NO_BONUS`] is there.
     no_bonus: Option<u8>,
     tallies: Vec<Tally>,
@@ -711,7 +728,7 @@ impl Hud {
     /// The start of a round.
     pub fn new(program: &Program, record: Record, fight: &Fight) -> Result<Self, DataError> {
         let mut hud = Self {
-            board: Board::new(PLACES),
+            board: Board::new(if program.is_super() { SUPER_PLACES } else { PLACES }),
             record,
             health: [Fighter::HEALTH; 2],
             last_health: None,
@@ -724,6 +741,7 @@ impl Hud {
                 announced: false,
             }),
             winner: None,
+            praises: [const { None }; 2],
             no_bonus: None,
             tallies: Vec::new(),
             total: 0,
@@ -745,7 +763,7 @@ impl Hud {
             let end = (BAR_ENDS_X[player], BARS_Y);
             hud.board.put(BAR_ENDS[player], end, BAR_END, BAR | flip);
         }
-        hud.board.marks(fight.wins);
+        hud.board.marks(program, fight.wins);
         hud.update(program, fight)?;
         Ok(hud)
     }
@@ -803,7 +821,8 @@ impl Hud {
             self.board.put(place, (x, SCORES_Y), MEDIUM_FONT + u16::from(letter), TEXT);
         }
         let time = fight.time_left().into();
-        self.board.number(CLOCK, (CLOCK_X, CLOCK_Y), time, 2, (LARGE_DIGITS, 16), true);
+        let clock = (CLOCK_X, CLOCK_Y - u16::from(program.is_super()));
+        self.board.number(CLOCK, clock, time, 2, (LARGE_DIGITS, 16), true);
         if let Some(bonus) = &mut self.bonus {
             bonus.update(program, &mut self.board, fight)?;
         }
@@ -818,7 +837,7 @@ impl Hud {
         let outcome = fight.outcome();
         self.ending = match self.ending {
             Ending::None => {
-                self.board.marks(fight.wins);
+                self.board.marks(program, fight.wins);
                 Ending::Start
             }
             Ending::Start if fight.is_time_over() => {
@@ -835,8 +854,11 @@ impl Hud {
                 Some(Outcome::Winner(winner)) => {
                     let lost = fight.fighters[usize::from(winner)].computer().is_some();
                     // In *Champion Edition* there are more names before those texts.
-                    let (names, list) =
-                        if program.is_champion() { (12, CHAMPION_WINNERS) } else { (8, WINNERS) };
+                    let (names, list) = match program {
+                        _ if program.is_super() => (16, CHAMPION_WINNERS),
+                        _ if program.is_champion() => (12, CHAMPION_WINNERS),
+                        _ => (8, WINNERS),
+                    };
                     let text = if lost {
                         names + YOU_LOSE
                     } else if fight.fighters.iter().any(|fighter| fighter.computer().is_some()) {
@@ -853,7 +875,7 @@ impl Hud {
                         lost,
                         // In *Champion Edition* the original does not take the new names
                         // into account.
-                        other_colors: text == LOSE_TEXT,
+                        other_colors: text == LOSE_TEXT && !program.is_super(),
                         blink: false,
                         timer: 4,
                         steps: 0,
@@ -946,6 +968,21 @@ impl Hud {
         }
         if let Some(bonus) = &mut self.bonus {
             return bonus.step(program, fight);
+        }
+        for (player, praise) in self.praises.iter_mut().enumerate() {
+            if praise.as_mut().is_some_and(|praise| !praise.step()) {
+                *praise = None;
+                // Another one waits for the next step.
+                continue;
+            }
+            let feat = fight.take_feat(player).filter(|_| program.is_super());
+            let Some(feat) = feat else { continue };
+            let fighter = &mut fight.fighters[player];
+            if fighter.computer().is_none() {
+                let (new, points) = Praise::new(program, player, feat)?;
+                *praise = Some(new);
+                score::add(&mut fighter.score, points);
+            }
         }
         if let Some(winner) = &mut self.winner {
             if let 0 | 10 = winner.steps {
@@ -1048,13 +1085,15 @@ impl Hud {
         &self.board.places
     }
 
-    /// The sign, and `ROUND` and `FIGHT`. They go behind the board.
+    /// `ROUND` and `FIGHT`, and the sign unless it goes [behind](Self::sign). They go behind the board.
     pub fn messages(&self, program: &Program) -> Result<Vec<Drawn>, DataError> {
         let mut messages = Vec::new();
         let screen = |position| Placement::screen(position, (0, 0));
-        if let Some(sign) = &self.sign {
-            let sprite = Sprite::read(program, sign.pose.sprite)?;
-            messages.push(sprite.draw(&sign.pose, &screen(SIGN_AT)));
+        // Not in the step in which they come.
+        let praises = self.praises.iter().flatten();
+        messages.extend(praises.filter(|praise| praise.has_moved()).map(Praise::draw));
+        if !program.is_super() {
+            messages.extend(self.sign(program)?);
         }
         if let Some(Banner { pose: Some(pose), spread, .. }) = &self.banner {
             let sprite = Sprite::read(program, pose.sprite)?;
@@ -1068,6 +1107,15 @@ impl Hud {
             messages.push(sprite.draw(&pose, &screen(NO_BONUS_AT)));
         }
         Ok(messages)
+    }
+
+    /// The sign between the bars. In *Super Street Fighter II* it goes behind what the stage has in front.
+    pub fn sign(&self, program: &Program) -> Result<Option<Drawn>, DataError> {
+        let Some(sign) = &self.sign else { return Ok(None) };
+        // There it is one pixel lower, with the clock.
+        let at = (SIGN_AT.0, SIGN_AT.1 - i16::from(program.is_super()));
+        let sprite = Sprite::read(program, sign.pose.sprite)?;
+        Ok(Some(sprite.draw(&sign.pose, &Placement::screen(at, (0, 0)))))
     }
 
     /// The name of the winner, with its place among the [effects](Fight::effects).
@@ -1087,6 +1135,11 @@ impl Hud {
         if let Some(bonus) = &self.bonus {
             tallies.extend(bonus.prize(program)?);
         }
+        let (x, heights) = if program.is_super() {
+            (SUPER_TALLY_X, SUPER_TALLIES_Y)
+        } else {
+            (TALLY_X, TALLIES_Y)
+        };
         for tally in self.tallies.iter().rev().filter(|tally| tally.steps > 1) {
             let shown = tally.shown;
             let mut codes = vec![LARGE_DIGITS; if shown == 0 { 1 } else { 2 }];
@@ -1097,7 +1150,7 @@ impl Hud {
             }
             codes.splice(0..0, vec![0; 5 - codes.len()]);
             let sprite = Sprite::from_codes(program, TEXT, TALLY_LAYOUT, &codes)?;
-            let placement = Placement::screen((TALLY_X, TALLIES_Y[tally.kind]), (0, 0));
+            let placement = Placement::screen((x, heights[tally.kind]), (0, 0));
             tallies.push((tally.place, sprite.draw(&Pose::default(), &placement)));
         }
         Ok(tallies)

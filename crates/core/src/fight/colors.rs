@@ -9,6 +9,10 @@ use crate::{
 
 /// The palettes of the characters: the usual ones, and the others.
 const COLORS: [Table; 2] = [Table::champion(0x9_6810), Table::champion(0x9_67F8)];
+/// In *Super Street Fighter II* everybody has eight sets, and each player has a place for theirs
+/// (`0x93C76` and `0x93CDC` there).
+const SUPER_COLORS: Table = Table::only_super(0x9_3CDC);
+const SUPER_PLACES: [u16; 2] = [1, 0x10];
 /// Where those of a boss are, and those of the second one.
 const BOSS: u16 = 0x10;
 const SECOND_BOSS: u16 = 1;
@@ -24,7 +28,10 @@ fn usual(character: u8) -> u16 {
 
 impl Fight {
     /// The first palette of each player, if it is not the one that their sprites say.
-    pub fn other_palettes(&self) -> [Option<u16>; 2] {
+    pub fn other_palettes(&self, program: &Program) -> [Option<u16>; 2] {
+        if program.is_super() {
+            return SUPER_PLACES.map(Some);
+        }
         let characters = [0, 1].map(|index| self.fighters[index].character.index);
         let mut palettes = [None; 2];
         let nobody = self.fighters.iter().all(|fighter| !fighter.other_colors);
@@ -52,7 +59,26 @@ impl Fight {
         if !program.is_champion() {
             return Ok(());
         }
-        let other = self.other_palettes();
+        let other = self.other_palettes(program);
+        let word = |address| program.u16(address).ok_or(DataError { address });
+        let mut load = |list: u32, place: usize| {
+            let count = usize::from(word(list)?);
+            let places = palettes[place..].iter_mut().take(count);
+            for (palette, address) in places.zip((list + 2..).step_by(32)) {
+                *palette = read(program, address)?;
+            }
+            Ok(())
+        };
+        if program.is_super() {
+            for (fighter, place) in self.fighters.iter().zip(SUPER_PLACES) {
+                let mut list = program.at(SUPER_COLORS);
+                for index in [fighter.character.index, u8::from(fighter.other_colors)] {
+                    list += u32::from(word(list + 2 * u32::from(index))?);
+                }
+                load(list, usize::from(place))?;
+            }
+            return Ok(());
+        }
         let same = self.fighters[0].character == self.fighters[1].character;
         for (fighter, other) in self.fighters.iter().zip(other) {
             let character = fighter.character.index;
@@ -65,13 +91,8 @@ impl Fight {
             let place = if is_boss(character) { BOSS } else { usual(character) };
             let place = usize::from(other.unwrap_or(place));
             let table = program.at(COLORS[usize::from(has_others)]);
-            let word = |address| program.u16(address).ok_or(DataError { address });
             let list = table + u32::from(word(table + 2 * u32::from(character))?);
-            let count = usize::from(word(list)?);
-            let places = palettes[place..].iter_mut().take(count);
-            for (palette, address) in places.zip((list + 2..).step_by(32)) {
-                *palette = read(program, address)?;
-            }
+            load(list, place)?;
         }
         Ok(())
     }
@@ -88,7 +109,7 @@ mod tests {
     fn palettes(characters: [crate::fight::Character; 2], other: [bool; 2]) -> [Option<u16>; 2] {
         let mut fight = Fight::new(characters, stage::BLANKA, Rng::POWER_ON);
         fight.fighters.iter_mut().zip(other).for_each(|(one, other)| one.other_colors = other);
-        fight.other_palettes()
+        fight.other_palettes(&Program::new(alloc::vec::Vec::new()))
     }
 
     #[test]
@@ -102,5 +123,30 @@ mod tests {
         assert_eq!(palettes([SAGAT, SAGAT], [true, false]), [Some(SECOND_BOSS), None]);
         // In the first variant nobody has others.
         assert_eq!(palettes([RYU, RYU], [false, false]), [None, None]);
+    }
+
+    #[test]
+    fn super_has_a_list_of_colors_for_each_of_the_sets_of_everybody() {
+        let mut data = alloc::vec![0; 0x10_0000];
+        let mut put = |at: u32, value: u16| {
+            data[at as usize..][..2].copy_from_slice(&value.to_be_bytes());
+        };
+        let table = SUPER_COLORS.0 & 0xFF_FFFF;
+        // Ryu's own list has two palettes in its second set, and Ken's one in the first one.
+        for (at, value) in [(0, 0x40), (0x42, 0x20), (0x60, 2), (0x62, 0x0F00), (0x82, 0x00F0)] {
+            put(table + at, value);
+        }
+        for (at, value) in [(8, 0x100), (0x100, 0x10), (0x110, 1), (0x112, 0x000F)] {
+            put(table + at, value);
+        }
+        let program = Program::super_game(data);
+        let mut fight = Fight::new([RYU, KEN], stage::RYU, Rng::POWER_ON);
+        fight.fighters[0].other_colors = true;
+        let mut palettes = [[[1; 3]; 16]; SPRITE_PALETTES];
+        fight.dress(&program, &mut palettes).unwrap();
+        let first = |palette: usize| palettes[palette][0];
+        assert_eq!((first(1), first(2), first(3)), ([255, 0, 0], [0, 255, 0], [1; 3]));
+        assert_eq!((first(0x10), first(0x11)), ([0, 0, 255], [1; 3]));
+        assert_eq!(fight.other_palettes(&program), [Some(1), Some(0x10)]);
     }
 }

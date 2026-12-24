@@ -484,7 +484,17 @@ impl Act {
     ) -> Result<(), DataError> {
         let (fighters, camera) = (&self.fighters, &self.camera);
         let (shaking, in_bath) = (false, false);
-        let around = Surroundings { program, fighters, camera, clock, shaking, in_bath };
+        let cheering = false;
+        let around = Surroundings {
+            program,
+            fighters,
+            camera,
+            clock,
+            shaking,
+            cheering,
+            is_over: false,
+            in_bath,
+        };
         self.effects.step(places, &around, random)
     }
 

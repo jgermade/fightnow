@@ -5,6 +5,7 @@
 use crate::{
     DataError,
     animation::Pose,
+    fight::{BISON, Character, FEI_LONG, GUILE, KEN},
     rom::{Program, Table},
     video::{FLIP_X, FLIP_Y, Object},
 };
@@ -80,6 +81,8 @@ pub struct Sprite {
     pub parts: Vec<Part>,
     /// How many the original counts. It does it before it knows that a block is only one.
     pub count: u16,
+    /// Its positions are those of *Super Street Fighter II*, which has more room around the screen.
+    pub is_super: bool,
 }
 
 /// The objects of a sprite, and the room that the original looks for before it draws it.
@@ -105,6 +108,10 @@ pub struct Part {
     /// The size of the block, as in [`Object::attributes`], if only this part of the sprite is one.
     pub block: u16,
 }
+
+const PALETTE: u16 = 0x1F;
+/// The palettes of the dust, of the blue flames and of what is dark, which are not of the players.
+const SHARED: [u16; 3] = [0x0F, 0x11, 0x09];
 
 impl Sprite {
     /// Reads the sprite at an address.
@@ -137,7 +144,7 @@ impl Sprite {
             let start = (position, code_address);
             let parts = Self::read_super_parts(program, start, count, own_attributes)?;
             let offset = (signed(address + 6)?, signed(address + 8)?);
-            return Ok(Self { offset, attributes, parts, count: counted });
+            return Ok(Self { offset, attributes, parts, count: counted, is_super: true });
         }
         let mut parts = Vec::with_capacity(count.into());
         while parts.len() < usize::from(count) {
@@ -154,7 +161,7 @@ impl Sprite {
             code_address += if own_attributes { 4 } else { 2 };
         }
         let offset = (signed(address + 6)?, signed(address + 8)?);
-        Ok(Self { offset, attributes, parts, count: counted })
+        Ok(Self { offset, attributes, parts, count: counted, is_super: false })
     }
 
     /// Reads the tiles of *Super Street Fighter II* (`0x96C68` there), which can be blocks, move and skip positions.
@@ -228,15 +235,35 @@ impl Sprite {
             parts.push(Part { offset, code: *code, attributes: 0, block: 0 });
         }
         let count = parts.len() as u16;
-        Ok(Self { offset: (0, 0), attributes, parts, count })
+        Ok(Self { offset: (0, 0), attributes, parts, count, is_super: program.is_super() })
+    }
+
+    /// The same in *Super Street Fighter II*, where everybody has their palettes from the first one of the
+    /// player (`0x96C68` and `0x97796` there).
+    pub fn recolor_super(&mut self, first: u16, character: Character) {
+        let own = self.attributes & PALETTE;
+        if own != 0 || self.parts.iter().all(|part| part.attributes & PALETTE == 0) {
+            if !SHARED.contains(&own) {
+                self.attributes = self.attributes & !PALETTE | first;
+            }
+            return;
+        }
+        for part in &mut self.parts {
+            let own = part.attributes & PALETTE;
+            let new = match own {
+                _ if character == BISON => (own + first).wrapping_sub(0x10),
+                0x0E if character == GUILE => first + 2,
+                0x0E | 0x0F if character == KEN => own,
+                0x0F | 0x1F if character == FEI_LONG => own,
+                _ => first,
+            };
+            part.attributes = part.attributes & 0xE0 | new;
+        }
     }
 
     /// Changes the palette of a player that has [others](crate::fight::Fight::other_palettes)
     /// (`0x96D0C` and `0x97084` in *Champion Edition*). M. Bison has several.
     pub fn recolor(&mut self, palette: u16, is_bison: bool) {
-        const PALETTE: u16 = 0x1F;
-        // Those of the dust, of the blue flames and of what is dark.
-        const SHARED: [u16; 3] = [0x0F, 0x11, 0x09];
         let own = self.attributes & PALETTE;
         if own == 0 && self.parts.iter().any(|part| part.attributes & PALETTE != 0) {
             for part in &mut self.parts {
@@ -253,6 +280,7 @@ impl Sprite {
     /// Lists the objects of this sprite when it opens from its center (`0x7F288`): from -16,
     /// with everything together, to 0, which is its normal size.
     pub fn compose_spread(&self, placement: &Placement, spread: i16) -> Vec<Object> {
+        let placement = &self.place(placement);
         let axis = |origin: u16, offset: i16| {
             let scaled = ((offset + 8) * spread) >> 4;
             origin.wrapping_add_signed(scaled + offset)
@@ -263,7 +291,7 @@ impl Sprite {
             code: part.code,
             attributes: (self.attributes | part.block) ^ part.attributes,
         };
-        self.parts.iter().map(object).collect()
+        self.keep(self.parts.iter().map(object), true)
     }
 
     /// Lists the objects of this sprite when it turns around its position (`0x7F288`), by its angle. It can also
@@ -280,6 +308,7 @@ impl Sprite {
         {
             *value = program.i16(address).ok_or(DataError { address })?.into();
         }
+        let placement = &self.place(placement);
         let axis = |origin: u16, part: &Part, across: i32, down: i32| {
             let share = |offset: i16, share: i32| {
                 let middle = i32::from(offset) + 8;
@@ -290,13 +319,11 @@ impl Sprite {
         };
         let object = |part: &Part| Object {
             x: axis(placement.x, part, turn[0], turn[2]),
-            y: axis(placement.y, part, turn[1], turn[3]) & 0x1FF,
+            y: axis(placement.y, part, turn[1], turn[3]),
             code: part.code,
             attributes: (self.attributes | part.block) ^ part.attributes,
         };
-        // Those out of the hardware are left out.
-        let objects = self.parts.iter().map(object);
-        Ok(objects.filter(|object| object.x < 0x200).collect())
+        Ok(self.keep(self.parts.iter().map(object), false))
     }
 
     fn drawn(&self, objects: Vec<Object>) -> Drawn {
@@ -338,23 +365,35 @@ impl Sprite {
             }
         };
         let (flip_x, flip_y) = (attributes & FLIP_X != 0, attributes & FLIP_Y != 0);
-        self.parts
-            .iter()
-            .map(|part| Object {
-                x: axis(placement.x, offset_x, part.offset.0, flip_x, 16 * size(part).columns()),
-                // The vertical offset has the opposite sign.
-                y: axis(
-                    placement.y,
-                    offset_y.wrapping_neg(),
-                    part.offset.1,
-                    flip_y,
-                    16 * size(part).rows(),
-                ) & 0x1FF,
-                code: part.code,
-                attributes: (attributes | part.block) ^ part.attributes,
-            })
-            // Objects out of the 512 pixels of the hardware are dropped, not wrapped.
-            .filter(|object| placement.wide || object.x < 0x200)
+        let at = self.place(placement);
+        let object = |part: &Part| Object {
+            x: axis(at.x, offset_x, part.offset.0, flip_x, 16 * size(part).columns()),
+            // The vertical offset has the opposite sign.
+            y: axis(at.y, offset_y.wrapping_neg(), part.offset.1, flip_y, 16 * size(part).rows()),
+            code: part.code,
+            attributes: (attributes | part.block) ^ part.attributes,
+        };
+        self.keep(self.parts.iter().map(object), placement.wide)
+    }
+
+    /// *Super Street Fighter II* turns heights around by all of their bits (`0x97184` there).
+    fn place(&self, placement: &Placement) -> Placement {
+        if !self.is_super {
+            return *placement;
+        }
+        let turned = placement.y.wrapping_sub(1);
+        let height = turned & 0xFF00 | !turned & 0x00FF;
+        Placement { y: 0x100_u16.wrapping_sub(height), ..*placement }
+    }
+
+    /// Objects out of the 512 pixels of the hardware are dropped, not wrapped, unless they are `all` kept. The
+    /// second board has 1024.
+    fn keep(&self, objects: impl Iterator<Item = Object>, all: bool) -> Vec<Object> {
+        let height = if self.is_super { 0x3FF } else { 0x1FF };
+        let width = if self.is_super && !all { 0x3FF } else { 0xFFFF };
+        objects
+            .map(|object| Object { x: object.x & width, y: object.y & height, ..object })
+            .filter(|object| all || self.is_super || object.x < 0x200)
             .collect()
     }
 }
@@ -362,6 +401,7 @@ impl Sprite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fight::RYU;
     use alloc::vec;
 
     const SPRITE: u32 = 0x100;
@@ -405,6 +445,16 @@ mod tests {
         let placement = Placement::screen((500, 40), (400, 0));
         assert_eq!((placement.x, placement.y), (164, 216));
         assert_eq!(Placement::screen((0, 0), (0, 0)).y, 256);
+    }
+
+    #[test]
+    fn super_keeps_what_is_out_of_the_screen() {
+        let mut sprite = Sprite::read(&program(&[1, 0, 1, 0, 0, 7], &[(0, 0)]), SPRITE).unwrap();
+        let objects = [object(0x1F0, 0x210, 7, 0), object(0x7F0, 0, 7, 0)];
+        assert_eq!(sprite.keep(objects.into_iter(), false), [object(0x1F0, 0x10, 7, 0)]);
+        sprite.is_super = true;
+        let kept = [object(0x1F0, 0x210, 7, 0), object(0x3F0, 0, 7, 0)];
+        assert_eq!(sprite.keep(objects.into_iter(), false), kept);
     }
 
     #[test]
@@ -490,7 +540,7 @@ mod tests {
         data[turn..turn + 8].copy_from_slice(&[0, 0, 1, 0, 0xFF, 0, 0, 0]);
         let part = |x, code| Part { offset: (x, -8), code, attributes: 0x20, block: 0 };
         let parts = vec![part(-40, 5), part(24, 6)];
-        let sprite = Sprite { offset: (0, 0), attributes: 0xD, parts, count: 2 };
+        let sprite = Sprite { offset: (0, 0), attributes: 0xD, parts, count: 2, is_super: false };
         let at = Placement { x: 100, y: 100, ..Placement::default() };
         let turned = sprite.compose_turned(&Program::new(data), &at, (8, 0)).unwrap();
         assert_eq!(turned, [object(92, 60, 5, 0x2D), object(92, 124, 6, 0x2D)]);
@@ -511,5 +561,27 @@ mod tests {
     fn unknown_layout_sets_are_an_error() {
         let program = program(&[1, 1, 0x100, 0, 0, 1], &[(0, 0)]);
         assert_eq!(Sprite::read(&program, SPRITE), Err(DataError { address: SPRITE + 4 }));
+    }
+
+    #[test]
+    fn super_has_the_palettes_of_each_player_in_their_place() {
+        let part = |attributes| Part { offset: (0, 0), code: 1, attributes, block: 0 };
+        let recolor = |attributes: u16, parts: &[u16], character, first| {
+            let parts: Vec<_> = parts.iter().copied().map(part).collect();
+            let mut sprite =
+                Sprite { offset: (0, 0), attributes, count: 1, parts, is_super: false };
+            sprite.recolor_super(first, character);
+            let parts: Vec<_> = sprite.parts.iter().map(|part| part.attributes).collect();
+            (sprite.attributes, parts)
+        };
+        assert_eq!(recolor(0x23, &[0x40], RYU, 0x10), (0x30, vec![0x40]));
+        // The dust keeps its own.
+        assert_eq!(recolor(0x2F, &[0], RYU, 0x10), (0x2F, vec![0]));
+        assert_eq!(recolor(0, &[0x23, 0x0E], RYU, 0x10), (0, vec![0x30, 0x10]));
+        assert_eq!(recolor(0, &[3, 0x0E], GUILE, 0x10), (0, vec![0x10, 0x12]));
+        assert_eq!(recolor(0, &[4, 0x0F], KEN, 1), (0, vec![1, 0x0F]));
+        assert_eq!(recolor(0, &[4, 0x1F], FEI_LONG, 1), (0, vec![1, 0x1F]));
+        assert_eq!(recolor(0, &[0x10, 0x14], BISON, 1), (0, vec![1, 5]));
+        assert_eq!(recolor(0, &[0x10, 0x14], BISON, 0x10), (0, vec![0x10, 0x14]));
     }
 }

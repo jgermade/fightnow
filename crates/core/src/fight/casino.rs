@@ -5,8 +5,9 @@ use super::effects::{Effect, Effects};
 use crate::{
     DataError,
     animation::Pose,
+    rng::Rng,
     rom::{Program, Table},
-    stage::{Animation, CASINO_PEOPLE, PROP_WALKS, PROPS},
+    stage::{Animation, CASINO_PEOPLE, PROP_WALKS, PROPS, entry},
 };
 
 /// Where they start, and where they turn (`0xFC6A` and `0xFC86`).
@@ -22,6 +23,8 @@ const THROWER: u8 = 4;
 const THROWER_PLACE: (i16, i16) = (560 + 0x10, 144 + 4);
 const THROWER_CHEERING: Table = Table(0xE77E);
 const COINS: usize = 10;
+/// In *Super Street Fighter II* they are not all in the same place (`0x235C2` there).
+const SUPER_THROWER_PLACE: (i16, i16) = (592 - 0xD, 144 + 0xB);
 
 /// One of the dancers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,9 +86,8 @@ impl Walker {
         match self.phase {
             WalkerPhase::New => {
                 self.phase = WalkerPhase::Ready;
-                let address = program.at(PROPS) + 2 * u32::from(PROP_WALKS);
-                let offset = program.u16(address).ok_or(DataError { address })?;
-                return self.show(program, program.at(PROPS) + u32::from(offset));
+                let start = entry(program, program.at(PROPS), PROP_WALKS)?;
+                return self.show(program, start);
             }
             WalkerPhase::Ready => {
                 self.phase = WalkerPhase::Walking;
@@ -139,9 +141,9 @@ impl Casino {
         &mut self,
         program: &Program,
         cheering: bool,
-        effects: &mut Effects,
+        (rng, effects): (&mut Rng, &mut Effects),
     ) -> Result<(), DataError> {
-        self.step_thrower(program, cheering, effects)?;
+        self.step_thrower(program, cheering, (rng, effects))?;
         // The last one of the list goes first.
         for walker in self.walkers.iter_mut().rev() {
             walker.step(program, cheering, effects)?;
@@ -153,7 +155,7 @@ impl Casino {
         &mut self,
         program: &Program,
         cheering: bool,
-        effects: &mut Effects,
+        (rng, effects): (&mut Rng, &mut Effects),
     ) -> Result<(), DataError> {
         let Some(animation) = &mut self.thrower else {
             self.thrower = Some(Animation::entry(program, program.at(CASINO_PEOPLE), THROWER)?);
@@ -172,7 +174,14 @@ impl Casino {
             } else if mark != 0 {
                 self.has_thrown = true;
                 for _ in 0..COINS {
-                    effects.push(Effect::coin(THROWER_PLACE));
+                    let Some(place) = effects.take_place() else { break };
+                    let mut at = THROWER_PLACE;
+                    if program.is_super() {
+                        let (x, y) = SUPER_THROWER_PLACE;
+                        at.0 = x + i16::from(rng.next() % 4);
+                        at.1 = y + i16::from(rng.next() % 4);
+                    }
+                    effects.put(place, Effect::coin(at));
                 }
             }
         }

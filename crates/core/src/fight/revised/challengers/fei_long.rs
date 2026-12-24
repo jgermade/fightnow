@@ -45,6 +45,8 @@ const REKKA_REACH: [[[u16; 4]; 2]; 3] = [
 const REKKA_ENDS: [u8; 3] = [4, 5, 6];
 /// Steps that a punch that came early waits.
 const EARLY: u8 = 10;
+/// The clouds of dust, in turns.
+const CLOUDS: [u8; 2] = [4, 3];
 const DUST_WAIT: u8 = 5;
 
 const FLAME: u16 = 0x50;
@@ -196,6 +198,7 @@ impl Fighter {
             0 => {
                 self.next_own_part();
                 (self.velocity.1, self.deceleration.1) = (0, 0);
+                self.revised.own.is_other_dust = false;
                 self.revised.own.dust = DUST_WAIT;
                 return self.show_entry(program, REKKA, self.revised.own.strength).map(drop);
             }
@@ -292,8 +295,10 @@ impl Fighter {
             return;
         }
         self.revised.own.dust = DUST_WAIT;
+        let cloud = CLOUDS[usize::from(self.revised.own.is_other_dust)];
+        self.revised.own.is_other_dust ^= true;
         let at = (self.pixel_x(), self.pixel_y());
-        world.effects.push(Effect::rush_dust(self.player.into(), at, self.faces_right));
+        world.effects.push(Effect::special_dust(cloud, self.player.into(), at, self.faces_right));
     }
 
     /// `0x80EDE`

@@ -27,7 +27,8 @@ const DRILL: u16 = 0x50;
 const DRILLS: [Leap; 3] =
     [[0x500, -0x20, 0x160, 0x30], [0x580, -0x20, 0x200, 0x30], [0x680, -0x20, 0x200, 0x30]];
 const DRILL_ON_FLOOR: [(i16, i16); 3] = [(0x300, 0x2A), (0x300, 0x26), (0x300, 0x22)];
-/// Steps between two clouds of dust, at random.
+/// The clouds of dust that she raises, at random, and the steps between two of them.
+const CLOUDS: [u8; 8] = [6, 8, 8, 6, 9, 7, 7, 9];
 const DUST_STEPS: [u8; 8] = [5, 1, 2, 4, 4, 3, 3, 6];
 
 const KNUCKLE: u16 = 0x54;
@@ -155,9 +156,10 @@ impl Fighter {
                 }
                 if self.pose.crouched {
                     if self.revised.own.dust == 0 {
-                        world.rng.next();
+                        let cloud = CLOUDS[usize::from(world.rng.next() / 2 % 8)];
                         let at = (self.pixel_x(), self.pixel_y());
-                        world.effects.push(Effect::rush_dust(
+                        world.effects.push(Effect::special_dust(
+                            cloud,
                             self.player.into(),
                             at,
                             self.faces_right,

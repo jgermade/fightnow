@@ -45,6 +45,8 @@ const DIVE_LEAP: Leap = [0xB00, 0, -0x300, 8];
 const DIVE_SLOWEST: i16 = -0x40;
 const DIVE_ON_FLOOR: Leap = [0x300, 0x20, 0, 0];
 const DIVE_REBOUND: Leap = [-0x200, 0, 0x5C0, 0x48];
+/// The clouds of dust, in turns.
+const CLOUDS: [u8; 2] = [2, 5];
 const DUST_WAIT: u8 = 13;
 const FIRST_DUST: u8 = 3;
 
@@ -221,6 +223,7 @@ impl Fighter {
                     self.next_own_part();
                     self.airborne = false;
                     self.take_leap(DIVE_ON_FLOOR);
+                    self.revised.own.is_other_dust = false;
                     self.revised.own.dust = FIRST_DUST;
                     return self.show_entry(program, DIVE, 1).map(drop);
                 }
@@ -235,8 +238,11 @@ impl Fighter {
                 }
                 if self.revised.own.dust == 0 {
                     self.revised.own.dust = DUST_WAIT;
+                    let cloud = CLOUDS[usize::from(self.revised.own.is_other_dust)];
+                    self.revised.own.is_other_dust ^= true;
                     let at = (self.pixel_x(), self.pixel_y());
-                    let dust = Effect::rush_dust(self.player.into(), at, self.faces_right);
+                    let dust =
+                        Effect::special_dust(cloud, self.player.into(), at, self.faces_right);
                     world.effects.push(dust);
                     return Ok(());
                 }

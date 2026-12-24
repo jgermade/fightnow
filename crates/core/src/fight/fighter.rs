@@ -7,6 +7,7 @@ use super::{
     chun_li::ChunLi,
     cpu::Cpu,
     dhalsim::Dhalsim,
+    feats::{Feat, Streak},
     guile::Charge,
     hit::Anchor,
     hurt::Toss,
@@ -562,6 +563,9 @@ pub struct Fighter {
     pub(super) stun_timer: i16,
     /// Strength of the last low sweep, and steps left without stun. Only in *Champion Edition*.
     pub(super) low_strength: u8,
+    /// The hits that they are getting, and what they are to be congratulated for. Only in *Super Street Fighter II*.
+    pub(super) streak: Streak,
+    pub(super) feat: Option<Feat>,
     pub(super) stun_rest: u8,
     /// How many times they have been dizzy in the round.
     pub(super) dizzy_times: u8,
@@ -691,6 +695,8 @@ impl Fighter {
             stun: 0,
             stun_timer: 0,
             low_strength: 0,
+            streak: Streak::default(),
+            feat: None,
             stun_rest: 0,
             dizzy_times: 0,
             stunned: false,
@@ -825,7 +831,7 @@ impl Fighter {
             return self.step_cpu(world, opponent);
         }
         if let State::Defeated(phase) = self.state {
-            return self.advance_defeat(world, phase);
+            return self.advance_defeat(world, opponent, phase);
         }
         if world.waiting && self.pose == Pose::default() {
             return self.show_standing(world);
@@ -894,7 +900,7 @@ impl Fighter {
         }
         self.cpu.unhittable = self.cpu.unhittable.saturating_sub(1);
         self.forget_stun();
-        self.settle(world, opponent.character.index)
+        self.settle(world, opponent)
     }
 
     /// Follows movements of the stick, and starts the special move of one that ends.
@@ -1030,6 +1036,7 @@ impl Fighter {
             }
         }
         self.faces_right = self.opponent_at_right;
+        self.feat = Some(Feat::Reversal);
         self.advance_special(world, opponent, special, SpecialPhase::Start)?;
         Ok(true)
     }

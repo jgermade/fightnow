@@ -9,8 +9,10 @@ mod barrel;
 pub(super) mod car;
 pub(super) mod drum;
 mod flames;
+mod hands;
 mod stars;
 pub(super) mod trail;
+mod wild;
 use super::{Camera, Fighter, State, word};
 use crate::{
     DataError,
@@ -29,6 +31,10 @@ const SPARK_STARTS: Table = Table(0x1_F7B2);
 pub(super) const BLOCKED: u8 = 3;
 pub(super) const FIREBALL: u8 = 4;
 pub(super) const FIRE: u8 = 5;
+/// Those of the projectiles of Ryu in *Super Street Fighter II*.
+pub(super) const FIREBALL_SUPER: u8 = 6;
+pub(super) const FIREBALL_RED: u8 = 7;
+const RED_PALETTE: u16 = 0xF;
 /// The spark of the strongest hits.
 pub(super) const HIT_STRONG: u8 = 2;
 /// Palettes of the sparks of each player.
@@ -50,6 +56,8 @@ const STARS: Table = Table(0x1_E986);
 const STAR_PALETTES: [u16; 4] = [7, 0xE, 0xB, 0xE];
 
 /// Paths and poses of the dust (`0x1DCCE`).
+/// The reaction with a dust of another color in *Super Street Fighter II* (`0x464EE`).
+const BURNT: u8 = 0x2A;
 const FALL_DUST: Table = Table(0x1_DD8A);
 const SLIDE_DUST: Table = Table(0x1_DDEE);
 const DUST: Table = Table(0x1_DE1A);
@@ -214,6 +222,9 @@ pub(super) enum Kind {
         steps: u8,
         seen: Seen,
     },
+    /// See [`wild`].
+    Firefly(wild::Firefly),
+    Bird(wild::Bird),
     /// A drop that jumps out of the water, and falls.
     Splash {
         phase: SplashPhase,
@@ -231,9 +242,14 @@ pub(super) enum Kind {
         number: u8,
         angle: u8,
     },
+    /// See [`hands`].
+    Hand {
+        behind: bool,
+        marked: bool,
+    },
     TrailDust {
         to_right: bool,
-        low: bool,
+        cloud: u8,
     },
     /// Steps before it starts, for those who slide.
     Dust {
@@ -278,6 +294,8 @@ pub enum Layer {
     Front,
     /// Just before the player with this index.
     Player(usize),
+    /// Behind both players, but this one's before that of the other one.
+    Behind(usize),
     /// Behind the players.
     Back,
     /// Behind what the stage has there.
@@ -385,7 +403,8 @@ impl Effect {
             start,
             to_right: fighter.faces_right,
         };
-        Self::new(kind, fighter.player.into(), start, false)
+        let palette = (program.is_super() && fighter.impact.reaction == BURNT).then_some(0xF);
+        Self { palette, ..Self::new(kind, fighter.player.into(), start, false) }
     }
 
     /// The dust of who turns, which follows them.
@@ -448,6 +467,7 @@ impl Effect {
         match self.kind {
             Kind::Rider { seen, .. } => Some((RIDER_LINE, seen)),
             Kind::Bat { seen, .. } => Some((BAT_LINE, seen)),
+            Kind::Firefly(one) => Some((BAT_LINE, one.seen)),
             Kind::Splash { seen, .. } => Some((SPLASH_LINE, seen)),
             _ => None,
         }
@@ -461,7 +481,11 @@ impl Effect {
     /// Like the original, it keeps the fractions.
     /// The layer that it moves with.
     pub(crate) fn anchor(&self) -> usize {
-        if let Kind::Debris(debris) = self.kind { debris.anchor() } else { 1 }
+        match self.kind {
+            Kind::Debris(debris) => debris.anchor(),
+            Kind::Bird(_) => 2,
+            _ => 1,
+        }
     }
 
     fn place_at(&mut self, (x, y): (i16, i16)) {
@@ -498,6 +522,8 @@ impl Effect {
     pub(crate) fn palette_with(&self, players: [Option<u16>; 2]) -> Option<u16> {
         let own = match self.kind {
             Kind::Debris(debris) => debris.is_of_player(),
+            Kind::Trail(trail) => trail.palette(),
+            Kind::Hand { marked, .. } => Some(Self::hand_palette(marked)),
             _ => None,
         };
         let first = players.get(self.owner).copied().flatten();
@@ -510,8 +536,8 @@ impl Effect {
     }
 
     fn move_pixels(&mut self, (x, y): (i16, i16)) {
-        self.x += i32::from(x) << 16;
-        self.y += i32::from(y) << 16;
+        self.x = self.x.wrapping_add(i32::from(x) << 16);
+        self.y = self.y.wrapping_add(i32::from(y) << 16);
     }
 
     fn show(&mut self, program: &Program, table: u32, pose: u8) -> Result<(), DataError> {
@@ -532,11 +558,9 @@ impl Effect {
 
     /// Goes to the head or the body of a player.
     fn go_to(&mut self, program: &Program, fighter: &Fighter, part: u8) -> Result<(), DataError> {
-        let table = program.at(PLACES)
-            + u32::from(word(
-                program,
-                program.at(PLACES) + 2 * u32::from(fighter.character.index),
-            )?);
+        let index = 2 * u32::from(fighter.character.index);
+        let address = program.at(PLACES) + index;
+        let table = program.list(PLACES, index).ok_or(DataError { address })?;
         let raw = word(program, table + u32::from(part))?;
         let [x, y] = raw.to_be_bytes().map(|byte| i16::from(byte as i8));
         let (from_x, from_y) = place(fighter);
@@ -552,7 +576,9 @@ impl Effect {
         (rng, sounds): (&mut Rng, &mut Asked),
         blink: &mut u8,
     ) -> Result<bool, DataError> {
-        let &Surroundings { program, fighters, camera, clock, shaking, in_bath } = around;
+        let &Surroundings { program, fighters, camera, clock, shaking, in_bath, .. } = around;
+        // In *Super Street Fighter II* the last place is just after those of the stage.
+        let place_number = place_number - u8::from(program.is_super() && place_number == STAGE_END);
         self.visible = false;
         let mut blinks = || {
             *blink = blink.wrapping_sub(1);
@@ -584,12 +610,13 @@ impl Effect {
                 self.step_flame(program, fighter, odd, rng)?;
             }
             (_, Kind::SmallStar { number, angle }) => {
-                self.step_small_star((number, angle), program, fighter, clock)?;
+                self.step_small_star((number, angle), program, fighter, (clock, camera))?;
             }
+            (_, Kind::Hand { behind, .. }) => self.step_hand(behind, program, fighter)?,
             (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
-            (_, Kind::TrailDust { to_right, low }) => {
+            (_, Kind::TrailDust { to_right, cloud }) => {
                 let odd = !(clock ^ place_number).is_multiple_of(2);
-                self.step_trail_dust(program, (to_right, low), odd)?;
+                self.step_trail_dust(program, (to_right, cloud), (odd, in_bath))?;
             }
             // See [`Effects::step`].
             (_, Kind::CarShake(_)) => return Ok(true),
@@ -608,6 +635,7 @@ impl Effect {
                     let changes = kind < BLOCKED && self.pose.flags & 0xFF != 0;
                     self.palette = match kind {
                         // In *Champion Edition* its poses already have it.
+                        FIREBALL_RED => Some(RED_PALETTE),
                         FIRE => (!program.is_champion()).then_some(FIRE_PALETTE),
                         _ => changes.then_some(SPARK_PALETTES[self.owner]),
                     };
@@ -707,6 +735,8 @@ impl Effect {
                 if large.is_none() && SPLINTERS_BEHIND >> (rng.next() % 16) & 1 != 0 {
                     self.layer = Layer::Stage;
                 }
+                // `0x2B4CC` there.
+                self.palette = large.filter(|_| program.is_super()).map(|_| 0x1B);
                 let shape = large.map_or(number, |large| LARGE_SPLINTERS[large].shape);
                 self.show(program, program.at(SPLINTERS), shape)?;
                 self.kind = Kind::Splinter { number, velocity: (0, 0), floor: 0, steps: 0 };
@@ -815,6 +845,12 @@ impl Effect {
                 self.visible = true;
                 return Ok(true);
             }
+            (Phase::New | Phase::Moving, Kind::Firefly(one)) => {
+                return self.step_firefly(one, around, rng);
+            }
+            (Phase::New | Phase::Moving, Kind::Bird(one)) => {
+                self.step_bird(one, around, rng)?;
+            }
             (Phase::New, Kind::Bat { .. }) => {
                 let number = u32::from(rng.next() & 0x1E);
                 let at = BAT_STARTS.map(|list| word(program, program.at(list) + number));
@@ -870,6 +906,11 @@ impl Effect {
                 let seen = Seen { x: self.pixel_x(), camera: camera.x };
                 self.kind = Kind::Rider { body, seen };
                 self.animate(program)?;
+                // The bell of the bicycle may sound (`0x22D50` in *Super Street Fighter II*).
+                let ends = self.pose.flags & 0x8000 != 0;
+                if program.is_super() && ends && !around.is_over {
+                    rng.next();
+                }
                 return Ok(true);
             }
             (Phase::New, Kind::Dust { path, wait: Some(wait), start, to_right }) if wait > 0 => {
@@ -910,7 +951,8 @@ impl Effect {
     }
 
     fn hide_if_far(&mut self, camera: &Camera) {
-        self.visible &= self.is_near(camera);
+        // The others are looked at with the camera of their layer, when they are drawn.
+        self.visible &= self.anchor() != 1 || self.is_near(camera);
     }
 }
 
@@ -945,6 +987,10 @@ pub(super) struct Surroundings<'a> {
     pub clock: u8,
     /// The ground goes on shaking.
     pub shaking: bool,
+    /// Somebody is in the pose of the winner.
+    pub cheering: bool,
+    /// Somebody has won, or nobody can any more.
+    pub is_over: bool,
     /// In the stage of E. Honda.
     pub in_bath: bool,
 }
@@ -1051,6 +1097,17 @@ impl Effects {
         self.placed.iter().filter(|(_, effect)| matches!(effect.kind, Kind::Bat { .. })).count()
     }
 
+    /// How many fireflies there are.
+    pub fn fireflies(&self) -> usize {
+        self.placed.iter().filter(|(_, effect)| matches!(effect.kind, Kind::Firefly(_))).count()
+    }
+
+    /// How many birds there are that have not flown away.
+    pub fn birds(&self) -> usize {
+        let stays = |effect: &Effect| matches!(effect.kind, Kind::Bird(one) if !one.is_leaving());
+        self.placed.iter().filter(|(_, effect)| stays(effect)).count()
+    }
+
     /// Advances one step what is in some of the places.
     pub fn step(
         &mut self,
@@ -1081,7 +1138,7 @@ impl Effects {
                 next = self.placed.partition_point(|(other, _)| *other <= place);
                 continue;
             }
-            if let Some(dust) = effect.raises_dust(&around.fighters[effect.owner]) {
+            if let Some(dust) = effect.raises_dust(around.program, &around.fighters[effect.owner]) {
                 self.push(dust);
                 next = self.placed.partition_point(|(other, _)| *other <= place);
                 continue;
@@ -1165,6 +1222,8 @@ mod tests {
             camera: &camera,
             clock: 0,
             shaking: false,
+            cheering: false,
+            is_over: false,
             in_bath: false,
         };
         effects

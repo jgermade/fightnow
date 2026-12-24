@@ -210,6 +210,7 @@ impl Fighter {
     pub(super) fn advance_defeat(
         &mut self,
         world: &mut World,
+        opponent: &mut Fighter,
         phase: DefeatPhase,
     ) -> Result<(), DataError> {
         if phase == DefeatPhase::Start && world.program.is_super() {
@@ -220,6 +221,9 @@ impl Fighter {
                 0x24..=0x2E => reaction::TUMBLE,
                 other => other,
             };
+        }
+        if phase == DefeatPhase::Start {
+            self.end_streak(opponent);
         }
         match phase {
             DefeatPhase::Start if self.impact.reaction == reaction::SHOCKED => {

@@ -4,6 +4,7 @@ use super::{
     DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, barrel,
     cpu::Chance,
     effects,
+    feats::Feat,
     fighter::{Action, Impact, Style, Wall},
     hit::reaction,
     input, word,
@@ -170,7 +171,11 @@ impl Fighter {
     }
 
     /// Starts to react to a hit, at the end of the step (`0x2C9B8`).
-    pub(super) fn settle(&mut self, world: &mut World, opponent: u8) -> Result<(), DataError> {
+    pub(super) fn settle(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         if self.health < 0 {
             if matches!(self.state, State::Thrown(_) | State::Defeated(_)) {
                 return Ok(());
@@ -189,6 +194,12 @@ impl Fighter {
         if !self.blocked && self.health == self.settled_health {
             return Ok(());
         }
+        if !self.blocked
+            && self.health != self.settled_health
+            && !core::mem::replace(&mut world.contact.attacked, true)
+        {
+            opponent.feat = Some(Feat::FirstAttack);
+        }
         self.settled_health = self.health;
         (self.attacking, self.cpu.jump_threatens) = (false, false);
         self.impact = self.next_impact;
@@ -197,7 +208,7 @@ impl Fighter {
         let dizzy = core::mem::take(&mut self.dizzy);
         if !dizzy && !self.blocked {
             if self.stun_rest == 0 {
-                self.add_stun(world, opponent)?;
+                self.add_stun(world, opponent.character.index)?;
             }
         } else if !self.blocked && world.program.is_champion() {
             // All the numbers of its table are the same.
@@ -373,7 +384,19 @@ impl Fighter {
         opponent: &mut Fighter,
         phase: HurtPhase,
     ) -> Result<(), DataError> {
-        match (self.impact.reaction, phase) {
+        let (reaction, is_super) = (self.impact.reaction, world.program.is_super());
+        // Not those that only push.
+        let falls = matches!(
+            reaction,
+            reaction::KNOCKDOWN | reaction::AIR | reaction::SHOCKED | reaction::TUMBLE
+        ) || matches!(
+            reaction,
+            reaction::BURNED | reaction::CRUSHED | reaction::LAUNCHED | reaction::DRAWN
+        ) || matches!(reaction, 0x26 | 0x2E | 0x34) && is_super;
+        if falls && phase == HurtPhase::Start {
+            self.end_streak(opponent);
+        }
+        match (reaction, phase) {
             (_, HurtPhase::Down) => self.lie_down(world, State::Hurt),
             (_, HurtPhase::GetUp) => self.get_up(world, opponent, State::Hurt),
             (_, HurtPhase::Dizzy) => self.advance_dizzy(world, opponent),
@@ -566,6 +589,7 @@ impl Fighter {
             self.untouchable = false;
             self.shaking = 0;
             self.recovers = true;
+            self.end_streak(opponent);
             let guards = self.pose.guard != 0;
             self.cpu.last_chance = if guards { Chance::GUARDED } else { Chance::HIT };
             return if self.pose.guard != 0 && self.cpu.plays {
@@ -669,6 +693,7 @@ impl Fighter {
             self.untouchable = false;
             self.cpu.last_chance = Chance::RISEN;
             self.recovers = true;
+            self.end_streak(opponent);
             return self.land_on_feet(world, opponent);
         }
         self.state = State::Hurt(HurtPhase::Down);
@@ -920,8 +945,8 @@ impl Fighter {
         let number = u32::from(world.rng.next() & 0x3E);
         let entry = world.program.at(DIZZY_TIMES) + 64 * u32::from(list) + number;
         self.dizzy_timer = word(world.program, entry)? as i16;
-        for number in 0..3 {
-            world.effects.push(Effect::small_star(number, self));
+        for order in 0..3 {
+            world.effects.push(Effect::small_star(list, order, self));
         }
         Ok(())
     }
@@ -977,6 +1002,7 @@ impl Fighter {
             return Ok(());
         }
         self.recovers = true;
+        self.end_streak(opponent);
         self.cpu.last_chance = Chance::RISEN;
         self.start_standing(world, opponent)
     }
@@ -1032,8 +1058,10 @@ impl Fighter {
             // Here too all the numbers of the table are the same.
             world.rng.next();
             self.stun_rest = STUN_REST;
+            self.feat = Some(Feat::Recovery);
         }
         self.recovers = true;
+        self.end_streak(opponent);
         self.cpu.last_chance = Chance::RISEN;
         self.start_standing(world, opponent)
     }

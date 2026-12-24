@@ -506,8 +506,14 @@ impl Game {
                 fight.has_celebration(),
                 fight.shown(),
             )?;
+            for &(number, colors) in stage.sprite_colors() {
+                palettes[number] = colors;
+            }
             hud.step(program, fight)?;
         } else {
+            if fight.goes_on(program) {
+                stage.follow((fight.camera.x, fight.camera.y), fight.has_quake(), 0);
+            }
             for (fighter, input) in fight.fighters.iter_mut().zip(inputs) {
                 fighter.last_input = input;
             }

@@ -11,6 +11,8 @@
 --   FN_SNAPS   optional comma-separated frames to capture as PNG
 --   FN_WRAM    optional comma-separated frames whose 64 KiB of work RAM are saved
 --              as `FN_OUT.FRAME.bin`
+--   FN_VIDEO   the same, only for `ssf2r1`, for the 192 KiB of video RAM, the object list and the registers of the
+--              scroll layers, in `FN_OUT.FRAME.video`
 --   FN_TRACE   optional range `FIRST-LAST` of frames whose video state and picture are
 --              written to `FN_OUT.trace` (see `write_trace` for the format)
 --   FN_SPRITES set to 1 to hide the scroll layers, leaving only sprites on black
@@ -114,7 +116,7 @@ local out_path = assert(os.getenv("FN_OUT"), "FN_OUT not set")
 local out = assert(io.open(out_path, "w"))
 local frames = tonumber(os.getenv("FN_FRAMES"))
 local from = tonumber(os.getenv("FN_FROM") or "1")
-local snaps, wrams = frame_set("FN_SNAPS"), frame_set("FN_WRAM")
+local snaps, wrams, videos = frame_set("FN_SNAPS"), frame_set("FN_WRAM"), frame_set("FN_VIDEO")
 
 -- Work RAM layout, relative to each player object.
 local PLAYERS = { ram(0xFF83C6), ram(0xFF86C6) }
@@ -157,6 +159,9 @@ end
 -- Video registers are write-only, so keep the last values written.
 local registers = {}
 FN_REGISTERS_TAP = mem:install_write_tap(0x800100, 0x80010B, "fn_registers", function(offset, data)
+  registers[offset] = data
+end)
+FN_SECOND_REGISTERS_TAP = mem:install_write_tap(0x804100, 0x80413F, "fn_second_registers", function(offset, data)
   registers[offset] = data
 end)
 if os.getenv("FN_SPRITES") == "1" then
@@ -237,6 +242,7 @@ end
 -- The kinds of objects of the stages that are people.
 local PEOPLE = { [0x00] = true, [0x04] = true, [0x05] = true, [0x06] = true, [0x07] = true, [0x08] = true,
   [0x0A] = true, [0x0C] = true, [0x0D] = true, [0x14] = true, [0x15] = true, [0x16] = true }
+if super then PEOPLE[0x27], PEOPLE[0x56], PEOPLE[0x5A] = true, true, true end
 local function player_values(row)
   for p = 1, 2 do
     for _, f in ipairs(FIELDS) do row[#row + 1] = READ[f[2]](PLAYERS[p] + f[3]) end
@@ -247,7 +253,7 @@ if os.getenv("FN_STEPS") == "1" then
   steps = assert(io.open(out_path .. ".steps", "w"))
   local header = player_header({ "step", "frame", "mode", "over", "slowmo", "rng", "in1", "in2", "camera_x", "camera_y",
     "camera_left", "camera_right", "camera_bottom", "camera_top", "clock", "last1", "last2",
-    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "sounds", "stage" })
+    "sky_x", "sky_y", "far_x", "far_y", "people", "board", "objects", "free", "kinds", "sounds", "stage" })
   for p = 1, 2 do
     for _, name in ipairs({ "character", "state", "still", "level", "projectile_x", "projectile_y",
       "projectile_pose", "projectile_timer", "score", "computer" }) do header[#header + 1] = "p" .. p .. "_" .. name end
@@ -269,6 +275,20 @@ if os.getenv("FN_STEPS") == "1" then
   if champion and not super then
     FN_DRAWN_TAP = mem:install_read_tap(0xFF833C, 0xFF833D, "fn_drawn", guarded(function(_, data)
       drawn = data & 0x80 ~= 0 and 0x910000 or 0x918000
+    end))
+  end
+  -- *Super Street Fighter II* draws down from the first place of the board, and ends by saying so here.
+  local sprites = ""
+  -- The high bits of the first word are a priority.
+  local function object(at)
+    return string.format("%08x%08x", mem:read_u32(at) & 0x3FFFFFF, mem:read_u32(at + 4))
+  end
+  if super then
+    FN_DRAWN_TAP = mem:install_write_tap(0xFF838C, 0xFF838D, "fn_drawn", guarded(function(offset, data, mask)
+      if pc.value < 0x96830 or pc.value > 0x96838 then return end
+      local found, left = {}, machine.devices[":maincpu"].state["D6"].value & 0xFFFF
+      for used = 0, 0x1F4 - left - 1 do found[#found + 1] = object(0x708FA8 - 8 * used) end
+      sprites = table.concat(found)
     end))
   end
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
@@ -293,7 +313,9 @@ if os.getenv("FN_STEPS") == "1" then
     -- The animations of the people of the stage: address and time left.
     local people = {}
     -- The first ones of the list are in the last places.
-    for object = ram(0xFFD1CA), ram(0xFFC20A), -0xC0 do
+    local first, last = ram(0xFFC20A), ram(0xFFD1CA)
+    if super then first, last = 0xFFA8A2, 0xFFD4E2 end
+    for object = last, first, -0xC0 do
       local kind, index = mem:read_u8(object + 0x20), mem:read_u8(object + 0x21)
       -- That of the kind 7 without an index only tells the others what to do, and those of the kind 0x14
       -- with one are sprites.
@@ -316,16 +338,32 @@ if os.getenv("FN_STEPS") == "1" then
       end
       return table.concat(found)
     end
-    local board = objects(0, 71)
+    local board
+    if super then
+      local places = {}
+      for place = 0, 83 do places[#places + 1] = object(0x910000 + 8 * place) end
+      board = table.concat(places)
+    else
+      board = objects(0, 71)
+    end
     row[#row + 1] = board ~= last_board and board or ""
     last_board = board
-    row[#row + 1] = objects(72, 255)
+    row[#row + 1] = super and sprites or objects(72, 255)
     -- The free places in memory of the effects and what goes with them. The first one is the next.
     local free, first = {}, 0xFF0000 + mem:read_u16(ram(0xFF917C))
     for i = 0, mem:read_u8(ram(0xFF9160)) - 1 do
       free[#free + 1] = (mem:read_u16(first + 2 * i) - ram(0xFFA58A) + 0xFF0000) // 0xC0
     end
     row[#row + 1] = table.concat(free, " ")
+    -- What is in the others, by its number and that of what it is.
+    local kinds = {}
+    for place = 0, 59 do
+      local slot = ram(0xFFA58A) + 0xC0 * place
+      if mem:read_u8(slot) ~= 0 then
+        kinds[#kinds + 1] = string.format("%d:%02x.%x", place, mem:read_u8(slot + 0x20), mem:read_u8(slot + 0x21))
+      end
+    end
+    row[#row + 1] = table.concat(kinds, " ")
     row[#row + 1] = table.concat(asked, " ")
     asked = {}
     row[#row + 1] = mem:read_u16(ram(0xFF89CA))
@@ -414,6 +452,12 @@ local function on_frame()
   if wrams[frame] then
     local file = assert(io.open(out_path .. "." .. frame .. ".bin", "wb"))
     file:write(mem:read_range(0xFF0000, 0xFFFFFF, 8))
+    file:close()
+  end
+  if videos[frame] then
+    local file = assert(io.open(out_path .. "." .. frame .. ".video", "wb"))
+    file:write(mem:read_range(0x900000, 0x92FFFF, 8), mem:read_range(0x708000, 0x709FFF, 8))
+    for offset = 0x804100, 0x80413E, 2 do file:write(string.pack(">I2", registers[offset] or 0)) end
     file:close()
   end
   if trace and frame >= trace_first and frame <= trace_last then write_trace() end

@@ -320,14 +320,20 @@ fn stage_differences(stage: &Stage, row: &Row) -> Result<Vec<String>, String> {
 fn hud_differences(
     fight: &Fight,
     (hud, scene): (&Hud, &Scene),
-    row: &Row,
-    board: &str,
+    (row, board): (&Row, &str),
+    is_super: bool,
 ) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     let alone = fight.fighters[1].computer().is_some();
     let raw = |object: &Object| {
         let Object { x, y, code, attributes } = object;
         format!("{x:04x}{y:04x}{code:04x}{attributes:04x}")
+    };
+    // The small stars of *Super Street Fighter II* change with the frames since the machine started, and not
+    // with the steps.
+    let steady = |object: String| {
+        let blinks = is_super && object[8..10] == *"09" && matches!(&object[13..], "00e" | "00b");
+        if blinks { format!("{}00b", &object[..13]) } else { object }
     };
     let theirs = |list: &str| -> Vec<String> {
         list.as_bytes().chunks(16).map(|raw| String::from_utf8_lossy(raw).into()).collect()
@@ -341,13 +347,13 @@ fn hud_differences(
             found.push(format!("place {place} is {ours}, expected {theirs}"));
         }
     }
-    let list = theirs(row.text("objects")?);
+    let list: Vec<_> = theirs(row.text("objects")?).into_iter().map(steady).collect();
     let (front, back) = list.split_at(scene.front.len().min(list.len()));
-    let ours: Vec<_> = scene.front.iter().map(raw).collect();
+    let ours: Vec<_> = scene.front.iter().map(raw).map(steady).collect();
     if ours != front {
         found.push(format!("in front there is {ours:?}, expected {front:?}"));
     }
-    let ours: Vec<_> = scene.back.iter().map(raw).collect();
+    let ours: Vec<_> = scene.back.iter().map(raw).map(steady).collect();
     if let Some(place) = (0..ours.len().max(back.len())).find(|&i| ours.get(i) != back.get(i)) {
         let some = |list: &[String]| list.iter().skip(place).take(3).cloned().collect::<Vec<_>>();
         let (ours, theirs) = (some(&ours), some(back));
@@ -361,7 +367,7 @@ fn hud_differences(
         }
     }
     let waiting = row.text("mode")? == WAIT;
-    found.extend(places_difference(fight, row)?);
+    found.extend(places_difference(fight, row, is_super)?);
     if hud.is_waiting() != waiting {
         found.push(format!("waiting is {}, expected {waiting}", hud.is_waiting()));
     }
@@ -369,8 +375,15 @@ fn hud_differences(
 }
 
 /// Compares which places in memory are free.
-fn places_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
-    let free: Vec<_> = fight.free_places().iter().rev().map(u8::to_string).collect();
+fn places_difference(fight: &Fight, row: &Row, is_super: bool) -> Result<Option<String>, String> {
+    let free: Vec<_> = fight
+        .free_places()
+        .iter()
+        .rev()
+        // There, two messages have the last ones, and that of `ROUND` is before them.
+        .map(|&place| if is_super && place == 58 { 57 } else { place })
+        .map(|place| place.to_string())
+        .collect();
     let (free, expected) = (free.join(" "), row.text("free")?);
     Ok((free != expected).then(|| format!("free places are {free}, expected {expected}")))
 }
@@ -565,7 +578,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             }
         }
         // Each row is the state before its step, so it is also the result of the last one.
-        let fight = 'compared: {
+        let fight = {
             match &mut fight {
                 Some(ours) => {
                     loop {
@@ -577,38 +590,40 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                         if has_step {
                             break;
                         }
+                        if let Some(stage) = stage.as_mut().filter(|_| ours.goes_on(program)) {
+                            stage.follow((ours.camera.x, ours.camera.y), ours.has_quake(), 0);
+                            if let Some(hud) = &hud {
+                                let new = Scene::new(program, ours, stage, hud);
+                                scene = Some(new.map_err(|e| at(e.to_string()))?);
+                            }
+                        }
                     }
                     let mut found =
                         differences(program.is_champion(), program.is_super(), ours, &row)
                             .map_err(at)?;
-                    // What is around the fight comes later.
-                    if program.is_super() {
-                        if !found.is_empty() {
-                            return Err(at(format!(
-                                "after {steps} equal steps, {}",
-                                found.join("; ")
-                            )));
-                        }
-                        steps += 1;
-                        break 'compared ours;
-                    }
-                    found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
-                    found.extend(bonus_difference(ours, &row).map_err(at)?);
                     let sounds: Vec<_> =
                         ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
                     let expected = row.text("sounds").map_err(at)?;
-                    if sounds.join(" ") != expected {
+                    // *Super Street Fighter II* does not say these yet.
+                    if !program.is_super() {
+                        found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
+                        found.extend(bonus_difference(ours, &row).map_err(at)?);
+                    }
+                    if !program.is_super() && sounds.join(" ") != expected {
                         found.push(format!("sounds are {sounds:?}, expected {expected}"));
                     }
                     if let Some(stage) = stage.as_ref().filter(|_| !is_show) {
                         found.extend(stage_differences(stage, &row).map_err(at)?);
                     }
                     if is_show {
-                        found.extend(places_difference(ours, &row).map_err(at)?);
+                        found.extend(places_difference(ours, &row, false).map_err(at)?);
                     }
                     if let (Some(hud), Some(scene)) = (&hud, &scene) {
                         let drawn = (hud, scene);
-                        found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
+                        found.extend(
+                            hud_differences(ours, drawn, (&row, &board), program.is_super())
+                                .map_err(at)?,
+                        );
                     }
                     if !found.is_empty() {
                         return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
@@ -648,22 +663,10 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                     (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                     let record = record.map_or_else(|| Record::new(program), Ok);
                     let new = record.and_then(|record| Hud::new(program, record, fight));
-                    hud = if is_show || program.is_super() {
-                        None
-                    } else {
-                        Some(new.map_err(|e| at(e.to_string()))?)
-                    };
-                    stage = if program.is_super() {
-                        None
-                    } else {
-                        let new = Stage::new(
-                            program,
-                            fight.stage,
-                            rounds == 1 || is_show,
-                            fight.camera.x,
-                        );
-                        Some(new.map_err(|e| at(e.to_string()))?)
-                    };
+                    hud = if is_show { None } else { Some(new.map_err(|e| at(e.to_string()))?) };
+                    let new =
+                        Stage::new(program, fight.stage, rounds == 1 || is_show, fight.camera.x);
+                    stage = Some(new.map_err(|e| at(e.to_string()))?);
                     fight
                 }
             }

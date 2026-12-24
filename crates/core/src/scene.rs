@@ -6,7 +6,7 @@ use crate::{
     hud::Hud,
     rom::Program,
     sprite::{Drawn, Placement, Sprite},
-    stage::{Depth, Stage},
+    stage::{self, Depth, Stage},
     video::{Object, SCREEN, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
@@ -14,10 +14,6 @@ use core::ops::Range;
 
 /// The hardware draws as many (`0x7E97E`).
 const OBJECTS: usize = 256;
-/// Palette of the fireballs that come out red.
-const RED_FIREBALL: u16 = 15;
-/// That of Sagat's fire after his own one.
-const TIGER_PALETTE: u16 = 2;
 
 /// What there is around the players.
 enum Around<'a> {
@@ -95,9 +91,18 @@ impl Scene {
         let tallies = hud.map(|hud| hud.tallies(program)).transpose()?.unwrap_or_default();
         let tallies: Vec<_> =
             tallies.into_iter().map(|(place, list)| (place, fixed_all(list))).collect();
-        let over = |place: u8| place >= STAGE_END;
+        // In *Super Street Fighter II* the sign goes after everything of the stage.
+        let last = if program.is_super() {
+            STAGE_END - 2 - stage::places(program, fight.stage)
+        } else {
+            STAGE_END
+        };
+        let over = |place: u8| place >= last;
         front.extend(tallies.iter().filter(|(place, _)| over(*place)).map(|(_, it)| it.clone()));
         front.extend(props(Depth::Front)?);
+        if let Some(hud) = hud.filter(|_| program.is_super()) {
+            front.extend(hud.sign(program)?.map(fixed_all));
+        }
         front.extend(tallies.iter().filter(|(place, _)| !over(*place)).map(|(_, it)| it.clone()));
 
         let effects = |list: &mut Vec<Drawn>, layer, places: Range<u8>| {
@@ -123,7 +128,7 @@ impl Scene {
                     return Ok(());
                 }
                 let shake = if effect.is_steady() { fight.shake_height() } else { 0 };
-                let palette = effect.palette_with(fight.other_palettes());
+                let palette = effect.palette_with(fight.other_palettes(program));
                 let at = (x, effect.pixel_y() + shake);
                 draw_effect(program, (effect, palette), at, (camera, wide), list)
             })
@@ -166,17 +171,14 @@ impl Scene {
                 Ok(())
             })
         };
-        let colors = fight.other_palettes();
+        let colors = fight.other_palettes(program);
         let mut back = others_in_front;
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
             let at = (projectile.pixel_x(), projectile.pixel_y());
             let placement = Placement {
                 flip: projectile.faces_right.into(),
-                palette: match colors[usize::from(projectile.owner)] {
-                    Some(first) if projectile.is_tiger() => Some(first + TIGER_PALETTE),
-                    _ => projectile.red.then_some(RED_FIREBALL),
-                },
+                palette: projectile.palette(program, colors[usize::from(projectile.owner)]),
                 wide,
                 ..Placement::screen(at, (camera.x, camera.y))
             };
@@ -198,6 +200,9 @@ impl Scene {
             let claw = (from(fighter.has_claw_in_air()), wide);
             draw_claw(program, (fighter, palette), claw, &mut back)?;
             draw_fighter(program, (fighter, palette), (from(fighter.airborne), wide), &mut back)?;
+        }
+        for player in order {
+            effects(&mut back, Layer::Behind(player), 0..u8::MAX)?;
         }
         barrels(&mut back, true)?;
         for fighter in fight.fighters.iter().filter(|one| !one.absent && !one.shadow_hidden) {
@@ -279,7 +284,11 @@ pub(crate) fn draw_fighter(
 ) -> Result<(), DataError> {
     let mut sprite = Sprite::read(program, fighter.pose.sprite)?;
     if let Some(palette) = palette {
-        sprite.recolor(palette, fighter.is_bison());
+        if program.is_super() {
+            sprite.recolor_super(palette, fighter.character);
+        } else {
+            sprite.recolor(palette, fighter.is_bison());
+        }
     }
     list.push(sprite.draw(&fighter.pose, &placement(fighter, view)));
     Ok(())

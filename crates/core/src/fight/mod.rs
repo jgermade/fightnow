@@ -22,6 +22,7 @@ mod dhalsim;
 mod drums;
 pub(crate) mod effects;
 mod elephants;
+pub(crate) mod feats;
 mod fighter;
 mod guile;
 mod hit;
@@ -35,6 +36,7 @@ mod rank;
 mod revised;
 mod reworked;
 mod scenery;
+pub(crate) mod scenes;
 pub(crate) mod score;
 mod ship;
 mod special;
@@ -62,9 +64,11 @@ pub use motion::Motion;
 pub use projectile::Projectile;
 use scenery::Scenery;
 pub use scenery::{BrokenBarrels, DrumPose, Performer, Shown};
+pub use scenes::Actor;
 pub use special::{Special, SpecialPhase};
 
 use effects::{Effects, Kind, Surroundings};
+use feats::Feat;
 use fighter::Grip;
 use motion::Buttons;
 use projectile::Projectiles;
@@ -253,13 +257,21 @@ fn start_quake(quake: &mut Option<Quake>, effects: &mut Effects) {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Quake {
     steps: u8,
+    /// How many there are, or the usual ones without it.
+    all: Option<u8>,
     /// Where the camera goes back to.
     camera_y: i16,
 }
 
 impl Quake {
     pub const STEPS: u8 = 64;
+    /// Those of the cage of Vega.
+    pub const CAGE_STEPS: u8 = 40;
     pub const HEIGHT: i16 = 3;
+
+    fn all(&self) -> u8 {
+        self.all.unwrap_or(Self::STEPS)
+    }
 }
 
 /// Shakes the camera when somebody falls with all their weight (`0x1DB56`). Returns true
@@ -267,11 +279,11 @@ impl Quake {
 fn shake(quake: &mut Option<Quake>, camera: &mut Camera) -> bool {
     let Some(now) = quake else { return false };
     // There cannot be another one until the step after the last one.
-    if now.steps > Quake::STEPS {
+    if now.steps > now.all() {
         *quake = None;
         return false;
     }
-    let shakes = now.steps > 0 && now.steps < Quake::STEPS && now.steps % 2 == 0;
+    let shakes = now.steps > 0 && now.steps < now.all() && now.steps % 2 == 0;
     if now.steps > 0 && !shakes {
         camera.y = now.camera_y;
     } else {
@@ -421,6 +433,8 @@ pub struct Fight {
     usually_first: bool,
     /// The ground shakes.
     quake: Option<Quake>,
+    /// That of Vega, which shakes the ground when it falls.
+    cage: Option<stage::Cage>,
     projectiles: Projectiles,
     slow_motion: SlowMotion,
     /// Number of the stage, one of those of [`stage`].
@@ -485,6 +499,7 @@ impl Fight {
             first_in_front: true,
             usually_first: true,
             quake: None,
+            cage: None,
             projectiles: Projectiles::new(),
             slow_motion: SlowMotion::default(),
             sounds: Asked::default(),
@@ -552,6 +567,7 @@ impl Fight {
     /// later.
     pub fn rest_camera(&mut self) {
         self.camera_rest = CAMERA_REST;
+        self.round = self.round.max(1);
         self.entrance = Entrance::None;
     }
 
@@ -604,7 +620,7 @@ impl Fight {
 
     /// The ground shakes after a heavy fall. It takes one step before and another one after it.
     pub fn has_quake(&self) -> bool {
-        self.quake.is_some()
+        self.quake.is_some_and(|quake| quake.steps > 0)
     }
 
     /// Somebody is in the pose of the winner.
@@ -696,7 +712,17 @@ impl Fight {
             self.ended = true;
             return true;
         }
-        self.slow_motion.next_frame()
+        let has_step = self.slow_motion.next_frame();
+        if !has_step && self.goes_on(program) {
+            let throwing = self.holder().is_some();
+            self.camera.follow(&self.fighters, throwing || self.shaken);
+        }
+        has_step
+    }
+
+    /// Whether the camera also moves without a step. See [`Stage::follow`](stage::Stage::follow).
+    pub fn goes_on(&self, program: &Program) -> bool {
+        program.is_super() && self.stage == stage::CAMMY
     }
 
     /// Ends the round when somebody has no health left, or the time does (`0x8F12`). Then the
@@ -776,7 +802,7 @@ impl Fight {
     }
 
     /// `ROUND` leaves the first place, which it took before the stage.
-    pub(crate) fn leave_first_place(&mut self) {
+    pub fn leave_first_place(&mut self) {
         self.effects.leave_place(effects::STAGE_END + u8::from(self.is_bonus()));
     }
 
@@ -818,8 +844,16 @@ impl Fight {
         if core::mem::replace(&mut self.prepared, true) || !program.is_champion() {
             return;
         }
+        let is_super = program.is_super();
+        if is_super && !self.is_show && self.bonus.is_none() {
+            // There is always one more thing, which says what the last hits were, and the bars take another place.
+            self.effects = Effects::new(stage::places(program, self.stage) + 2, true);
+            self.cage =
+                (self.stage == stage::VEGA && self.round == 0).then_some(stage::Cage::START);
+        }
         // It took one of the props of a stage, and two of another one.
         let left = match self.stage {
+            _ if is_super => 0,
             stage::BARRELS => 1,
             stage::SAGAT => 2,
             _ => 0,
@@ -830,6 +864,9 @@ impl Fight {
         for (owner, fighter) in self.fighters.iter().enumerate() {
             if fighter.character == fighter::HONDA {
                 self.effects.push(Effect::trail(owner));
+            }
+            if fighter.character == fighter::DEE_JAY {
+                Effect::hands(owner).into_iter().for_each(|one| self.effects.push(one));
             }
         }
     }
@@ -902,7 +939,9 @@ impl Fight {
             fighters: &self.fighters,
             camera: &camera,
             clock: self.clock.wrapping_sub(1),
-            shaking: self.quake.is_some_and(|quake| quake.steps <= Quake::STEPS),
+            shaking: self.quake.is_some_and(|quake| quake.steps <= quake.all()),
+            cheering: self.has_celebration(),
+            is_over: self.outcome.is_some(),
             in_bath: self.stage == stage::HONDA,
         };
         // What the stage does goes between the others and the place that `ROUND` had.
@@ -937,6 +976,14 @@ impl Fight {
             self.camera_rest -= 1;
         } else if self.stage != stage::CAR && !self.is_show {
             self.camera.follow(&self.fighters, throwing || self.shaken);
+        }
+        if self.cage.as_mut().is_some_and(stage::Cage::falls) {
+            self.cage = None;
+            let another = self.quake.is_some();
+            start_quake(&mut self.quake, &mut self.effects);
+            if let Some(quake) = self.quake.as_mut().filter(|_| !another) {
+                quake.all = Some(Quake::CAGE_STEPS);
+            }
         }
         self.health = [0, 1].map(|i| self.fighters[i].health);
         if !throwing && !self.ended && self.bonus.is_none() {
@@ -987,6 +1034,7 @@ impl Fight {
         for i in [first, 1 - first] {
             self.step_fighter(program, buttons, i)?;
             if self.holder().is_some() {
+                self.count_attack(i);
                 // A throw starts: the one who throws goes again, and then the other one.
                 self.step_fighter(program, buttons, i)?;
                 self.step_fighter(program, buttons, 1 - i)?;
@@ -1067,6 +1115,20 @@ impl Fight {
         fighter.step(&mut world, opponent)?;
         fighter.keep_on_screen(opponent, self.camera.x, SCREEN_WIDTH);
         self.update_rank(program)
+    }
+
+    /// Somebody hits or holds the opponent.
+    fn count_attack(&mut self, player: usize) {
+        if !core::mem::replace(&mut self.contact.attacked, true) {
+            self.fighters[player].feat = Some(Feat::FirstAttack);
+        }
+    }
+
+    /// See [`Feat`]. It goes with the points of a combo. Only in *Super Street Fighter II*.
+    pub(crate) fn take_feat(&mut self, player: usize) -> Option<(Feat, u32)> {
+        let [one, two] = &mut self.fighters;
+        let (fighter, opponent) = if player == 0 { (one, two) } else { (two, one) };
+        fighter.take_feat(opponent)
     }
 
     /// Who is throwing the opponent.

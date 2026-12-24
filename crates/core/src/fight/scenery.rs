@@ -10,6 +10,7 @@ use super::{
     casino::{Casino, Walker},
     effects::Effects,
     elephants::Elephants,
+    scenes::{Actor, Castle, Fireflies, Flyer, Lights, Lurker, Plaza, Scene, Seller},
     ship::Ship,
     street::{self, Street},
 };
@@ -40,6 +41,14 @@ pub struct Performer {
 pub struct Shown<'a> {
     /// Those who move.
     pub performers: &'a [Performer],
+    /// Those who are among the other people of the stage.
+    pub driven: &'a [Animation],
+    /// Sprites that move.
+    pub actors: &'a [Actor],
+    /// How many times some colors of the second layer have gone around.
+    pub colors_turn: Option<u8>,
+    /// The palette of the sign of the casino, and which colors it has now.
+    pub sprite_colors: Option<(u8, u8)>,
     /// How far to the right the first props with a place at random are.
     pub shifts: &'a [i16],
     /// The ship. The one of the original goes up and down as much as the flags of its pose.
@@ -96,6 +105,8 @@ pub(super) enum Scenery {
     Bats(Bats),
     Bath(Bath),
     Casino(Casino),
+    /// One of *Super Street Fighter II*.
+    Scene(Scene),
     /// Things that are not always in the same place, once it is known where.
     Shifted(Option<[i16; 2]>),
 }
@@ -103,6 +114,21 @@ pub(super) enum Scenery {
 impl Scenery {
     /// That of a stage.
     pub fn new(program: &Program, number: u32) -> Result<Self, DataError> {
+        if program.is_super() {
+            let scene = match number {
+                stage::RYU => Some(Scene::Fireflies(Fireflies::default())),
+                stage::BLANKA => Some(Scene::Jungle(Lurker::default())),
+                stage::CHUN_LI => Some(Scene::Street(Street::new(), Seller::default())),
+                stage::BALROG => Some(Scene::Casino(Lights::default(), Casino::new())),
+                stage::CAMMY => Some(Scene::Castle(Castle::new())),
+                stage::HAWK => Some(Scene::Plaza(Plaza::default())),
+                stage::DEE_JAY => Some(Scene::Beach(Flyer::of_the_beach())),
+                _ => None,
+            };
+            if let Some(scene) = scene {
+                return Ok(Self::Scene(scene));
+            }
+        }
         Ok(match number {
             stage::RYU => Self::Bats(Bats::New),
             stage::HONDA => Self::Bath(Bath::new(program, number)?),
@@ -131,13 +157,14 @@ impl Scenery {
                 Ok(())
             }
             Self::Bath(bath) => bath.step(program, rng, effects),
-            Self::Casino(casino) => casino.step(program, cheering, effects),
+            Self::Casino(casino) => casino.step(program, cheering, (rng, effects)),
             Self::Shifted(Some(_)) => Ok(()),
             Self::Shifted(shifts) => {
                 *shifts = Some(street::draw_shifts(program, rng)?);
                 Ok(())
             }
             Self::Ship(ship) => ship.step(program, rng),
+            Self::Scene(scene) => scene.step(program, cheering, (rng, effects)),
         }
     }
 
@@ -151,6 +178,7 @@ impl Scenery {
             Self::Bath(bath) => {
                 Shown { water: Some(&bath.water), drops: &bath.drops, ..Shown::default() }
             }
+            Self::Scene(scene) => scene.shown(),
             Self::Ship(ship) => Shown { ship: ship.pose(), ..Shown::default() },
         }
     }

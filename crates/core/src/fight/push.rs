@@ -8,6 +8,8 @@ use crate::{DataError, boxes::BoxKind, rom::Program};
 pub(super) struct Contact {
     /// They were touching the last time that it was looked at.
     pub touching: bool,
+    /// Somebody has been hit or held in this round.
+    pub attacked: bool,
     /// Pixels that each one moved in the last step. In *Champion Edition*, 256 times them.
     pub moved: [i16; 2],
     /// The last time that they moved apart, the first one went to the right.

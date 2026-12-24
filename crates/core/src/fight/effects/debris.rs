@@ -310,6 +310,9 @@ impl Effect {
                 }
             }
             Thing::Bill { way } if new && debris.steps == 0 => {
+                if program.is_super() {
+                    self.layer = Layer::Back;
+                }
                 *way = byte(program, program.at(BILL_KINDS), rng.next() % 16)?;
                 debris.steps = byte(program, program.at(BILL_WAITS), rng.next() % 16)?;
             }

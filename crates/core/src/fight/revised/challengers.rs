@@ -42,6 +42,8 @@ pub(in crate::fight) struct Own {
     has_hit: bool,
     /// Steps until the next cloud of dust.
     dust: u8,
+    /// Which one of the two that he raises in turns.
+    is_other_dust: bool,
     /// The weak attacks of Fei Long do not say how they repeat when he crouches, so what he did
     /// standing stays.
     pub(super) last_far: (u16, u8),

@@ -1,7 +1,7 @@
-//! The small stars of a dizzy player in *Super Street Fighter II* (`0x57A82`): they go around
-//! the head in the same circle.
+//! The small stars of a dizzy player in *Super Street Fighter II* (`0x57A82`), or what is there instead of them
+//! depending on how long it will be: they go around the head in the same circle.
 
-use super::{Effect, Fighter, Kind, Layer, Phase, place};
+use super::{Camera, Effect, Fighter, Kind, Layer, Phase, place};
 use crate::{
     DataError,
     fight::State,
@@ -19,8 +19,8 @@ const GAP: u8 = 0x15;
 const PALETTES: [u16; 3] = [0xE, 0xB, 0xE];
 
 impl Effect {
-    pub(in crate::fight) fn small_star(number: u8, fighter: &Fighter) -> Self {
-        let kind = Kind::SmallStar { number, angle: number * GAP };
+    pub(in crate::fight) fn small_star(number: u8, order: u8, fighter: &Fighter) -> Self {
+        let kind = Kind::SmallStar { number, angle: order * GAP };
         Self::new(kind, fighter.player.into(), place(fighter), fighter.faces_right)
     }
 
@@ -29,27 +29,34 @@ impl Effect {
         (number, angle): (u8, u8),
         program: &Program,
         fighter: &Fighter,
-        clock: u8,
+        (clock, camera): (u8, &Camera),
     ) -> Result<(), DataError> {
         let read = |address: u32| program.i16(address).ok_or(DataError { address });
-        let ends = !fighter.dizzy || !matches!(fighter.state, State::Hurt(_) | State::Thrown(_));
+        let dizzy = fighter.dizzy || fighter.stunned;
+        let ends = !dizzy || !matches!(fighter.state, State::Hurt(_) | State::Thrown(_));
+        let is_new = self.phase == Phase::New;
         self.phase = if ends { Phase::Ending } else { Phase::Moving };
         let angle = (angle + 1) % POINTS;
         self.kind = Kind::SmallStar { number, angle };
-        let head = program.at(HEADS) + 4 * u32::from(fighter.character.index);
+        let far = place(fighter).0.wrapping_sub(camera.x) as u16;
+        // In the first step, the original looks for the head with a register that keeps where the player is on
+        // the screen, so on the right half the star starts anywhere.
+        let high = if is_new { far & 0xFF00 } else { 0 };
+        let head = program.at(HEADS) + 4 * u32::from(high | u16::from(fighter.character.index));
         let point = CIRCLE + 4 * u32::from(angle);
         let ahead = read(head)?;
         self.place_at(place(fighter));
+        let ahead = if fighter.faces_right { ahead.wrapping_neg() } else { ahead };
         self.move_pixels((
-            if fighter.faces_right { -ahead } else { ahead } + (read(point)? >> 6),
-            read(head + 2)? + (read(point + 2)? >> 8),
+            ahead.wrapping_add(read(point)? >> 6),
+            read(head + 2)?.wrapping_add(read(point + 2)? >> 8),
         ));
         self.show(program, POSES, 8 * number + angle / 8)?;
         self.faces_right = false;
         self.palette = (clock & 2 != 0).then_some(PALETTES[usize::from(number.min(2))]);
         let near = (angle + 0x10) % POINTS >= POINTS / 2;
         self.layer = if near { Layer::Front } else { Layer::Back };
-        self.visible = true;
+        self.visible = self.is_near(camera);
         Ok(())
     }
 }

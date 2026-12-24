@@ -116,6 +116,8 @@ impl ObjectLayer {
 
     fn draw(&mut self, graphics: &[u8], object: Object) {
         let (columns, rows) = (object.columns(), object.rows());
+        // The second board has twice the room, and only half of it can be seen.
+        let mask = if graphics.len() > FIRST_BOARD { 0x3FF } else { 0x1FF };
         for row in 0..rows {
             for column in 0..columns {
                 let (flip_x, flip_y) =
@@ -129,9 +131,9 @@ impl ObjectLayer {
                     let x = object.x.wrapping_add(column * 16);
                     let x = match self.left {
                         Some(left) => i32::from(x as i16) - i32::from(left),
-                        None => i32::from(x & 0x1FF),
+                        None => i32::from(x & mask),
                     };
-                    let y = usize::from(object.y.wrapping_add(row * 16) & 0x1FF);
+                    let y = usize::from(object.y.wrapping_add(row * 16) & mask);
                     self.draw_tile(&pens, (x, y), object.attributes);
                 }
             }
@@ -158,6 +160,8 @@ impl ObjectLayer {
 
 /// Graphics of the scroll layers on the `sf2` board.
 pub(crate) const LAYER_GRAPHICS: usize = 0x40_0000;
+/// The same for the tiles of 8, 16 and 32 pixels of *Super Street Fighter II*, which adds it to the codes.
+const SECOND_LAYER_GRAPHICS: [usize; 3] = [0x80_0000, 0x90_0000, 0xAC_0000];
 
 /// One tile of a [`TileLayer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -224,7 +228,12 @@ impl TileLayer {
         // and one for the odd ones.
         let (width, half) = if self.side == 8 { (16, column % 2) } else { (self.side, 0) };
         let tile_bytes = width * self.side / 2;
-        let at = LAYER_GRAPHICS + usize::from(code) * tile_bytes;
+        let start = if graphics.len() <= FIRST_BOARD {
+            LAYER_GRAPHICS
+        } else {
+            SECOND_LAYER_GRAPHICS[self.side / 16]
+        };
+        let at = start + usize::from(code) * tile_bytes;
         let at = at + y * width / 2 + 4 * (half + x / 8);
         let planes: [u8; 4] = *graphics.get(at..)?.first_chunk()?;
         let pen = (0..4).fold(0, |pen, plane| pen | (planes[plane] >> (7 - x % 8) & 1) << plane);

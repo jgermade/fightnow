@@ -119,6 +119,8 @@ mod tests {
             camera: &fight.camera,
             clock,
             shaking: false,
+            cheering: false,
+            is_over: false,
             in_bath: false,
         };
         let (mut street, mut rng, mut effects) =

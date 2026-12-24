@@ -3,6 +3,7 @@
 use crate::{
     DataError,
     rom::{Program, Table},
+    stage::number_in,
 };
 
 /// By stage: the music, and the people when somebody has little health (`0x116BA`).
@@ -10,7 +11,7 @@ const MUSIC: Table = Table(0x6378);
 const CROWDS: Table = Table(0x1_16BA);
 
 fn of_stage(program: &Program, table: u32, stage: u32) -> Result<u16, DataError> {
-    let address = table + 2 * stage;
+    let address = table + 2 * number_in(program, stage);
     program.u16(address).ok_or(DataError { address })
 }
 

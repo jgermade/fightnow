@@ -62,7 +62,7 @@ impl Pose {
             boxes: [raw[8], raw[9], raw[10], raw[11], raw[12], raw[13]],
             flip: raw[0x13] & 3,
             flip_offset: raw[0x14],
-            shadow_index: raw[0x0E] & 0x7F,
+            shadow_index: if program.is_super() { raw[0x0E] } else { raw[0x0E] & 0x7F },
             hold: raw[0x10],
             front: raw[0x0F],
             guard: raw[0x11],

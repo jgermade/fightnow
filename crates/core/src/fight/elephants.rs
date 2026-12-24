@@ -28,6 +28,11 @@ const TRUMPET_WAITS: Table = Table(0xD7FC);
 const KEEPER_PLACE: u8 = STAGE_END - 1;
 /// Where the first layer is in each pose of the one that is in it.
 const SKY_HEIGHTS: [i16; 2] = [0, 0xF8];
+/// In *Super Street Fighter II* (`0x24104` there), the place of the keeper, that height, and the random numbers
+/// with which there is a sound in the poses that may have it.
+const SUPER_KEEPER_PLACE: u8 = STAGE_END - 2;
+const SUPER_SKY_HEIGHT: i16 = 0x100;
+const SOUNDS: u16 = 0xAAAA;
 
 /// See the [module](self).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub(super) struct Elephants {
     phases: [Phase; ELEPHANTS],
     /// Asked to trumpet.
     asked: [bool; ELEPHANTS],
+    /// Their pose may have a sound.
+    noted: [bool; ELEPHANTS],
 }
 
 /// Who chooses the one that trumpets (`0xD780`).
@@ -81,6 +88,7 @@ impl Elephants {
             performers,
             phases: [Phase::New; ELEPHANTS],
             asked: [false; ELEPHANTS],
+            noted: [false; ELEPHANTS],
         })
     }
 
@@ -94,7 +102,7 @@ impl Elephants {
         // They start one step after who chooses, who is the last one.
         if self.keeper != Keeper::New {
             for i in 0..ELEPHANTS {
-                self.step_elephant(program, i, sounds)?;
+                self.step_elephant(program, i, rng, sounds)?;
             }
         }
         self.step_keeper(program, cheering, rng, effects)
@@ -104,6 +112,7 @@ impl Elephants {
         &mut self,
         program: &Program,
         i: usize,
+        rng: &mut Rng,
         sounds: &mut Asked,
     ) -> Result<(), DataError> {
         let animation = &mut self.performers[i].animation;
@@ -114,12 +123,23 @@ impl Elephants {
                 self.asked[i] = false;
                 self.phases[i] = Phase::Trumpeting(TRUMPET_STEPS);
                 *animation = Animation::entry(program, program.at(TRUMPETING), i as u8)?;
-                sounds.push(TRUMPET);
+                self.noted[i] = program.is_super() && animation.flags(program)? as u8 != 0;
+                if !program.is_super() {
+                    sounds.push(TRUMPET);
+                }
             }
             Phase::Quiet => {}
             Phase::Trumpeting(left) => {
                 self.phases[i] = if left > 1 { Phase::Trumpeting(left - 1) } else { Phase::Quiet };
                 animation.step(program)?;
+                if program.is_super() {
+                    if animation.changed {
+                        self.noted[i] = animation.flags(program)? as u8 != 0;
+                    }
+                    if core::mem::take(&mut self.noted[i]) && SOUNDS >> (rng.next() % 16) & 1 != 0 {
+                        sounds.push(TRUMPET);
+                    }
+                }
             }
             Phase::Told => {
                 self.phases[i] = Phase::Cheering;
@@ -132,7 +152,11 @@ impl Elephants {
                 animation.step(program)?;
                 if i == 0 {
                     let flags = animation.flags(program)?;
-                    self.performers[i].sky_y = Some(SKY_HEIGHTS[usize::from(flags & 1)]);
+                    self.performers[i].sky_y = Some(match flags >> 8 & 1 {
+                        _ if !program.is_super() => SKY_HEIGHTS[usize::from(flags & 1)],
+                        0 => 0,
+                        _ => SUPER_SKY_HEIGHT,
+                    });
                 }
             }
         }
@@ -182,7 +206,11 @@ impl Elephants {
                 return Ok(());
             }
             Keeper::Leaving => {
-                effects.leave_place(KEEPER_PLACE);
+                effects.leave_place(if program.is_super() {
+                    SUPER_KEEPER_PLACE
+                } else {
+                    KEEPER_PLACE
+                });
                 self.keeper = Keeper::Ended;
                 return Ok(());
             }

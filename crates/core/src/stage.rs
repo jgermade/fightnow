@@ -46,12 +46,31 @@ pub const BALROG: u32 = 10;
 /// See [`BLANKA`].
 pub const VEGA: u32 = 11;
 
+/// Those of the new characters of *Super Street Fighter II*.
+pub const CAMMY: u32 = 16;
+/// See [`CAMMY`].
+pub const HAWK: u32 = 17;
+/// See [`CAMMY`].
+pub const FEI_LONG: u32 = 18;
+/// See [`CAMMY`].
+pub const DEE_JAY: u32 = 19;
+
 /// Our number for a stage of *Super Street Fighter II*, where those of the four new characters go before the bonus ones.
 pub fn from_super(number: u32) -> u32 {
     match number {
         12..=15 => number + 4,
         16..=18 => number - 4,
         _ => number,
+    }
+}
+
+/// And the other way around, to look for what the program has for a stage.
+pub(crate) fn number_in(program: &Program, stage: u32) -> u32 {
+    match stage {
+        _ if !program.is_super() => stage,
+        12..=14 => stage + 4,
+        CAMMY..=DEE_JAY => stage - 4,
+        _ => stage,
     }
 }
 
@@ -110,14 +129,27 @@ const PROP_ORDERS: Table = Table(0xFACE);
 const PROP_RISES: u8 = 1;
 /// The one whose palette changes.
 const PROP_LIGHTS: u8 = 0;
+/// In *Super Street Fighter II*, the one that moves (`0x21CDC` there).
+const PROP_MOVES: u8 = 9;
+/// Who appears from time to time in the stage of Blanka there.
+const APPEARS: u8 = 5;
 /// Those who [walk](crate::fight::Shown::walkers). The second one has other clothes.
 pub(crate) const PROP_WALKS: u8 = 4;
 const WALKER_PALETTE: u16 = 0x1D;
+/// The colors of the sign of the bath in *Super Street Fighter II*, in which order, and where they go.
+const LIGHTS_COLORS: Table = Table::only_super(0x2_1C30);
+const SUPER_LIGHTS: [u32; 4] = [2, 1, 2, 0];
+const LIGHTS_PALETTE: usize = 0x1F;
+/// Those of the sign of the casino.
+const SIGN_COLORS: Table = Table::only_super(0x4_F4CE);
 const FRONT: u8 = 2;
 const EFFECTS: u8 = 0;
 /// Animations in the stage of Chun-Li, where the clouds are one more of the people. Those with a number here are
 /// drawn even if they are far from the screen (`0x48C2`).
-const STREET_PEOPLE: Table = Table(0x1_1C94);
+pub(crate) const STREET_PEOPLE: Table = Table(0x1_1C94);
+pub(crate) const STREET_CHEERING: Table = Table(0x1_1CD4);
+/// In *Super Street Fighter II*, the one who makes some noise (`0x27940` there).
+pub(crate) const STREET_SELLER: u8 = 2;
 const STREET_ALWAYS: Table = Table(0x1_1CA4);
 /// Animations of others. One of them is not always in the same place (`0x1E096`).
 const THINGS: Table = Table(0x1_E0E6);
@@ -161,6 +193,40 @@ const KINDS: [((u8, u8), Kind); 29] = [
     ((8, 0x16), Kind::Board),
     ((8, 0x42), Kind::Fight),
 ];
+/// Those of *Super Street Fighter II* that are not the same.
+const SUPER_KINDS: [((u8, u8), Kind); 12] = [
+    ((0xA, 0x00), Kind::Colors),
+    ((0xA, 0x01), Kind::MoreColors),
+    ((8, 0x08), Kind::Person { poses: PEOPLE, cheering: Cheering::Poses(PEOPLE_CHEERING, ALL) }),
+    ((8, 0x05), Kind::Person { poses: Table(0xE6BC), cheering: CHEERING_KEN }),
+    ((8, 0x06), Kind::Person { poses: CASINO_PEOPLE, cheering: CHEERING_CASINO }),
+    ((8, 0x47), Kind::Actor),
+    ((8, 0x55), Kind::Prop(SCENES)),
+    ((8, 0x56), Kind::Person { poses: CROWD, cheering: Cheering::Never }),
+    ((8, 0x5A), Kind::Person { poses: PLAZA, cheering: Cheering::Never }),
+    ((8, 0x27), Kind::Person { poses: Table::only_super(0x5_057C), cheering: Cheering::Never }),
+    ((8, 0x15), Kind::Person { poses: STREET_PEOPLE, cheering: CHEERING_STREET }),
+    ((8, 0x0D), Kind::Person { poses: TEMPLE_PEOPLE, cheering: CHEERING_TEMPLE }),
+];
+const ALL: u8 = u8::MAX;
+const CHEERING_KEN: Cheering = Cheering::Poses(Table(0xE6EC), ALL);
+const CHEERING_CASINO: Cheering = Cheering::Poses(Table(0xE77E), ALL);
+const CHEERING_STREET: Cheering = Cheering::Poses(STREET_CHEERING, 4);
+const CHEERING_TEMPLE: Cheering = Cheering::Poses(Table(0x1_056A), ALL);
+/// Props that move, and the people of the stages of Cammy and Fei Long (`0x4C1F8` and `0x4D836` there).
+pub(crate) const SCENES: Table = Table::only_super(0x4_C63C);
+pub(crate) const CROWD: Table = Table::only_super(0x4_D8E8);
+/// Those of T. Hawk.
+pub(crate) const PLAZA: Table = Table::only_super(0x4_E794);
+/// The one who feeds the birds.
+pub(crate) const PLAZA_FEEDS: u8 = 2;
+/// Those who wait for somebody to win.
+const CROWD_WAITS: [u8; 2] = [1, 2];
+/// Those that the [fight](crate::fight::scenes) moves.
+const SCENES_IN_FIGHT: [u8; 3] = [0xD, 0xE, 0x10];
+/// The one that only moves after somebody wins.
+const SCENE_WAITS: u8 = 3;
+const SCENE_OF_COLORS: u8 = 7;
 /// Those in the stage of Balrog, where two of them go somewhere else when somebody wins (`0xE732`).
 pub(crate) const CASINO_PEOPLE: Table = Table(0xE720);
 const CASINO_MOVES: [(u8, (i16, i16)); 2] = [(1, (0x1D0, 0x90)), (5, (0x310, 0x90))];
@@ -205,7 +271,8 @@ fn long(program: &Program, address: u32) -> Result<u32, DataError> {
 
 /// Entry of a table of offsets from its own start.
 pub(crate) fn entry(program: &Program, table: u32, index: u8) -> Result<u32, DataError> {
-    Ok(table + u32::from(word(program, table + 2 * u32::from(index))?))
+    // What an encrypted table points at is not encrypted.
+    Ok((table & 0xFF_FFFF) + u32::from(word(program, table + 2 * u32::from(index))?))
 }
 
 /// What people do after somebody wins.
@@ -237,6 +304,8 @@ enum Kind {
     Torch(Table),
     /// Some palettes that change. See [`Cycle`].
     Colors,
+    /// The same for several of them at once, some of sprites. See [`Flicker`].
+    MoreColors,
     /// A prop that falls. The fight moves it.
     Drop,
     /// The same, with something in a layer too.
@@ -245,6 +314,8 @@ enum Kind {
     Breakable(Breakable),
     /// A [prop](Kind::Prop) that the fight moves.
     Ship,
+    /// The same for each one of [these](crate::fight::Shown::actors).
+    Actor,
     /// They are part of the fight too, for their random numbers or their sounds. See
     /// [`Scenery`](crate::fight::Scenery).
     Fight,
@@ -277,6 +348,48 @@ enum Sky {
     Rising(i16),
     /// With the camera, like this line above the middle of the floor.
     Line(i32),
+    /// The same, but in the first round it falls from above, and the ground shakes when it gets there.
+    Cage(i32),
+}
+
+/// How the cage of Vega falls in *Super Street Fighter II* (`0x9C054` there), which waits before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cage {
+    waits: u8,
+    speed: i32,
+    /// With 16 fractional bits, and more when it is lower.
+    height: i32,
+}
+
+impl Cage {
+    pub const START: Self = Self { waits: 30, speed: 0, height: 0x100 << 16 };
+    /// In the other rounds it is down as soon as the stage moves.
+    const DOWN: Self = Self { waits: CALM, speed: Self::LOWEST, height: 0x100 << 16 };
+    const FASTER: i32 = 0x30 << 8;
+    const LOWEST: i32 = 0x200 << 16;
+
+    /// Returns true when it gets to the ground.
+    pub fn falls(&mut self) -> bool {
+        if self.waits > 0 {
+            self.waits -= 1;
+            return false;
+        }
+        self.speed += Self::FASTER;
+        self.height += self.speed;
+        self.height >= Self::LOWEST
+    }
+}
+
+/// What changes from a line of the screen down in some stages of *Super Street Fighter II* (`0x2142` there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Split {
+    /// The first layer goes on like the third one, this much lower.
+    SkyAsFar(i32),
+    /// The first layer goes on like the wall of the second one.
+    SkyAsWall,
+    /// The layers are in another order, and above it the second one shows the northern lights, which stay
+    /// where they are.
+    Aurora([usize; 3]),
 }
 
 /// See [`Layout::ends`].
@@ -319,6 +432,8 @@ pub(crate) struct Layout {
     pub places: u8,
     /// The line that the third layer moves like, counted like those of a [`Run`].
     far: i32,
+    /// It does not move to the sides.
+    far_is_still: bool,
     sky: Sky,
     /// How much the first layer goes up with the camera, in eighths.
     rise: i32,
@@ -339,6 +454,8 @@ pub(crate) struct Layout {
     order: [usize; 3],
     /// The last one of them is also over the sprites.
     covers: bool,
+    /// What changes in the middle of the screen.
+    split: Option<(usize, Split)>,
     /// The third layer changes its colors after somebody wins.
     shines: bool,
     /// Whether the first and the third layers also shake in an earthquake (`0x1DBEE`).
@@ -370,6 +487,7 @@ const BONUS_ENDS: (i32, i32) = (0, SCREEN.0 as i32);
 const STILL_LAYOUT: Layout = Layout {
     places: 0,
     far: 0,
+    far_is_still: false,
     sky: Sky::Still,
     rise: 0,
     far_rise: None,
@@ -380,6 +498,7 @@ const STILL_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [2, 2, 1],
     covers: false,
+    split: None,
     shines: false,
     shakes: (false, false),
 };
@@ -388,6 +507,7 @@ const STILL_AT: (i16, i16) = (0x1C0, 0);
 const RYU_LAYOUT: Layout = Layout {
     places: 3,
     far: 56,
+    far_is_still: false,
     sky: Sky::Rising(0x200),
     rise: 4,
     far_rise: Some(6),
@@ -398,12 +518,14 @@ const RYU_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [0, 2, 1],
     covers: false,
+    split: None,
     shakes: (false, true),
     shines: false,
 };
 const HONDA_LAYOUT: Layout = Layout {
     places: 11,
     far: 40,
+    far_is_still: false,
     sky: Sky::Line(24),
     rise: 8,
     far_rise: None,
@@ -423,12 +545,14 @@ const HONDA_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [2, 1, 0],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: true,
 };
 const GUILE_LAYOUT: Layout = Layout {
     places: 6,
     far: 8,
+    far_is_still: false,
     sky: Sky::Line(42),
     rise: 4,
     far_rise: None,
@@ -443,12 +567,14 @@ const GUILE_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [0, 1, 2],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
 const ZANGIEF_LAYOUT: Layout = Layout {
     places: 3,
     far: 66,
+    far_is_still: false,
     sky: Sky::Line(-24),
     rise: 8,
     far_rise: None,
@@ -459,12 +585,14 @@ const ZANGIEF_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [2, 1, 0],
     covers: true,
+    split: None,
     shakes: (true, false),
     shines: false,
 };
 const BLANKA_LAYOUT: Layout = Layout {
     places: 17,
     far: 24,
+    far_is_still: false,
     sky: Sky::Wind,
     rise: 4,
     far_rise: None,
@@ -475,6 +603,7 @@ const BLANKA_LAYOUT: Layout = Layout {
     ending: (Ending::Floor, Ending::Floor),
     order: [0, 1, 2],
     covers: false,
+    split: None,
     shakes: (false, true),
     shines: false,
 };
@@ -482,6 +611,7 @@ const BLANKA_LAYOUT: Layout = Layout {
 const KEN_LAYOUT: Layout = Layout {
     places: 13,
     far: 40,
+    far_is_still: false,
     sky: Sky::Still,
     rise: 10,
     far_rise: None,
@@ -492,12 +622,14 @@ const KEN_LAYOUT: Layout = Layout {
     ending: (Ending::Far, Ending::Floor),
     order: [0, 1, 2],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
 const CHUN_LI_LAYOUT: Layout = Layout {
     places: 11,
     far: 40,
+    far_is_still: false,
     sky: Sky::Still,
     rise: 10,
     far_rise: None,
@@ -508,12 +640,14 @@ const CHUN_LI_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [0, 2, 1],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
 const DHALSIM_LAYOUT: Layout = Layout {
     places: 3,
     far: 24,
+    far_is_still: false,
     sky: Sky::Line(0),
     rise: 8,
     far_rise: None,
@@ -525,6 +659,7 @@ const DHALSIM_LAYOUT: Layout = Layout {
     ending: (Ending::Far, Ending::Far),
     order: [1, 2, 0],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
@@ -532,6 +667,7 @@ const DHALSIM_LAYOUT: Layout = Layout {
 const BISON_LAYOUT: Layout = Layout {
     places: 6,
     far: 24,
+    far_is_still: false,
     sky: Sky::Line(8),
     rise: 8,
     far_rise: None,
@@ -546,12 +682,14 @@ const BISON_LAYOUT: Layout = Layout {
     ending: (Ending::Floor, Ending::Floor),
     order: [1, 2, 0],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
 const SAGAT_LAYOUT: Layout = Layout {
     places: 4,
     far: -24,
+    far_is_still: false,
     sky: Sky::Line(40),
     rise: 4,
     far_rise: Some(10),
@@ -562,6 +700,7 @@ const SAGAT_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [0, 1, 2],
     covers: true,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
@@ -571,6 +710,7 @@ const CHAMPION_SAGAT_LAYOUT: Layout = Layout { order: [2, 0, 1], covers: false, 
 const BALROG_LAYOUT: Layout = Layout {
     places: 11,
     far: 35,
+    far_is_still: false,
     sky: Sky::Line(93),
     rise: 4,
     far_rise: None,
@@ -581,12 +721,14 @@ const BALROG_LAYOUT: Layout = Layout {
     ending: (Ending::Wall, Ending::Wall),
     order: [0, 1, 2],
     covers: false,
+    split: None,
     shakes: (false, true),
     shines: false,
 };
 const VEGA_LAYOUT: Layout = Layout {
     places: 14,
     far: 32,
+    far_is_still: false,
     sky: Sky::Line(4),
     rise: 8,
     far_rise: None,
@@ -597,14 +739,91 @@ const VEGA_LAYOUT: Layout = Layout {
     ending: (Ending::Step, Ending::Step),
     order: [1, 2, 0],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
+};
+
+const SUPER_BLANKA_LAYOUT: Layout = Layout { sky: Sky::Still, rise: 0, ..BLANKA_LAYOUT };
+const SUPER_SAGAT_LAYOUT: Layout = Layout {
+    shakes: (true, true),
+    far_is_still: true,
+    sky: Sky::Line(24),
+    rise: 8,
+    far_rise: Some(2),
+    ..CHAMPION_SAGAT_LAYOUT
+};
+const SUPER_BALROG_LAYOUT: Layout =
+    Layout { split: Some((112, Split::SkyAsFar(0))), ..BALROG_LAYOUT };
+const SUPER_VEGA_LAYOUT: Layout = Layout { sky: Sky::Cage(4), ..VEGA_LAYOUT };
+
+/// The stages of the new characters of *Super Street Fighter II* (`0x9D9EA` there, and what follows). Their
+/// places are counted in the program.
+const CAMMY_LAYOUT: Layout = Layout {
+    shakes: (true, false),
+    places: 0,
+    far: 69,
+    far_is_still: false,
+    sky: Sky::Line(37),
+    rise: 5,
+    far_rise: Some(2),
+    lines: &[floor(9), wall(9)],
+    below: 9,
+    ends: NO_ENDS,
+    order: [2, 1, 0],
+    split: Some((112, Split::Aurora([2, 0, 1]))),
+    ..STILL_LAYOUT
+};
+const HAWK_LAYOUT: Layout = Layout {
+    shakes: (false, true),
+    places: 0,
+    far: 36,
+    far_is_still: false,
+    sky: Sky::Line(59),
+    rise: 2,
+    far_rise: Some(6),
+    lines: &[floor(20), wall(20)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    ends: NO_ENDS,
+    order: [0, 2, 1],
+    split: Some((121, Split::SkyAsFar(0x10))),
+    ..STILL_LAYOUT
+};
+const FEI_LONG_LAYOUT: Layout = Layout {
+    shakes: (true, true),
+    places: 0,
+    far: 72,
+    far_is_still: false,
+    sky: Sky::Line(69),
+    rise: 4,
+    far_rise: Some(2),
+    lines: &[floor(20), wall(20)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    ends: NO_ENDS,
+    order: [2, 0, 1],
+    ..STILL_LAYOUT
+};
+const DEE_JAY_LAYOUT: Layout = Layout {
+    shakes: (true, true),
+    places: 0,
+    far: 57,
+    far_is_still: false,
+    sky: Sky::Still,
+    rise: 0,
+    far_rise: Some(4),
+    lines: &[floor(24), wall(24)],
+    below: FLOOR_END - 1 - FLOOR_MIDDLE,
+    ends: NO_ENDS,
+    order: [0, 2, 1],
+    split: Some((132, Split::SkyAsWall)),
+    ..STILL_LAYOUT
 };
 
 /// The camera does not move to the sides in these.
 const CAR_LAYOUT: Layout = Layout {
     places: 0,
     far: 0,
+    far_is_still: false,
     sky: Sky::Still,
     rise: 8,
     far_rise: None,
@@ -615,12 +834,14 @@ const CAR_LAYOUT: Layout = Layout {
     ending: (Ending::Floor, Ending::Floor),
     order: [2, 1, 0],
     covers: false,
+    split: None,
     shakes: (true, true),
     shines: false,
 };
 const BARRELS_LAYOUT: Layout = Layout {
     places: 8,
     far: 0,
+    far_is_still: false,
     sky: Sky::Still,
     rise: 8,
     far_rise: None,
@@ -631,12 +852,14 @@ const BARRELS_LAYOUT: Layout = Layout {
     ending: (Ending::Floor, Ending::Floor),
     order: [2, 1, 0],
     covers: false,
-    shakes: (true, true),
+    split: None,
+    shakes: (false, true),
     shines: false,
 };
 const DRUMS_LAYOUT: Layout = Layout {
     places: 2,
     far: 0,
+    far_is_still: false,
     sky: Sky::Wind,
     rise: 8,
     far_rise: None,
@@ -647,7 +870,8 @@ const DRUMS_LAYOUT: Layout = Layout {
     ending: (Ending::Floor, Ending::Floor),
     order: [0, 1, 2],
     covers: false,
-    shakes: (true, true),
+    split: None,
+    shakes: (false, true),
     shines: false,
 };
 
@@ -659,8 +883,9 @@ pub(crate) fn line_of(
     line: u16,
     camera: i16,
 ) -> Result<i16, DataError> {
-    let center = word(program, program.at(LINE_CENTERS) + 2 * stage)? as i16;
-    let slope = word(program, program.at(LINE_SLOPES) + 2 * stage)? as i16;
+    let own = number_in(program, stage);
+    let center = word(program, program.at(LINE_CENTERS) + 2 * own)? as i16;
+    let slope = word(program, program.at(LINE_SLOPES) + 2 * own)? as i16;
     let number = layout(stage).number(1023 - i32::from(line));
     Ok(((number * i32::from(center - camera) * i32::from(slope)) >> 16) as i16)
 }
@@ -682,6 +907,10 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
         CAR => &CAR_LAYOUT,
         BARRELS => &BARRELS_LAYOUT,
         DRUMS => &DRUMS_LAYOUT,
+        CAMMY => &CAMMY_LAYOUT,
+        HAWK => &HAWK_LAYOUT,
+        FEI_LONG => &FEI_LONG_LAYOUT,
+        DEE_JAY => &DEE_JAY_LAYOUT,
         _ => &BLANKA_LAYOUT,
     }
 }
@@ -689,6 +918,10 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
 /// The same, with what each variant changes.
 fn layout_of(program: &Program, number: u32) -> &'static Layout {
     match number {
+        BLANKA if program.is_super() => &SUPER_BLANKA_LAYOUT,
+        BALROG if program.is_super() => &SUPER_BALROG_LAYOUT,
+        SAGAT if program.is_super() => &SUPER_SAGAT_LAYOUT,
+        VEGA if program.is_super() => &SUPER_VEGA_LAYOUT,
         SAGAT if program.is_champion() => &CHAMPION_SAGAT_LAYOUT,
         _ => layout(number),
     }
@@ -709,18 +942,25 @@ struct Placed {
     number: u8,
 }
 
+/// How many places of the effects a stage of *Super Street Fighter II* takes.
+pub(crate) fn places(program: &Program, number: u32) -> u8 {
+    let list = program.at(OBJECTS) + 4 * number_in(program, number);
+    let objects = program.u32(list).and_then(|list| Some((list, program.u16(list)?)));
+    let Some((list, last)) = objects else { return 0 };
+    let is_there = |i| program.u8(list + 2 + OBJECT_BYTES * i) == Some(8);
+    (0..=u32::from(last)).filter(|&i| is_there(i)).count() as u8
+}
+
 fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
-    // The stages of *Super Street Fighter II* are not there yet.
-    if program.is_super() {
-        return Ok(Vec::new());
-    }
-    let list = long(program, program.at(OBJECTS) + 4 * number)?;
+    let own: &[_] = if program.is_super() { &SUPER_KINDS } else { &[] };
+    let list = long(program, program.at(OBJECTS) + 4 * number_in(program, number))?;
     let count = usize::from(word(program, list)?) + 1;
     let read = |at| {
         let raw = program.bytes::<12>(at).ok_or(DataError { address: at })?;
         let word = |i: usize| i16::from_be_bytes([raw[i], raw[i + 1]]);
-        let (_, kind) = *KINDS
+        let (_, kind) = *own
             .iter()
+            .chain(&KINDS)
             .find(|(known, _)| *known == (raw[0], raw[2]))
             .ok_or(DataError { address: at })?;
         let order = if matches!(kind, Kind::Prop(PROPS)) {
@@ -854,6 +1094,8 @@ struct Prop {
     faces_right: bool,
     /// It has its other palette.
     blinks: bool,
+    /// It does not move until somebody wins.
+    waits: bool,
     /// Steps until its next pose, if it moves.
     timer: Option<u16>,
 }
@@ -923,6 +1165,63 @@ impl Cycle {
     }
 }
 
+/// Several palettes that change together (`0x98EAC` in *Super Street Fighter II*). Each entry of its list has
+/// its steps and where the colors are, and after the last one comes where to go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Flicker {
+    entry: u32,
+    wait: u16,
+}
+
+impl Flicker {
+    const LISTS: Table = Table::only_super(0x9_8F4A);
+    const ENTRY_BYTES: u32 = 6;
+
+    fn new(program: &Program, number: u8) -> Result<Self, DataError> {
+        let entry = entry(program, program.at(Self::LISTS), number)?;
+        Ok(Self { entry, wait: word(program, entry)? })
+    }
+
+    /// What changes: the layer, starting after the sprites, the palette and its colors.
+    fn step(&mut self, program: &Program) -> Result<Vec<(usize, usize, [Rgb; 16])>, DataError> {
+        let mut changed = Vec::new();
+        self.wait -= 1;
+        if self.wait > 0 {
+            return Ok(changed);
+        }
+        self.entry += Self::ENTRY_BYTES;
+        self.wait = word(program, self.entry)?;
+        if self.wait == 0 {
+            self.entry = long(program, self.entry + 2)?;
+            self.wait = word(program, self.entry)?;
+        }
+        let mut at = long(program, self.entry + 2)?;
+        while let [kind @ 0..0x80, number] = word(program, at)?.to_be_bytes() {
+            changed.push((kind.into(), number.into(), palette::read(program, at + 2)?));
+            at += 2 + 32;
+        }
+        Ok(changed)
+    }
+}
+
+/// The northern lights of the stage of Cammy (`0x9DA6C` in *Super Street Fighter II*): the lists of how much
+/// each line moves, how many there are, how many lines they have, how far they are from the middle of the
+/// floor, and where they start.
+const AURORA: Table = Table::only_super(0xA_CEFE);
+const AURORA_TURNS: u8 = 64;
+const AURORA_START: u8 = 4;
+const AURORA_LINES: usize = 97;
+const AURORA_HEIGHT: i32 = 120;
+const AURORA_LEFT: i32 = 0x1BC;
+
+/// Changes one of the palettes of the sprites.
+fn dye(all: &mut Vec<(usize, [Rgb; 16])>, number: usize, colors: [Rgb; 16]) {
+    match all.iter_mut().find(|(one, _)| *one == number) {
+        Some((_, old)) => *old = colors,
+        None => all.push((number, colors)),
+    }
+}
+
 /// See [`Prop::other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Other {
@@ -930,6 +1229,8 @@ enum Other {
     Water,
     /// One of the [walkers](crate::fight::Shown::walkers).
     Walker(usize),
+    /// One of the [actors](crate::fight::Shown::actors).
+    Actor(usize),
     /// Who throws the barrels.
     Thrower,
     /// A digit of the board of the barrels.
@@ -978,6 +1279,10 @@ struct Person {
     far: bool,
     /// Drawn even if it is far from the screen.
     always: bool,
+    /// The fight moves it, and which one of [those](crate::fight::Shown::driven) it is.
+    driven: Option<usize>,
+    /// It does not move until somebody wins.
+    waits: bool,
     animation: Animation,
 }
 
@@ -993,6 +1298,9 @@ pub struct Animation {
 }
 
 impl Animation {
+    /// The pose of somebody who is no longer there.
+    pub(crate) const GONE: u32 = u32::MAX;
+
     /// Starts from a pose (`0x4860`).
     pub(crate) fn start(program: &Program, pose: u32) -> Result<Self, DataError> {
         Ok(Self { pose, timer: word(program, pose)?, changed: true })
@@ -1016,6 +1324,11 @@ impl Animation {
         }
         *self = Self::start(program, next)?;
         Ok(())
+    }
+
+    /// Whether another animation goes after this pose.
+    pub(crate) fn is_last(&self, program: &Program) -> Result<bool, DataError> {
+        Ok(word(program, self.pose + 2)? & LAST != 0)
     }
 
     /// What the code looks at in the current pose, without [`LAST`].
@@ -1056,6 +1369,14 @@ pub struct Stage {
     number: u32,
     /// The palettes that change.
     cycles: Vec<Cycle>,
+    flickers: Vec<Flicker>,
+    /// How the lines of the northern lights move, from below, and the number of the next time.
+    aurora: Vec<i32>,
+    aurora_turn: u8,
+    /// The palettes of sprites that it has changed.
+    sprite_colors: Vec<(usize, [Rgb; 16])>,
+    /// See [`Shown::colors_turn`].
+    colors_turn: u8,
     /// The lamps that have been drawn broken.
     broken: [bool; 2],
     camera: (i16, i16),
@@ -1070,6 +1391,10 @@ pub struct Stage {
     /// Steps of the earthquake, and where the sky and the camera were in the last step that it
     /// moved them.
     quake: u8,
+    /// How long it is.
+    quake_steps: u8,
+    /// While it falls.
+    cage: Option<Cage>,
     before_quake: ([i32; 2], i16),
     /// See [`Shown::wreck`].
     wrecked: bool,
@@ -1105,8 +1430,9 @@ impl Stage {
         first_round: bool,
         camera_x: i16,
     ) -> Result<Self, DataError> {
+        let own = number_in(program, number);
         let start =
-            |at| word(program, program.at(STARTS) + 12 * number + at).map(|value| value as i16);
+            |at| word(program, program.at(STARTS) + 12 * own + at).map(|value| value as i16);
         let camera = (start(4)?, start(6)?);
         let layout = layout_of(program, number);
         // The wind already blows while the camera goes from the middle of the stage to its place.
@@ -1134,6 +1460,11 @@ impl Stage {
             cheering: false,
             number,
             cycles: Vec::new(),
+            flickers: Vec::new(),
+            aurora: Vec::new(),
+            aurora_turn: AURORA_START,
+            sprite_colors: Vec::new(),
+            colors_turn: 0,
             broken: [false; 2],
             camera,
             line_camera: camera.0,
@@ -1144,6 +1475,12 @@ impl Stage {
             before: [(0, 0); 3],
             level: camera.1,
             quake: 0,
+            quake_steps: Quake::STEPS,
+            cage: matches!(layout.sky, Sky::Cage(_)).then_some(if first_round {
+                Cage::START
+            } else {
+                Cage::DOWN
+            }),
             before_quake: ([0; 2], 0),
             wrecked: false,
             drums: [None; 3],
@@ -1157,8 +1494,8 @@ impl Stage {
             turn: 0,
             far_shift: 0,
             sky_shift: 0,
-            line_center: word(program, program.at(LINE_CENTERS) + 2 * number)? as i16,
-            line_slope: word(program, program.at(LINE_SLOPES) + 2 * number)? as i16,
+            line_center: word(program, program.at(LINE_CENTERS) + 2 * own)? as i16,
+            line_slope: word(program, program.at(LINE_SLOPES) + 2 * own)? as i16,
         };
         stage.read_objects(program, number)?;
         for i in (0..stage.people.len()).rev() {
@@ -1166,8 +1503,9 @@ impl Stage {
                 continue;
             }
             stage.draw_person(program, i)?;
-            // The time starts to count after the first step, except for those who wait for a lamp.
-            if stage.people[i].lamp.is_none() {
+            // The time starts to count after the first step, except for those who wait for something.
+            let waits_lamp = stage.people[i].lamp.is_some() && !program.is_super();
+            if !waits_lamp && !stage.people[i].waits {
                 stage.people[i].animation.timer += 1;
             }
         }
@@ -1184,12 +1522,13 @@ impl Stage {
         stage.props.clear();
         stage.people.clear();
         stage.cycles.clear();
+        stage.flickers.clear();
         (stage.camera, stage.line_camera, stage.far) = (STILL_AT, STILL_AT.0, STILL_AT);
         Ok(stage)
     }
 
     fn read_objects(&mut self, program: &Program, number: u32) -> Result<(), DataError> {
-        let mut drops = 0;
+        let (mut drops, mut actors, mut driven) = (0, 0, 0);
         for object in placed(program, number)? {
             let Placed { index, position, layer, line, depth, .. } = object;
             let person = |pose, cheering, faster| {
@@ -1203,6 +1542,8 @@ impl Stage {
                     position,
                     far,
                     always,
+                    driven: None,
+                    waits: false,
                     animation,
                 })
             };
@@ -1224,10 +1565,26 @@ impl Stage {
                     let faster = cheering == Cheering::Faster;
                     let mut one = person(entry(program, program.at(poses), index)?, first, faster)?;
                     if poses == STREET_PEOPLE {
+                        if program.is_super() && index == STREET_SELLER {
+                            one.driven = Some(driven);
+                            driven += 1;
+                        }
                         let address = program.at(STREET_ALWAYS) + u32::from(index);
                         one.always = program.u8(address).ok_or(DataError { address })? != 0;
                     }
-                    if poses == CASINO_PEOPLE {
+                    if program.is_super() {
+                        if poses == CROWD && index == 0
+                            || poses == PEOPLE && index == APPEARS
+                            || poses == PLAZA && index == PLAZA_FEEDS
+                        {
+                            one.driven = Some(driven);
+                            driven += 1;
+                            // The fight has their first pose.
+                            one.animation = Animation::default();
+                        }
+                        one.waits = poses == CROWD && CROWD_WAITS.contains(&index);
+                    }
+                    if poses == CASINO_PEOPLE && !program.is_super() {
                         let to = CASINO_MOVES.iter().find(|(who, _)| *who == index);
                         one.moves = to.map(|(_, place)| *place);
                     }
@@ -1242,6 +1599,7 @@ impl Stage {
                     self.people.push(person(program.at(pose), None, false)?)
                 }
                 Kind::Colors => self.cycles.push(Cycle::new(program, index, 2)?),
+                Kind::MoreColors => self.flickers.push(Flicker::new(program, index)?),
                 Kind::Cheerer(pose) => {
                     let pose = program.at(pose);
                     let mut one = person(pose, Some(pose), false)?;
@@ -1250,9 +1608,12 @@ impl Stage {
                 }
                 Kind::Alone(poses) => {
                     let pose = if index == 0 { poses } else { LAST_CROWD };
-                    self.people.push(person(program.at(pose), None, true)?);
+                    // In *Super Street Fighter II* nobody makes them go faster.
+                    self.people.push(person(program.at(pose), None, !program.is_super())?);
                 }
+                Kind::Prop(SCENES) if index == SCENE_OF_COLORS => {}
                 Kind::Prop(_)
+                | Kind::Actor
                 | Kind::Board
                 | Kind::Ship
                 | Kind::Drop
@@ -1264,6 +1625,10 @@ impl Stage {
                             let pose =
                                 Pose::read(program, entry(program, program.at(poses), index)?)?;
                             (pose, Some(Other::Walker(object.flipped.into())))
+                        }
+                        Kind::Actor => (Pose::default(), Some(Other::Actor(actors))),
+                        Kind::Prop(SCENES) if SCENES_IN_FIGHT.contains(&index) => {
+                            (Pose::default(), Some(Other::Actor(actors)))
                         }
                         Kind::Torch(_) => (Pose::read(program, program.at(TORCH))?, None),
                         Kind::Board if index == THROWER.0 => {
@@ -1281,11 +1646,13 @@ impl Stage {
                         Kind::Water => (Pose::default(), Some(Other::Water)),
                         _ => (Pose::default(), None),
                     };
+                    actors += usize::from(matches!(other, Some(Other::Actor(_))));
                     // They fall on the line where they start.
                     let line = if object.kind == Kind::Drop { position.1 as u16 } else { line };
                     let at_random = object.kind == Kind::Prop(THINGS) && index == THING_AT_RANDOM;
                     let drop = (object.kind == Kind::Drop).then_some(drops);
                     drops += usize::from(drop.is_some());
+                    let waits = object.kind == Kind::Prop(SCENES) && index == SCENE_WAITS;
                     self.props.push(Prop {
                         pose,
                         position,
@@ -1303,9 +1670,15 @@ impl Stage {
                         near: true,
                         faces_right: false,
                         blinks: false,
+                        waits,
                         timer: (matches!(object.kind, Kind::Torch(_))
+                            || object.kind == Kind::Prop(SCENES) && other.is_none()
+                            || program.is_super()
+                                && object.kind == Kind::Prop(PROPS)
+                                && index == PROP_MOVES
                             || other == Some(Other::Thrower))
-                        .then(|| pose.duration + 1),
+                        // One that waits does not count the step in which it comes.
+                        .then(|| pose.duration + u16::from(!waits)),
                     });
                 }
                 Kind::Breakable(_) | Kind::Fight => {}
@@ -1354,7 +1727,11 @@ impl Stage {
         quake: bool,
         cheering: bool,
         Shown {
+            sprite_colors,
             performers,
+            driven,
+            actors,
+            colors_turn,
             shifts,
             ship,
             water,
@@ -1381,6 +1758,33 @@ impl Stage {
         for cycle in &mut self.cycles {
             cycle.step(program, self.number, &mut self.palettes)?;
         }
+        if self.number == CAMMY {
+            let first = entry(program, program.at(AURORA), self.aurora_turn)?;
+            let lines = (first..).step_by(2).take(AURORA_LINES);
+            self.aurora =
+                lines.map(|at| word(program, at).map(i32::from)).collect::<Result<_, _>>()?;
+            self.aurora_turn = (self.aurora_turn + 1) % AURORA_TURNS;
+        }
+        for flicker in &mut self.flickers {
+            for (kind, number, colors) in flicker.step(program)? {
+                match kind.checked_sub(1) {
+                    Some(layer) => self.palettes[layer][number] = colors,
+                    None => dye(&mut self.sprite_colors, number, colors),
+                }
+            }
+        }
+        if let Some((number, colors)) = sprite_colors {
+            let address = program.at(SIGN_COLORS) + 32 * u32::from(colors);
+            let colors = palette::read(program, address)?;
+            dye(&mut self.sprite_colors, number.into(), colors);
+        }
+        if let Some(turn) = colors_turn.filter(|&turn| turn != self.colors_turn) {
+            self.colors_turn = turn;
+            for number in 0..16 {
+                self.palettes[1][16 + usize::from(number)] =
+                    palette::stage_layer_one(program, self.number, 1, 16 + (number + turn) % 16)?;
+            }
+        }
         for (at, now) in (program.at(BROKEN_LAMPS)..).step_by(4).zip(broken) {
             let lamp = ((at - program.at(BROKEN_LAMPS)) / 4) as usize;
             if now && !self.broken[lamp] {
@@ -1392,12 +1796,23 @@ impl Stage {
         }
         // The last ones go first, and some share a piece of the drawing.
         for i in (0..self.people.len()).rev() {
-            let Person { cheering, faster, moves, lamp, position, .. } = self.people[i];
+            let Person { cheering, faster, moves, lamp, position, driven: number, waits, .. } =
+                self.people[i];
+            if let Some(animation) = number.and_then(|number| driven.get(number)) {
+                self.people[i].animation = *animation;
+                self.draw_person(program, i)?;
+                continue;
+            }
+            // It sees who wins one step later.
+            if waits && (starts || !self.cheering) {
+                continue;
+            }
             let starts = match lamp {
                 Some(lamp) if noticed[lamp] => {
                     (self.people[i].lamp, self.people[i].cheering) = (None, None);
                     true
                 }
+                Some(_) if program.is_super() => false,
                 Some(_) => continue,
                 None => starts,
             };
@@ -1443,7 +1858,7 @@ impl Stage {
         // They, like the people, are looked for before the camera moves.
         for i in 0..self.props.len() {
             if self.props[i].rises {
-                self.props[i].lift = camera_y / 2;
+                self.props[i].lift = (camera_y + i16::from(program.is_super())) / 2;
             }
             if let Some(Other::Walker(number)) = self.props[i].other
                 && let Some(walker) = walkers.get(number)
@@ -1452,13 +1867,24 @@ impl Stage {
                 self.props[i].position.0 = walker.pixel_x();
                 self.props[i].faces_right = walker.faces_right;
             }
+            if let Some(Other::Actor(number)) = self.props[i].other
+                && let Some(actor) = actors.get(number)
+            {
+                self.props[i].pose = actor.pose;
+                if let Some(at) = actor.position {
+                    self.props[i].position = at;
+                }
+                self.props[i].faces_right = actor.faces_right;
+            }
             if let Some(barrels) = broken_barrels {
                 self.follow_barrels(program, i, barrels)?;
             }
-            let ((x, _), camera) = self.place(&self.props[i]);
-            let near = (-0x40..=0x1C0).contains(&(x - camera.0));
+            let ((x, y), camera) = self.place(&self.props[i]);
+            let near = (-0x40..=0x1C0).contains(&(x - camera.0))
+                && (-0x40..=0x140).contains(&(y - camera.1));
             // The ship and the water, if they are there, are always drawn.
-            if let Some(timer) = &mut self.props[i].timer {
+            let still = self.props[i].waits && !self.cheering;
+            if let Some(timer) = self.props[i].timer.as_mut().filter(|_| !still) {
                 *timer -= 1;
                 if *timer == 0 {
                     let pose = Pose::read(program, self.props[i].pose.next(program)?)?;
@@ -1466,7 +1892,10 @@ impl Stage {
                 }
             }
             let pose = match self.props[i].other {
-                None | Some(Other::Walker(_) | Other::Thrower | Other::Digit(_)) => None,
+                None
+                | Some(Other::Walker(_) | Other::Thrower | Other::Digit(_) | Other::Actor(_)) => {
+                    None
+                }
                 Some(Other::Ship) => Some(ship),
                 Some(Other::Water) => Some(water.and_then(Water::pose)),
             };
@@ -1490,7 +1919,12 @@ impl Stage {
             if self.cheering
                 && let Some(lights) = &mut self.props[i].lights
             {
+                let number = lights.next;
                 lights.step();
+                if program.is_super() && lights.next != number {
+                    let at = program.at(LIGHTS_COLORS) + 32 * SUPER_LIGHTS[number % 4];
+                    dye(&mut self.sprite_colors, LIGHTS_PALETTE, palette::read(program, at)?);
+                }
             }
         }
         let water = water.and_then(Water::drawn);
@@ -1502,6 +1936,14 @@ impl Stage {
                 + u32::from(word(program, program.at(WATER) + u32::from(drawing))?);
             self.draw_tiles(program, position, 1, (at, WATER_SIDES, false))?;
         }
+        let height = ship.map_or(0, |pose| (pose.flags & 0xF) as i16);
+        self.follow(camera, quake, height);
+        Ok(())
+    }
+
+    /// The layers go with the camera. In the stage of Cammy it also happens in the frames of a slow motion without
+    /// a step (`0xC310` in *Super Street Fighter II*). `height` is that of the ship.
+    pub fn follow(&mut self, camera: (i16, i16), quake: bool, height: i16) {
         if camera.0 != self.camera.0 {
             self.goes_right = camera.0 > self.camera.0;
         }
@@ -1512,12 +1954,12 @@ impl Stage {
             self.turns[self.turn] = camera.0;
             self.far_shift =
                 ((self.line_shift(self.layout.far, camera.0) >> 16) - LINE_ORIGIN) as i16;
-            if let Sky::Line(lines) = self.layout.sky {
+            if let Sky::Line(lines) | Sky::Cage(lines) = self.layout.sky {
                 self.sky_shift = ((self.line_shift(lines, camera.0) >> 16) - LINE_ORIGIN) as i16;
             }
         }
         match self.layout.sky {
-            Sky::Line(_) => self.sky.0 = i32::from(camera.0 + self.sky_shift) << 16,
+            Sky::Line(_) | Sky::Cage(_) => self.sky.0 = i32::from(camera.0 + self.sky_shift) << 16,
             Sky::Wind | Sky::Rising(_) if self.calm == 0 => {
                 self.sky.0 = self.sky.0.wrapping_add(WIND);
                 if let Sky::Rising(end) = self.layout.sky
@@ -1530,10 +1972,18 @@ impl Stage {
             }
             Sky::Wind | Sky::Rising(_) | Sky::Still => {}
         }
+        if self.cage.as_mut().is_some_and(Cage::falls) {
+            if self.cage.take().is_some_and(|cage| cage.speed < Cage::LOWEST) {
+                self.quake_steps = Quake::CAGE_STEPS;
+            }
+            self.sky.1 = i32::from(self.level) << 16;
+        }
         self.raise_sky(camera.1, quake);
+        if let Some(cage) = &self.cage {
+            self.sky.1 = cage.height;
+        }
         self.calm = self.calm.saturating_sub(1);
         self.turn = (self.turn + 1) % self.turns.len();
-        let height = ship.map_or(0, |pose| (pose.flags & 0xF) as i16);
         // The original moves the layer when the ground does, and does not look at the ship then.
         let far_y = if self.is_shaken() && self.layout.far_rise.is_none() {
             self.far.1 + if self.layout.shakes.1 { Quake::HEIGHT } else { 0 }
@@ -1542,9 +1992,9 @@ impl Stage {
         } else {
             camera.1 - height
         };
-        self.far = (camera.0 + self.far_shift, far_y);
+        let far_x = if self.layout.far_is_still { self.far.0 } else { camera.0 + self.far_shift };
+        self.far = (far_x, far_y);
         self.load_columns();
-        Ok(())
     }
 
     /// The original has room for less than a stage, and writes again a column that is far from the
@@ -1624,7 +2074,7 @@ impl Stage {
         layer: usize,
         (mut at, (columns, rows), own_attributes): (u32, (u16, u16), bool),
     ) -> Result<(), DataError> {
-        let codes = [SKY_CODES, NEAR_CODES, FAR_CODES][layer];
+        let codes = if program.is_super() { 0 } else { [SKY_CODES, NEAR_CODES, FAR_CODES][layer] };
         let layer = &mut self.layers[layer];
         // In the layers, y grows downwards.
         let column = position.0 as u16 as usize / layer.side();
@@ -1701,7 +2151,12 @@ impl Stage {
         list: &mut Vec<Drawn>,
     ) -> Result<(), DataError> {
         // Around the barrels, only the digits wait.
-        let waits = self.number != BARRELS || matches!(prop.other, Some(Other::Digit(_)));
+        let waits = match prop.other {
+            Some(Other::Digit(_)) => true,
+            // The signs of the casino do not.
+            Some(Other::Actor(_)) if self.number == BALROG => false,
+            _ => self.number != BARRELS,
+        };
         if self.hidden == 0 || !waits {
             let (at, camera) = self.place(prop);
             let sprite = Sprite::read(program, prop.pose.sprite)?;
@@ -1711,9 +2166,12 @@ impl Stage {
                 Some(Other::Digit(_)) => Some(DIGIT_PALETTE),
                 _ => None,
             };
+            // In *Super Street Fighter II* what changes are the colors.
+            let lights = prop.lights.filter(|_| !program.is_super());
+            let lights = lights.and_then(|lights| lights.palette);
             let placement = Placement {
                 wide,
-                palette: prop.lights.and_then(|lights| lights.palette).or(second),
+                palette: lights.or(second),
                 flip: prop.faces_right.into(),
                 ..Placement::screen(at, camera)
             };
@@ -1751,15 +2209,18 @@ impl Stage {
 
     /// Whether the earthquake has the ground out of its place.
     fn is_shaken(&self) -> bool {
-        self.quake > 2 && self.quake <= Quake::STEPS && self.quake % 2 == 1
+        self.quake > 2 && self.quake <= self.quake_steps && self.quake % 2 == 1
     }
 
     /// The sky goes up less than the camera, or the same (`0x83932`). An earthquake (`0x1DB56`)
     /// moves the camera in one of every two steps, and then puts back what it moved. When it
     /// starts and when it ends it does so without need, and the sky loses its fraction.
     fn raise_sky(&mut self, camera_y: i16, quake: bool) {
+        if !quake && self.quake > 0 {
+            self.quake_steps = Quake::STEPS;
+        }
         self.quake = if quake { self.quake + 1 } else { 0 };
-        let last = Quake::STEPS + 1;
+        let last = self.quake_steps + 1;
         let raised = self.is_shaken();
         if self.quake == 1 || raised {
             self.before_quake = ([self.sky.1 >> 16, self.far_height >> 16], self.level);
@@ -1821,7 +2282,11 @@ impl Stage {
     /// Color of a pixel of the screen, without the sprites. `None` where nothing is drawn. The
     /// columns out of the screen are those of a wider view.
     pub fn pixel(&self, graphics: &[u8], x: i32, y: usize) -> Option<Rgb> {
-        let mut behind = self.layout.order.iter().rev().skip(self.layout.covers.into());
+        let order = match self.layout.split {
+            Some((first, Split::Aurora(order))) if y >= first => order,
+            _ => self.layout.order,
+        };
+        let mut behind = order.iter().rev().skip(self.layout.covers.into());
         behind.find_map(|&layer| self.layer_pixel(graphics, layer, x, y))
     }
 
@@ -1837,9 +2302,24 @@ impl Stage {
     /// Heights are measured from different places in each layer (`0x1736`).
     fn layer_pixel(&self, graphics: &[u8], layer: usize, x: i32, y: usize) -> Option<Rgb> {
         let row = (y + SCREEN_ORIGIN.1) as i32;
-        let (column, row) = match layer {
-            0 => (self.sky.0 >> 16, 0x100 - (self.sky.1 >> 16) + row),
-            1 => {
+        let split = self.layout.split.filter(|(first, _)| y >= *first).map(|(_, split)| split);
+        let (column, row) = match (layer, split) {
+            (0, Some(Split::SkyAsFar(lower))) => {
+                (self.far.0.into(), 0x100 - i32::from(self.far.1) + lower + row)
+            }
+            (0, Some(Split::SkyAsWall)) => {
+                let (x, y) = self.camera;
+                let shift = self.line(FLOOR_MIDDLE - WALL);
+                (i32::from(x) + shift, 0x100 - i32::from(y) + row)
+            }
+            (0, _) => (self.sky.0 >> 16, 0x100 - (self.sky.1 >> 16) + row),
+            (1, None) if matches!(self.layout.split, Some((_, Split::Aurora(_)))) => {
+                let above = FLOOR_MIDDLE - 1 - 0x300 - row - AURORA_HEIGHT;
+                let wave = usize::try_from(above).ok().and_then(|above| self.aurora.get(above));
+                let still = || self.line(0x300 - i32::from(self.camera.1) + row) + LINE_ORIGIN;
+                (AURORA_LEFT + wave.copied().unwrap_or_else(still), 0x300 + row)
+            }
+            (1, _) => {
                 let line = 0x300 - i32::from(self.camera.1) + row;
                 (i32::from(self.camera.0) + self.line(line), line)
             }
@@ -1863,6 +2343,11 @@ impl Stage {
         self.line_camera = lines.turns[(lines.turn + 2) % 4];
     }
 
+    /// The palettes of the sprites that the stage has changed, by their numbers.
+    pub fn sprite_colors(&self) -> &[(usize, [Rgb; 16])] {
+        &self.sprite_colors
+    }
+
     /// See [`State`].
     pub fn state(&self) -> State {
         State {
@@ -1872,6 +2357,7 @@ impl Stage {
             people: (self.people.iter().map(|person| &person.animation))
                 // As the original has them in memory.
                 .chain(self.performers.iter().rev().map(|one| &one.animation))
+                .filter(|animation| animation.pose != Animation::GONE)
                 .map(|animation| (animation.pose, animation.timer))
                 .collect(),
         }
@@ -1880,7 +2366,7 @@ impl Stage {
 
 /// Number of a page of a layer. Each one has two rows of four.
 fn page(program: &Program, number: u32, layer: usize, index: usize) -> Result<u32, DataError> {
-    let list = long(program, program.at(PAGES[layer]) + 4 * number)?;
+    let list = long(program, program.at(PAGES[layer]) + 4 * number_in(program, number))?;
     word(program, list + 2 * index as u32).map(u32::from)
 }
 
@@ -1894,6 +2380,12 @@ fn sky(program: &Program, number: u32) -> Result<TileLayer, DataError> {
         let block = (column % 32 / 4 * 8 + row % 32 / 4) as u32;
         let block = u32::from(word(program, program.at(SKY_PAGES) + 0x80 * page + 2 * block)?);
         let tile = (column % 4 * 4 + row % 4) as u32;
+        if program.is_super() {
+            // Here the attributes are a whole word.
+            let address = program.at(SKY_BLOCKS) + 4 * (16 * block + tile);
+            let attributes = word(program, address + 2)?;
+            return Ok(Tile { code: word(program, address)?, attributes });
+        }
         let address = program.at(SKY_BLOCKS) + SKY_BLOCK_BYTES * block + 3 * tile;
         let raw = program.bytes::<3>(address).ok_or(DataError { address })?;
         Ok(Tile { code: u16::from_be_bytes([raw[0], raw[1]]), attributes: raw[2].into() })
@@ -2257,5 +2749,87 @@ mod tests {
             stage.step(&program, (x, 0), false, false, Shown::default()).unwrap();
         }
         assert_eq!(person(&mut stage).code, 0);
+    }
+
+    #[test]
+    fn super_has_its_stages_in_another_order() {
+        let (old, new) = (Program::new(vec![]), Program::super_game(vec![]));
+        let numbers = [VEGA, 12, 14, CAMMY, DEE_JAY];
+        assert_eq!(numbers.map(|number| number_in(&old, number)), numbers);
+        assert_eq!(numbers.map(|number| number_in(&new, number)), [VEGA, 16, 18, 12, 15]);
+    }
+
+    #[test]
+    fn super_counts_the_places_that_the_things_of_a_stage_take() {
+        let mut data = vec![0; 0x10_0000];
+        let list = Program::super_game(vec![]).at(OBJECTS) as usize & 0xFF_FFFF;
+        data[list + 4 * 12..][..4].copy_from_slice(&0x4000_u32.to_be_bytes());
+        // Three of them, and one is only colors.
+        data[0x4001] = 2;
+        for (number, kind) in [8, 0xA, 8].into_iter().enumerate() {
+            data[0x4002 + OBJECT_BYTES as usize * number] = kind;
+        }
+        assert_eq!(places(&Program::super_game(data), CAMMY), 2);
+    }
+
+    #[test]
+    fn some_palettes_flicker_together() {
+        const LISTS: usize = 0x9_8F4A;
+        let mut data = vec![0; 0x10_0000];
+        let mut put = |at: usize, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[at + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        put(LISTS, &[0x10]);
+        let again = [(LISTS + 0x10) as u32 >> 16, (LISTS + 0x10) as u32 & 0xFFFF].map(|w| w as u16);
+        put(LISTS + 0x10, &[2, 0, 0x5000, 1, 0, 0x6000, 0, again[0], again[1]]);
+        // The first palettes are of the sprites, and the others of the second layer.
+        put(0x5000, &[0x001C, 0x0F00]);
+        put(0x5000 + 34, &[0xFF00]);
+        put(0x6000, &[0x0203, 0x000F]);
+        put(0x6000 + 34, &[0xFF00]);
+        let program = Program::super_game(data);
+        let mut flicker = Flicker::new(&program, 0).unwrap();
+        let mut step = || {
+            let all = flicker.step(&program).unwrap();
+            all.into_iter()
+                .map(|(kind, number, colors)| (kind, number, colors[0]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(step(), []);
+        assert_eq!(step(), [(2, 3, [0, 0, 255])]);
+        // It starts again, and then it has all its steps.
+        assert_eq!(step(), [(0, 0x1C, [255, 0, 0])]);
+        assert_eq!(step(), []);
+        assert_eq!(step(), [(2, 3, [0, 0, 255])]);
+    }
+
+    #[test]
+    fn the_cage_waits_and_then_falls_faster_and_faster() {
+        let mut cage = Cage::START;
+        for _ in 0..30 {
+            assert!(!cage.falls());
+        }
+        assert_eq!(cage.height, 0x100 << 16);
+        assert!(!cage.falls());
+        let first = cage.height;
+        assert!(!cage.falls());
+        assert_eq!(cage.height - first, 2 * (first - (0x100 << 16)));
+        let steps = 3 + (0..200).take_while(|_| !cage.falls()).count();
+        // 0x30 << 8, added more times each step, up to 0x100 pixels.
+        assert_eq!(steps, 52);
+    }
+
+    #[test]
+    fn the_cage_is_down_in_the_other_rounds() {
+        let mut cage = Cage::DOWN;
+        let steps = (0..200).take_while(|_| !cage.falls()).count();
+        assert_eq!((steps, cage.height >= Cage::LOWEST), (usize::from(CALM), true));
+        // Unlike the one that falls, it does not shake the ground.
+        assert!(cage.speed >= Cage::LOWEST);
+        let mut falling = Cage::START;
+        while !falling.falls() {}
+        assert!(falling.speed < Cage::LOWEST);
     }
 }

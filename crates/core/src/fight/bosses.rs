@@ -361,6 +361,8 @@ mod tests {
                 camera: &Camera { ..fight.camera },
                 clock: clock as u8,
                 shaking: false,
+                cheering: false,
+                is_over: false,
                 in_bath: false,
             };
             fight.effects.step(0..u8::MAX, &around, (&mut fight.rng, &mut fight.sounds)).unwrap();

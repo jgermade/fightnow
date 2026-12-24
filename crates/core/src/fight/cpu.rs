@@ -187,7 +187,7 @@ impl Fighter {
         self.choose_tier(world)?;
         self.cpu.has_reacted = false;
         if let State::Defeated(phase) = self.state {
-            return self.advance_defeat(world, phase);
+            return self.advance_defeat(world, opponent, phase);
         }
         if world.waiting {
             if self.pose != Default::default() {
@@ -380,12 +380,12 @@ impl Fighter {
         Ok(())
     }
 
-    fn finish_act(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
+    fn finish_act(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         if matches!(self.state, State::Defeated(_)) {
             return Ok(());
         }
         self.forget_stun();
-        self.settle(world, opponent.character.index)
+        self.settle(world, opponent)
     }
 
     /// Which guard it shows when a hit is blocked, against each kind of attack (`0x2B62E`).

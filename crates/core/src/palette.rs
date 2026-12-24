@@ -3,6 +3,7 @@
 use crate::{
     DataError,
     rom::{Program, Table},
+    stage::number_in,
 };
 use alloc::vec::Vec;
 
@@ -72,7 +73,7 @@ pub(crate) fn of_character(character: u32) -> (Table, u32) {
 
 /// Where the palettes of a layer are.
 pub(crate) fn layer_address(program: &Program, stage: u32, layer: usize) -> u32 {
-    program.at(LAYER_PALETTES[layer]) + 0x400 * stage
+    program.at(LAYER_PALETTES[layer]) + 0x400 * number_in(program, stage)
 }
 
 /// The 32 palettes of one of the three scroll layers of a stage.
@@ -119,7 +120,9 @@ pub(crate) fn screen(
     for (index, palette) in common.iter_mut().enumerate() {
         *palette = common_sprite_palette(program, index as u8)?.map(decode_color);
     }
-    let first = program.at(STAGE_SPRITE_PALETTES) + 0x200 * number;
+    // In *Super Street Fighter II* the common ones are again with those of each stage.
+    let size = if program.is_super() { 0x400 } else { 0x200 };
+    let first = program.at(STAGE_SPRITE_PALETTES) + size * number;
     for (palette, address) in own.iter_mut().zip((first..).step_by(32)) {
         *palette = read(program, address)?;
     }
@@ -128,6 +131,7 @@ pub(crate) fn screen(
 
 /// All the palettes of the sprites in a stage.
 pub fn sprites(program: &Program, stage: u32) -> Result<[[Rgb; 16]; SPRITE_PALETTES], DataError> {
+    let stage = number_in(program, stage);
     let mut palettes = screen(program, stage)?;
     let address = program.at(SHADOW_COLORS) + 2 * stage;
     let shadow = program.u16(address).ok_or(DataError { address })?;
@@ -173,5 +177,14 @@ mod tests {
         let palettes = sprites(&Program::new(data), 1).unwrap();
         assert_eq!((palettes[0][0], palettes[17][0]), ([255, 0, 0], [0, 0, 255]));
         assert_eq!((palettes[10][0], palettes[10][1]), ([136, 68, 0], [0, 0, 0]));
+    }
+
+    #[test]
+    fn in_super_each_stage_has_the_common_palettes_too() {
+        let mut data = alloc::vec![0; 0xB_0000];
+        data[0xA_2A6E..][..2].copy_from_slice(&[0x0F, 0x00]);
+        data[0xA_2A6E + 0x400 * 12 + 0x200..][..2].copy_from_slice(&[0x00, 0x0F]);
+        let palettes = sprites(&Program::super_game(data), crate::stage::CAMMY).unwrap();
+        assert_eq!((palettes[0][0], palettes[16][0]), ([255, 0, 0], [0, 0, 255]));
     }
 }

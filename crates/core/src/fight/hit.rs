@@ -198,6 +198,9 @@ pub(super) fn test(
         return Ok(None);
     };
     victim.hit_by = effect.id;
+    if program.is_super() {
+        victim.count_hit(program, &effect)?;
+    }
     if victim.cpu.plays {
         victim.tally.hit();
     }
@@ -269,7 +272,7 @@ pub(super) fn test_projectile(
     victim.hit_to_right = projectile.faces_right;
     (victim.hit_from_far, victim.bumped) = (true, false);
     let (owner, to_right) = (projectile.owner.into(), projectile.faces_right);
-    let spark = Effect::spark(projectile.spark(), owner, strike.at, to_right);
+    let spark = Effect::spark(projectile.hit_spark(), owner, strike.at, to_right);
     Ok(Some(Hit {
         spark,
         scratch: None,

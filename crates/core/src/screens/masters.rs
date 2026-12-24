@@ -232,5 +232,5 @@ fn sentence(program: &Program, address: u32) -> Result<Sprite, DataError> {
     }
     let offset = (word(program, address + 6)? as i16, word(program, address + 8)? as i16);
     let count = parts.len() as u16;
-    Ok(Sprite { offset, attributes: word(program, address + 2)?, parts, count })
+    Ok(Sprite { offset, attributes: word(program, address + 2)?, parts, count, is_super: false })
 }

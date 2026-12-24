@@ -424,6 +424,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
                     walkers: &walkers,
                     broken,
                     noticed,
+                    ..Shown::default()
                 },
             )?;
         }

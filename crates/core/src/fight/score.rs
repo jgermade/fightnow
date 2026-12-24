@@ -23,7 +23,12 @@ const MAXIMUM: u32 = 9_999_999;
 pub(crate) fn points(program: &Program, entry: u32) -> Result<u32, DataError> {
     let address = program.at(POINTS) + u32::from(word(program, program.at(POINTS) + entry)?) - 4;
     let digits = program.u32(address).ok_or(DataError { address })?;
-    Ok((0..8).rev().fold(0, |number, digit| 10 * number + (digits >> (4 * digit) & 0xF)))
+    Ok(decimal(digits))
+}
+
+/// A number written in decimal digits.
+pub(crate) fn decimal(digits: u32) -> u32 {
+    (0..8).rev().fold(0, |number, digit| 10 * number + (digits >> (4 * digit) & 0xF))
 }
 
 /// Points of an attack, by its entry of the table of damage, and if it has other ones as the last hit.
