@@ -44,6 +44,8 @@ pub(super) const CLOSE_LOW_KICK: [u16; 3] = [0x32, 0x3C, 0x33];
 
 /// Horizontal speed of a slide, by strength, and what it loses in each step.
 const SLIDE_SPEED: [i32; 3] = [0xA_0000, 0xC_0000, 0xE_0000];
+/// In *Super Street Fighter II* the computer shows the slide twice (`0x86CD0`).
+const SHOWS_AGAIN: u8 = 0xFF;
 const SLIDE_BRAKE: i32 = 0x1_0000;
 /// How high he has to be for a drill, in *Champion Edition*. There it needs the stick down.
 const DRILL_HEIGHT: i16 = 0x48;
@@ -410,12 +412,24 @@ impl Fighter {
             if !self.cpu.plays {
                 world.sounds.push(orders::SWING + u16::from(self.strength));
             }
-            return self.show(world.program, Action::CrouchKick, self.variant);
+            self.show(world.program, Action::CrouchKick, self.variant)?;
+            if !self.cpu.plays || !world.program.is_super() {
+                return Ok(());
+            }
+            self.dhalsim.phase = SHOWS_AGAIN;
+            return self.advance_pose(world.program);
         }
         match self.dhalsim.phase {
+            SHOWS_AGAIN => {
+                self.dhalsim.phase = 0;
+                return self.show(world.program, Action::CrouchKick, self.variant);
+            }
             0 => {
                 if self.pose_mark() != 0 {
                     self.dhalsim.phase = 1;
+                    if self.cpu.plays && world.program.is_super() {
+                        return Ok(());
+                    }
                 }
             }
             1 => {
@@ -471,9 +485,19 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
-    /// He has just landed from it. Only in *Champion Edition* he stops then.
+    /// He has just landed from it. Only in *Champion Edition* he stops then. In *Super Street Fighter II* there
+    /// are others who do not end when they land: the dive of Hawk, and the throws in the air of some.
     pub(super) fn rests_after_drill(&self, program: &Program) -> bool {
-        program.is_champion() && self.character.style == Style::Dhalsim && self.hop > 0
+        let style = self.character.style;
+        let still = match self.state {
+            State::Special { kind: Special::CondorDive, .. } => true,
+            State::Attack { kind: Attack::AirThrow(_), .. } => {
+                matches!(style, Style::Zangief | Style::Cammy)
+            }
+            _ => false,
+        };
+        program.is_champion() && style == Style::Dhalsim && self.hop > 0
+            || program.is_super() && still
     }
 
     /// Hits the head of the opponent until they get away (`0x2D788`).
@@ -488,7 +512,10 @@ impl Fighter {
             self.start_hold(world)?;
             self.numbered.efforts.0 += HOLD_EFFORT;
             self.numbered.hold = HOLD_STEPS;
-            return self.show_entry(world.program, action, self.variant).map(drop);
+            self.show_entry(world.program, action, self.variant)?;
+            if !self.cpu.plays || !world.program.is_super() {
+                return Ok(());
+            }
         }
         if !self.keeps_holding(world, opponent)? {
             self.drop_held(world, opponent);
@@ -526,7 +553,10 @@ impl Fighter {
             self.faces_right = !to_right;
             opponent.faces_right = !self.faces_right;
             let action = hold_action(program);
-            return self.show_entry(program, action, self.variant).map(drop);
+            self.show_entry(program, action, self.variant)?;
+            if !self.cpu.plays || !program.is_super() {
+                return Ok(());
+            }
         }
         if self.dhalsim.phase == 0 {
             if self.pose_mark() != 0 {
@@ -613,10 +643,12 @@ impl Fighter {
         if self.special_timer > 0 {
             return Ok(false);
         }
-        let first = FIRST_POSE[wins] >> (world.rng.next() % 32) & 1 != 0;
-        // *Super Street Fighter II* has them the other way round.
+        // *Super Street Fighter II* has them the other way round, except in a bonus stage, and
+        // looks at a smaller number.
         let new = world.program.is_super();
-        self.variant = u8::from(first == new);
+        let number = world.rng.next() % if new { 16 } else { 32 };
+        let first = FIRST_POSE[wins] >> number & 1 != 0;
+        self.variant = u8::from(first == (new && wins < 2));
         self.dhalsim.floating = 0;
         self.dhalsim.celebrates = true;
         if world.program.is_champion() && !new {

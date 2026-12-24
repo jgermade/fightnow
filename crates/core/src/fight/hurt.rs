@@ -628,7 +628,7 @@ impl Fighter {
         if matches!(self.impact.reaction, reaction::GUARD | reaction::GUARD_LOW) {
             // The stick can change how the player guards.
             let action = if self.cpu.plays {
-                self.choose_guard(opponent)
+                self.choose_guard(program, opponent)
             } else if world.down() {
                 Some(Action::GuardLowHit)
             } else {

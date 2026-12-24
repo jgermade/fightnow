@@ -39,7 +39,7 @@ pub(in crate::fight) struct Teleport {
     to_right: bool,
     phase: Phase,
     /// Which of the places.
-    place: u8,
+    pub(in crate::fight) place: u8,
     /// Where the opponent was when he left.
     around: i16,
     away: u8,
@@ -225,7 +225,11 @@ impl Fighter {
             Phase::Comes => {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
-                    return self.start_standing(world, opponent);
+                    return if self.cpu.plays {
+                        self.end_as_computer(world, opponent)
+                    } else {
+                        self.start_standing(world, opponent)
+                    };
                 }
                 Ok(())
             }

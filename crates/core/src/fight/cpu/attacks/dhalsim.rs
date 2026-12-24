@@ -82,7 +82,7 @@ impl Fighter {
     }
 
     /// Whether the attack is one of the crouched kicks that slide.
-    fn slides(&self) -> bool {
+    pub(super) fn slides(&self) -> bool {
         let crouching = matches!(self.state, State::Attack { kind: Attack::Crouching, .. });
         crouching && self.kick && !matches!(self.variant, 0 | 2)
     }

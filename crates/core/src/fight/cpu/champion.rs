@@ -6,12 +6,13 @@
 
 use super::{
     Fighter, World, byte, draw, follow, long,
+    revised::{LONG_GUARD_STEPS, has_steps},
     script::{MAX_ORDERS, Mode, Order, Progress, Read, Reader, control, table},
     sight::Attention,
 };
 use crate::{
     DataError,
-    fight::{State, fighter::Style, word},
+    fight::{State, fighter::Style, revised::by_game, word},
     rom::{Program, Table},
 };
 
@@ -29,12 +30,17 @@ const CHANCE_AREAS: Table = Table::champion(0x3_CE96);
 const SAVING: u64 = 0xE000_FF07;
 /// Those that come from a projectile.
 const FROM_PROJECTILES: u64 = 0xE000_2007;
+/// The same in *Super Street Fighter II*.
+const SUPER_SAVING: u64 = 0xCC5E_FFFF_FE00_FF07;
+const SUPER_FROM_PROJECTILES: u64 = 0x001E_2004_E000_2007;
 /// Steps to wait after leaving something.
 const REST: u8 = 0x1E;
 /// The room between somebody and the height at which they are waited for.
 const WAIT_HEIGHT: u16 = 0x28;
 /// The kind of attack that needs the threat to go on.
 const LASTING_THREAT: u8 = 0x10;
+/// Another one in *Super Street Fighter II*.
+const STRIDE_THREAT: u8 = 4;
 
 /// Which chances there are. Scripts turn them on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,16 +58,20 @@ impl Chance {
 /// The chances that it looks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Chances {
-    enabled: [bool; 16],
+    pub(super) enabled: [bool; 16],
+    /// Those of its scripts for waiting, while it follows others. Only in *Super Street Fighter II*.
+    pub(super) saved: [bool; 16],
     /// Steps left before looking for each one again.
-    rests: [u8; 16],
+    pub(super) rests: [u8; 16],
     /// The one that there is now.
     seen: Option<u8>,
     /// The one that it follows, and whether it does it although the chance is gone.
     current: u8,
-    lasts: bool,
+    pub(super) lasts: bool,
     /// It has already taken one in this step.
     taken: bool,
+    /// One of its scripts ended in this step, so it does not take another one.
+    blocked: bool,
 }
 
 /// How a script comes to an end or gives way to another one.
@@ -95,6 +105,10 @@ fn skip_to(reader: &mut Reader, program: &Program, end: u8) -> Result<(), DataEr
             return Ok(());
         }
         let values = match (order(read), read) {
+            (Some((Order::Guard, _)), _) => {
+                let first = reader.read(program)?;
+                usize::from(program.is_super() && has_steps(Order::Guard, first))
+            }
             (Some((_, values)), _) => values,
             (_, control::IF) => 1 + usize::from(reader.read(program)? == 8),
             (_, control::IF_FAR_OR_LOW) => 2,
@@ -109,6 +123,14 @@ fn skip_to(reader: &mut Reader, program: &Program, end: u8) -> Result<(), DataEr
                 | control::IF_LOW
                 | control::IGNORE_HITS,
             ) => 1,
+
+            (_, control::ENABLE) if program.is_super() => 2,
+            (_, control::ENABLE_ALL | control::LAST_LONGER | control::IF_HOLDS)
+                if program.is_super() =>
+            {
+                1
+            }
+            (_, control::START..=control::CHAIN) if program.is_super() => 0,
             (_, control::UNTOUCHABLE..control::ENABLE) => 0,
             _ => return Err(reader.error()),
         };
@@ -126,7 +148,7 @@ impl Fighter {
         opponent: &Fighter,
     ) -> Result<(), DataError> {
         self.cpu.untouchable = false;
-        self.cpu.chances.taken = false;
+        (self.cpu.chances.taken, self.cpu.chances.blocked) = (false, false);
         self.watch_or_rest(world, opponent)?;
         self.look_for_chances(world, opponent)?;
         self.look(world, opponent)
@@ -191,9 +213,10 @@ impl Fighter {
     }
 
     /// Whether it changes its mind because of what it sees (`0x3BFA4`, `0x3C256`).
-    pub(super) fn choose_turn(&mut self) -> Option<Turn> {
+    pub(super) fn choose_turn(&mut self, is_super: bool) -> Option<Turn> {
         let cpu = &mut self.cpu;
-        if !cpu.has_reacted && !cpu.chances.taken {
+        let blocked = if is_super { cpu.chances.blocked } else { cpu.has_reacted };
+        if !blocked && !cpu.chances.taken {
             if let Some(seen) = cpu.chances.seen {
                 if !cpu.script.takes_chance || seen != cpu.chances.current {
                     (cpu.chances.taken, cpu.chances.current) = (true, seen);
@@ -212,7 +235,7 @@ impl Fighter {
             seen.then_some(Turn::React)
         } else if !cpu.script.lasts && !seen {
             Some(Turn::Back)
-        } else if sight != cpu.script.threat {
+        } else if sight != cpu.script.threat && (seen || !is_super) {
             cpu.has_reacted = true;
             Some(Turn::React)
         } else {
@@ -223,6 +246,9 @@ impl Fighter {
     /// Does it, in this same step (`0x3C07C`, `0x3C2AE`).
     pub(super) fn change_mind(&mut self, world: &mut World, turn: Turn) -> Result<(), DataError> {
         self.cpu.thinks_again = true;
+        if turn != Turn::Back {
+            self.leave_own_scripts(world.program);
+        }
         match turn {
             Turn::Back => return self.end_detour(world),
             Turn::Chance => self.choose_for_chance(world)?,
@@ -238,6 +264,16 @@ impl Fighter {
         (self.cpu.plan.crouches, self.cpu.plan.air_attack) = (false, false);
         self.cpu.script.reload();
         Ok(())
+    }
+
+    /// The chances of the scripts for waiting are for them only (`0x6FBA2`).
+    fn leave_own_scripts(&mut self, program: &Program) {
+        if !program.is_super() {
+        } else if self.cpu.script.has_detour() || self.cpu.script.mode == Mode::Attacking {
+            self.cpu.chances.restore();
+        } else {
+            self.cpu.chances.save();
+        }
     }
 
     /// (`0x3C7C8`)
@@ -260,7 +296,7 @@ impl Fighter {
         let table = long(program, program.at(REACTIONS) + 4 * u32::from(self.character.index))?;
         let list = long(program, table + 4 * u32::from(threat))?;
         let mut rows = list;
-        if is_one_of(threat, SAVING) {
+        if is_one_of(threat, by_game(program, SAVING, SUPER_SAVING)) {
             let which = u32::from(world.rng.next() % 16);
             let limit = byte(program, program.at(table::SAVING_HEALTH) + which)?;
             if self.health <= limit.into() {
@@ -278,6 +314,9 @@ impl Fighter {
         let script = &mut self.cpu.script;
         (script.is_reacting, script.takes_chance) = (false, false);
         script.reload();
+        if world.program.is_super() {
+            self.cpu.chances.restore();
+        }
         self.cpu.plan.is_busy = false;
         self.cpu.plan.stop();
         self.read_own_scripts(world)
@@ -326,10 +365,18 @@ impl Fighter {
         if again {
             return Ok(());
         } else if self.cpu.script.has_detour() {
-            return self.end_detour(world);
+            let goes_on = world.program.is_super()
+                && self.cpu.script.is_reacting
+                && self.cpu.has_guarded
+                && self.cpu.script.lasts;
+            return if goes_on { Ok(()) } else { self.end_detour(world) };
         }
+        let is_attacking = self.cpu.script.mode == Mode::Attacking;
         let attacks = match after >> 4 {
             0 => {
+                if world.program.is_super() && is_attacking {
+                    self.cpu.chances.restore();
+                }
                 self.cpu.script.restart();
                 return Ok(());
             }
@@ -338,11 +385,15 @@ impl Fighter {
             _ => self.is_lucky(world, world.program.at(table::LUCKY_CHANGES))?,
         };
         if attacks {
+            if !is_attacking {
+                self.leave_own_scripts(world.program);
+            }
             self.cpu.script.mode = Mode::Attacking;
             return self.start_own_scripts(world);
         }
-        if self.cpu.script.mode == Mode::Attacking {
+        if is_attacking {
             self.cpu.sight.stop_waiting();
+            self.leave_own_scripts(world.program);
             self.cpu.script.mode = Mode::Waiting;
             self.cpu.script.restart();
             return self.watch_or_rest(world, opponent);
@@ -362,7 +413,8 @@ impl Fighter {
             return Ok(false);
         }
         let cpu = &mut self.cpu;
-        if cpu.has_reacted
+        let blocked = if world.program.is_super() { cpu.chances.blocked } else { cpu.has_reacted };
+        if blocked
             || cpu.chances.taken
             || cpu.script.takes_chance && cpu.chances.current == chance.0
         {
@@ -403,7 +455,8 @@ impl Fighter {
             self.cpu.plan.is_busy = false;
         }
         let ended = self.cpu.script.is_reacting
-            && self.cpu.script.threat == LASTING_THREAT
+            && (self.cpu.script.threat == LASTING_THREAT
+                || world.program.is_super() && self.cpu.script.threat == STRIDE_THREAT)
             && !self.cpu.sight.is_threatened;
         Ok(!ended && !matches!(self.read_own(world, opponent)?, Read::End))
     }
@@ -412,6 +465,9 @@ impl Fighter {
     fn read_own(&mut self, world: &mut World, opponent: &Fighter) -> Result<Read, DataError> {
         let program = world.program;
         self.cpu.untouchable = false;
+        if program.is_super() {
+            self.cpu.plan.jumps_on_wall = false;
+        }
         if self.cpu.script.tier != self.cpu.tier {
             self.read_own_scripts(world)?;
         }
@@ -423,10 +479,21 @@ impl Fighter {
             }
             if let Some((order, count)) = order(read) {
                 self.load(program, order, count)?;
+                if program.is_super() && has_steps(order, self.cpu.script.values[0]) {
+                    self.cpu.script.values[1] = self.cpu.script.reader().read(program)?;
+                }
                 return Ok(Read::Order);
+            } else if program.is_super() && read > control::ENABLE {
+                if self.obey_revised(world, opponent, read)? {
+                    return Ok(Read::Order);
+                }
+                continue;
             } else if !(control::START..=control::ENABLE).contains(&read) {
                 return Err(self.cpu.script.reader().error());
             } else if self.cpu.script.has_detour() && super::script::is_only_for_scripts(read) {
+                if program.is_super() && self.cpu.script.takes_chance {
+                    (self.cpu.chances.taken, self.cpu.chances.blocked) = (false, true);
+                }
                 return Ok(Read::End);
             }
             self.obey(world, opponent, read)?;
@@ -477,6 +544,9 @@ impl Fighter {
             control::ENABLE => {
                 let chance = usize::from(self.cpu.script.reader().read(program)? % 16);
                 self.cpu.chances.enabled[chance] = self.cpu.script.reader().read(program)? != 0;
+                if program.is_super() && !self.cpu.chances.enabled[chance] {
+                    self.cpu.chances.rests[chance] = 0;
+                }
             }
             control::IF_DIZZY
             | control::IF_FAR
@@ -498,6 +568,7 @@ impl Fighter {
 
     /// (`0x3CA66`)
     fn start_own_attack(&mut self, world: &mut World) -> Result<(), DataError> {
+        self.leave_own_scripts(world.program);
         self.cpu.script.mode = Mode::Attacking;
         self.start_own_scripts(world)
     }
@@ -507,6 +578,7 @@ impl Fighter {
         self.cpu.script.readers[0].next = 1;
         if self.cpu.script.mode == Mode::Attacking {
             self.cpu.sight.stop_waiting();
+            self.leave_own_scripts(world.program);
             self.cpu.script.mode = Mode::Waiting;
             self.watch_or_rest(world, opponent)?;
         }
@@ -561,8 +633,13 @@ impl Fighter {
             Order::Approach => self.come_near(world, opponent),
             Order::Attack if self.cpu.script.phase == 0 && self.lacks_projectile(world) => {
                 let script = &mut self.cpu.script;
-                script.values = [script.values[1], 0, script.values[2], script.values[3]];
+                script.values = [script.values[1], script.values[1], 0, script.values[3]];
                 self.order_attack(opponent)
+            }
+            Order::Attack | Order::Kick
+                if self.cpu.script.phase != 0 && world.program.is_super() =>
+            {
+                self.follow_attack(world, opponent)
             }
             Order::Guard => self.guard_for(world, opponent),
             _ => self.follow_order(world, opponent),
@@ -573,6 +650,7 @@ impl Fighter {
     fn lacks_projectile(&self, world: &World) -> bool {
         let first = self.cpu.script.values[0];
         let needs = match self.character.style {
+            _ if world.program.is_super() => first >= 0x50 && self.needs_projectile(first & 0xF),
             Style::Ryu | Style::Guile => first == 0x50,
             Style::Dhalsim => first >= 0x50,
             Style::Sagat => (0x50..0x54).contains(&first),
@@ -588,6 +666,8 @@ impl Fighter {
         const HEIGHT: u8 = 4;
         const DISTANCE: u8 = 6;
         const RECOVERY: u8 = 8;
+        const EXACT: u8 = 0xC;
+        const NEAR_PROJECTILE: u8 = 0xE;
         let program = world.program;
         let [kind, first, second, _] = self.cpu.script.values;
         if self.cpu.script.phase == 0 {
@@ -607,7 +687,12 @@ impl Fighter {
                         draw(program, world.rng, program.at(table::DISTANCE_WAITS))?;
                 }
                 PROJECTILE | RECOVERY => {}
+                EXACT if program.is_super() => self.cpu.plan.steps = first,
                 _ => {
+                    if program.is_super() && kind != NEAR_PROJECTILE {
+                        self.cpu.plan.steps =
+                            draw(program, world.rng, program.at(table::DISTANCE_WAITS))?;
+                    }
                     (self.cpu.plan.distance, self.cpu.plan.height) = (first.into(), second.into());
                 }
             }
@@ -623,10 +708,19 @@ impl Fighter {
         };
         let ended = match kind {
             STEPS => count(),
+            EXACT if program.is_super() => count(),
+            NEAR_PROJECTILE if program.is_super() => {
+                world.projectiles.of(opponent.player).is_none_or(|projectile| {
+                    (projectile.pixel_x() - self.pixel_x()).unsigned_abs() < limit
+                })
+            }
             PROJECTILE => world.projectiles.of(self.player).is_none(),
             HEIGHT => !opponent.airborne || low,
             DISTANCE => distance < limit || count(),
-            RECOVERY => opponent.pose.boxes[..4] != [0; 4],
+            RECOVERY => {
+                let last = if program.is_super() { 3 } else { 4 };
+                opponent.pose.boxes[..last].iter().any(|&index| index != 0)
+            }
             _ => count() || distance < limit && low,
         };
         Ok(self.pounce_or(if ended { Progress::Done } else { Progress::Going }))
@@ -678,7 +772,7 @@ impl Fighter {
             self.cpu.plan.gap = if value & 0x80 != 0 { -gap } else { gap };
         }
         if *world.hold > 0 {
-            world.contact.face(self, opponent);
+            world.contact.face(world.program, self, opponent);
         }
         self.aim(opponent);
         let to_right = self.target_at_right();
@@ -710,10 +804,19 @@ impl Fighter {
             plan.guards = true;
             plan.guards_long = value & 0x80 != 0 && !short;
             (plan.guards_low, plan.starts_low) = (kind != HIGH, kind == LOW);
+            let says_steps = world.program.is_super() && matches!(value, 0xC1 | 0xC2);
+            plan.guards_long &= !says_steps;
             plan.guard_steps = if short {
                 2
+            } else if says_steps {
+                self.cpu.script.values[1]
             } else {
-                draw(world.program, world.rng, world.program.at(table::GUARD_STEPS))?
+                let list = if world.program.is_super() && plan.guards_long {
+                    LONG_GUARD_STEPS
+                } else {
+                    table::GUARD_STEPS
+                };
+                draw(world.program, world.rng, world.program.at(list))?
             };
             if !self.keeps_guarding(world, opponent) {
                 self.cpu.plan.guards = false;
@@ -729,8 +832,9 @@ impl Fighter {
     }
 
     /// Whether the kind of attack to which it reacts is a projectile.
-    pub(super) fn reacts_to_projectile(&self) -> bool {
-        self.cpu.script.is_reacting && is_one_of(self.cpu.script.threat, FROM_PROJECTILES)
+    pub(super) fn reacts_to_projectile(&self, program: &Program) -> bool {
+        let kinds = by_game(program, FROM_PROJECTILES, SUPER_FROM_PROJECTILES);
+        self.cpu.script.is_reacting && is_one_of(self.cpu.script.threat, kinds)
     }
 
     /// Advances one step, as many times as it changes its mind (`0x3A622`).
@@ -785,29 +889,29 @@ mod tests {
     #[test]
     fn a_reaction_ends_when_the_threat_does() {
         let mut fighter = threatened();
-        assert_eq!(fighter.choose_turn(), Some(Turn::React));
+        assert_eq!(fighter.choose_turn(false), Some(Turn::React));
         // Only once in each step.
-        assert_eq!(fighter.choose_turn(), None);
+        assert_eq!(fighter.choose_turn(false), None);
         fighter.cpu.has_reacted = false;
         (fighter.cpu.script.is_reacting, fighter.cpu.script.threat) = (true, 5);
-        assert_eq!(fighter.choose_turn(), None);
+        assert_eq!(fighter.choose_turn(false), None);
         fighter.cpu.sight.is_threatened = false;
-        assert_eq!(fighter.choose_turn(), Some(Turn::Back));
+        assert_eq!(fighter.choose_turn(false), Some(Turn::Back));
         fighter.cpu.script.lasts = true;
-        assert_eq!(fighter.choose_turn(), None);
+        assert_eq!(fighter.choose_turn(false), None);
     }
 
     #[test]
     fn a_chance_comes_before_a_threat() {
         let mut fighter = threatened();
         fighter.cpu.chances.seen = Some(Chance::NEAR.0);
-        assert_eq!(fighter.choose_turn(), Some(Turn::Chance));
+        assert_eq!(fighter.choose_turn(false), Some(Turn::Chance));
         fighter.cpu.script.takes_chance = true;
         fighter.cpu.chances.taken = false;
         // The same one does not start again, so the threat is what matters.
-        assert_eq!(fighter.choose_turn(), Some(Turn::React));
+        assert_eq!(fighter.choose_turn(false), Some(Turn::React));
         (fighter.cpu.has_reacted, fighter.cpu.chances.seen) = (false, None);
-        assert_eq!(fighter.choose_turn(), Some(Turn::Back));
+        assert_eq!(fighter.choose_turn(false), Some(Turn::Back));
     }
 
     #[test]

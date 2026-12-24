@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// Steps before she attacks again after jumping on somebody.
-const STOMP_WAIT: u8 = 0x23;
+pub(in crate::fight::cpu) const STOMP_WAIT: u8 = 0x23;
 
 impl Fighter {
     pub(super) fn chun_li_cpu(

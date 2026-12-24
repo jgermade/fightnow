@@ -266,6 +266,14 @@ impl Fight {
         self.rank = Some(rank);
     }
 
+    /// Tells the computer how the last round went, in a fight that did not go through it.
+    #[doc(hidden)]
+    pub fn remember_last_round(&mut self, round: u8) {
+        for (fighter, wins) in self.fighters.iter_mut().zip(self.wins) {
+            fighter.cpu.remember(round, wins > 0);
+        }
+    }
+
     /// See [`Rank`]. There is none if two people play.
     pub fn rank(&self) -> Option<Rank> {
         self.rank

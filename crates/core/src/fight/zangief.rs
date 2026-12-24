@@ -109,7 +109,7 @@ pub(super) struct Zangief {
     pub(super) timer: u8,
     /// The pose of the suplex waits for the floor.
     pub(super) waits: bool,
-    dust_wait: u8,
+    pub(in crate::fight) dust_wait: u8,
 }
 
 /// The turn of the stick for the piledriver. It does not need the diagonals.

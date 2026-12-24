@@ -24,6 +24,8 @@ const KICK: u16 = 0x44;
 const CROUCHING_KICK: u16 = 0x48;
 const AIR_PUNCH: u16 = 0x4A;
 const AIR_KICK: u16 = 0x4C;
+const MARACAS: (u16, u16) = (0x1B5, 0x1B7);
+const DEE_JAY_SPEAKS: u16 = 0x1FD;
 const VICTORY: u16 = 0x40;
 /// Poses after winning one and two rounds: which of 16 random numbers choose the second one.
 const SECOND_POSE: [u16; 2] = [0x1044, 0xEFBB];
@@ -196,6 +198,19 @@ impl Fighter {
         world: &mut World,
     ) -> Result<(), DataError> {
         if self.character.style != Style::Cammy {
+            if self.character.style == Style::DeeJay {
+                // His maracas, and what he says at the end, for which he draws a number that
+                // changes nothing (`0x8223A`).
+                match self.pose_mark() {
+                    0 => {}
+                    1 => world.sounds.push(MARACAS.0),
+                    2 => world.sounds.push(MARACAS.1),
+                    _ => {
+                        world.rng.next();
+                        world.sounds.push(DEE_JAY_SPEAKS);
+                    }
+                }
+            }
             if self.pose_mark() != 0 && self.character.style != Style::Hawk {
                 self.forget_mark();
             }

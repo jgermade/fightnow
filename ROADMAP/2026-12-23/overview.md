@@ -181,7 +181,9 @@ to close it is open decision 5.)
 - [ ] Decrypt it with a key, for the sets that bring that instead.
 - [ ] QSound: the sound chip of the board, which is not that of CPS1.
 - [ ] Separate what is common to the games from what is only of the first one.
-- [ ] What the game changes and adds, compared with MAME as in the first one.
+- [x] What the game changes and adds in the fights: characters, stages, board and computer, compared
+  with MAME as in the first one.
+- [ ] The same for its screens, the bonus stages and the endings.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.

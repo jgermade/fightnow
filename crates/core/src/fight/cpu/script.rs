@@ -85,6 +85,12 @@ pub(super) mod control {
     /// Only in *Champion Edition*, as the next one, which turns a chance on or off.
     pub const IF_FAR_OR_LOW: u8 = 0xBA;
     pub const ENABLE: u8 = 0xBE;
+    /// These are only in *Super Street Fighter II*.
+    pub const ENABLE_ALL: u8 = 0xC0;
+    pub const LAST_LONGER: u8 = 0xC2;
+    pub const IF_HOLDS: u8 = 0xC4;
+    pub const IF_ATTACK_HOLDS: u8 = 0xC6;
+    pub const CHAIN: u8 = 0xC8;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -752,6 +758,7 @@ impl Fighter {
         }
         script.mode = Mode::Attacking;
         script.readers[1].next = 1;
+        self.cpu.chances.save();
         self.cpu.sight.stop_waiting();
         Progress::Done
     }
@@ -875,7 +882,7 @@ impl Fighter {
             self.cpu.plan.gap = if value & 0x80 != 0 { -gap } else { gap };
         }
         if *world.hold > 0 {
-            world.contact.face(self, opponent);
+            world.contact.face(world.program, self, opponent);
         }
         let gap = opponent.character.half_width + self.cpu.plan.gap;
         self.cpu.plan.target =
@@ -940,7 +947,7 @@ impl Fighter {
         let [first, second, third, fourth] = self.cpu.script.values;
         let plan = &mut self.cpu.plan;
         plan.attacks = true;
-        if !is_reacting && plan.copies_crouch {
+        if !is_reacting && !self.cpu.follow_up.is_ready() && plan.copies_crouch {
             plan.crouches = opponent.pose.crouched;
         }
         let kick = self.cpu.script.order == Order::Kick;
@@ -1005,7 +1012,7 @@ impl Fighter {
     pub(super) fn keeps_guarding(&mut self, world: &World, opponent: &Fighter) -> bool {
         if !self.cpu.plan.guards_long {
             let from_projectile = if world.program.is_champion() {
-                self.reacts_to_projectile()
+                self.reacts_to_projectile(world.program)
             } else {
                 is_one_of(self.cpu.script.threat, FROM_PROJECTILES)
             };

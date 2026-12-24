@@ -54,6 +54,8 @@ const LAST_PUNCH: u8 = 12;
 const MAX_OUT_ACTION: u16 = 0x52;
 const MAX_OUT_STEPS: u8 = 37;
 const SLIDE: (i16, i16) = (0x700, 0x80);
+/// Part of that of the computer.
+const SHOWS_SLIDE: u8 = 3;
 
 /// The punches of the machine gun.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -229,8 +231,13 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         match self.revised.own.phase {
-            0 => {
-                self.next_own_part();
+            0 if self.cpu.plays => {
+                // The computer only makes the sound, and shows it in the next step.
+                self.revised.own.phase = SHOWS_SLIDE;
+                Ok(())
+            }
+            0 | SHOWS_SLIDE => {
+                self.revised.own.phase = 1;
                 let (speed, brake) = SLIDE;
                 self.velocity.0 = self.towards(speed);
                 self.deceleration.0 = self.towards(brake);
@@ -268,7 +275,7 @@ impl Fighter {
             self.turn_with_opponent(world, false);
             let action = if self.kick { KICK } else { PUNCH };
             self.show_entry(program, action, self.variant)?;
-            if !self.kick {
+            if !self.kick || self.cpu.plays {
                 return Ok(());
             }
         }

@@ -18,6 +18,8 @@ use crate::{DataError, sound::orders};
 pub(super) const AREA: Area = [-32, 53, 32, 16];
 /// How many steps can pass from the end of the charge to the opposite direction, one of 32.
 const RELEASE_WAITS: Table = Table(0x3_1596);
+/// The first hit of a hug in *Super Street Fighter II* (`0x7328A`).
+const SUPER_HUG_DAMAGE: u8 = 6;
 /// How many presses the slaps need. The electricity needs one more.
 const PRESSES: u8 = 4;
 /// Steps that each press of the punches counts.
@@ -41,8 +43,8 @@ const HEADBUTT_STEPS: [u8; 2] = [10, 40];
 const WEAK_HEADBUTT: u8 = 9;
 pub(super) const ROLL_SOUND: u16 = 0x6D;
 pub(super) const HEADBUTT_SOUND: u16 = 0x6C;
-const ELECTRICITY_SOUND: u16 = 0x87;
-const ELECTRICITY_SOUND_STEPS: u8 = 8;
+pub(super) const ELECTRICITY_SOUND: u16 = 0x87;
+pub(super) const ELECTRICITY_SOUND_STEPS: u8 = 8;
 /// How much Honda can move while he slaps, ahead and back.
 const SLAP_SPEEDS: (i32, i32) = (0x1_2000, 0xC000);
 
@@ -206,6 +208,11 @@ impl Fighter {
         Ok(starts)
     }
 
+    /// Whether Honda throws with him over the opponent, and does not hold them.
+    pub(super) fn is_oicho(&self) -> bool {
+        self.variant == OICHO && !self.kick
+    }
+
     /// Advances an attack (`0x3F126`, `0x3E5D0`).
     pub(super) fn advance_reworked_attack(
         &mut self,
@@ -219,7 +226,7 @@ impl Fighter {
             (Attack::Throw(phase), _) if self.is_blanka() => {
                 return self.advance_new_bite(world, opponent, phase, started);
             }
-            (Attack::Throw(phase), false) if self.variant == OICHO => {
+            (Attack::Throw(phase), false) if self.is_oicho() => {
                 return self.advance_new_oicho(world, opponent, phase, started);
             }
             (Attack::Throw(_), _) => return self.advance_new_hug(world, opponent, started),
@@ -323,7 +330,10 @@ impl Fighter {
         } else {
             let (x, y) = if self.pose_mark() == 2 { HUG_SPARK } else { KNEE_SPARK };
             let spark = (2, (self.mirrored(x), y), SLAP_SOUND);
-            let damage = self.kit().hold_damage;
+            let mut damage = self.kit().hold_damage;
+            if world.program.is_super() {
+                damage[0] = SUPER_HUG_DAMAGE;
+            }
             if self.pose_mark() == 0 || !self.hurt_held(world, opponent, spark, damage)? {
                 return self.advance_pose(world.program);
             }
@@ -351,7 +361,11 @@ impl Fighter {
         }
         match (kind, self.is_blanka()) {
             (Special::Rush, true) => self.advance_new_roll(world, opponent),
+            (Special::Rush, false) if self.cpu.plays && world.program.is_super() => {
+                self.revised_headbutt_cpu(world, opponent)
+            }
             (Special::Rush, false) => self.advance_new_headbutt(world, opponent),
+            _ if self.cpu.plays && world.program.is_super() => self.rapid_cpu(world, opponent),
             _ => self.advance_rapid(world, opponent),
         }
     }

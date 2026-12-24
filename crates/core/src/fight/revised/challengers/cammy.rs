@@ -106,6 +106,10 @@ impl Fighter {
                 self.move_in_air();
                 if self.touches_ground() {
                     self.land_with_sound(world);
+                    if self.cpu.plays {
+                        self.next_own_part();
+                        return Ok(());
+                    }
                     return self.next_own_pose(world);
                 }
             }
@@ -130,6 +134,9 @@ impl Fighter {
                 if self.pose_mark() == 0 {
                     self.next_own_part();
                     self.jump_with(DRILLS[strength]);
+                    if self.cpu.plays {
+                        return Ok(());
+                    }
                 }
             }
             2 => {

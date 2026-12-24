@@ -36,6 +36,10 @@ const BUTTON_WAIT: u8 = 12;
 const REKKA: u16 = 0x52;
 /// Speed of each punch, and what it loses. The three are the same.
 const REKKA_SPEEDS: [(i16, i16); 3] = [(0x380, 0x18), (0x500, 0x20), (0x700, 0x30)];
+/// The original looks for those of the computer in the wrong places of its lists, and so are its distances
+/// (`0x8B9E6`).
+const COMPUTER_REKKA_SPEEDS: [(i16, i16); 3] = [(0x380, 0x18), (0x380, 0x18), (0x680, 0x2C)];
+const COMPUTER_REKKA_REACH: [[u16; 4]; 3] = [[16, 20, 12, 0], [12, 0, 16, 20], [16, 20, 12, 0]];
 /// How far he goes until each of the parts of a punch, by strength: for the first two and the third.
 const REKKA_REACH: [[[u16; 4]; 2]; 3] = [
     [[16, 20, 12, 0], [16, 16, 16, 12]],
@@ -174,7 +178,8 @@ impl Fighter {
     fn throw_fist(&mut self) {
         let own = &mut self.revised.own;
         (own.step, own.fists.gone) = (0, 0);
-        let (speed, brake) = REKKA_SPEEDS[usize::from(own.strength)];
+        let speeds = if self.cpu.plays { &COMPUTER_REKKA_SPEEDS } else { &REKKA_SPEEDS };
+        let (speed, brake) = speeds[usize::from(own.strength)];
         self.velocity.0 = self.towards(speed);
         self.deceleration.0 = self.towards(brake);
     }
@@ -214,7 +219,12 @@ impl Fighter {
         }
         let own = self.revised.own;
         let is_last = own.fists.done == 2;
-        let reach = REKKA_REACH[usize::from(own.strength)][usize::from(is_last)];
+        let strength = usize::from(own.strength);
+        let reach = if self.cpu.plays {
+            COMPUTER_REKKA_REACH[strength]
+        } else {
+            REKKA_REACH[strength][usize::from(is_last)]
+        };
         let step = own.step;
         match step {
             0 | 1 => {
@@ -226,7 +236,7 @@ impl Fighter {
                     self.advance_pose(program)?;
                 }
             }
-            2 if !is_last && world.outcome.is_none() && own.fists.follows => {
+            2 if !is_last && world.outcome.is_none() && self.has_next_fist() => {
                 return self.throw_next_fist(world);
             }
             2 => {
@@ -253,7 +263,7 @@ impl Fighter {
             }
             3 => {
                 let follows = own.fists.follows && world.outcome.is_none();
-                if self.pose_mark() == 0 && follows {
+                if self.pose_mark() == 0 && follows && !self.cpu.plays {
                     return self.throw_next_fist(world);
                 }
                 return self.end_own(world, opponent);
@@ -274,6 +284,21 @@ impl Fighter {
         }
         self.raise_dust_with_fist(world);
         Ok(())
+    }
+
+    /// The computer decides all of them when it starts (`0x8B7FC`).
+    fn has_next_fist(&mut self) -> bool {
+        let (steps, combination) = self.cpu.asked_punches();
+        let fists = &mut self.revised.own.fists;
+        if self.cpu.plays {
+            let (needs, strength) = match fists.done {
+                0 => (1, combination >> 4),
+                _ => (3, combination & 0xF),
+            };
+            fists.follows = steps & needs == needs;
+            fists.strength = if strength < 3 { strength } else { 0 };
+        }
+        fists.follows
     }
 
     fn throw_next_fist(&mut self, world: &mut World) -> Result<(), DataError> {
@@ -332,7 +357,9 @@ impl Fighter {
                 if self.velocity.1 <= 0 && self.pose_mark() != 0 {
                     self.next_own_part();
                     self.move_in_air();
-                    return self.show_entry(program, FLAME, 3 + strength).map(drop);
+                    // The computer always shows the first one.
+                    let variant = 3 + if self.cpu.plays { 0 } else { strength };
+                    return self.show_entry(program, FLAME, variant).map(drop);
                 }
                 if self.towards(self.velocity.0) <= 0 {
                     (self.velocity.0, self.deceleration.0) = (0, 0);

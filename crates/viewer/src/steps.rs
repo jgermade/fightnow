@@ -283,7 +283,7 @@ fn differences(
     }
     for player in 0..2 {
         let name = |field| format!("p{}_projectile_{field}", player + 1);
-        let mut projectiles = fight.projectiles();
+        let mut projectiles = fight.projectiles().filter(|one| one.is_flying());
         let ours = projectiles.find(|projectile| projectile.owner == player);
         let pose = ours.map_or(0, |ours| ours.pose.address);
         check(name("pose"), pose.into(), row.hex(&name("pose"))?.into());
@@ -538,7 +538,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut board = String::new();
     let mut steps = 0;
     let mut times = [0; DOING.len()];
-    let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
+    let (mut wins, mut rounds, mut late) = ([0; 2], 0_u8, 0);
     let (mut is_bonus, mut has_ended) = (false, false);
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
@@ -591,7 +591,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                             break;
                         }
                         if let Some(stage) = stage.as_mut().filter(|_| ours.goes_on(program)) {
-                            stage.follow((ours.camera.x, ours.camera.y), ours.has_quake(), 0);
+                            stage.wait((ours.camera.x, ours.camera.y));
                             if let Some(hud) = &hud {
                                 let new = Scene::new(program, ours, stage, hud);
                                 scene = Some(new.map_err(|e| at(e.to_string()))?);
@@ -605,8 +605,8 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                         ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
                     let expected = row.text("sounds").map_err(at)?;
                     // *Super Street Fighter II* does not say these yet.
+                    found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
                     if !program.is_super() {
-                        found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
                         found.extend(bonus_difference(ours, &row).map_err(at)?);
                     }
                     if !program.is_super() && sounds.join(" ") != expected {
@@ -649,6 +649,8 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                         let new = rank.map_or(new, Ok).map_err(|e| at(e.to_string()))?;
                         if !is_show {
                             fight.play_alone(new, skill.set);
+                            fight.remember_last_round(rounds - 1);
+                            fight.remember_last_round(rounds - 1);
                         }
                     }
                     if let Some(found) = rank_difference(fight.rank(), &row).map_err(at)? {
@@ -701,6 +703,9 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             eprintln!("{:#?}", fight.fighters[1].computer_state());
         }
         fight.step(program, inputs).map_err(|e| at(e.to_string()))?;
+        if std::env::var("FN_CPU").is_ok_and(|f| row.text("frame") == Ok(f.as_str())) {
+            eprintln!("{:#?}", fight.fighters[1].computer_state());
+        }
         if let Some(stage) = &mut stage {
             let camera = (fight.camera.x, fight.camera.y);
             stage

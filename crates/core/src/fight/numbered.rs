@@ -530,7 +530,11 @@ impl Fighter {
         if self.numbered.hold == 0 || world.outcome.is_some() {
             return Ok(false);
         }
-        self.numbered.efforts.0 -= if opponent.cpu.plays {
+        // In *Super Street Fighter II* the computer waits until it hurts.
+        let waits = world.program.is_super() && !self.numbered.has_hurt;
+        self.numbered.efforts.0 -= if opponent.cpu.plays && waits {
+            0
+        } else if opponent.cpu.plays {
             opponent.draw_hold_effort(world, false)?.into()
         } else {
             effort(opponent.last_input, world.opponent_pressed)

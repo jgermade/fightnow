@@ -8,7 +8,7 @@ mod dhalsim;
 mod moves;
 mod zangief;
 
-pub(super) use {dhalsim::Teleport, zangief::Grapple};
+pub(super) use {blows::throw_area, dhalsim::Teleport, zangief::Grapple};
 
 use super::{
     Attack, Effect, Fighter, KEN, Special, State, ThrowPhase, World,
@@ -64,7 +64,7 @@ const THROW: u8 = 6;
 /// The only low kick of Dhalsim that does not slide.
 const NEAR_LOW_KICK: u8 = 2;
 /// Variant of the weak kick of Cammy when she repeats it from far.
-const FAR_AGAIN: u8 = 7;
+pub(super) const FAR_AGAIN: u8 = 7;
 /// The usual one, as an entry of the table of damage.
 pub(super) const THROW_DAMAGE: u8 = 11;
 /// The throw of Ken with a kick is a roll: how it moves.
@@ -128,6 +128,8 @@ pub(super) struct Revised {
     fireball: u8,
     /// The hurricane kick started in the air.
     pub in_air: bool,
+    /// Where the slaps of the computer go, in parts of a pixel.
+    pub drift: i32,
     /// It does not turn any more.
     spent: bool,
     /// Blanka is landing from a roll, and which number of steps he takes.
@@ -275,6 +277,12 @@ impl Fighter {
         if self.animation_ended() {
             return self.end_revised(world, opponent);
         }
+        if self.cpu.plays {
+            if self.repeat_as_computer(world, opponent, kind)? {
+                return Ok(());
+            }
+            return self.advance_pose(world.program);
+        }
         let button = input::attack(self.kick, self.strength);
         let repeat = self.revised.repeat;
         if mark == 0 || !repeat.allowed || world.buttons.pressed & button == 0 {
@@ -360,6 +368,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if self.cpu.plays {
+            return self.end_as_computer(world, opponent);
+        }
         if self.pose.crouched {
             return self.stay_down(world, opponent);
         }
@@ -574,7 +585,8 @@ impl Fighter {
         }
         self.advance_pose(program)?;
         let turn = world.clock.wrapping_add(self.player).is_multiple_of(4);
-        if burns && phase != SpecialPhase::Land && turn {
+        // The computer burns also once on the ground.
+        if burns && (phase != SpecialPhase::Land || self.cpu.plays) && turn {
             world.effects.push(Effect::flame(self));
         }
         Ok(())
@@ -624,6 +636,10 @@ impl Fighter {
                 if self.touches_ground() {
                     world.rng.next();
                     self.throw_wait = THROW_WAIT;
+                    if self.cpu.plays && self.ends_as_computer(program) {
+                        self.airborne = false;
+                        return self.start_standing(world, opponent);
+                    }
                     return self.finish_on_feet(world, opponent);
                 }
             }
@@ -633,7 +649,13 @@ impl Fighter {
 
     /// How many times it turns.
     fn turns(&self) -> u8 {
-        self.special_strength + if self.is_ken() { 2 } else { 0 }
+        let strength = self.special_strength;
+        match (self.is_ken(), self.cpu.plays && !self.revised.in_air) {
+            (false, _) => strength,
+            (true, false) => 2 + strength,
+            // The kicks of the computer from the ground turn more.
+            (true, true) => 2 + 2 * strength,
+        }
     }
 
     /// Moves and then changes the speed (`0x72A2E`). A jump does the opposite.

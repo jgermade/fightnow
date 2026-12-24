@@ -5,12 +5,13 @@ mod balrog;
 mod bison;
 mod blanka;
 pub(in crate::fight) mod bosses;
-mod chun_li;
+pub(super) mod chun_li;
 pub(super) mod combination;
 mod dhalsim;
 mod guile;
 mod honda;
 mod numbered;
+mod revised;
 mod reworked;
 mod ryu;
 mod sagat;
@@ -37,6 +38,9 @@ impl Fighter {
         kind: Attack,
         started: bool,
     ) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.revised_cpu(world, opponent, kind, started);
+        }
         if world.program.is_champion() && !started && self.hitstop > 0 {
             // Something hit it in the step in which it chose to attack. Bison looks at it in each special move, and two
             // others start theirs in the last step of the pause.
@@ -105,6 +109,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.revised_cpu_in_air(world, opponent);
+        }
         let is_new = world.program.is_champion();
         match self.character.style {
             Style::Balrog if is_new => self.new_balrog_in_air(world),
@@ -178,6 +185,9 @@ impl Fighter {
         self.forget_attack();
         if !self.cpu.plays {
             return self.land_on_feet(world, opponent);
+        }
+        if self.ends_as_computer(world.program) {
+            self.cpu.stop_jumping();
         }
         self.prepare_landing(world, opponent)?;
         self.move_cpu(world, opponent)

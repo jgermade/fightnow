@@ -289,7 +289,9 @@ impl Fighter {
 
     /// Chooses the side to which he throws who he has held in the dive (`0x462FE`).
     pub(in crate::fight) fn aim_dive_throw(&mut self, world: &World) {
-        self.faces_right = if world.sideways() {
+        self.faces_right = if self.cpu.plays && world.program.is_super() {
+            !self.cpu.throws_to_right()
+        } else if world.sideways() {
             world.buttons.held & input::LEFT == 0
         } else {
             (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2

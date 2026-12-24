@@ -165,6 +165,11 @@ impl Projectile {
         self.phase == Phase::Flying
     }
 
+    /// It is still seen, but it cannot hit anybody.
+    pub fn is_fading(&self) -> bool {
+        self.fades && self.phase == Phase::Ending
+    }
+
     /// It flies, or it has just ended.
     pub fn has_flown(&self) -> bool {
         matches!(self.phase, Phase::Flying | Phase::Ending)
@@ -295,7 +300,8 @@ impl Projectile {
         if matches!(self.shot, Shot::Changing { .. }) {
             self.change(program)?;
         } else if self.shot == Shot::Kikoken && self.runs_out(program)? {
-            self.look(camera);
+            // It is not seen in the step when it starts to fade.
+            self.visible = false;
             return Ok(());
         }
         self.animate(program)?;

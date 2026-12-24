@@ -26,6 +26,10 @@ impl Fighter {
         } else {
             State::Regret(VictoryPhase::Start)
         };
+        if self.cpu.plays && world.program.is_super() {
+            // The original forgets here that it was in the air (`0x6DEA8`).
+            (self.airborne, self.boss.was_airborne) = (false, false);
+        }
         self.show(world.program, Action::Won, 0)?;
         Ok(true)
     }

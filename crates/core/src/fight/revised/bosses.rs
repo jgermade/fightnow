@@ -29,6 +29,8 @@ use crate::{
 };
 
 const CHARGE: u8 = 60;
+/// The computer has just shown a slide of Vega, and shows it again.
+const SHOWS_AGAIN: u8 = 0xFF;
 const BISON_CHARGES: [ChargedMove; 3] = [
     charged(0, CHARGE, Table::encrypted(0x7_9C6C), false, Special::PsychoCrusher),
     charged(1, 78, Table::encrypted(0x7_9DC8), true, Special::ScissorKick),
@@ -88,6 +90,7 @@ const BUFFALO: u16 = 0x54;
 const BUFFALO_LEAPS: [Leap; 3] =
     [[0x680, 0x58, 0xC00, 0x120], [0x800, 0, 0xC00, 0x158], [0xA80, 0, 0xC00, 0x120]];
 const BUFFALO_FALL: Leap = [0, 0, 0, 0x70];
+const COMPUTER_BUFFALO_FALL: Leap = [0, 0, 0, 0x48];
 
 const TIGER: u16 = 0x4A;
 const TIGER_STEPS: u8 = 38;
@@ -130,6 +133,9 @@ const DIVE_ACTION: u16 = 0x58;
 const EDGE_ACTION: u16 = 0x50;
 const SCREEN: i16 = 0x180;
 const EDGE_HEIGHT: i16 = 0x80;
+const COMPUTER_EDGE_HEIGHT: i16 = 0x90;
+/// How near the computer uses the claw.
+const CLAW_REACH: (u16, u16) = (0x40, 0x80);
 const EDGE_TIME: i32 = 20;
 const EDGE_LOWEST: i16 = 0x40;
 const DIVE_TIME: i32 = 40;
@@ -280,7 +286,16 @@ impl Fighter {
         opponent: &mut Fighter,
         started: bool,
     ) -> Result<(), DataError> {
-        if !started {
+        if !started && self.cpu.plays {
+            // It shows it twice (`0x88FEA`).
+            self.boss.phase = SHOWS_AGAIN;
+            return self.show_entry(world.program, SLIDE, self.variant).map(drop);
+        }
+        let again = self.boss.phase == SHOWS_AGAIN;
+        if again {
+            self.boss.phase = 0;
+        }
+        if !started || again {
             let (speed, brake) = SLIDE_SPEED;
             self.velocity = (self.towards(speed), 0);
             self.deceleration = (self.towards(brake), 0);
@@ -365,7 +380,13 @@ impl Fighter {
             self.hitstop -= 1;
             // Vega remembers that he has touched somebody, and Bison goes on right then.
             self.boss.special = self.character.style == Style::Vega;
-            let waits = self.character.style != Style::Bison || kind == Special::DevilReverse;
+            // Only after a scissor kick if the computer plays with him.
+            let goes_on = if self.cpu.plays {
+                kind == Special::ScissorKick
+            } else {
+                kind != Special::DevilReverse
+            };
+            let waits = self.character.style != Style::Bison || !goes_on;
             if waits || self.hitstop > 0 {
                 return Ok(());
             }
@@ -391,7 +412,7 @@ impl Fighter {
             }
             Special::ShortFlip => self.advance_short_flip(world, opponent, starts),
             _ if starts => {
-                self.attacking = false;
+                self.attacking = self.cpu.plays;
                 self.start_flip(world, opponent)
             }
             _ => self.flip_attack(world, opponent),
@@ -422,6 +443,13 @@ impl Fighter {
         self.towards(self.velocity.0) >= 0
     }
 
+    /// The next cloud comes at once. That of the computer goes on with the wait it had.
+    fn restart_dust(&mut self) {
+        if !self.cpu.plays {
+            self.boss.dust = 0;
+        }
+    }
+
     /// `0x7C460`
     fn advance_revised_rush(
         &mut self,
@@ -434,7 +462,7 @@ impl Fighter {
             self.velocity = (self.towards(RUSH.0), 0);
             self.deceleration = (0, 0);
             self.boss.start = self.pixel_x();
-            self.boss.dust = 0;
+            self.restart_dust();
             world.sounds.push(orders::SWING + 2);
             self.show_entry(world.program, RUSHES[usize::from(uppercut)], self.strength)?;
             self.move_in_air();
@@ -446,17 +474,26 @@ impl Fighter {
                 && gone < RUSH_REACH[usize::from(self.strength)]
                 && world.distance as u16 > RUSH_NEAR;
             if goes_on {
-                self.advance_unmarked(world)?;
+                // That of the computer does not move the arms.
+                if !self.cpu.plays {
+                    self.advance_unmarked(world)?;
+                }
                 self.raise_dust(world);
                 self.move_in_air();
                 return Ok(());
             }
             self.boss.phase = 1;
             self.deceleration.0 = self.towards(RUSH.1);
+            if self.cpu.plays {
+                self.raise_dust(world);
+            }
             self.move_in_air();
         } else {
             let goes_on = if self.faces_right { self.velocity.0 >= 0 } else { self.velocity.0 < 0 };
             if goes_on {
+                if self.cpu.plays {
+                    self.raise_dust(world);
+                }
                 self.move_in_air();
             } else if self.animation_ended() {
                 return self.end_revised(world, opponent);
@@ -491,7 +528,8 @@ impl Fighter {
                 }
                 self.move_in_air();
                 if self.velocity.1 < 0 {
-                    self.take_leap(BUFFALO_FALL);
+                    let plays = self.cpu.plays;
+                    self.take_leap(if plays { COMPUTER_BUFFALO_FALL } else { BUFFALO_FALL });
                     self.next_boss_part(world)?;
                 }
                 Ok(())
@@ -523,7 +561,7 @@ impl Fighter {
         let program = world.program;
         let level = self.chosen.level;
         if starts {
-            self.boss.dust = 0;
+            self.restart_dust();
             let address = program.at(TURN_WAITS) + u32::from(world.rng.next() % 32);
             self.boss.timer = program.u8(address).ok_or(DataError { address })?;
             self.show_entry(program, TURN, level)?;
@@ -531,8 +569,13 @@ impl Fighter {
             if self.animation_ended() {
                 return self.end_revised(world, opponent);
             }
-            self.raise_dust(world);
-            self.move_in_air();
+            if self.cpu.plays {
+                self.move_in_air();
+                self.raise_dust(world);
+            } else {
+                self.raise_dust(world);
+                self.move_in_air();
+            }
         } else if self.pose_mark() != 0 {
             if self.boss.timer > 0 {
                 self.boss.timer -= 1;
@@ -678,7 +721,10 @@ impl Fighter {
         let action = CRUSHERS[usize::from(self.strength)];
         let (speed, steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
         if starts {
-            return self.show_entry(program, action, 0).map(drop);
+            self.show_entry(program, action, 0)?;
+            if !self.cpu.plays {
+                return Ok(());
+            }
         }
         match self.boss.phase {
             0 => {
@@ -699,7 +745,10 @@ impl Fighter {
             1 if self.velocity.1 < 0 => {
                 self.boss.phase = 2;
                 (self.velocity.1, self.deceleration.1) = (0, 0);
-                return self.show_entry(program, action, 2).map(drop);
+                self.show_entry(program, action, 2)?;
+                if !self.cpu.plays {
+                    return Ok(());
+                }
             }
             1 => {}
             2 => {
@@ -715,7 +764,8 @@ impl Fighter {
             3 => {
                 if self.touches_ground() {
                     self.boss.phase = 4;
-                    self.airborne = false;
+                    // For the computer he is still in the air.
+                    self.airborne = self.cpu.plays;
                     return self.advance_pose(program);
                 }
             }
@@ -738,14 +788,21 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if starts {
             self.show_entry(world.program, SCISSORS, self.strength)?;
+            if self.cpu.plays {
+                return Ok(());
+            }
         }
         match self.boss.phase {
             0 => {
                 if self.pose_mark() == 0 {
                     self.boss.phase = 1;
-                    self.take_leap(SCISSOR_LEAPS[usize::from(self.strength)]);
+                    // That of the computer does not look at the button (`0x87C52`).
+                    let strength = if self.cpu.plays { 1 } else { usize::from(self.strength) };
+                    self.take_leap(SCISSOR_LEAPS[strength]);
                     self.airborne = true;
-                    self.advance_pose(world.program)?;
+                    if !self.cpu.plays {
+                        self.advance_pose(world.program)?;
+                    }
                     world.sounds.push(orders::SWING + 2);
                 }
                 self.advance_pose(world.program)
@@ -822,7 +879,13 @@ impl Fighter {
                 self.boss.stomped_right = opponent.faces_right;
                 (self.timer, self.hitstop) = (1, 0);
             }
-            3 if self.animation_ended() => return self.leave_head(world, opponent),
+            3 if self.animation_ended() => {
+                return if self.cpu.plays {
+                    self.leave_head_as_computer(world, opponent)
+                } else {
+                    self.leave_head(world, opponent)
+                };
+            }
             3 => {}
             4 => {
                 self.drift(world, DRIFT);
@@ -835,6 +898,9 @@ impl Fighter {
             _ if self.hitstop > 0 => {
                 self.hitstop -= 1;
                 return Ok(());
+            }
+            _ if self.cpu.plays && self.boss.step == 0 => {
+                self.boss.step = u8::from(self.pose_mark() != 0);
             }
             _ if self.boss.step == 0 => self.boss.step = u8::from(self.pose_mark() == 0),
             _ => {
@@ -901,6 +967,38 @@ impl Fighter {
         self.show_entry(world.program, STOMP, 3 + self.strength).map(drop)
     }
 
+    /// The same for the computer, which goes away from the edge of the screen (`0x87A1C`).
+    fn leave_head_as_computer(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
+        self.boss.step = 0;
+        let place = self.pixel_x() - world.camera_x;
+        let to_right = match place {
+            ..0x60 => Some(true),
+            0x121.. => Some(false),
+            _ => None,
+        };
+        let high = self.pixel_y() as u16;
+        if self.boss.stomp == Stomp::Other || high < LOWEST_LEAP || opponent.stunned {
+            self.boss.phase = 4;
+            self.faces_right = to_right.unwrap_or(self.faces_right);
+            // He goes ahead this time.
+            self.take_leap([-LEAP_AWAY[0], LEAP_AWAY[1], LEAP_AWAY[2], LEAP_AWAY[3]]);
+            self.deceleration.0 = 5;
+            return self.show_entry(world.program, STOMP, 12).map(drop);
+        }
+        self.boss.phase = 5;
+        self.faces_right = to_right
+            .map(|right| !right)
+            .unwrap_or_else(|| TO_RIGHT >> (world.rng.next() % 16) & 1 != 0);
+        let (speed, brake) =
+            if self.boss.stomped_right == self.faces_right { (0x900, 0x50) } else { (0x680, 0x4E) };
+        self.take_leap([-speed, -brake, 0x800, 0x80]);
+        self.show_entry(world.program, STOMP, 9 + self.strength).map(drop)
+    }
+
     /// Goes over the opponent and falls on them (`0x7A4F8`).
     fn advance_devil(
         &mut self,
@@ -931,7 +1029,7 @@ impl Fighter {
             }
             1 => {
                 self.move_in_air();
-                if self.pushed == Some(self.wall_ahead()) {
+                if self.pushed == Some(self.wall_ahead()) && !self.cpu.plays {
                     return self.drop_down(world);
                 } else if !self.is_going_ahead() {
                     self.boss.phase = 2;
@@ -1015,7 +1113,7 @@ impl Fighter {
         starts: bool,
     ) -> Result<(), DataError> {
         if starts {
-            self.attacking = false;
+            self.attacking = self.cpu.plays;
             self.take_leap(SHORT_FLIP);
             self.show_entry(world.program, FLIPS, 1)?;
         }
@@ -1072,16 +1170,17 @@ impl Fighter {
                 if self.pose_mark() == 0 {
                     self.boss.step = 1;
                     self.airborne = true;
-                    let right = if world.sideways() {
+                    let right = if world.sideways() && !self.cpu.plays {
                         world.buttons.held & input::LEFT == 0
                     } else {
                         (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2
                     };
                     let edge = world.camera_x + if right { SCREEN } else { 0 };
+                    let height = if self.cpu.plays { COMPUTER_EDGE_HEIGHT } else { EDGE_HEIGHT };
                     let speed = |way: i16| ((i32::from(way) << 8) / EDGE_TIME) as i16;
                     self.velocity = (
                         speed(edge - self.pixel_x()),
-                        speed(world.camera_y + EDGE_HEIGHT - self.pixel_y()) + 0x80,
+                        speed(world.camera_y + height - self.pixel_y()) + 0x80,
                     );
                     self.deceleration = (0, 0x30);
                     self.faces_right = self.velocity.0 >= 0;
@@ -1127,6 +1226,15 @@ impl Fighter {
                 self.faces_right = self.velocity.0 >= 0;
                 return self.show_entry(program, DIVE_ACTION, 1).map(drop);
             }
+            1 if self.cpu.plays => {
+                if self.attacks_from_dive(world, opponent)? {
+                    return Ok(());
+                }
+                self.move_in_air();
+                if self.touches_ground() {
+                    return self.rebound_from_dive(world, opponent);
+                }
+            }
             step @ (1 | 2) => {
                 let pressed = world.buttons.pressed & input::PUNCHES;
                 if step == 1 && pressed != 0 {
@@ -1144,14 +1252,12 @@ impl Fighter {
                     let variant = 2 + self.strength;
                     return self.show_entry(program, DIVE_ACTION, variant).map(drop);
                 }
-                self.drift(world, DIVE_DRIFT);
+                if !self.cpu.plays {
+                    self.drift(world, DIVE_DRIFT);
+                }
                 self.move_in_air();
                 if self.touches_ground() {
-                    self.boss.step = 3;
-                    world.sounds.push(orders::LAND);
-                    self.faces_right = opponent.pixel_x() >= self.pixel_x();
-                    self.take_leap([-0x300, 0, 0x800, 0x200]);
-                    return self.show_entry(program, DIVE_ACTION, 0).map(drop);
+                    return self.rebound_from_dive(world, opponent);
                 }
             }
             3 => {
@@ -1164,9 +1270,63 @@ impl Fighter {
                 if self.velocity.1 < 0 && self.touches_ground() {
                     return self.finish_on_feet(world, opponent);
                 }
+                if self.cpu.plays {
+                    let ahead = match self.cpu.asked_dive().1 {
+                        0 => 0,
+                        1 => DIVE_DRIFT,
+                        _ => -DIVE_DRIFT,
+                    };
+                    self.move_pixels(self.towards(ahead));
+                }
             }
         }
         self.advance_pose(program)
+    }
+
+    /// Down again on the floor, goes away.
+    fn rebound_from_dive(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
+        self.boss.step = 3;
+        world.sounds.push(orders::LAND);
+        self.faces_right = opponent.pixel_x() >= self.pixel_x();
+        self.take_leap([-0x300, 0, 0x800, 0x200]);
+        self.show_entry(world.program, DIVE_ACTION, 0).map(drop)
+    }
+
+    /// The computer grabs the opponent or uses the claw when it is near, as it had decided (`0x893F4` and
+    /// `0x89530`).
+    fn attacks_from_dive(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<bool, DataError> {
+        let program = world.program;
+        if self.cpu.asked_dive().0 {
+            self.move_in_air();
+            if self.touches_ground() {
+                self.finish_on_feet(world, opponent)?;
+                return Ok(true);
+            }
+            let area = throw_area(program, self.character.index, DIVE_AREA)?;
+            if self.pose_mark() == 0 && self.grab(opponent, program, area, true)? {
+                (self.boss.phase, self.boss.step) = (HOLDS, 0);
+                self.fall_on_back(world, opponent)?;
+            } else {
+                self.advance_pose(program)?;
+            }
+            return Ok(true);
+        }
+        let (x, y) = (self.pixel_x() - opponent.pixel_x(), self.pixel_y() - opponent.pixel_y());
+        if x.unsigned_abs() >= CLAW_REACH.0 || y.unsigned_abs() >= CLAW_REACH.1 {
+            return Ok(false);
+        }
+        self.boss.step = 2;
+        self.faces_right = self.velocity.0 < 0;
+        self.show_entry(program, DIVE_ACTION, 2 + self.strength)?;
+        Ok(true)
     }
 
     /// Falls on his back with who he holds (`0x7D50E`).
@@ -1196,7 +1356,9 @@ impl Fighter {
                 }
             }
             3 => {
-                (self.velocity, self.deceleration) = ((0, 0), (0, 0x80));
+                self.velocity = (0, 0);
+                // The computer goes on falling as it did.
+                self.deceleration = (0, if self.cpu.plays { self.deceleration.1 } else { 0x80 });
                 if self.pose_mark() != 0 {
                     self.boss.step = 4;
                     return Ok(());

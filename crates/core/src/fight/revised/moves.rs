@@ -336,7 +336,9 @@ impl Fighter {
     /// Goes back after hitting. The rest of a pixel is lost.
     fn rebound_from_roll(&mut self, leap: Leap) {
         self.take_leap(leap);
-        self.revised.landing += 1;
+        // The computer lands as if it had not hit, except after the first of them.
+        self.revised.landing +=
+            u8::from(!self.cpu.plays || self.revised.landing < VERTICAL_LANDINGS);
         (self.x, self.y) = (self.x & !0xFFFF, self.y & !0xFFFF);
     }
 
@@ -430,7 +432,8 @@ impl Fighter {
                 }
                 self.numbered.phase = 4;
                 self.take_leap(VERTICAL_FALL);
-                self.show_entry(program, VERTICAL, 3 + strength / 2).map(drop)
+                let variant = if self.cpu.plays { strength } else { strength / 2 };
+                self.show_entry(program, VERTICAL, 3 + variant).map(drop)
             }
             4 => {
                 if self.pose_mark() == 0 {
@@ -526,7 +529,9 @@ impl Fighter {
         match self.chun_li.phase {
             0 => {
                 self.chun_li.phase = 2;
-                return self.show_entry(program, KIKOKEN_ACTION, last).map(drop);
+                // The computer always shows the weakest one.
+                let variant = if self.cpu.plays { 0 } else { last };
+                return self.show_entry(program, KIKOKEN_ACTION, variant).map(drop);
             }
             2 => {
                 self.advance_pose(program)?;
@@ -541,7 +546,10 @@ impl Fighter {
             _ => {
                 self.special_timer -= 1;
                 if self.special_timer == 0 {
-                    return self.end_revised(world, opponent);
+                    self.end_revised(world, opponent)?;
+                    if !self.cpu.plays {
+                        return Ok(());
+                    }
                 }
             }
         }

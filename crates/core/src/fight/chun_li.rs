@@ -76,6 +76,8 @@ const SPIN_POSES: [(u16, u16, u8); 3] =
     [(0x400, 0x46, 0x08), (0x480, 0x50, 0x10), (0x500, 0x5C, 0x28)];
 const REVISED_SPIN_POSES: [(u16, u16, u8); 3] =
     [(0x400, 0xA0, 0x04), (0x480, 0x70, 0x08), (0x500, 0x6C, 0x14)];
+const COMPUTER_SPIN_POSES: [(u16, u16, u8); 3] =
+    [(0x400, 0x46, 0x08), (0x480, 0x50, 0x10), (0x500, 0x5C, 0x28)];
 const SPIN_FASTEST: u16 = 0x100;
 const SPIN_END: u8 = 12;
 const SPIN_FALL: (i16, i16) = (-0x400, -0x60);
@@ -644,11 +646,17 @@ impl Fighter {
         let state = |phase| State::Attack { kind: Attack::Throw(phase), started: true };
         if !started {
             self.state = state(ThrowPhase::Hold);
+            self.chun_li.timer = 0;
             self.faces_right = world.buttons.held & input::RIGHT != 0;
             world.sounds.push(THROW_SOUND);
             return self.show(program, Action::Punch, self.variant);
         }
         match phase {
+            // The computer of *Super Street Fighter II* shows it twice.
+            ThrowPhase::Hold if program.is_super() && self.cpu.plays && self.chun_li.timer == 0 => {
+                self.chun_li.timer = 1;
+                self.show(program, Action::Punch, self.variant)
+            }
             ThrowPhase::Hold => {
                 self.advance_pose(program)?;
                 if self.pose_mark() & 0x80 != 0 {
@@ -740,6 +748,9 @@ impl Fighter {
         if self.numbered.has_hit {
             self.state = State::Jump(JumpPhase::Air);
             self.attacking = false;
+            if world.program.is_super() {
+                self.cpu.wait_for_stomp();
+            }
             if !world.program.is_champion() {
                 self.timer = 1;
             }
@@ -757,7 +768,12 @@ impl Fighter {
         }
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
-            return self.land_on_feet(world, opponent);
+            return if self.cpu.plays && world.program.is_super() {
+                self.cpu.stop_jumping();
+                self.land_from_attack(world, opponent)
+            } else {
+                self.land_on_feet(world, opponent)
+            };
         } else if self.animation_ended() && !world.program.is_champion() {
             return Ok(());
         }
@@ -786,9 +802,14 @@ impl Fighter {
         };
         let away = if wall == Wall::Right { input::LEFT } else { input::RIGHT };
         let asks = self.cpu.plays || world.buttons.held & away != 0;
-        if self.velocity.0 == 0 || !asks {
+        let revised = world.program.is_super();
+        // Once the round is over, it is too late (`0x6B4DA`).
+        let is_late = revised && !self.cpu.plays && world.outcome.is_some();
+        if self.velocity.0 == 0 || !asks || is_late {
             return Ok(());
         }
+        // The attack of the jump does not go on.
+        self.attacking &= !revised;
         self.faces_right = wall == Wall::Right;
         self.state = State::Jump(JumpPhase::Wall(WALL_STEPS));
         world.sounds.push(orders::LAND);
@@ -820,10 +841,18 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let poses = by_game(program, &SPIN_POSES, &REVISED_SPIN_POSES);
+        let poses = match program.is_super() {
+            true if self.cpu.plays => &COMPUTER_SPIN_POSES,
+            _ => by_game(program, &SPIN_POSES, &REVISED_SPIN_POSES),
+        };
         let (slowest, change, fastest_steps) = poses[usize::from(self.chun_li.strength)];
         match self.chun_li.phase {
-            0 => {
+            0 if self.cpu.plays && program.is_super() => {
+                // The computer only shows it at first.
+                self.chun_li.phase = 1;
+                Ok(())
+            }
+            0 | 1 => {
                 if self.pose.flags >> 8 != 0 {
                     self.chun_li.phase = 2;
                     self.tally.special();

@@ -217,6 +217,10 @@ const HIGH_FOR_GUILE: [i16; 2] = [0x20, 0x30];
 const HIGH_FOR_ZANGIEF: [i16; 2] = [0x30, 0x30];
 /// From here Dhalsim can dive.
 const DRILL_HEIGHT: i16 = 0x48;
+/// How the strong punch of Fei Long sounds from near, when the computer plays with him.
+const STRONG_PUNCH_SOUND: u16 = 0xA0;
+/// The computer does not hold with her from farther.
+const FAR_FOR_CHUN_LI: i16 = 0x23;
 /// How the strong kick of Chun-Li sounds from near.
 const STRONG_KICK_SOUND: u16 = 0x6B;
 
@@ -250,7 +254,11 @@ fn low_repeats(style: Style) -> [bool; 2] {
 }
 
 /// One of the areas of a character for holding somebody (`0x8C4D4`).
-pub(super) fn throw_area(program: &Program, character: u8, number: u8) -> Result<Area, DataError> {
+pub(in crate::fight) fn throw_area(
+    program: &Program,
+    character: u8,
+    number: u8,
+) -> Result<Area, DataError> {
     let table = program.at(super::THROW_LISTS);
     let list = program
         .list(super::THROW_LISTS, 2 * u32::from(character))
@@ -282,6 +290,31 @@ impl Fighter {
         Ok(true)
     }
 
+    /// The same button when the computer uses it, whose code is another one.
+    fn as_computer(&self, button: Button) -> Button {
+        let limit = |limit| Button { limit, ..button };
+        match (self.character.style, self.kick, self.strength) {
+            (Style::Ryu, true, 2) => button.swings(1).holds(NOT_DOWN, 0, THROW),
+            (Style::Ryu | Style::Sagat, false, 2) => button.swings(1),
+            (Style::Blanka, false, 1) => button.swings(1),
+            (Style::Balrog, false, 1) => button.swings(1),
+            (Style::Balrog, false, 2) => button.swings(2),
+            (Style::Zangief, false, 0) => limit(0x28),
+            (Style::Zangief, true, 0) => by_distance(0x20, 0, 1),
+            (Style::Zangief, true, 1) => limit(0x38).holds(SIDES, 4, 9),
+            (Style::Zangief, true, 2) => limit(0x26),
+            (Style::Vega, false, 1) => limit(0x1D),
+            (Style::Vega, true, 0) => limit(0x18),
+            (Style::Vega, true, 1) => limit(0x1D),
+            (Style::Vega, true, 2) => limit(0x35),
+            (Style::Cammy, false, 1) => limit(0x14),
+            (Style::Cammy, false, 2) => limit(0x20),
+            (Style::FeiLong | Style::DeeJay, false, 2) => limit(0x35),
+            (Style::DeeJay, false, 1) => limit(0x1D),
+            _ => button,
+        }
+    }
+
     fn swing_with_strength(&self, world: &mut World, strength: u8) {
         world.sounds.push(orders::SWING + u16::from(strength));
     }
@@ -297,7 +330,13 @@ impl Fighter {
         }
         let style = self.character.style;
         let strength = usize::from(self.strength);
-        let button = standing(style)[usize::from(self.kick)][strength];
+        let mut button = standing(style)[usize::from(self.kick)][strength];
+        if self.cpu.plays {
+            button = self.as_computer(button);
+            if button.hold.is_some() && style == Style::ChunLi && world.distance > FAR_FOR_CHUN_LI {
+                button.hold = None;
+            }
+        }
         let distance = world.distance as u16;
         let is_near = distance < button.limit;
         let aims = world.buttons.held & NOT_DOWN != 0;
@@ -322,12 +361,17 @@ impl Fighter {
             (Style::Honda, true, 1) | (Style::Blanka, false, 1) if is_near && aims => {
                 self.variant = 6;
             }
-            // Forward, it is always the far one.
-            (Style::Guile, false, 2) if world.buttons.mirrored & input::LEFT != 0 => {
+            // Forward, it is always the far one. For the computer, when it does not hold.
+            (Style::Guile, false, 2)
+                if world.buttons.mirrored & input::LEFT != 0 || self.cpu.plays && aims =>
+            {
                 self.variant = button.far;
             }
             (Style::Guile, true, 1) if aims => self.variant = 5,
             (Style::Guile, true, 2) if aims && distance < 0x47 => self.variant = 6,
+            (Style::FeiLong, false, 2) if self.cpu.plays && is_near => {
+                sound = Some(STRONG_PUNCH_SOUND);
+            }
             (Style::Hawk, false, 0) if world.sideways() => self.variant = 0,
             (Style::FeiLong, true, 1) if world.sideways() => (self.variant, sound) = (7, None),
             (Style::FeiLong, true, 2)
@@ -431,6 +475,8 @@ impl Fighter {
             (Style::Guile, kick) => (2 + u8::from(kick), kick.into()),
             (Style::ChunLi, false) => (1, 5 + self.strength),
             (Style::Cammy, kick) if self.strength == 2 => (2 - u8::from(kick), THROW),
+            (Style::Zangief, false) if self.cpu.plays => (3 * (1 + self.strength), 9),
+            (Style::Zangief, true) if self.cpu.plays => return None,
             (Style::Zangief, false) => (6, 9),
             (Style::Zangief, true) => (9, 8),
             (Style::Vega, false) => {

@@ -533,7 +533,12 @@ impl Fighter {
                     if self.animation_ended() {
                         self.state = state(AirThrowPhase::Fall);
                         let to_right = self.faces_right;
-                        let damage = by_game(program, AIR_THROW_DAMAGE, SUPER_AIR_DAMAGE);
+                        // Only that of a person is worth less.
+                        let damage = if self.cpu.plays {
+                            AIR_THROW_DAMAGE
+                        } else {
+                            by_game(program, AIR_THROW_DAMAGE, SUPER_AIR_DAMAGE)
+                        };
                         self.release(world, opponent, to_right, damage, Toss::Down)?;
                     }
                 }
@@ -555,7 +560,9 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
                     let to_right = self.faces_right;
-                    let damage = if program.is_super() {
+                    let damage = if program.is_super() && self.cpu.plays {
+                        CRASH_DAMAGE
+                    } else if program.is_super() {
                         SUPER_AIR_DAMAGE
                     } else if program.is_champion() {
                         AIR_THROW_DAMAGE
@@ -692,6 +699,9 @@ impl Fighter {
                     self.state = state(SpecialPhase::Aim);
                     self.show_guile(world.program, GuileAction::SonicBoom, self.special_strength)?;
                     world.sounds.push(orders::SONIC_BOOM);
+                    if self.cpu.plays && world.program.is_super() {
+                        return Ok(());
+                    }
                 }
                 let throws = if world.program.is_champion() {
                     self.pose_mark() != 0

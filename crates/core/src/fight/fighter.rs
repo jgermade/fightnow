@@ -988,7 +988,7 @@ impl Fighter {
             if world.program.is_super() {
                 world.contact.update_sides(self, opponent);
             } else {
-                world.contact.face(self, opponent);
+                world.contact.face(world.program, self, opponent);
             }
         }
         if !core::mem::take(&mut self.recovers) {
@@ -1084,7 +1084,11 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         if self.cpu.plays {
-            return self.resume_standing(world, opponent);
+            return if self.ends_as_computer(world.program) {
+                self.end_as_computer(world, opponent)
+            } else {
+                self.resume_standing(world, opponent)
+            };
         }
         self.state = State::Stand;
         self.attacking = false;
@@ -1193,7 +1197,11 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         if self.cpu.plays {
-            return self.resume_crouching(world, opponent);
+            return if self.ends_as_computer(world.program) {
+                self.end_as_computer(world, opponent)
+            } else {
+                self.resume_crouching(world, opponent)
+            };
         }
         self.attacking = false;
         self.state = State::Crouch { rising: false };

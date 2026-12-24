@@ -57,6 +57,8 @@ const CAPE_PLACE: (i16, i16) = (-8, 0x60);
 const CAPE_SPEED: (i16, i16) = (0x200, 0x100);
 const CAPE_PULL: (i16, i16) = (2, 0x0C);
 const CAPE_STEPS: (u8, u8) = (0x4B, 0x0C);
+/// It goes away sooner in *Super Street Fighter II* (`0x476D0`).
+const SUPER_CAPE_STEPS: u8 = 0x3E;
 
 /// The gloves (`0x202C2`): their poses, where they start from him, looking to the left and to the right, and
 /// their speed.
@@ -206,7 +208,7 @@ impl Effect {
                 if self.faces_right {
                     (debris.velocity.0, debris.pull.0) = (-CAPE_SPEED.0, -CAPE_PULL.0);
                 }
-                debris.steps = CAPE_STEPS.0;
+                debris.steps = if program.is_super() { SUPER_CAPE_STEPS } else { CAPE_STEPS.0 };
                 self.start(program, program.at(CAPE))?;
             }
             Thing::Cape { whole } => {
@@ -219,6 +221,7 @@ impl Effect {
                 } else {
                     debris.steps -= 1;
                     self.fly(&mut debris);
+                    self.visible &= debris.steps > 0 || !program.is_super();
                 }
             }
             Thing::Glove { right, .. } if new => {

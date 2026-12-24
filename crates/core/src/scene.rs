@@ -14,6 +14,8 @@ use core::ops::Range;
 
 /// The hardware draws as many (`0x7E97E`).
 const OBJECTS: usize = 256;
+/// The hardware of *Super Street Fighter II* has room for more, apart from the board (`0x96830`).
+const SUPER_OBJECTS: usize = 500;
 
 /// What there is around the players.
 enum Around<'a> {
@@ -245,7 +247,11 @@ impl Scene {
         let places = board.len();
         let board = board.iter().filter(|object| object.code != 0).copied().map(fixed).collect();
         // The list of the original has little room, and there the last ones can be left out.
-        let mut room = if wide { usize::MAX } else { OBJECTS - places };
+        let mut room = match wide {
+            true => usize::MAX,
+            false if program.is_super() => SUPER_OBJECTS,
+            false => OBJECTS - places,
+        };
         let mut fit = |list: Vec<Drawn>| {
             let mut objects = Vec::new();
             for sprite in list {

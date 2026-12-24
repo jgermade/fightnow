@@ -7,6 +7,7 @@
 pub(super) mod attacks;
 mod champion;
 mod moves;
+mod revised;
 mod script;
 mod sight;
 
@@ -19,9 +20,13 @@ use crate::{
 };
 pub(super) use champion::Chance;
 use champion::{Chances, Turn};
-use script::{Plan, Script};
+use revised::FollowUp;
+use script::{Plan, Progress, Script};
 use sight::Sight;
 
+/// Kinds of attacks of *Super Street Fighter II* that it blocks standing, and crouching.
+const SUPER_HIGH: u64 = 0x0000_8188_01AA_0040;
+const SUPER_LOW: u64 = 0x0180_0840_0014_0030;
 /// The least health of each tier, and the most time.
 const HEALTH_TIERS: Table = Table(0x9_5B4C);
 const TIME_TIERS: [u8; 7] = [10, 30, 40, 50, 60, 70, 80];
@@ -56,6 +61,9 @@ pub(super) struct Cpu {
     plan: Plan,
     chances: Chances,
     combination: Option<attacks::combination::Combination>,
+    follow_up: FollowUp,
+    /// It guarded against the last hit.
+    pub has_guarded: bool,
     /// The one that there is after the last hit.
     pub last_chance: Chance,
     /// What it is about to do because of what it sees.
@@ -87,6 +95,21 @@ impl Cpu {
     /// To which side it asked to throw.
     pub fn throws_to_right(&self) -> bool {
         self.plan.attack.to_right
+    }
+
+    /// Whether it wants to grab who is under its dive, and to which side it drifts after it.
+    pub fn asked_dive(&self) -> (bool, u8) {
+        (self.plan.attack.kind == 2, self.plan.attack.steps)
+    }
+
+    /// Which punches in a row it wants, and how strong they are.
+    pub fn asked_punches(&self) -> (u8, u8) {
+        (self.plan.attack.steps, self.plan.attack.combination)
+    }
+
+    /// Chun-Li jumps again after her stomp, and waits before the next one.
+    pub fn wait_for_stomp(&mut self) {
+        (self.plan.air_attack, self.plan.air_wait) = (false, attacks::chun_li::STOMP_WAIT);
     }
 
     pub fn stop_jumping(&mut self) {
@@ -291,6 +314,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        self.cpu.follow_up = FollowUp::default();
         self.drop_order(world, opponent)?;
         self.prepare_standing(world, opponent)?;
         self.go_on(world, opponent)
@@ -302,6 +326,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        self.cpu.follow_up = FollowUp::default();
         self.drop_order(world, opponent)?;
         self.prepare_crouching(world, opponent)?;
         self.go_on(world, opponent)
@@ -313,6 +338,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        self.cpu.follow_up = FollowUp::default();
         self.drop_order(world, opponent)?;
         self.prepare_landing(world, opponent)?;
         self.go_on(world, opponent)
@@ -324,10 +350,12 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        self.cpu.follow_up = FollowUp::default();
+        self.cpu.has_guarded = true;
         self.drop_order(world, opponent)?;
         self.state = State::Guard { crouching: self.pose.crouched, ending: false };
         if world.program.is_champion() {
-            world.contact.face(self, opponent);
+            world.contact.face(world.program, self, opponent);
             self.cpu.thinks_again = true;
             return self.takes_last_chance(world).map(drop);
         }
@@ -363,6 +391,9 @@ impl Fighter {
     }
 
     fn act_once(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        if matches!(self.state, State::Attack { .. } | State::Special { .. }) {
+            self.hold_stick(world);
+        }
         match self.state {
             State::Hurt(phase) => self.advance_hurt(world, opponent, phase)?,
             State::Thrown(phase) => self.advance_thrown(world, opponent, phase)?,
@@ -389,8 +420,17 @@ impl Fighter {
     }
 
     /// Which guard it shows when a hit is blocked, against each kind of attack (`0x2B62E`).
-    pub(super) fn choose_guard(&self, opponent: &Fighter) -> Option<Action> {
+    pub(super) fn choose_guard(&self, program: &Program, opponent: &Fighter) -> Option<Action> {
         let threat = opponent.pose.threat;
+        if program.is_super() {
+            // It has more kinds of attacks, and not in the same lists (`0x70E5A`).
+            let (list, action) = if self.pose.crouched {
+                (SUPER_HIGH, Action::GuardHit)
+            } else {
+                (SUPER_LOW, Action::GuardLowHit)
+            };
+            return (threat < 64 && list >> threat & 1 != 0).then_some(action);
+        }
         if self.pose.crouched {
             matches!(threat, 6 | 0x11 | 0x15 | 0x17 | 0x18).then_some(Action::GuardHit)
         } else {
@@ -422,5 +462,15 @@ mod tests {
         (cpu.tier, cpu.unhittable, cpu.waits[3]) = (5, 2, 7);
         assert_eq!(cpu.for_next_round(), new);
         assert!(!Cpu::default().for_next_round().plays);
+    }
+
+    #[test]
+    fn it_waits_before_another_stomp() {
+        let mut cpu = Cpu::new(Skill { difficulty: 5, set: 0 });
+        cpu.plan.air_attack = true;
+        cpu.wait_for_stomp();
+        assert!(!cpu.plan.air_attack && cpu.plan.air_wait > 0);
+        (cpu.plan.attack.kind, cpu.plan.attack.steps) = (2, 1);
+        assert_eq!(cpu.asked_dive(), (true, 1));
     }
 }

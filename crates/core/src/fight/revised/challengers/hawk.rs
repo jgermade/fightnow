@@ -150,7 +150,9 @@ impl Fighter {
         match self.revised.own.phase {
             0 => {
                 self.next_own_part();
-                self.show_entry(program, SPIRE, strength).map(drop)
+                self.show_entry(program, SPIRE, strength)?;
+                // That of the computer goes on in the same step.
+                if self.cpu.plays { self.advance_condor_spire(world, opponent) } else { Ok(()) }
             }
             1 => {
                 if self.pose_mark() == 0 {

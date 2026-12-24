@@ -34,6 +34,8 @@ const CLAWS: [Claw; 3] = [
     Claw { steps: 180, action: Action::CrouchPunch, spark: (1, (-79, 72), 0x47) },
 ];
 const CLAW_REST: u8 = 16;
+/// Part of the claw of the computer.
+const STARTS_HOLD: u8 = 3;
 
 /// Speed and gravity.
 type Leap = ((i16, i16), i16);
@@ -52,6 +54,8 @@ const PILEDRIVER_REBOUND: Leap = ((0x300, 0x800), 0x60);
 const MISS_STEPS: [u8; 3] = [16, 18, 20];
 /// The spread of the damage, with enough health and with little.
 const PILEDRIVER_SPREAD: [u8; 2] = [1, 1];
+/// That of the strongest one of the computer (`0x86292`).
+const COMPUTER_SPREAD: [u8; 2] = [1, 2];
 const NEAR_SPREAD: [u8; 2] = [0, 17];
 const FAR_SPREAD: [u8; 2] = [0, 1];
 
@@ -64,6 +68,8 @@ const NEAR_AREAS: [u8; 3] = [5, 4, 2];
 const RUN_AREA: u8 = 5;
 const NEAR_DAMAGE: [u8; 3] = [9, 11, 12];
 const NEAR_LEAPS: [Leap; 3] = [((0xE0, 0x500), 0x48), ((0xE0, 0x700), 0x5C), ((0xE0, 0x840), 0x5C)];
+/// The speeds of the computer, and what they lose (`0x86448`).
+const COMPUTER_NEAR_SPEEDS: [(i16, i16); 3] = [(0x3E0, 0x12), (0x1A0, 0), (0xE0, 0)];
 const NEAR_REBOUND: Leap = ((0x300, 0x600), 0x50);
 const FIRST_FALL_DAMAGE: u8 = 4;
 /// From far he runs first: speed, and the one with which he gives up.
@@ -83,13 +89,15 @@ const LARIAT: u16 = 0x52;
 /// How much he moves while he turns.
 const LARIAT_SPEED: i32 = 0x1_4000;
 const LARIAT_STEPS: u8 = 60;
+/// Between the clouds of that of the computer.
+const LARIAT_DUST: u8 = 28;
 const LARIAT_SOUND: u16 = 0x3C;
 
 /// What the original keeps for these moves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::fight) struct Grapple {
     /// Nobody was near enough when the move started.
-    misses: bool,
+    pub(in crate::fight) misses: bool,
     /// Somebody was, but later.
     catches: bool,
     /// It is late for trying again.
@@ -171,7 +179,8 @@ impl Fighter {
         if let Some(area) = area {
             misses = !self.grab_with(world, opponent, area)?;
             self.zangief.turn_of(kind == Special::Suplex).forget();
-            self.zangief.to_right = world.buttons.held & input::RIGHT != 0;
+            // The computer never says where to, and always leaps to the right.
+            self.zangief.to_right = self.cpu.plays || world.buttons.held & input::RIGHT != 0;
         } else {
             world.sounds.push(SHOUT);
         }
@@ -242,13 +251,24 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if self.zangief.phase == 0 {
             (self.zangief.phase, self.zangief.timer) = (1, LARIAT_STEPS);
-            world.effects.push(Effect::turn_dust(world.program, self));
+            // The computer raises it later, but again and again.
+            self.zangief.dust_wait = LARIAT_DUST;
+            if !self.cpu.plays {
+                world.effects.push(Effect::turn_dust(world.program, self));
+            }
             return self.show_entry(world.program, LARIAT, quick.into()).map(drop);
+        }
+        if self.cpu.plays {
+            if self.zangief.dust_wait == 0 {
+                self.zangief.dust_wait = LARIAT_DUST;
+                world.effects.push(Effect::turn_dust(world.program, self));
+            }
+            self.zangief.dust_wait -= 1;
         }
         let held = world.buttons.held;
         self.x += LARIAT_SPEED
             * (i32::from(held & input::RIGHT != 0) - i32::from(held & input::LEFT != 0));
-        if self.loses_floor() {
+        if !self.cpu.plays && self.loses_floor() {
             return self.drop_down(world);
         }
         let ends = if quick {
@@ -261,7 +281,8 @@ impl Fighter {
             return self.end_revised(world, opponent);
         }
         if world.clock.is_multiple_of(16) {
-            world.sounds.push(if quick { orders::SWING + 2 } else { LARIAT_SOUND });
+            let is_swing = quick || self.cpu.plays;
+            world.sounds.push(if is_swing { orders::SWING + 2 } else { LARIAT_SOUND });
         }
         self.advance_pose(world.program)
     }
@@ -382,7 +403,11 @@ impl Fighter {
             4 => {
                 self.zangief.phase = 5;
                 let spark = (self.zangief.strength, (0, 0));
-                let damage = (PILEDRIVER_DAMAGE[strength], PILEDRIVER_SPREAD);
+                let spread = match strength {
+                    2 if self.cpu.plays => COMPUTER_SPREAD,
+                    _ => PILEDRIVER_SPREAD,
+                };
+                let damage = (PILEDRIVER_DAMAGE[strength], spread);
                 self.slam_with_spread(world, opponent, damage, Toss::Highest, spark)?;
                 self.take_off(PILEDRIVER_REBOUND, !self.faces_right);
                 return Ok(());
@@ -575,6 +600,11 @@ impl Fighter {
                     self.zangief.phase = 4;
                     self.airborne = true;
                     self.take_off(NEAR_LEAPS[strength], self.faces_right);
+                    if self.cpu.plays {
+                        let (speed, drag) = COMPUTER_NEAR_SPEEDS[strength];
+                        (self.velocity.0, self.deceleration.0) =
+                            (self.towards(speed), self.towards(drag));
+                    }
                 }
                 Ok(())
             }
@@ -584,7 +614,9 @@ impl Fighter {
                     return Ok(());
                 }
                 self.zangief.phase += 1;
-                self.next_grapple_pose(world)
+                self.next_grapple_pose(world)?;
+                // The computer goes on in the same step (`0x86460`).
+                if self.cpu.plays { self.advance_near_suplex(world, opponent) } else { Ok(()) }
             }
             6 => {
                 self.move_in_air();
@@ -653,7 +685,7 @@ impl Fighter {
             (true, ..) => self.advance_revised_claw(world, opponent, 2),
             (false, false, 4) => self.advance_revised_suplex(world, opponent),
             (false, false, _) => self.advance_revised_claw(world, opponent, 1),
-            (false, true, 7) => self.advance_kick_suplex(world, opponent),
+            (false, true, 7 | 9) => self.advance_kick_suplex(world, opponent),
             _ => self.advance_revised_claw(world, opponent, 0),
         }
     }
@@ -669,9 +701,20 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
+                if self.cpu.plays {
+                    // The hold of the computer starts one step later.
+                    self.zangief.phase = STARTS_HOLD;
+                } else {
+                    self.start_hold(world)?;
+                    self.numbered.hold = claw.steps;
+                }
+                return self.show(world.program, claw.action, self.variant);
+            }
+            STARTS_HOLD => {
+                self.zangief.phase = 1;
                 self.start_hold(world)?;
                 self.numbered.hold = claw.steps;
-                return self.show(world.program, claw.action, self.variant);
+                return Ok(());
             }
             1 => {}
             _ => {
@@ -811,7 +854,11 @@ impl Fighter {
             self.zangief.phase = 1;
             let kind = Attack::AirThrow(AirThrowPhase::Hold);
             self.state = State::Attack { kind, started: true };
-            self.faces_right = world.buttons.held & input::LEFT != 0;
+            self.faces_right = if self.cpu.plays {
+                self.cpu.throws_to_right()
+            } else {
+                world.buttons.held & input::LEFT != 0
+            };
             self.hitstop = 12;
             if self.kick {
                 world.sounds.push(SHOUT);

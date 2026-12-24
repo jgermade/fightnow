@@ -513,7 +513,7 @@ impl Game {
             hud.step(program, fight)?;
         } else {
             if fight.goes_on(program) {
-                stage.follow((fight.camera.x, fight.camera.y), fight.has_quake(), 0);
+                stage.wait((fight.camera.x, fight.camera.y));
             }
             for (fighter, input) in fight.fighters.iter_mut().zip(inputs) {
                 fighter.last_input = input;

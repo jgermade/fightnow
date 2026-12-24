@@ -5,7 +5,7 @@ use super::{Fighter, World};
 use crate::{
     DataError,
     fight::{
-        Attack, JumpPhase, State,
+        Attack, JumpPhase, Special, State,
         fighter::{Action, Style, WALK_TABLE},
         word,
     },
@@ -14,6 +14,8 @@ use crate::{
 
 /// Under this height, the opponent does not count as jumping.
 const LOW: i16 = 0x38;
+/// Height from which Hawk can dive on somebody near.
+const DIVE_HEIGHT: i16 = 0x38;
 /// Steps after a jump before it can walk.
 const LANDING: u8 = 7;
 /// Pose of the crouch from which nobody gets up yet.
@@ -56,7 +58,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        world.contact.face(self, opponent);
+        world.contact.face(world.program, self, opponent);
         self.direction |= 2;
         self.shown_direction = self.direction;
         self.stop_attack();
@@ -70,7 +72,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        world.contact.face(self, opponent);
+        world.contact.face(world.program, self, opponent);
         self.stop_attack();
         self.state = State::Crouch { rising: false };
         self.show(world.program, Action::Crouch, 2)?;
@@ -83,7 +85,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        world.contact.face(self, opponent);
+        world.contact.face(world.program, self, opponent);
         self.stop_attack();
         self.airborne = false;
         self.state = State::Jump(JumpPhase::Landing(LANDING));
@@ -225,7 +227,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        world.contact.face(self, opponent);
+        world.contact.face(world.program, self, opponent);
         self.stop_attack();
         self.state = State::Crouch { rising: true };
         self.show(world.program, Action::Rise, 0)?;
@@ -386,6 +388,15 @@ impl Fighter {
                 }
                 Ok(())
             }
+            JumpPhase::Air if self.wants_to_dive(world) => {
+                if self.can_dive(world) {
+                    self.start_challenger_special(Special::CondorDive, 0);
+                    if self.hitstop > 0 {
+                        return Ok(());
+                    }
+                }
+                self.fly_cpu(world)
+            }
             JumpPhase::Air => {
                 if self.attacks_in_air(opponent, world) {
                     self.start_in_air(world, opponent)?;
@@ -397,7 +408,11 @@ impl Fighter {
                     && self.cpu.plan.attack.near
                     && self.character.style == Style::Dhalsim
                 {
-                    self.drill_cpu(world)?;
+                    let falls = self.drill_cpu(world)?;
+                    if falls && world.program.is_super() {
+                        // This is already the first step of the attack.
+                        self.state = State::Attack { kind: Attack::Stomp, started: true };
+                    }
                 }
                 if matches!(self.state, State::Attack { .. }) {
                     // A throw, which starts now, or Chun-Li going down on the opponent.
@@ -418,6 +433,29 @@ impl Fighter {
             JumpPhase::Wall(left) => self.leave_wall(world, left),
             JumpPhase::Landing(left) => self.land_cpu(world, opponent, left),
         }
+    }
+
+    /// Whether Hawk waits for the moment of his dive (`0x6E4E0` in *Super Street Fighter II*).
+    fn wants_to_dive(&self, world: &World) -> bool {
+        let plan = &self.cpu.plan;
+        world.program.is_super()
+            && self.character.style == Style::Hawk
+            && plan.air_attack
+            && plan.attack.variant
+    }
+
+    /// The farther the opponent is, the higher he has to be (`0x8A7C4`).
+    fn can_dive(&self, world: &World) -> bool {
+        let height = match world.distance {
+            ..0x40 => DIVE_HEIGHT,
+            0x40..0x80 => 0x48,
+            0x80..0xC0 => 0x58,
+            _ => 0x68,
+        };
+        self.airborne
+            && self.velocity.1 >= 0
+            && self.faces_right == self.opponent_at_right
+            && self.pixel_y() > height
     }
 
     /// Whether the opponent is near enough to attack in the air (`0x2A3FE`).

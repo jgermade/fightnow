@@ -200,6 +200,8 @@ pub(super) fn test(
     victim.hit_by = effect.id;
     if program.is_super() {
         victim.count_hit(program, &effect)?;
+        victim.cpu.has_guarded = false;
+        attacker.remember_hit();
     }
     if victim.cpu.plays {
         victim.tally.hit();
@@ -406,7 +408,11 @@ fn strike(
     victim.hitstop = HITSTOP;
     let base = base_damage(program, effect, striker, victim)?;
     let guard = if program.is_super() {
-        verdict::guard(effect, place, victim)
+        let guard = verdict::guard(effect, place, victim);
+        if guard == Guard::Closed {
+            victim.tally.block();
+        }
+        guard
     } else {
         guard(program, effect, place, victim, rng)?
     };

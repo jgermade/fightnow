@@ -316,12 +316,31 @@ impl Fighter {
         area: Area,
         in_air: bool,
     ) -> Result<bool, DataError> {
+        if !self.can_hold(opponent, program, area, in_air)? {
+            return Ok(false);
+        }
+        (self.grip, opponent.grip) = (Grip::Holding, Grip::Held);
+        self.tally.throw();
+        opponent.attacking = false;
+        // The original keeps the dizziness for later, only to add no more to it.
+        opponent.held_dizzy = core::mem::take(&mut opponent.dizzy);
+        Ok(true)
+    }
+
+    /// Whether [`Self::grab`] would hold them.
+    pub(super) fn can_hold(
+        &self,
+        opponent: &Fighter,
+        program: &Program,
+        area: Area,
+        in_air: bool,
+    ) -> Result<bool, DataError> {
         let ready = |fighter: &Fighter| {
             !fighter.blocked && fighter.health >= 0 && fighter.health == fighter.settled_health
         };
         let last = if program.is_super() { BoxKind::Legs } else { BoxKind::Weak };
         let boxes = &opponent.pose.boxes[..=last as usize];
-        if self.throw_wait > 0
+        Ok(!(self.throw_wait > 0
             || opponent.absent
             || !ready(self)
             || !ready(opponent)
@@ -331,17 +350,8 @@ impl Fighter {
             || opponent.unthrowable > 0
             || opponent.untouchable
             || opponent.cpu.untouchable
-            || boxes.iter().all(|&index| index == 0)
-            || !self.reaches(program, opponent, area)?
-        {
-            return Ok(false);
-        }
-        (self.grip, opponent.grip) = (Grip::Holding, Grip::Held);
-        self.tally.throw();
-        opponent.attacking = false;
-        // The original keeps the dizziness for later, only to add no more to it.
-        opponent.held_dizzy = core::mem::take(&mut opponent.dizzy);
-        Ok(true)
+            || boxes.iter().all(|&index| index == 0))
+            && self.reaches(program, opponent, area)?)
     }
 
     fn reaches(
@@ -466,6 +476,10 @@ impl Fighter {
         damage: u8,
         toss: Toss,
     ) -> Result<(), DataError> {
+        let damage = match self.damage_as_computer() {
+            Some(other) if self.cpu.plays && world.program.is_super() => other,
+            _ => damage,
+        };
         opponent.hit_to_right = to_right;
         (opponent.throw_damage, opponent.throw_points) = if world.outcome.is_some() || world.is_show
         {

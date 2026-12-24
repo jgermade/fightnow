@@ -1950,7 +1950,8 @@ impl Stage {
         self.camera = camera;
         self.line_camera = camera.0;
         self.hidden = self.hidden.saturating_sub(1);
-        if self.turns[self.turn] != camera.0 {
+        // For the stage of Cammy it always does.
+        if self.turns[self.turn] != camera.0 || self.number == CAMMY {
             self.turns[self.turn] = camera.0;
             self.far_shift =
                 ((self.line_shift(self.layout.far, camera.0) >> 16) - LINE_ORIGIN) as i16;
@@ -1995,6 +1996,13 @@ impl Stage {
         let far_x = if self.layout.far_is_still { self.far.0 } else { camera.0 + self.far_shift };
         self.far = (far_x, far_y);
         self.load_columns();
+    }
+
+    /// Follows the camera in a frame without a step of the fight. An earthquake does not go on in it.
+    pub fn wait(&mut self, camera: (i16, i16)) {
+        if self.quake == 0 {
+            self.follow(camera, false, 0);
+        }
     }
 
     /// The original has room for less than a stage, and writes again a column that is far from the
@@ -2633,6 +2641,19 @@ mod tests {
             assert_eq!([step(5, true), step(2, true)], [0, 0]);
         }
         assert_eq!([step(2, true), step(2, false), step(4, false)], [0, 0, 1]);
+    }
+
+    #[test]
+    fn an_earthquake_does_not_go_on_without_a_step() {
+        let program = program();
+        let mut stage = Stage::new(&program, BLANKA, true, 448).unwrap();
+        stage.wait((0x1C0, 5));
+        assert_eq!(stage.state().far.1, 5);
+        stage.step(&program, (0x1C0, 5), true, false, Shown::default()).unwrap();
+        let shaken = stage.quake;
+        assert!(shaken > 0);
+        stage.wait((0x1C0, 9));
+        assert_eq!((stage.quake, stage.state().far.1), (shaken, 5));
     }
 
     #[test]

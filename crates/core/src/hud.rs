@@ -979,7 +979,10 @@ impl Hud {
             let Some(feat) = feat else { continue };
             let fighter = &mut fight.fighters[player];
             if fighter.computer().is_none() {
-                let (new, points) = Praise::new(program, player, feat)?;
+                let (mut new, points) = Praise::new(program, player, feat)?;
+                if praise.is_some() {
+                    new.slide();
+                }
                 *praise = Some(new);
                 score::add(&mut fighter.score, points);
             }

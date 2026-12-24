@@ -52,9 +52,13 @@ impl Effect {
             let starts: &[_] = if is_kick { &KICK_STARTS } else { &STARTS };
             let (ahead, up) = starts.get(pose).copied().unwrap_or_default();
             let random = rng.next();
-            let jitter = JITTER[usize::from(random >> 1 & 0xF)];
+            // The original adds the number of the entry to it.
+            let number = random & 0x1E;
+            let jitter = JITTER[usize::from(number / 2)] + i16::from(number);
             let ahead = if fighter.faces_right { -ahead } else { ahead };
             self.move_pixels((ahead + jitter, up));
+            // They are the same to both sides.
+            self.faces_right = false;
             let falls = usize::from(fighter.velocity.1 < 0);
             return self.show(program, POSES[falls], random >> 1 & 3);
         }

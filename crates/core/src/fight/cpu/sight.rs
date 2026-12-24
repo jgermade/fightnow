@@ -141,7 +141,19 @@ impl Fighter {
         if !matches!(kind, JUMP_ATTACK | LONG_JUMP_ATTACK) {
             return Ok(Some(kind));
         } else if world.program.is_champion() {
-            return Ok(Some(if leaves_screen(world, opponent) { AWAY } else { kind }));
+            // The first of them read how far this attack reaches, but did not look at it.
+            let is_near = if world.program.is_super() {
+                let dangers = long(
+                    world.program,
+                    world.program.at(DANGERS) + 4 * u32::from(self.character.index),
+                )?;
+                word(world.program, dangers + 2 * u32::from(AWAY))?
+                    >= world.opponent_distance as u16
+            } else {
+                (opponent.pixel_x() - world.camera_x) as u16 >= world.opponent_distance as u16
+            };
+            let leaves = is_near && leaves_screen(world, opponent);
+            return Ok(Some(if leaves { AWAY } else { kind }));
         } else if !opponent.airborne {
             return Ok(None);
         }
@@ -215,7 +227,7 @@ impl Fighter {
     /// Whether the attack that it sees is new, so it has to choose how to react (`0x29DAC`).
     pub(super) fn has_to_react(&mut self, world: &World) -> bool {
         if world.program.is_champion() {
-            self.cpu.turn = self.choose_turn();
+            self.cpu.turn = self.choose_turn(world.program.is_super());
             return self.cpu.turn.is_some();
         }
         let cpu = &mut self.cpu;
@@ -232,7 +244,7 @@ impl Fighter {
 
     fn sees_only_projectile(&self, world: &World) -> bool {
         if world.program.is_champion() {
-            self.reacts_to_projectile()
+            self.reacts_to_projectile(world.program)
         } else {
             self.cpu.script.reacts_to_projectile()
         }
@@ -259,5 +271,5 @@ fn leaves_screen(world: &World, opponent: &Fighter) -> bool {
     } else {
         place >= MIDDLE.0 as u16 + MIDDLE.1 && opponent.velocity.0 >= 0
     };
-    opponent.airborne && goes_out && place >= world.opponent_distance as u16
+    opponent.airborne && goes_out
 }

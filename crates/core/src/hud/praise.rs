@@ -36,6 +36,7 @@ pub(super) struct Praise {
     /// With 16 fractional bits.
     x: i32,
     left: u8,
+    moved: bool,
 }
 
 impl Praise {
@@ -60,18 +61,27 @@ impl Praise {
                 (Sprite::read(program, pose.sprite)?, points)
             }
         };
-        Ok((Self { sprite, player, x: i32::from(FROM[player]) << 16, left: TIME }, points))
+        Ok((
+            Self { sprite, player, x: i32::from(FROM[player]) << 16, left: TIME, moved: false },
+            points,
+        ))
     }
 
     /// Returns false when it ends.
     pub fn step(&mut self) -> bool {
         self.left -= 1;
-        self.x += ((i32::from(TO[self.player]) << 16) - self.x) >> 3;
+        self.slide();
         self.left > 0
     }
 
+    /// One that takes the place of another also does it in the step in which it comes.
+    pub fn slide(&mut self) {
+        self.moved = true;
+        self.x += ((i32::from(TO[self.player]) << 16) - self.x) >> 3;
+    }
+
     pub fn has_moved(&self) -> bool {
-        self.left < TIME
+        self.moved
     }
 
     pub fn draw(&self) -> Drawn {

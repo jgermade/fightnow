@@ -369,7 +369,12 @@ impl Fighter {
             Style::Sagat => [[0x42, 0x44], [0x46, 0x4E], [0x48, 0x48]],
             _ => [[0x44, 0x44], [0x46, 0x48], [0x4A, 0x4A]],
         };
-        actions[place as usize][usize::from(self.kick)]
+        // The computer jumps with the fist even when it asks for a kick (`0x887AE`).
+        let fist = program.is_super()
+            && self.cpu.plays
+            && self.character.style == Style::Balrog
+            && matches!(place, Place::Air);
+        actions[place as usize][usize::from(self.kick && !fist)]
     }
 
     /// Advances an attack from the ground, or a throw (`0x45216`, `0x43A0C`, `0x447B2` and `0x45B06`).

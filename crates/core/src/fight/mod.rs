@@ -596,7 +596,9 @@ impl Fight {
 
     /// The projectiles in the air.
     pub fn projectiles(&self) -> impl Iterator<Item = &Projectile> {
-        self.projectiles.iter().filter(|projectile| projectile.is_flying())
+        self.projectiles
+            .iter()
+            .filter(|projectile| projectile.is_flying() || projectile.is_fading())
     }
 
     /// Advances one frame. In slow motion, some of them do nothing but read the input: then it
@@ -627,7 +629,13 @@ impl Fight {
     pub fn has_celebration(&self) -> bool {
         let pose = State::Victory(VictoryPhase::Pose);
         // Some start with another one, and only then does their scene end.
-        let starts = |fighter: &Fighter| fighter.character == CHUN_LI && !fighter.scene_ended;
+        let starts = |fighter: &Fighter| {
+            let style = fighter.character.style;
+            matches!(
+                style,
+                fighter::Style::ChunLi | fighter::Style::FeiLong | fighter::Style::DeeJay
+            ) && !fighter.scene_ended
+        };
         self.fighters.iter().any(|fighter| fighter.state == pose && !starts(fighter))
     }
 

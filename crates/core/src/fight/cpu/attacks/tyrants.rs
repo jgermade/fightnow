@@ -748,8 +748,11 @@ impl Fighter {
                     self.advance_pose(program)?;
                 }
             }
-            // The original does not forget that it wanted to attack.
+            // In *Champion Edition* it does not forget that it wanted to attack.
             _ if self.animation_ended() => {
+                if program.is_super() {
+                    self.forget_attack();
+                }
                 return if self.cpu.plays {
                     self.stand_again(world, opponent)
                 } else {

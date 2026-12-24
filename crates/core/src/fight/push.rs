@@ -54,10 +54,14 @@ impl Contact {
         }
     }
 
-    /// The same when the computer needs it, which decides it always (`0x2AF0`).
-    pub fn face(&self, fighter: &mut Fighter, opponent: &mut Fighter) {
+    /// The same when the computer needs it, which decides it always (`0x2AF0`). In *Super Street Fighter II*
+    /// it does not, too close (`0x3E56` there).
+    pub fn face(&self, program: &Program, fighter: &mut Fighter, opponent: &mut Fighter) {
         let distance = opponent.pixel_x() - fighter.pixel_x();
         let far = !(-CLOSE..=CLOSE).contains(&distance);
+        if program.is_super() && !far {
+            return;
+        }
         let first = fighter.player == 0;
         let at_right = if far || !self.touching {
             if first { distance >= 0 } else { distance > 0 }
