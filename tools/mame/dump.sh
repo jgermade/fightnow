@@ -3,13 +3,13 @@
 #
 # Usage: tools/mame/dump.sh INPUTS FRAMES OUT.csv
 # Optional environment: FN_FROM, FN_SNAPS, FN_WRAM, FN_TRACE, FN_SPRITES, FN_BOXES,
-# FN_RNG, FN_STEPS (see dump.lua), MAME, ROM_DIR, and SET: sf2, the default one, or sf2ceea,
-# for which ROM_DIR can also have sf2ce.zip.
+# FN_RNG, FN_STEPS (see dump.lua), MAME, ROM_DIR, and SET: sf2, the default one, sf2ceea,
+# for which ROM_DIR can also have sf2ce.zip, or ssf2r1, which needs ssf2.zip, ssf2.key and dl-1425.bin.
 # Captures go next to OUT.csv, in OUT.csv.snap/. Everything written is derived from the
 # ROM: keep it under dumps/ or .tmp/, never in git.
 set -euo pipefail
 
-[[ $# -eq 3 ]] || { sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[[ $# -eq 3 ]] || { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
 rom_dir=${ROM_DIR:-$root/roms}
 mame=${MAME:-$(command -v mame || echo /usr/games/mame)}
@@ -27,6 +27,12 @@ head -c 279 /dev/zero > "$work/stub/$set/$([[ $set == sf2 ]] && echo stf29.1a ||
 if [[ $set == sf2ceea && ! -e $rom_dir/$set.zip ]]; then
   # MAME looks for the files by their names, unless it knows them by their contents.
   ln -s "$(realpath "$rom_dir/sf2ce.zip")" "$work/stub/$set.zip"
+fi
+if [[ $set == ssf2r1 ]]; then
+  ln -s "$(realpath "$rom_dir/ssf2.zip")" "$work/stub/$set.zip"
+  ln -s "$(realpath "$rom_dir/ssf2.key")" "$work/stub/$set/ssf2.key"
+  mkdir "$work/stub/qsound_hle"
+  ln -s "$(realpath "$rom_dir/dl-1425.bin")" "$work/stub/qsound_hle/dl-1425.bin"
 fi
 
 # A fresh, empty state directory on every run keeps dumps reproducible.

@@ -4,9 +4,10 @@
 use std::{env, path::PathBuf};
 
 /// For each set, the variable that says where it is, its usual name, and what the tests check.
-const SETS: [(&str, &str, &str); 2] = [
+const SETS: [(&str, &str, &str); 3] = [
     ("FIGHTNOW_ROM", "sf2.zip", "has_rom"),
     ("FIGHTNOW_CHAMPION_ROM", "sf2ce.zip", "has_champion"),
+    ("FIGHTNOW_SUPER_ROM", "ssf2.zip", "has_super"),
 ];
 
 fn main() {

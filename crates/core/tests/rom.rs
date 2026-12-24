@@ -141,3 +141,16 @@ fn the_stage_fills_a_wide_view() {
         }
     }
 }
+
+#[test]
+#[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+fn reads_the_set_of_the_second_board() {
+    let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rom.program.variant(), Variant::Super);
+    // The checksum was taken from what MAME builds. So was the other one, only where the set says how to decrypt it.
+    assert_eq!(crc32(&rom.graphics), 0x8B39_864D);
+    let encrypted = rom.program.at(Table::encrypted(0));
+    let code: Vec<u8> = (0..0x28_0000).map(|a| rom.program.u8(encrypted + a).unwrap()).collect();
+    assert_eq!(crc32(&code), 0x60DF_31EC);
+}

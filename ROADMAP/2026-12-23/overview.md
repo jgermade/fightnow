@@ -176,7 +176,8 @@ to close it is open decision 5.)
 
 ### 8. *Super Street Fighter II*
 
-- [ ] CPS2: decrypt the program with the key of the set, and read its graphics.
+- [x] CPS2: decrypt the program with the files that the set of the user brings, and read its graphics.
+- [ ] Decrypt it with a key, for the sets that bring that instead.
 - [ ] QSound: the sound chip of the board, which is not that of CPS1.
 - [ ] Separate what is common to the games from what is only of the first one.
 - [ ] What the game changes and adds, compared with MAME as in the first one.

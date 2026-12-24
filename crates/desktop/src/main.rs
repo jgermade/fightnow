@@ -82,7 +82,7 @@ fn load_game(
     mods: impl Fn(&mut RomSet) -> Result<(), String>,
 ) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let mut rom = RomSet::from_zip(data).map_err(|e| context(&e))?;
+    let mut rom = RomSet::from_zip(data).and_then(RomSet::playable).map_err(|e| context(&e))?;
     mods(&mut rom)?;
     // Not the same order of the opponents each time.
     let luck =

@@ -1,4 +1,4 @@
-//! The user's ROM set, of one of the [variants](Variant) of *Street Fighter II*.
+//! The user's ROM set, of one of the [variants](Variant) of *Street Fighter II* or of *Super Street Fighter II*.
 //!
 //! Files are recognised by size and CRC-32. Their names do not matter.
 
@@ -11,6 +11,7 @@ use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::fmt;
 
 mod champion;
+mod super_game;
 
 /// The variants of the game. The set tells which one is played.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,15 +21,18 @@ pub enum Variant {
     WorldWarrior,
     /// *Champion Edition* (World 920313), `sf2ceea` in MAME.
     ChampionEdition,
+    /// *Super Street Fighter II* (World 930911), `ssf2r1` in MAME. It is another game with the same engine.
+    Super,
 }
 
 impl Variant {
-    const ALL: [Self; 2] = [Self::WorldWarrior, Self::ChampionEdition];
+    const ALL: [Self; 3] = [Self::WorldWarrior, Self::ChampionEdition, Self::Super];
 
     fn chips(self) -> &'static [Chip] {
         match self {
             Self::WorldWarrior => &WORLD_WARRIOR,
             Self::ChampionEdition => &CHAMPION_EDITION,
+            Self::Super => &SUPER,
         }
     }
 }
@@ -40,6 +44,7 @@ impl fmt::Display for Variant {
             Self::ChampionEdition => {
                 "`sf2ceea` set (Street Fighter II': Champion Edition, World 920313)"
             }
+            Self::Super => "`ssf2r1` set (Super Street Fighter II, World 930911)",
         })
     }
 }
@@ -48,6 +53,8 @@ impl fmt::Display for Variant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Region {
     Program,
+    /// What changes in the parts of the program that the processor runs, by exclusive or.
+    Cipher,
     Graphics,
     SoundProgram,
     Samples,
@@ -70,7 +77,7 @@ struct Chip {
 
 const fn chip(name: &'static str, crc: u32, region: Region, offset: usize) -> Chip {
     let (size, unit, stride) = match region {
-        Region::Program => (0x2_0000, 1, 2),
+        Region::Program | Region::Cipher => (0x2_0000, 1, 2),
         Region::Graphics => (0x8_0000, 2, 8),
         Region::SoundProgram => (0x1_0000, 1, 1),
         Region::Samples => (0x2_0000, 1, 1),
@@ -131,6 +138,65 @@ const CHAMPION_EDITION: [Chip; 18] = [
     chip("s92_19.12c", 0xBEAD_E53F, Region::Samples, 0x2_0000),
 ];
 
+/// A mask ROM with graphics of *Super Street Fighter II*.
+const fn mask(name: &'static str, size: u32, crc: u32, offset: usize) -> Chip {
+    Chip { size, ..chip(name, crc, Region::Graphics, offset) }
+}
+
+/// The same with the file that decrypts it.
+const fn cipher(name: &'static str, crc: u32, offset: usize) -> Chip {
+    Chip { region: Region::Cipher, ..whole(name, crc, offset) }
+}
+
+/// A chip of samples of that game.
+const fn voice(name: &'static str, crc: u32, offset: usize) -> Chip {
+    Chip { size: 0x8_0000, swapped: true, ..chip(name, crc, Region::Samples, offset) }
+}
+
+const SUPER: [Chip; 27] = [
+    whole("ssfe.03", 0xA597_745D, 0x00_0000),
+    whole("ssfe.04", 0xB082_AA67, 0x08_0000),
+    whole("ssfe.05", 0x02B9_C137, 0x10_0000),
+    whole("ssfe.06", 0x70D4_70C5, 0x18_0000),
+    whole("ssfe.07", 0x2409_001D, 0x20_0000),
+    cipher("ssfex.03", 0x2969_0C24, 0x00_0000),
+    cipher("ssfex.04", 0xD001_E53A, 0x08_0000),
+    cipher("ssfex.05", 0xA456_02E4, 0x10_0000),
+    cipher("ssfex.06", 0xAE3C_8A14, 0x18_0000),
+    cipher("ssfex.07", 0xF88F_584E, 0x20_0000),
+    mask("ssf.13m", 0x20_0000, 0xCF94_D275, 0x00_0000),
+    mask("ssf.15m", 0x20_0000, 0x5EB7_03AF, 0x00_0002),
+    mask("ssf.17m", 0x20_0000, 0xFFA6_0E0F, 0x00_0004),
+    mask("ssf.19m", 0x20_0000, 0x34E8_25C5, 0x00_0006),
+    mask("ssf.14m", 0x10_0000, 0xB7CC_32E7, 0x80_0000),
+    mask("ssf.16m", 0x10_0000, 0x8376_AD18, 0x80_0002),
+    mask("ssf.18m", 0x10_0000, 0xF5B1_B336, 0x80_0004),
+    mask("ssf.20m", 0x10_0000, 0x459D_5C6B, 0x80_0006),
+    Chip { size: 0x2_0000, ..chip("ssf.01", 0xEB24_7E8C, Region::SoundProgram, 0) },
+    voice("ssf.q01", 0xA6F9_DA5C, 0x00_0000),
+    voice("ssf.q02", 0x8C66_AE26, 0x08_0000),
+    voice("ssf.q03", 0x695C_C2CA, 0x10_0000),
+    voice("ssf.q04", 0x9D9E_BE32, 0x18_0000),
+    voice("ssf.q05", 0x4770_E7B7, 0x20_0000),
+    voice("ssf.q06", 0x4E79_C951, 0x28_0000),
+    voice("ssf.q07", 0xCDD1_4313, 0x30_0000),
+    voice("ssf.q08", 0x6F5A_088C, 0x38_0000),
+];
+
+/// The bytes that the graphics of the second board are ordered in, and what is read from them at once.
+const SHUFFLED: (usize, usize) = (0x20_0000, 8);
+
+/// Puts the graphics of the second board in the order of the first one: in each part, those in even places are first.
+fn unshuffle(graphics: &mut [u8]) {
+    let (size, unit) = SHUFFLED;
+    for part in graphics.chunks_exact_mut(size) {
+        let old = part.to_vec();
+        let units = old.chunks_exact(unit);
+        let evens = units.clone().step_by(2).chain(units.skip(1).step_by(2));
+        part.chunks_exact_mut(unit).zip(evens).for_each(|(new, old)| new.copy_from_slice(old));
+    }
+}
+
 /// A ROM chip that was not found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingChip {
@@ -153,6 +219,8 @@ pub enum RomError {
     File(String, ZipError),
     /// These chips of that variant are missing.
     Missing(Variant, Vec<MissingChip>),
+    /// It is complete, but that variant cannot be played yet.
+    NotYet(Variant),
 }
 
 impl fmt::Display for RomError {
@@ -160,6 +228,7 @@ impl fmt::Display for RomError {
         match self {
             Self::Zip(error) => write!(f, "{error}"),
             Self::File(name, error) => write!(f, "{name}: {error}"),
+            Self::NotYet(variant) => write!(f, "{variant} cannot be played yet"),
             Self::Missing(variant, chips) => {
                 write!(
                     f,
@@ -188,9 +257,9 @@ impl core::error::Error for RomError {}
 /// A complete ROM set, with the chips combined into the regions the hardware sees.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RomSet {
-    /// 68000 program and game data, 1 MiB or 1.5 MiB, big-endian.
+    /// 68000 program and game data, from 1 MiB to 2.5 MiB, big-endian.
     pub program: Program,
-    /// Graphics, 6 MiB, in the byte order the video hardware reads.
+    /// Graphics, 6 MiB or 12 MiB, in the byte order the video hardware reads.
     pub graphics: Vec<u8>,
     /// Z80 sound program, 64 KiB.
     pub sound_program: Vec<u8>,
@@ -249,6 +318,14 @@ impl RomSet {
         Self::assemble(find_variant(&candidates), &candidates, |i| Ok(files[i].1.clone()))
     }
 
+    /// Rejects what can be read but not played.
+    pub fn playable(self) -> Result<Self, RomError> {
+        match self.program.variant {
+            Variant::Super => Err(RomError::NotYet(Variant::Super)),
+            Variant::WorldWarrior | Variant::ChampionEdition => Ok(self),
+        }
+    }
+
     fn assemble(
         variant: Variant,
         candidates: &[Candidate],
@@ -298,9 +375,16 @@ impl RomSet {
             }
             Ok(out)
         };
+        let data = region(Region::Program)?;
+        let code =
+            region(Region::Cipher)?.iter().zip(&data).map(|(one, other)| one ^ other).collect();
+        let mut graphics = region(Region::Graphics)?;
+        if variant == Variant::Super {
+            unshuffle(&mut graphics);
+        }
         Ok(Self {
-            program: Program { data: region(Region::Program)?, variant },
-            graphics: region(Region::Graphics)?,
+            program: Program { data, code, variant },
+            graphics,
             sound_program: region(Region::SoundProgram)?,
             samples: region(Region::Samples)?,
             tracks: Vec::new(),
@@ -310,6 +394,10 @@ impl RomSet {
 
 /// This is added to the addresses that are already those of *Champion Edition*.
 const ONLY_CHAMPION: u32 = 0x4000_0000;
+/// This is added to the addresses that are already those of *Super Street Fighter II*.
+const ONLY_SUPER: u32 = 0x2000_0000;
+/// This is added to the address of what is encrypted, because the processor reads it as a part of the program.
+const ENCRYPTED: u32 = 0x1000_0000;
 /// This is added to the address of a table that the program does not have.
 const NOWHERE: u32 = 0x8000_0000;
 
@@ -323,6 +411,16 @@ impl Table {
     pub const fn champion(address: u32) -> Self {
         Self(ONLY_CHAMPION | address)
     }
+
+    /// Something that is only in *Super Street Fighter II*, where it is in its program.
+    pub const fn only_super(address: u32) -> Self {
+        Self(ONLY_SUPER | address)
+    }
+
+    /// The same, if it is encrypted.
+    pub const fn encrypted(address: u32) -> Self {
+        Self(ONLY_SUPER | ENCRYPTED | address)
+    }
 }
 
 /// The 68000 program ROM: code and all the game data tables.
@@ -331,19 +429,21 @@ impl Table {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Program {
     data: Vec<u8>,
+    /// The same after decrypting it, which only has a meaning in the code and what is among it.
+    code: Vec<u8>,
     variant: Variant,
 }
 
 impl Program {
     /// Wraps an already combined program image.
     pub fn new(data: Vec<u8>) -> Self {
-        Self { data, variant: Variant::WorldWarrior }
+        Self { data, code: Vec::new(), variant: Variant::WorldWarrior }
     }
 
     /// The same as if it were *Champion Edition*.
     #[cfg(test)]
     pub(crate) fn champion(data: Vec<u8>) -> Self {
-        Self { data, variant: Variant::ChampionEdition }
+        Self { data, code: Vec::new(), variant: Variant::ChampionEdition }
     }
 
     /// All of it, to change it.
@@ -356,9 +456,14 @@ impl Program {
         self.variant
     }
 
-    /// Whether it is *Champion Edition*.
+    /// Whether it is *Champion Edition*, or what came from it.
     pub fn is_champion(&self) -> bool {
-        self.variant == Variant::ChampionEdition
+        self.variant != Variant::WorldWarrior
+    }
+
+    /// Whether it is *Super Street Fighter II*.
+    pub fn is_super(&self) -> bool {
+        self.variant == Variant::Super
     }
 
     /// Where a table is in this program. If it does not have it, that is out of the program.
@@ -369,12 +474,17 @@ impl Program {
             Variant::ChampionEdition => champion::TABLES
                 .binary_search_by_key(&table.0, |&(address, _)| address)
                 .map_or(NOWHERE | table.0, |i| champion::TABLES[i].1),
+            Variant::Super if table.0 & ONLY_SUPER != 0 => table.0 ^ ONLY_SUPER,
+            Variant::Super => super_game::TABLES
+                .binary_search_by_key(&table.0, |&(address, _)| address)
+                .map_or(NOWHERE | table.0, |i| super_game::TABLES[i].1),
         }
     }
 
     /// `N` consecutive bytes.
     pub fn bytes<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
-        self.data.get(address as usize..)?.first_chunk().copied()
+        let from = if address & ENCRYPTED == 0 { &self.data } else { &self.code };
+        from.get((address & !ENCRYPTED) as usize..)?.first_chunk().copied()
     }
 
     /// An unsigned byte.

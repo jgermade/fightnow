@@ -1,4 +1,4 @@
--- Replays an input script in MAME (sets `sf2` and `sf2ceea`) and dumps the state of both players on
+-- Replays an input script in MAME (sets `sf2`, `sf2ceea` and `ssf2r1`) and dumps the state of both players on
 -- every frame as CSV. Run it through `tools/mame/dump.sh`.
 --
 -- Environment:
@@ -34,14 +34,26 @@ local screen = machine.screens[":screen"]
 local champion = machine.system.name ~= "sf2"
 local MOVED = { { 0xFF802A, 4 }, { 0xFF83C6, 8 }, { 0xFF89CA, 0xC }, { 0xFF8ACE, 0x10 }, { 0xFF8B52, 0x14 },
   { 0xFFD30A, 0x18 }, { 0xFFDD3A, 0x1C }, { 0xFFDD7E, 0x20 } }
+-- *Super Street Fighter II* came from that one, and has more things between them. The same from those addresses on.
+local super = machine.system.name == "ssf2r1"
+local LATER = { { 0xFF8072, 0x0C }, { 0xFF82B2, 0x0A }, { 0xFF82BA, 0x10 }, { 0xFF8316, 0 }, { 0xFF831A, -3 },
+  { 0xFF833A, 4 }, { 0xFF83BE, 0x10 }, { 0xFF863E, 0x110 }, { 0xFF893E, 0x210 }, { 0xFF89EA, 0x214 }, { 0xFF8A3E, 0x210 },
+  { 0xFF9142, 0x300 }, { 0xFF9154, 0x30E }, { 0xFF9160, 0x312 }, { 0xFF9168, 0x318 }, { 0xFF9176, 0x32C },
+  { 0xFFDD9E, 0x330 } }
 local function ram(address)
   if not champion then return address end
-  local less = 0
-  for _, one in ipairs(MOVED) do if address >= one[1] then less = one[2] end end
-  return address - less
+  local function last(list)
+    local found = 0
+    for _, one in ipairs(list) do if address >= one[1] then found = one[2] end end
+    return found
+  end
+  address = address - last(MOVED)
+  return super and address + last(LATER) or address
 end
+-- What a player keeps from here on is also later.
+local OWN = super and 0x100 or 0
 -- And an address of the program in each one.
-local function code(first, second) return champion and second or first end
+local function code(first, second, third) return super and (third or 0) or champion and second or first end
 
 local KEYS = {
   coin1 = { ":IN0", "Coin 1" }, coin2 = { ":IN0", "Coin 2" },
@@ -56,6 +68,16 @@ for p = 1, 2 do
   end
   for key, name in pairs({ lk = "Short Kick", mk = "Forward Kick", hk = "Roundhouse Kick" }) do
     KEYS["p" .. p .. "_" .. key] = { ":IN2", "P" .. p .. " " .. name }
+  end
+end
+if super then
+  for _, key in ipairs({ "coin1", "coin2", "start1", "start2" }) do KEYS[key][1] = ":IN2" end
+  for p = 1, 2 do
+    for _, key in ipairs({ "up", "down", "left", "right" }) do KEYS["p" .. p .. "_" .. key][1] = ":IN0" end
+    for i, key in ipairs({ "lp", "mp", "hp", "lk", "mk", "hk" }) do
+      local port = i <= 3 and ":IN0" or (p == 2 and i == 6) and ":IN2" or ":IN1"
+      KEYS["p" .. p .. "_" .. key] = { port, "P" .. p .. " Button " .. i }
+    end
   end
 end
 
@@ -148,10 +170,10 @@ if os.getenv("FN_BOXES") == "1" then
   -- them for real changes the rest of the game, so only the code that draws sees them.
   local pc = machine.devices[":maincpu"].state["CURPC"]
   FN_FLAG_TAP = mem:install_read_tap(ram(0xFF82D6), ram(0xFF82D7), "fn_flag", function(_, data)
-    if pc.value == code(0x7F190, 0x97C80) then return data | 0x0001 end
+    if pc.value == code(0x7F190, 0x97C80, 0x96C68) then return data | 0x0001 end
   end)
   FN_SWITCH_TAP = mem:install_read_tap(ram(0xFF808A), ram(0xFF808B), "fn_switch", function(_, data)
-    if pc.value == code(0x7F196, 0x97C86) then return data | 0x0200 end
+    if pc.value == code(0x7F196, 0x97C86, 0x96C6E) then return data | 0x0200 end
   end)
 end
 
@@ -164,12 +186,12 @@ if os.getenv("FN_RNG") == "1" then
   local pc, sp = state["CURPC"], state["USP"]
   -- The routine starts at 0xDF8 reading its state, with the return address on the stack.
   FN_RNG_READ = mem:install_read_tap(ram(0xFF82C4), ram(0xFF82C5), "fn_rng_read", guarded(function(_, data)
-    if pc.value == code(0xDF8, 0x344) then
+    if pc.value == code(0xDF8, 0x344, 0x2D46) then
       rng:write(string.format("%d,call,%06x,%04x\n", frame + 1, mem:read_u32(sp.value) - 4, data))
     end
   end))
   FN_RNG_WRITE = mem:install_write_tap(ram(0xFF82C4), ram(0xFF82C5), "fn_rng_write", guarded(function(_, data)
-    if pc.value < code(0xDF8, 0x344) or pc.value > code(0xE0C, 0x358) then
+    if pc.value < code(0xDF8, 0x344, 0x2D46) or pc.value > code(0xE0C, 0x358, 0x2D5A) then
       rng:write(string.format("%d,write,%06x,%04x\n", frame + 1, pc.value, data))
     end
   end))
@@ -244,14 +266,14 @@ if os.getenv("FN_STEPS") == "1" then
   watch_orders()
   -- *Champion Edition* chooses the list with this when it draws, and changes it only once per frame.
   local drawn = 0x910000
-  if champion then
+  if champion and not super then
     FN_DRAWN_TAP = mem:install_read_tap(0xFF833C, 0xFF833D, "fn_drawn", guarded(function(_, data)
       drawn = data & 0x80 ~= 0 and 0x910000 or 0x918000
     end))
   end
   -- The routine of the step is at 0x283F2, and this is the first thing it reads.
   FN_STEPS_TAP = mem:install_read_tap(ram(0xFF8596), ram(0xFF8597), "fn_steps", guarded(function()
-    if pc.value ~= code(0x283FA, 0x378CA) then return end
+    if pc.value ~= code(0x283FA, 0x378CA, 0x6A9F4) then return end
     step = step + 1
     local row = { step, frame + 1, game_mode(), mem:read_u8(ram(0xFF8AD2)), mem:read_u8(ram(0xFF82E6)) }
     for _, address in ipairs({ ram(0xFF82C4), ram(0xFF8658), ram(0xFF8958) }) do
@@ -309,7 +331,7 @@ if os.getenv("FN_STEPS") == "1" then
     row[#row + 1] = mem:read_u16(ram(0xFF89CA))
     player_values(row)
     for _, player in ipairs(PLAYERS) do
-      row[#row + 1] = mem:read_u8(player + 0x291)
+      row[#row + 1] = mem:read_u8(player + OWN + 0x291)
       row[#row + 1] = string.format("%04x", mem:read_u8(player + 3) * 256 + mem:read_u8(player + 4))
       row[#row + 1] = mem:read_u8(player + 0x193)
       row[#row + 1] = mem:read_u16(player + 0x58)
@@ -320,11 +342,11 @@ if os.getenv("FN_STEPS") == "1" then
       row[#row + 1] = flying and mem:read_i16(projectile + 10) or 0
       row[#row + 1] = string.format("%06x", flying and mem:read_u32(projectile + 0x1A) or 0)
       row[#row + 1] = flying and mem:read_u16(projectile + 0x18) or 0
-      row[#row + 1] = string.format("%x", mem:read_u32(player + 0x29A))
+      row[#row + 1] = string.format("%x", mem:read_u32(player + OWN + 0x29A))
       -- Its difficulty and its set of scripts, if the computer plays.
-      local human = mem:read_u8(player + 0x28E) ~= 0
+      local human = mem:read_u8(player + OWN + 0x28E) ~= 0
       row[#row + 1] = human and "" or
-        string.format("%d:%d", mem:read_u16(ram(0xFF89CE)), mem:read_u8(player + 0x2A2) % 8)
+        string.format("%d:%d", mem:read_u16(ram(0xFF89CE)), mem:read_u8(player + OWN + 0x2A2) % 8)
     end
     -- What the difficulty of the computer comes from.
     row[#row + 1] = string.format("%d:%d:%d", mem:read_u16(ram(0xFF8A04)), mem:read_u16(ram(0xFF8A0A)), mem:read_u16(ram(0xFF8AD6)))

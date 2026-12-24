@@ -104,7 +104,8 @@ pub extern "C" fn mod_length() -> usize {
 pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let game = RomSet::from_zip(&data).map_err(|e| e.to_string()).and_then(|mut rom| {
+        let rom = RomSet::from_zip(&data).and_then(RomSet::playable);
+        let game = rom.map_err(|e| e.to_string()).and_then(|mut rom| {
             state.mods.iter().for_each(|one| one.apply(&mut rom));
             let champion = rom.program.is_champion();
             let playing = state.choice.and_then(|choice| choice.playing(champion));

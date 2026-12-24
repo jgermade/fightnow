@@ -15,8 +15,11 @@ pub const TILE: usize = 16;
 /// The pen that is not drawn.
 pub const TRANSPARENT_PEN: u8 = 15;
 
-/// Sprite tile codes from this one on are not connected to any ROM on the `sf2` board.
+/// Sprite tile codes from this one on are not connected to any ROM on the board of `sf2`, which has 6 MiB of them.
 pub(crate) const SPRITE_TILE_COUNT: u16 = 0x9000;
+
+/// The graphics that the first board has at most.
+const FIRST_BOARD: usize = 0x60_0000;
 
 const TILE_BYTES: usize = 128;
 
@@ -26,7 +29,7 @@ const TILE_BYTES: usize = 128;
 /// least significant plane first, leftmost pixel in the top bit. Returns `None` for codes
 /// without graphics.
 pub fn sprite_tile(graphics: &[u8], code: u16) -> Option<[u8; TILE * TILE]> {
-    if code >= SPRITE_TILE_COUNT {
+    if code >= SPRITE_TILE_COUNT && graphics.len() <= FIRST_BOARD {
         return None;
     }
     let data = graphics.get(usize::from(code) * TILE_BYTES..)?.get(..TILE_BYTES)?;

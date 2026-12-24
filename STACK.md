@@ -37,8 +37,8 @@ cargo test
 ```
 
 Tests that need the user's set are reported as *ignored*, with the reason, when
-`roms/sf2.zip` or `roms/sf2ce.zip` is missing; `FIGHTNOW_ROM` and `FIGHTNOW_CHAMPION_ROM` point them to other files. All other tests use
-synthetic data.
+`roms/sf2.zip`, `roms/sf2ce.zip` or `roms/ssf2.zip` is missing; `FIGHTNOW_ROM`, `FIGHTNOW_CHAMPION_ROM` and `FIGHTNOW_SUPER_ROM` point them
+to other files. All other tests use synthetic data.
 
 ### Against MAME
 
@@ -64,6 +64,8 @@ the same states on every step, from the wait before a round to the pose of the w
 the game draws (`RECORD/2026-12-22.hud`).
 
 With `SET=sf2ceea` in the environment, those two compare *Champion Edition*, with `roms/sf2ce.zip`.
+`SET=ssf2r1` is for *Super Street Fighter II*, which cannot be played yet: `tools/mame/dump.sh` already works with it, and also needs
+`roms/ssf2.key` and `roms/dl-1425.bin`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
