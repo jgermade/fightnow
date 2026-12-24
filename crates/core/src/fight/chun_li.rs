@@ -216,6 +216,8 @@ impl Fighter {
                     self.start_reworked_special(kind, strength);
                 } else if self.character.style.is_boss() {
                     self.start_boss_special(kind, strength);
+                } else if self.character.style.is_challenger() {
+                    self.start_challenger_special(kind, strength);
                 } else {
                     self.start_kicks(world.program, kind, strength)?;
                 }

@@ -134,6 +134,11 @@ impl Fighter {
                 let at_right = opponent.pixel_x() > self.pixel_x();
                 return self.show_boss_victory(world, at_right, wins);
             }
+            VictoryPhase::Prepare if self.character.style.is_challenger() => {
+                self.state = State::Victory(VictoryPhase::Pose);
+                self.scene_ended = matches!(self.character.style, Style::Cammy | Style::Hawk);
+                return self.show_challenger_victory(world, wins);
+            }
             VictoryPhase::Prepare => {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
@@ -175,6 +180,10 @@ impl Fighter {
             }
             VictoryPhase::Pose if dhalsim && !regrets => {
                 return self.advance_dhalsim_pose(world.program);
+            }
+            VictoryPhase::Pose if self.character.style.is_challenger() && !regrets => {
+                self.scene_ended = true;
+                return self.advance_challenger_victory(world);
             }
             VictoryPhase::Pose => {
                 self.scene_ended = true;

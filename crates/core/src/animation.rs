@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 /// Set in [`Pose::flags`] when the pose is the last one of its chain. A pointer to the pose
 /// that follows comes right after it in the ROM.
 const LAST: u16 = 0x8000;
-const POSE_SIZE: u32 = 0x18;
+pub(crate) const POSE_SIZE: u32 = 0x18;
 /// Offsets from here to the pose of each shadow.
 const SHADOWS: Table = Table(0x7_C020);
 

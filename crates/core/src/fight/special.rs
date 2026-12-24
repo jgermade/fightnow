@@ -98,6 +98,29 @@ pub enum Special {
     BackRoll,
     /// Chun-Li's projectile.
     Kikoken,
+    /// Cammy's jump with a kick. This one and the rest are of the new characters of *Super Street
+    /// Fighter II*.
+    CannonSpike,
+    /// Cammy's flight near the floor.
+    CannonDrill,
+    /// Cammy's punch after going through a projectile.
+    SpinKnuckle,
+    /// T. Hawk's jump with a punch.
+    CondorSpire,
+    /// T. Hawk's dive from the air.
+    CondorDive,
+    /// T. Hawk's throw after a turn of the stick.
+    StormHammer,
+    /// Fei Long's punches, up to three in a row.
+    RekkaKen,
+    /// Fei Long's jump with fire.
+    FlameKick,
+    /// Dee Jay's two kicks in the air.
+    DreadKicks,
+    /// Dee Jay's many punches.
+    MachineGun,
+    /// Dee Jay's projectile.
+    MaxOut,
 }
 
 impl Special {
@@ -118,6 +141,7 @@ impl Special {
                 | Self::HighTiger
                 | Self::LowTiger
                 | Self::Kikoken
+                | Self::MaxOut
         )
     }
 }
@@ -168,6 +192,9 @@ impl Fighter {
         }
         if world.program.is_super() && self.character.style == Style::Ryu {
             return self.advance_revised_special(world, opponent, kind, phase);
+        }
+        if self.character.style.is_challenger() {
+            return self.advance_challenger_special(world, opponent, kind);
         }
         if self.character.style.is_boss() {
             return self.advance_boss_special(world, opponent, kind, phase);

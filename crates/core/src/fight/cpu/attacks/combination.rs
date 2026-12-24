@@ -30,6 +30,8 @@ fn number(style: Style) -> Option<u8> {
         Style::Ryu | Style::Balrog | Style::Bison => Some(6),
         Style::Sagat | Style::Vega => Some(8),
         Style::Honda | Style::ChunLi => None,
+        // The computer does not play with them yet.
+        Style::Cammy | Style::Hawk | Style::FeiLong | Style::DeeJay => None,
     }
 }
 

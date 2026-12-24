@@ -631,6 +631,7 @@ impl Fighter {
                 self.state = State::Hurt(HurtPhase::Freeze);
                 self.tumble_phase = 0;
                 self.faces_right = !self.hit_to_right;
+                self.revised.rises_late = self.character.style == Style::FeiLong && !in_air;
                 let action = if in_air { Action::KnockedInAir } else { Action::KnockedDown };
                 return self.show(program, action, 0);
             }
@@ -667,6 +668,7 @@ impl Fighter {
             self.shelter = barrel::SHELTER;
             self.untouchable = false;
             self.cpu.last_chance = Chance::RISEN;
+            self.recovers = true;
             return self.land_on_feet(world, opponent);
         }
         self.state = State::Hurt(HurtPhase::Down);
@@ -952,7 +954,8 @@ impl Fighter {
         }
         self.state = state(HurtPhase::GetUp);
         self.shelter = DOWN_SHELTER;
-        self.show(world.program, Action::GetUp, 0)
+        let late = core::mem::take(&mut self.revised.rises_late);
+        self.show(world.program, Action::GetUp, late.into())
     }
 
     fn get_up(

@@ -3,6 +3,7 @@
 
 mod blows;
 mod bosses;
+mod challengers;
 mod dhalsim;
 mod moves;
 mod zangief;
@@ -62,6 +63,8 @@ const THROW_LISTS: Table = Table::encrypted(0x8_C4FE);
 const THROW: u8 = 6;
 /// The only low kick of Dhalsim that does not slide.
 const NEAR_LOW_KICK: u8 = 2;
+/// Variant of the weak kick of Cammy when she repeats it from far.
+const FAR_AGAIN: u8 = 7;
 /// The usual one, as an entry of the table of damage.
 pub(super) const THROW_DAMAGE: u8 = 11;
 /// The throw of Ken with a kick is a roll: how it moves.
@@ -130,6 +133,12 @@ pub(super) struct Revised {
     /// Blanka is landing from a roll, and which number of steps he takes.
     pub lands: bool,
     landing: u8,
+    /// Held by the hammer of T. Hawk, so the edges of the screen do not stop this player.
+    pub loose: bool,
+    /// Fei Long gets up in another way after falling on his back.
+    pub rises_late: bool,
+    /// Of the four new ones.
+    own: challengers::Own,
 }
 
 impl Fighter {
@@ -144,6 +153,15 @@ impl Fighter {
         self.follow_motions(world, &REVISED_SHAPES, skipped)
     }
 
+    /// A special move that had to wait starts, so its movement of the stick has to be done again.
+    pub(super) fn forget_motion(&mut self, special: Special) {
+        let shapes = challengers::motions(self.character.style).unwrap_or(&REVISED_SHAPES);
+        let found = shapes.iter().position(|shape| shape.special == special);
+        if let Some(slot) = found {
+            self.motions[slot] = super::Motion::default();
+        }
+    }
+
     /// Whether a hurricane kick can start in the air (`0x7192A`).
     pub(super) fn spins_in_air(&self, world: &World) -> Readiness {
         let high = self.is_ken() || self.pixel_y() >= AIR_HEIGHT;
@@ -152,11 +170,12 @@ impl Fighter {
 
     /// Whether a special move can start even in the air (`0x41F0`).
     fn is_free_in_air(&self, world: &World) -> Readiness {
-        let free = !self.cpu.plays
-            && world.outcome.is_none()
-            && !world.waiting
-            && !world.throwing
-            && !matches!(self.state, State::Special { .. } | State::Hurt(_) | State::Thrown(_))
+        let calm = !self.cpu.plays && world.outcome.is_none() && !world.waiting && !world.throwing;
+        if calm && matches!(self.state, State::Hurt(_) | State::Thrown(_)) {
+            return Readiness::Hurt;
+        }
+        let free = calm
+            && !matches!(self.state, State::Special { .. })
             && !(self.is_attacking_with_button() && self.cancel_timer == 0)
             && self.health == self.settled_health
             && !self.blocked;
@@ -187,12 +206,14 @@ impl Fighter {
         if self.character.style.is_boss() {
             return self.boss_action(program, place);
         }
+        // Those of the new ones are one place later.
+        let next = if self.character.style.is_challenger() { 2 } else { 0 };
         let actions = match place {
             Place::Standing => [Action::Punch, Action::Kick],
             Place::Crouching => [Action::CrouchPunch, Action::CrouchKick],
             Place::Air => [Action::JumpPunch, Action::JumpKick],
         };
-        2 * actions[usize::from(self.kick)] as u16
+        2 * actions[usize::from(self.kick)] as u16 + next
     }
 
     /// Advances an attack from the ground, or a throw. Those of each character that are not like
@@ -208,6 +229,9 @@ impl Fighter {
         let place = if kind == Attack::Crouching { Place::Crouching } else { Place::Standing };
         let strongest = self.strength == 2;
         match (kind, style) {
+            _ if style.is_challenger() && self.has_own_routine(kind) => {
+                return self.advance_challenger_attack(world, opponent, kind, started);
+            }
             (Attack::Throw(phase), Style::Ryu) => {
                 return self.advance_revised_throw(world, opponent, phase, started);
             }
@@ -270,7 +294,15 @@ impl Fighter {
         opponent.hit_by = 0;
         world.sounds.push(orders::SWING + u16::from(self.strength));
         let is_far = world.distance as u16 >= repeat.limit;
+        let before = self.variant;
         self.variant = if is_far { repeat.far } else { repeat.near };
+        if style.is_challenger() && style != Style::Cammy {
+            self.revised.repeat.near = self.variant;
+        }
+        let again = style == Style::Cammy && kind == Attack::Standing && self.variant == before;
+        if again && self.kick && is_far {
+            return self.show_entry(world.program, action, FAR_AGAIN).map(drop);
+        }
         self.show_entry(world.program, action, self.variant)?;
         match (style, kind, self.kick) {
             // It starts from the beginning in the next step.
@@ -278,6 +310,10 @@ impl Fighter {
                 self.state = State::Attack { kind, started: false };
             }
             (Style::Ryu, ..) => self.timer += 1,
+            _ if again => {
+                self.timer = 1;
+                return self.advance_pose(world.program);
+            }
             _ => {}
         }
         Ok(())

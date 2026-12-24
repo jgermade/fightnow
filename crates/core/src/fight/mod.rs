@@ -54,9 +54,9 @@ pub use crates::Crate;
 pub(crate) use effects::Seen;
 pub use effects::{Effect, Layer};
 pub use fighter::{
-    AirThrowPhase, Attack, BALROG, BISON, BLANKA, CHUN_LI, Character, DHALSIM, DefeatPhase,
-    Fighter, GUILE, HONDA, HurtPhase, JumpPhase, KEN, RYU, SAGAT, State, ThrowPhase, VEGA,
-    VictoryPhase, Wall, ZANGIEF,
+    AirThrowPhase, Attack, BALROG, BISON, BLANKA, CAMMY, CHUN_LI, Character, DEE_JAY, DHALSIM,
+    DefeatPhase, FEI_LONG, Fighter, GUILE, HAWK, HONDA, HurtPhase, JumpPhase, KEN, RYU, SAGAT,
+    State, ThrowPhase, VEGA, VictoryPhase, Wall, ZANGIEF,
 };
 pub use motion::Motion;
 pub use projectile::Projectile;

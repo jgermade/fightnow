@@ -3,9 +3,9 @@
 
 use fightnow_core::{
     fight::{
-        Attack, BALROG, BISON, BLANKA, CHUN_LI, Camera, DHALSIM, DefeatPhase, Fight, Fighter,
-        GUILE, HONDA, JumpPhase, KEN, Outcome, RYU, Rank, SAGAT, Skill, Special, SpecialPhase,
-        State, VEGA, VictoryPhase, ZANGIEF,
+        Attack, BALROG, BISON, BLANKA, CAMMY, CHUN_LI, Camera, DEE_JAY, DHALSIM, DefeatPhase,
+        FEI_LONG, Fight, Fighter, GUILE, HAWK, HONDA, JumpPhase, KEN, Outcome, RYU, Rank, SAGAT,
+        Skill, Special, SpecialPhase, State, VEGA, VictoryPhase, ZANGIEF,
     },
     hud::{Hud, Record},
     rng::Rng,
@@ -72,6 +72,10 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
             9 => SAGAT,
             10 => BALROG,
             11 => VEGA,
+            12 => CAMMY,
+            13 => HAWK,
+            14 => FEI_LONG,
+            15 => DEE_JAY,
             2 => BLANKA,
             3 => GUILE,
             4 => KEN,
@@ -220,7 +224,7 @@ fn differences(
                 | State::Attack { kind: Attack::Throw(_) | Attack::AirThrow(_), .. }
         );
         // The parts of the attacks of some have other numbers.
-        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM, BISON, SAGAT, BALROG, VEGA]
+        let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM, BISON, SAGAT, BALROG, VEGA, CAMMY, HAWK, FEI_LONG, DEE_JAY]
             .contains(&fighter.character)
             && matches!(fighter.state, State::Attack { .. } | State::Special { .. })
             // Those of all, in *Super Street Fighter II*.
@@ -736,8 +740,8 @@ mod tests {
         let check = |row| check(&program, &format!("{header}\n{row}\n"));
         assert_eq!(check("1,020406,,0,0,0000"), Err("no steps of a fight".into()));
         assert_eq!(
-            check("2,02040a,,0,12,0000"),
-            Err("frame 2: character 12 is not supported".into())
+            check("2,02040a,,0,16,0000"),
+            Err("frame 2: character 16 is not supported".into())
         );
         assert_eq!(
             check("3,02040a,,0,0,0400"),

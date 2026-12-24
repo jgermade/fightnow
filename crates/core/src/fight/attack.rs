@@ -541,7 +541,11 @@ impl Fighter {
 }
 
 /// Where the list of places of who is held is, which depends on both characters.
-pub(super) fn holds(program: &Program, holder: &Fighter, held: &Fighter) -> Result<u32, DataError> {
+pub(in crate::fight) fn holds(
+    program: &Program,
+    holder: &Fighter,
+    held: &Fighter,
+) -> Result<u32, DataError> {
     let table = if program.is_super() {
         let address = program.at(SUPER_HOLDS) + 4 * holder_index(holder);
         program.u32(address).ok_or(DataError { address })?

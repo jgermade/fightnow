@@ -56,6 +56,12 @@ const KIKOKEN_SHAPE: Shape = Shape {
     boxes: Table::only_super(0x6_6352),
     start: (0x28, 0x38),
 };
+const MAX_OUT_SHAPE: Shape = Shape {
+    animations: Table::only_super(0x6_650C),
+    boxes: Table::only_super(0x6_69A0),
+    start: (0x51, 0x38),
+};
+const MAX_OUT_VELOCITIES: Table = Table::only_super(0x6_648C);
 const KIKOKEN_VELOCITIES: Table = Table::only_super(0x6_5A4C);
 const KIKOKEN_REACH: Table = Table::encrypted(0x6_5A58);
 /// How much lower the low one is.
@@ -84,6 +90,8 @@ pub(super) enum Shot {
     },
     /// That of Chun-Li.
     Kikoken,
+    /// That of Dee Jay.
+    MaxOut,
     /// It does not fly: it goes with the mouth of Dhalsim.
     Flame,
 }
@@ -190,6 +198,7 @@ impl Projectile {
             Shot::Fireball => &FIREBALL_SHAPE,
             Shot::Changing { .. } => &CHANGING_SHAPE,
             Shot::Kikoken => &KIKOKEN_SHAPE,
+            Shot::MaxOut => &MAX_OUT_SHAPE,
             Shot::SonicBoom => &SONIC_BOOM_SHAPE,
             Shot::Fire => &FIRE_SHAPE,
             Shot::Flame => &FLAME_SHAPE,
@@ -272,6 +281,7 @@ impl Projectile {
             _ if tiger => TIGER_VELOCITIES,
             Shot::Changing { .. } => CHANGING_VELOCITIES,
             Shot::Kikoken => KIKOKEN_VELOCITIES,
+            Shot::MaxOut => MAX_OUT_VELOCITIES,
             _ => VELOCITIES,
         });
         let address = list + 4 * u32::from(self.strength);

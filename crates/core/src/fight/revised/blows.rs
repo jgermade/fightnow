@@ -157,6 +157,55 @@ const VEGA: Buttons = [
     [by_distance(0x29, 0, 1), by_distance(0x31, 2, 3), by_distance(0x21, 4, 5)],
 ];
 
+const CAMMY: Buttons = [
+    [
+        by_distance(0x14, 0, 1).repeats(),
+        by_distance(0x40, 2, 3).holds(SIDES, 0, THROW),
+        by_distance(4, 4, 5).holds(SIDES, 0, THROW),
+    ],
+    [
+        by_distance(8, 0, 1).repeats(),
+        by_distance(0x18, 2, 3).holds(SIDES, 0, THROW),
+        by_distance(0x18, 4, 5).holds(SIDES, 0, THROW),
+    ],
+];
+const HAWK: Buttons = [
+    [
+        // With the stick to a side it is another one.
+        always(1),
+        by_distance(0x30, 2, 3).holds(SIDES, 0, THROW),
+        by_distance(0x28, 4, 5).holds(SIDES, 1, 7),
+    ],
+    [
+        by_distance(0x28, 0, 1),
+        by_distance(0x28, 2, 3),
+        by_distance(0x48, 4, 5).holds(SIDES, 2, THROW),
+    ],
+];
+const FEI_LONG: Buttons = [
+    [
+        by_distance(0x2A, 0, 1).repeats(),
+        by_distance(0x1D, 2, 3).holds(SIDES, 0, THROW),
+        by_distance(0x30, 4, 5).holds(SIDES, 0, THROW),
+    ],
+    [
+        by_distance(0x18, 0, 1).repeats(),
+        by_distance(0x24, 2, 3).holds(SIDES, 1, THROW),
+        by_distance(0x28, 4, 5).holds(SIDES, 1, THROW),
+    ],
+];
+const DEE_JAY: Buttons = [
+    [
+        by_distance(0x2A, 0, 1).repeats(),
+        by_distance(8, 2, 3).holds(SIDES, 0, THROW),
+        by_distance(0x28, 4, 5).holds(SIDES, 0, THROW),
+    ],
+    [
+        by_distance(0x18, 0, 1).repeats(),
+        by_distance(0x10, 2, 3).holds(SIDES, 1, THROW),
+        by_distance(8, 4, 5).holds(SIDES, 1, THROW),
+    ],
+];
 const DHALSIM_LOW: Buttons = [
     [by_distance(0x2F, 0, 1), by_distance(0x2F, 2, 3), always(4)],
     [always(1), by_distance(0x3C, 2, 3), always(4)],
@@ -184,14 +233,18 @@ fn standing(style: Style) -> &'static Buttons {
         Style::Sagat => &SAGAT,
         Style::Balrog => &BALROG,
         Style::Vega => &VEGA,
+        Style::Cammy => &CAMMY,
+        Style::Hawk => &HAWK,
+        Style::FeiLong => &FEI_LONG,
+        Style::DeeJay => &DEE_JAY,
     }
 }
 
 /// Which buttons of the crouching attacks can be repeated: the weak punch and the weak kick.
 fn low_repeats(style: Style) -> [bool; 2] {
     match style {
-        Style::Ryu | Style::Guile => [true, true],
-        Style::Zangief | Style::Bison | Style::Balrog => [true, false],
+        Style::Ryu | Style::Guile | Style::Cammy | Style::FeiLong | Style::DeeJay => [true, true],
+        Style::Zangief | Style::Bison | Style::Balrog | Style::Hawk => [true, false],
         _ => [false, false],
     }
 }
@@ -254,6 +307,7 @@ impl Fighter {
         {
             let left = world.buttons.held & input::LEFT != 0;
             match style {
+                Style::Cammy => self.faces_right = left == self.kick,
                 Style::Bison | Style::Sagat => self.faces_right = left,
                 Style::Vega => self.faces_right = !left,
                 _ => {}
@@ -274,6 +328,15 @@ impl Fighter {
             }
             (Style::Guile, true, 1) if aims => self.variant = 5,
             (Style::Guile, true, 2) if aims && distance < 0x47 => self.variant = 6,
+            (Style::Hawk, false, 0) if world.sideways() => self.variant = 0,
+            (Style::FeiLong, true, 1) if world.sideways() => (self.variant, sound) = (7, None),
+            (Style::FeiLong, true, 2)
+                if world.sideways()
+                    && world.buttons.mirrored & input::LEFT != 0
+                    && world.perfect.is_none() =>
+            {
+                (self.variant, sound) = (8, None);
+            }
             (Style::ChunLi, true, 1) if is_near && aims => (self.variant, sound) = (3, None),
             (Style::ChunLi, true, 2) if distance < 0x29 && aims => self.variant = 6,
             (Style::ChunLi, true, 2) if is_near => sound = Some(STRONG_KICK_SOUND),
@@ -285,6 +348,9 @@ impl Fighter {
             near: button.near,
             far: button.far,
         };
+        if style.is_challenger() && self.strength == 0 {
+            self.repeat_as_challenger(button.limit, button.far);
+        }
         if style == Style::Ryu {
             // The near punch forgets to say it, and the kick is always the far one then.
             self.revised.repeat.allowed &= self.kick || !is_near;
@@ -298,6 +364,18 @@ impl Fighter {
         }
         self.start_attack(Attack::Standing);
         Ok(true)
+    }
+
+    /// How the weak attacks of the new ones go on.
+    fn repeat_as_challenger(&mut self, limit: u16, far: u8) {
+        let repeat = &mut self.revised.repeat;
+        match self.character.style {
+            Style::Cammy | Style::Hawk => {}
+            _ => {
+                repeat.near = self.variant;
+                self.revised.own.last_far = (limit, far);
+            }
+        }
     }
 
     /// Chooses an attack crouching.
@@ -335,6 +413,11 @@ impl Fighter {
         }
         let allowed = self.strength == 0 && low_repeats(style)[usize::from(self.kick)];
         self.revised.repeat = Repeat { allowed, limit: 0, near: self.variant, far: self.variant };
+        if style == Style::FeiLong && self.strength == 0 {
+            // He forgets to say it, so it is that of his last weak attack standing.
+            let (limit, far) = self.revised.own.last_far;
+            (self.revised.repeat.limit, self.revised.repeat.far) = (limit, far);
+        }
         if sounds {
             self.swing_with_strength(world, self.strength);
         }
@@ -347,6 +430,7 @@ impl Fighter {
         let (area, variant) = match (self.character.style, self.kick) {
             (Style::Guile, kick) => (2 + u8::from(kick), kick.into()),
             (Style::ChunLi, false) => (1, 5 + self.strength),
+            (Style::Cammy, kick) if self.strength == 2 => (2 - u8::from(kick), THROW),
             (Style::Zangief, false) => (6, 9),
             (Style::Zangief, true) => (9, 8),
             (Style::Vega, false) => {
@@ -383,7 +467,9 @@ impl Fighter {
             && self.try_to_hold(world, opponent, hold, true)?
         {
             self.start_attack(Attack::AirThrow(AirThrowPhase::Hold));
-            if style == Style::Vega {
+            if style == Style::Cammy {
+                self.starts_hold_in_air(world)?;
+            } else if style == Style::Vega {
                 self.starts_air_throw(world)?;
             }
             return Ok(true);
@@ -421,6 +507,12 @@ impl Fighter {
             }
             (Style::Zangief, true) if self.strength < 2 && moves && world.down() => {
                 self.variant = 6 + self.strength;
+            }
+            (Style::Hawk, false) if self.strength > 0 && moves && world.down() => {
+                self.variant = 8 - self.strength;
+            }
+            (Style::DeeJay, true) if self.strength == 0 && moves && world.down() => {
+                self.variant = 6;
             }
             (Style::Dhalsim, _) => {
                 if self.strength == 2 && height + Self::GROUND >= DRILL_HEIGHT && world.down() {

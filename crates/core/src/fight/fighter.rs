@@ -73,6 +73,11 @@ pub(super) enum Style {
     Bison,
     Sagat,
     Vega,
+    // Those of *Super Street Fighter II*.
+    Cammy,
+    Hawk,
+    FeiLong,
+    DeeJay,
 }
 
 /// Ryu.
@@ -111,6 +116,34 @@ pub const BALROG: Character =
 /// Vega.
 pub const VEGA: Character =
     Character { index: 11, half_width: 40, actions: Table(0x3_82D6), style: Style::Vega };
+/// Cammy. She and the next three are only in *Super Street Fighter II*.
+pub const CAMMY: Character = Character {
+    index: 12,
+    half_width: 36,
+    actions: Table::encrypted(0x16_5936),
+    style: Style::Cammy,
+};
+/// T. Hawk.
+pub const HAWK: Character = Character {
+    index: 13,
+    half_width: 46,
+    actions: Table::encrypted(0x16_D806),
+    style: Style::Hawk,
+};
+/// Fei Long.
+pub const FEI_LONG: Character = Character {
+    index: 14,
+    half_width: 40,
+    actions: Table::encrypted(0x17_436A),
+    style: Style::FeiLong,
+};
+/// Dee Jay.
+pub const DEE_JAY: Character = Character {
+    index: 15,
+    half_width: 42,
+    actions: Table::encrypted(0x17_B63A),
+    style: Style::DeeJay,
+};
 /// Made-up character of the tests.
 #[cfg(test)]
 pub(super) const TEST: Character =
@@ -558,7 +591,7 @@ pub struct Fighter {
     pub(super) direction: u8,
     /// The direction that the animation shows.
     pub(super) shown_direction: u8,
-    motions: [Motion; 4],
+    pub(super) motions: [Motion; 4],
     still_timer: u8,
     /// Whether they have stood still for long enough for the computer to notice it.
     pub(super) stands_still: bool,
@@ -815,6 +848,8 @@ impl Fighter {
             }
         } else if self.character.style.is_boss() {
             self.follow_boss(world)?;
+        } else if self.character.style.is_challenger() {
+            self.follow_challenger(world, opponent)?;
         } else if program.is_super() {
             self.follow_revised(world)?;
         } else if !self.scene_ended {
@@ -899,6 +934,10 @@ impl Fighter {
             }
             Some(special) if world.program.is_super() => {
                 let strength = followed.button.map_or(0, input::strength);
+                if self.character.style.is_challenger() {
+                    self.start_challenger_special(special, strength);
+                    return Ok(());
+                }
                 self.start_revised_special(special, strength);
             }
             Some(special) => self.start_special(special),
@@ -955,7 +994,14 @@ impl Fighter {
         {
             return Ok(false);
         }
-        if self.character.style == Style::Zangief {
+        if special == Special::StormHammer {
+            if !self.start_hammer(world, opponent, input::strength(button))? {
+                return Ok(false);
+            }
+        } else if self.character.style.is_challenger() {
+            self.forget_motion(special);
+            self.start_challenger_special(special, input::strength(button));
+        } else if self.character.style == Style::Zangief {
             let strength = input::strength(button);
             if !self.start_zangief_special(world, opponent, special, strength)? {
                 return Ok(false);
@@ -976,6 +1022,7 @@ impl Fighter {
             self.attacking = world.program.is_super() || self.character.style != Style::Sagat;
         } else {
             if world.program.is_super() {
+                self.forget_motion(special);
                 self.start_revised_special(special, input::strength(button));
             } else {
                 self.read_button(button);
@@ -1003,6 +1050,9 @@ impl Fighter {
     /// them. Only whole pixels change.
     pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
         self.wall = None;
+        if self.revised.loose {
+            return;
+        }
         let room = self.half_width();
         let (first, last) = (left + room, left + width - room);
         let x = self.pixel_x();

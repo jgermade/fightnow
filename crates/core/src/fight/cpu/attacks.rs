@@ -90,7 +90,10 @@ impl Fighter {
             Style::ChunLi => self.chun_li_cpu(world, opponent, kind, started),
             Style::Guile => self.guile_cpu(world, opponent, kind, started),
             Style::Honda => self.honda_cpu(world, opponent, kind, started),
-            Style::Ryu => self.ryu_cpu(world, opponent, kind, started),
+            // The computer does not play with the last four yet.
+            Style::Ryu | Style::Cammy | Style::Hawk | Style::FeiLong | Style::DeeJay => {
+                self.ryu_cpu(world, opponent, kind, started)
+            }
             Style::Dhalsim => self.dhalsim_cpu(world, opponent, kind, started),
             Style::Zangief => self.zangief_cpu(world, opponent, kind, started),
         }
@@ -119,7 +122,9 @@ impl Fighter {
             Style::Bison => self.bison_in_air(world),
             Style::Sagat => self.sagat_in_air(world),
             Style::Vega => self.vega_in_air(world, opponent),
-            Style::Ryu => self.ryu_cpu_in_air(world),
+            Style::Ryu | Style::Cammy | Style::Hawk | Style::FeiLong | Style::DeeJay => {
+                self.ryu_cpu_in_air(world)
+            }
             Style::Guile => self.guile_cpu_in_air(world, opponent),
             Style::ChunLi => self.chun_li_cpu_in_air(world, opponent),
             Style::Dhalsim => self.dhalsim_cpu_in_air(world),
