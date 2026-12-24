@@ -12,8 +12,9 @@ use crate::{
 const WAITS: Table = Table(0xF4FC);
 /// Palettes of the clothes, one of 8 at random.
 const PALETTES: Table = Table(0xF5A0);
-/// The most at the same time.
+/// The most at the same time, and in *Champion Edition* (`0x15132` there).
 const RIDERS: usize = 4;
+const CHAMPION_RIDERS: usize = 3;
 /// How far to the right two of the things of the stage are, one of 16 at random (`0x1E0BE`).
 const SHIFTS: Table = Table(0x1_E0BE);
 
@@ -62,7 +63,8 @@ impl Street {
             }
             Phase::Idle => Phase::Waiting(draw(program, rng, program.at(WAITS), 0xE)?),
             Phase::Waiting(1) => {
-                if effects.riders() < RIDERS && effects.free().len() >= 2 {
+                let most = if program.is_champion() { CHAMPION_RIDERS } else { RIDERS };
+                if effects.riders() < most && effects.free().len() >= 2 {
                     let places = [effects.take_place(), effects.take_place()];
                     let to_right = rng.next() % 2 == 1;
                     let palette = draw(program, rng, program.at(PALETTES), 0xE)?;

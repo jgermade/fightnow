@@ -1031,6 +1031,8 @@ pub struct Stage {
     line_camera: i16,
     /// Both with 16 fractional bits.
     sky: (i32, i32),
+    /// Where the cameras of the layers were before the last step.
+    before: [(i16, i16); 3],
     /// Height of the camera without the earthquake.
     level: i16,
     /// Steps of the earthquake, and where the sky and the camera were in the last step that it
@@ -1107,6 +1109,7 @@ impl Stage {
                 (i32::from(start(0)?) << 16) + i32::from(steps) * WIND,
                 i32::from(start(2)?) << 16,
             ),
+            before: [(0, 0); 3],
             level: camera.1,
             quake: 0,
             before_quake: ([0; 2], 0),
@@ -1319,6 +1322,7 @@ impl Stage {
             drums,
         }: Shown,
     ) -> Result<(), DataError> {
+        self.before = [0, 1, 2].map(|layer| self.camera_of(layer));
         let starts = cheering && !self.cheering;
         self.cheering |= cheering;
         if starts && self.layout.shines {
@@ -1762,6 +1766,12 @@ impl Stage {
         }
     }
 
+    /// Like [`Self::camera_of`], but before the last step. The effects move before the cameras,
+    /// and that is when it is decided if they are seen.
+    pub(crate) fn camera_before(&self, layer: usize) -> (i16, i16) {
+        self.before[layer]
+    }
+
     /// Color of a pixel of the screen, without the sprites. `None` where nothing is drawn. The
     /// columns out of the screen are those of a wider view.
     pub fn pixel(&self, graphics: &[u8], x: i32, y: usize) -> Option<Rgb> {
@@ -2120,6 +2130,11 @@ mod tests {
         }
         let state = stage.state();
         assert_eq!((state.sky_x >> 16, state.sky_y, state.far), (0x180 + 10, 4, (0x180 + 2, 8)));
+        // What flies there is seen or not from where they were in the step before.
+        stage.step(&program, (0x181, 8), false, false, Shown::default()).unwrap();
+        assert_eq!(stage.camera_before(2), (0x180 + 2, 8));
+        assert_eq!((stage.camera_before(0).0, stage.camera_before(1)), (0x180 + 10, (0x180, 8)));
+        assert_eq!(stage.camera_of(1), (0x181, 8));
         // The wall moves as a block, and the ceiling does not.
         let lines = [FLOOR_MIDDLE - 26, 900, 832, 800].map(|line| stage.line(line));
         assert_eq!(lines, [6, 6, 6, -2]);

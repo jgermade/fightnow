@@ -111,10 +111,10 @@ impl Scene {
                 let (camera, near) = match effect.anchor() {
                     1 => ((camera.x, camera.y), true),
                     layer => {
-                        let from = stage.camera_of(layer);
+                        let from = stage.camera_before(layer);
                         let near = (-0x40..=0x1C0).contains(&(x - from.0))
                             && (-0x40..=0x140).contains(&(effect.pixel_y() - from.1));
-                        (from, near || wide)
+                        (stage.camera_of(layer), near || wide)
                     }
                 };
                 if !near {
