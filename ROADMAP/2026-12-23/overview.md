@@ -168,11 +168,11 @@ to close it is open decision 5.)
 - [x] Separate what is common to both variants from what is only of one: above all the addresses of the tables,
       which change, and what the program does in another way.
 - [x] Balrog, Vega, Sagat and M. Bison as characters of the players, and both players with the same character.
-- [ ] What it changes in the attacks, the computer, the stages, the music and the screens, compared with MAME as in the
+- [x] What it changes in the attacks, the computer, the stages, the music and the screens, compared with MAME as in the
       first variant.
 
 **Needs:** the set of the user, which is there. MAME calls it `sf2ceea`, although the file is called `sf2ce.zip`. First measurements of what it shares with the first game are in the
-[record](../../RECORD/2026-12-23.champion-edition.WIP.md).
+[record](../../RECORD/2026-12-23.champion-edition.completed.md).
 
 ### 8. *Super Street Fighter II*
 

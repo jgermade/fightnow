@@ -429,7 +429,9 @@ impl Game {
         if let Some(arcade) = &mut self.arcade {
             arcade.has_lost |= !was_bonus && self.fight.wins[1] > 0;
         }
-        let is_over = was_bonus || self.fight.wins.contains(&ROUNDS_TO_WIN);
+        let is_over = was_bonus
+            || self.fight.wins.contains(&ROUNDS_TO_WIN)
+            || self.fight.is_lost_by_both(program);
         if is_over && self.arcade.is_some() {
             return self.finish_fight(record);
         }
@@ -461,7 +463,7 @@ impl Game {
             }
             self.current.start_after(program, &self.fight, rank)?
         } else {
-            let mut next = self.fight.next_round();
+            let mut next = self.fight.next_round(program);
             if let (Some(now), Some(rank)) = (next.rank_mut(), rank) {
                 *now = rank;
             }
@@ -672,8 +674,10 @@ impl Game {
 #[cfg(test)]
 mod tests {
     extern crate std;
+    use super::arcade::Screen;
     use super::*;
     use crate::fight::Fighter;
+    use crate::fight::Outcome;
 
     #[test]
     fn in_champion_edition_anybody_can_be_chosen() {
@@ -906,5 +910,53 @@ mod tests {
             let games = [true, false].map(|has_lost| scope.spawn(move || play(has_lost)));
             assert_eq!(games.map(|game| game.join().unwrap()), [7342, 8390]);
         });
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_rom, has_champion)),
+        ignore = "needs both ROM sets of the user in roms/"
+    )]
+    fn the_last_round_decides_or_both_lose() {
+        for (path, last) in
+            [(env!("FIGHTNOW_ROM_PATH"), 9), (env!("FIGHTNOW_CHAMPION_ROM_PATH"), 3)]
+        {
+            let data = std::fs::read(path).unwrap();
+            for outcome in [Outcome::Winner(0), Outcome::Draw] {
+                let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+                let mut game = Game::with_luck(rom, Match::arcade(3), 0).unwrap();
+                game.arcade.as_mut().unwrap().screen = None;
+                game.enter(game.hud.record()).unwrap();
+                let end = |game: &mut Game, outcome| {
+                    while game.hud.is_waiting() {
+                        game.step(0).unwrap();
+                    }
+                    if let Outcome::Winner(winner) = outcome {
+                        game.fight.wins[usize::from(winner)] += 1;
+                    }
+                    game.fight.end_now(outcome);
+                    let round = game.hud.record().round;
+                    while game.is_fighting() && game.hud.record().round == round {
+                        game.step(0).unwrap();
+                    }
+                };
+                for round in 0..last {
+                    assert_eq!((game.hud.record().round, game.fight.wins), (round, [0, 0]));
+                    end(&mut game, Outcome::Draw);
+                }
+                assert_eq!((game.hud.record().round, game.fight.wins), (last, [1, 1]));
+                let score = game.fight.fighters[0].score;
+                end(&mut game, outcome);
+                let is_champion = game.is_champion();
+                match game.arcade.as_ref().unwrap().screen.as_ref().unwrap() {
+                    Screen::Quote(..) => assert_eq!(outcome, Outcome::Winner(0)),
+                    Screen::Continue(_) => assert_eq!(outcome, Outcome::Draw),
+                    _ => panic!("another screen"),
+                }
+                // The points of the last round are only counted in *World Warrior*. Who loses has one point.
+                let points = game.fight.fighters[0].score - score;
+                assert_eq!(points > 1, outcome != Outcome::Draw && !is_champion);
+            }
+        }
     }
 }

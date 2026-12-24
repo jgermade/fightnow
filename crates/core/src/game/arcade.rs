@@ -252,11 +252,13 @@ impl Game {
     /// lost a round.
     #[doc(hidden)]
     pub fn see_ending(&mut self, index: u8, has_lost: bool) -> Result<(), DataError> {
-        self.current.players[0] = character(index);
+        self.current.players = [character(index), BISON];
+        self.current.stage = BISON.index.into();
         self.fight = self.current.start_after(&self.rom.program, &self.fight, self.rank)?;
         if let Some(arcade) = &mut self.arcade {
             arcade.has_lost = has_lost;
         }
+        self.enter(self.hud.record())?;
         self.start_ending()
     }
 
@@ -339,6 +341,7 @@ impl Game {
         let clock = self.fight.clock;
         self.hud.set_record(record.next_fight());
         arcade.lost = None;
+        let is_duel = arcade.is_duel;
         if !was_bonus {
             self.last_stage = self.current.stage;
         }
@@ -367,7 +370,9 @@ impl Game {
             next.battle -= 1;
             self.hud.set_record(next);
         }
-        let quote = (!was_bonus)
+        // If both have lost nobody speaks.
+        let is_lost_by_both = self.fight.is_lost_by_both(program);
+        let quote = (!was_bonus && !is_lost_by_both)
             .then(|| Quote::new(program, shown, winner, &mut rng, clock))
             .transpose()?;
         self.fight.rng = rng;
@@ -383,6 +388,10 @@ impl Game {
                 self.orders.push(music);
                 Ok(())
             }
+            None if is_lost_by_both && is_duel => {
+                self.open(Next::Select(shown.map(|one| Some(one.character))))
+            }
+            None if is_lost_by_both => self.open(Next::Continue),
             None => self.open(Next::Travel),
         }
     }

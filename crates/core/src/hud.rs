@@ -97,7 +97,11 @@ const SIGN_AT: (i16, i16) = (0xC0, 0xCF);
 const LOW_HEALTH: i16 = 0x30;
 /// Poses of `ROUND` with each number, and of `FIGHT` (`0x1ACEA`).
 const ROUNDS: Table = Table(0x1_AEEE);
-const LAST_ROUND: u8 = 9;
+/// What is said instead of counting the points of the last round of *Champion Edition*: its poses, where it is, and how
+/// long the first one lasts (`0x2DD5C` there).
+const NO_BONUS: Table = Table::champion(0x2_DDD2);
+const NO_BONUS_AT: (i16, i16) = (0xC0, 0xA0);
+const NO_BONUS_TIME: u8 = 45;
 const FIGHT: Table = Table(0x1_B036);
 const BANNER_AT: (i16, i16) = (0xC0, 0x90);
 const CLOSED: i16 = -16;
@@ -403,7 +407,7 @@ impl Banner {
         (battle, round, bonus): (u32, u8, bool),
         sounds: &mut Asked,
     ) -> Result<bool, DataError> {
-        let last = round >= LAST_ROUND;
+        let last = round >= Fight::last_round(program);
         self.phase = match self.phase {
             BannerPhase::New if bonus => BannerPhase::Round,
             BannerPhase::Round if bonus => {
@@ -441,7 +445,7 @@ impl Banner {
                 BannerPhase::Round
             }
             BannerPhase::Round => {
-                let round = u32::from(round.min(LAST_ROUND));
+                let round = u32::from(round.min(Fight::last_round(program)));
                 self.pose = Some(Pose::read(program, entry(program, program.at(ROUNDS), round)?)?);
                 self.spread = CLOSED;
                 BannerPhase::Opening { fight: false }
@@ -689,6 +693,8 @@ pub struct Hud {
     sign: Option<Sign>,
     banner: Option<Banner>,
     winner: Option<Winner>,
+    /// Steps since [`NO_BONUS`] is there.
+    no_bonus: Option<u8>,
     tallies: Vec<Tally>,
     /// Hundreds of points scored by the tally.
     total: u16,
@@ -718,6 +724,7 @@ impl Hud {
                 announced: false,
             }),
             winner: None,
+            no_bonus: None,
             tallies: Vec::new(),
             total: 0,
             heard: 0,
@@ -873,6 +880,11 @@ impl Hud {
                         return Ok(());
                     }
                 }
+                if program.is_champion() && self.record.round >= Fight::last_round(program) {
+                    self.no_bonus = Some(0);
+                    self.ending = Ending::After(120);
+                    return Ok(());
+                }
                 Ending::Before { tally: 0, frames: 4 }
             }
             Ending::Announced(frames) => {
@@ -954,6 +966,9 @@ impl Hud {
                 }
             }
             winner.steps = winner.steps.saturating_add(1);
+        }
+        if let Some(steps) = &mut self.no_bonus {
+            *steps = steps.saturating_add(1);
         }
         self.count(program, fight)
     }
@@ -1044,6 +1059,13 @@ impl Hud {
         if let Some(Banner { pose: Some(pose), spread, .. }) = &self.banner {
             let sprite = Sprite::read(program, pose.sprite)?;
             messages.push(sprite.draw_spread(&screen(BANNER_AT), *spread));
+        }
+        // It is not drawn in its first step.
+        if let Some(steps @ 2..) = self.no_bonus {
+            let number = (steps > NO_BONUS_TIME + 1).into();
+            let pose = Pose::read(program, entry(program, program.at(NO_BONUS), number)?)?;
+            let sprite = Sprite::read(program, pose.sprite)?;
+            messages.push(sprite.draw(&pose, &screen(NO_BONUS_AT)));
         }
         Ok(messages)
     }

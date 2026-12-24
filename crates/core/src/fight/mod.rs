@@ -490,11 +490,24 @@ impl Fight {
         fight
     }
 
+    /// The number of the last round that can be played, from zero (`0x8D32`).
+    pub(crate) fn last_round(program: &Program) -> u8 {
+        if program.is_champion() { 3 } else { 9 }
+    }
+
+    /// Nobody has won the last round, so both players lose.
+    pub(crate) fn is_lost_by_both(&self, program: &Program) -> bool {
+        self.round >= Self::last_round(program) && self.outcome == Some(Outcome::Draw)
+    }
+
     /// The next round of the same players.
-    pub fn next_round(&self) -> Self {
+    pub fn next_round(&self, program: &Program) -> Self {
         let characters = [0, 1].map(|i| self.fighters[i].character);
+        let is_last = self.round + 1 == Self::last_round(program);
+        // Who wins the last round wins the fight. *World Warrior* forgets it if somebody has won the one before.
+        let evens = is_last && (program.is_champion() || self.outcome == Some(Outcome::Draw));
         let mut next = Self {
-            wins: self.wins,
+            wins: if evens { [1; 2] } else { self.wins },
             clock: self.clock,
             blue_flames: self.blue_flames,
             rank: self.rank,
@@ -930,8 +943,9 @@ impl Fight {
         }
         for i in 0..2 {
             let points = core::mem::take(&mut self.fighters[i].given_points);
-            // The computer does not score.
-            if !self.fighters[1 - i].cpu.plays {
+            // The computer does not score, and nobody does in the last round of *Champion Edition* (`$a53`).
+            let is_scored = !program.is_champion() || self.round < Self::last_round(program);
+            if is_scored && !self.fighters[1 - i].cpu.plays {
                 score::add(&mut self.fighters[1 - i].score, points);
             }
         }
@@ -1354,7 +1368,7 @@ mod tests {
         assert_eq!(one.state, State::Victory(VictoryPhase::Pose));
         assert_eq!((two.health, two.state), (-1, State::Defeated(DefeatPhase::Down)));
 
-        let next = fight.next_round();
+        let next = fight.next_round(&program);
         assert_eq!((next.outcome(), next.wins), (None, [1, 0]));
         assert!(next.fighters.iter().all(|fighter| fighter.health == Fighter::HEALTH));
     }
@@ -1457,7 +1471,7 @@ mod tests {
             assert_eq!(Fight::new(characters, stage::BLANKA, Rng::POWER_ON).camera.x, 448);
         }
         let last = Fight::new([fighter::TEST; 2], stage::BLANKA, Rng::POWER_ON);
-        let mut next = last.next_round();
+        let mut next = last.next_round(&program);
         // Far enough for the camera to go after them.
         next.fighters[0].x -= 20 << 16;
         let seen = [0; 5].map(|_| {
@@ -1478,6 +1492,30 @@ mod tests {
         }
         assert!(fight.has_ended());
         assert_eq!((fight.outcome(), fight.wins), (Some(Outcome::Draw), [0, 0]));
+    }
+
+    #[test]
+    fn the_last_round_starts_even_and_can_be_lost_by_both() {
+        // Only *Champion Edition* takes a round from who has won one.
+        for (program, last, wins) in
+            [(Program::new(vec![]), 9, [1, 0]), (Program::champion(vec![]), 3, [1, 1])]
+        {
+            for (outcome, expected) in [(Outcome::Draw, [1, 1]), (Outcome::Winner(0), wins)] {
+                let mut fight = Fight::new([RYU, KEN], crate::stage::BLANKA, Rng::POWER_ON);
+                for round in 0..last {
+                    assert_eq!((fight.round, fight.wins), (round, [0, 0]));
+                    fight.end_now(if round + 1 == last { outcome } else { Outcome::Draw });
+                    assert!(!fight.is_lost_by_both(&program));
+                    if fight.outcome() == Some(Outcome::Winner(0)) {
+                        fight.wins[0] += 1;
+                    }
+                    fight = fight.next_round(&program);
+                }
+                assert_eq!((fight.round, fight.wins), (last, expected));
+                fight.end_now(Outcome::Draw);
+                assert!(fight.is_lost_by_both(&program));
+            }
+        }
     }
 
     #[test]

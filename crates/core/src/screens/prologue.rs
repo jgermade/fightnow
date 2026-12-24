@@ -519,7 +519,9 @@ impl Prologue {
             let faces_right = (player.pixel_x() - camera) as u16 >= HELICOPTER_SIDE as u16;
             let beside = if faces_right { -HELICOPTER_AT.0 } else { HELICOPTER_AT.0 };
             let (x, y) = (player.pixel_x() + beside, HELICOPTER_AT.1);
-            for (index, address) in HELICOPTER_COLORS {
+            // In *Champion Edition* the stage already has them.
+            let own = if program.is_champion() { &[][..] } else { &HELICOPTER_COLORS };
+            for &(index, address) in own {
                 colors[index] = palette::read(program, program.at(address))?;
             }
             let mut president = Visitor::new(
