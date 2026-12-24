@@ -6,7 +6,10 @@ use crate::{
     mods::Listed,
     settings::Settings,
 };
-use fightnow_core::game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES};
+use fightnow_core::{
+    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES},
+    smooth::Smoothing,
+};
 use sdl3::keyboard::Scancode;
 
 /// Letters that fit in the screen, across and down.
@@ -89,6 +92,7 @@ enum Item {
     Volume,
     Fullscreen,
     Wide,
+    Smooth,
     /// One of the mods, by its place.
     Mod(usize),
     AddMod,
@@ -187,7 +191,7 @@ impl Menu {
                 let first = [Item::Game, Item::Players, Item::Character(0), Item::Character(1)];
                 first.into_iter().chain(level).chain([Item::Stage]).collect()
             }
-            Page::Picture => vec![Item::Wide, Item::Fullscreen, Item::Volume],
+            Page::Picture => vec![Item::Wide, Item::Smooth, Item::Fullscreen, Item::Volume],
             Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
             Page::Controls => Vec::new(),
         }
@@ -285,6 +289,11 @@ impl Menu {
             }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
+            (_, Item::Smooth) => {
+                let change = if press == Press::Left { Smoothing::ALL.len() - 1 } else { 1 };
+                let place = settings.smoothing as usize + change;
+                settings.smoothing = Smoothing::ALL[place % Smoothing::ALL.len()];
+            }
             (Press::Left, Item::Volume) => {
                 settings.volume = settings.volume.saturating_sub(VOLUME_STEP);
             }
@@ -506,6 +515,16 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
         Item::Wide => ("Wide view", is(settings.wide).into()),
+        Item::Smooth => {
+            let value = match settings.smoothing {
+                Smoothing::Off => "off",
+                Smoothing::Soft => "soft",
+                Smoothing::Double => "2x",
+                Smoothing::Triple => "3x",
+                Smoothing::Quadruple => "4x",
+            };
+            ("Smooth edges", value.into())
+        }
         Item::AddMod => ("Add a mod", String::new()),
         _ => ("", String::new()),
     }
@@ -529,6 +548,7 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
         Item::AddMod => "A zip file with changes to the game",
         Item::Wide => "16:9, with more of the stage at the sides",
+        Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
     }
 }
@@ -622,7 +642,12 @@ mod tests {
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(menu.bar && settings.wide);
         assert_eq!(chosen(&menu, &settings), "Wide view on < >");
-        times(&mut menu, &mut settings, 1, Press::Up);
+        times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 2, Press::Right);
+        assert_eq!(chosen(&menu, &settings), "Smooth edges 2x < >");
+        times(&mut menu, &mut settings, 3, Press::Left);
+        assert_eq!(chosen(&menu, &settings), "Smooth edges 4x < >");
+        times(&mut menu, &mut settings, 2, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
         times(&mut menu, &mut settings, 1, Press::Back);
@@ -680,7 +705,7 @@ mod tests {
     fn what_is_not_usual_is_bright() {
         let (menu, mut settings) = (open(Page::Picture), Settings::default());
         let volume = |settings: &Settings| {
-            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 11 && text.at.0 > 8)
+            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 13 && text.at.0 > 8)
         };
         assert_eq!(volume(&settings).unwrap().style, Style::Normal);
         settings.volume = 50;

@@ -4,6 +4,7 @@ use crate::controls::Controls;
 use fightnow_core::{
     fight::Rank,
     game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, Match, STAGES},
+    smooth::Smoothing,
 };
 use std::path::PathBuf;
 
@@ -18,6 +19,8 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
+    /// How the edges are drawn.
+    pub smoothing: Smoothing,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
     /// The last game was *Champion Edition*.
@@ -43,6 +46,7 @@ impl Default for Settings {
             volume: 100,
             fullscreen: false,
             wide: false,
+            smoothing: Smoothing::Off,
             arcade: true,
             champion: false,
             characters: [playing.players[0].index.into(), EVERYONE],
@@ -64,6 +68,11 @@ impl Settings {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
                 "wide" => settings.wide = value == "1",
+                "smooth" => {
+                    let all = Smoothing::ALL;
+                    let one = value.parse().ok().and_then(|place: usize| all.get(place));
+                    settings.smoothing = one.copied().unwrap_or_default();
+                }
                 "arcade" => settings.arcade = value != "0",
                 "champion" => settings.champion = value == "1",
                 "player 1" => settings.choose_character(0, value),
@@ -162,6 +171,7 @@ impl Settings {
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
+        lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
         lines.push(("champion".into(), u32::from(self.champion).to_string()));
         lines.push(("player 1".into(), self.characters[0].to_string()));
@@ -191,6 +201,7 @@ mod tests {
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
         settings.wide = true;
+        settings.smoothing = Smoothing::Triple;
         settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], STAGES[1]);
@@ -203,6 +214,7 @@ mod tests {
     fn a_broken_file_is_not_a_problem() {
         assert_eq!(Settings::read("\0\n===\nvolume=loud\nfullscreen="), Settings::default());
         assert_eq!(Settings::read("volume=300").volume, 100);
+        assert_eq!(Settings::read("smooth=5").smoothing, Smoothing::Off);
         assert!(Settings::read("level=5").playing().arcade);
         assert_eq!(Settings::read("player 1=4\nplayer 2=4").characters, [0, 4]);
         assert_eq!(Settings::read("player 1=9\nplayer 2=\nplace=0\nlevel=8"), Settings::default());

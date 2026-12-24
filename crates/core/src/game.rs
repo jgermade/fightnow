@@ -16,6 +16,7 @@ use crate::{
     rom::{Program, RomSet},
     scene::Scene,
     screens::Ending,
+    smooth::{Canvas, Plain, Smoother, Smoothing},
     sound::{
         Board,
         orders::{self, Queue},
@@ -539,30 +540,48 @@ impl Game {
 
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
+        self.paint(view, &mut Plain(picture))
+    }
+
+    /// The same with its edges smoothed. The picture has the size of the view, as many times as
+    /// the [scale](Smoothing::scale) to each side.
+    pub fn draw_smooth(
+        &self,
+        view: View,
+        smoothing: Smoothing,
+        smoother: &mut Smoother,
+        picture: &mut [u8],
+    ) -> Result<(), DataError> {
+        if smoothing == Smoothing::Off {
+            return self.draw(view, picture);
+        }
+        smoother.clear(view.size());
+        self.paint(view, smoother)?;
+        smoother.finish(smoothing, picture);
+        Ok(())
+    }
+
+    fn paint(&self, view: View, canvas: &mut impl Canvas) -> Result<(), DataError> {
+        let (width, height) = view.size();
         let Some(light) = self.light() else {
-            for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
-                let [red, green, blue] = self.lit_pixel(view, i).unwrap_or_default();
-                pixel.copy_from_slice(&[red, green, blue, 255]);
+            for i in 0..width * height {
+                canvas.put(i, self.lit_pixel(view, i).unwrap_or_default());
             }
             return Ok(());
         };
         let faded = |channel: u8| (u32::from(channel) * (15 + 2 * light) / 45) as u8;
         if let Some(arcade) = &self.arcade
-            && let Some(canvas) = arcade.canvas(&self.rom.program)?
+            && let Some(screen) = arcade.canvas(&self.rom.program)?
         {
-            canvas.draw(&self.rom.graphics, view.size().0, |i, color| {
-                let [red, green, blue] = color.map(faded);
-                picture[4 * i..][..4].copy_from_slice(&[red, green, blue, 255]);
-            });
+            screen.draw(&self.rom.graphics, width, |i, color| canvas.put(i, color.map(faded)));
             return Ok(());
         }
         if let Some(ending) = self.arcade.as_ref().and_then(Arcade::ending)
             && !ending.shows_fight()
         {
             let program = &self.rom.program;
-            return ending.draw(program, &self.rom.graphics, view.size().0, |i, color| {
-                let [red, green, blue] = color.map(faded);
-                picture[4 * i..][..4].copy_from_slice(&[red, green, blue, 255]);
+            return ending.draw(program, &self.rom.graphics, width, |i, color| {
+                canvas.put(i, color.map(faded));
             });
         }
         let Self { rom, fight, stage, hud, .. } = self;
@@ -590,37 +609,42 @@ impl Game {
                 (left, ObjectLayer::wide(&rom.graphics, &scene.objects(), first), 0)
             }
         };
-        let width = view.size().0;
         let margin = (width - SCREEN.0) / 2;
         let open = ending.map_or(0..SCREEN.1, Ending::open_lines);
         let words = ending.map(|ending| ending.words(&rom.program)).transpose()?;
         let words = ObjectLayer::new(&rom.graphics, &words.unwrap_or_default());
-        for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
+        for i in 0..width * height {
             let (x, y) = (i % width, i / width);
             let column = left + x as i32;
             if stage.is_narrow() && !(0..SCREEN.0 as i32).contains(&column) {
-                pixel.copy_from_slice(&[0, 0, 0, 255]);
+                canvas.put(i, [0; 3]);
                 continue;
             }
-            let sprite =
-                |(palette, pen): (u8, u8)| self.palettes[usize::from(palette)][usize::from(pen)];
-            let is_open = open.contains(&y);
+            if let Some(color) = self.lit_pixel(view, i) {
+                canvas.put(i, color);
+                continue;
+            }
+            let color = |(palette, pen): (u8, u8)| {
+                self.palettes[usize::from(palette)][usize::from(pen)].map(faded)
+            };
             let word = || {
                 let x = x.checked_sub(margin).filter(|x| *x < SCREEN.0)?;
-                words.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1).map(sprite)
+                words.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1).map(color)
             };
-            if let Some([red, green, blue]) = self.lit_pixel(view, i) {
-                pixel.copy_from_slice(&[red, green, blue, 255]);
+            if !open.contains(&y) {
+                canvas.put(i, word().unwrap_or_default());
                 continue;
             }
-            let color = stage
-                .pixel_in_front(&rom.graphics, column, y)
-                .or_else(|| layer.get(x + origin, y + SCREEN_ORIGIN.1).map(sprite))
-                .or_else(|| stage.pixel(&rom.graphics, column, y))
-                .filter(|_| is_open)
-                .or_else(word);
-            let [red, green, blue] = color.unwrap_or_default().map(faded);
-            pixel.copy_from_slice(&[red, green, blue, 255]);
+            let front = || Some(stage.pixel_in_front(&rom.graphics, column, y)?.map(faded));
+            let sprite = || {
+                let dot = layer.get(x + origin, y + SCREEN_ORIGIN.1)?;
+                Some((color(dot), dot.0))
+            };
+            let back = || {
+                let color = stage.pixel(&rom.graphics, column, y).map(|color| color.map(faded));
+                color.or_else(word).unwrap_or_default()
+            };
+            canvas.put_layers(i, front, sprite, back);
         }
         Ok(())
     }

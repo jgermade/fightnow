@@ -23,6 +23,7 @@ pub mod rng;
 pub mod rom;
 pub mod scene;
 pub mod screens;
+pub mod smooth;
 pub mod sound;
 pub mod sprite;
 pub mod stage;

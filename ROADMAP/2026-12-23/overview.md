@@ -138,6 +138,7 @@ with Ryu against Ken.)*
 
 - [x] **Visual:** wider field of view, original game limits. (See the
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
+- [x] Smooth edges, as an option. (See the [record](../../RECORD/2026-12-24.smooth-edges.completed.md).)
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and

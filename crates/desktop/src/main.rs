@@ -15,6 +15,7 @@ use fightnow_core::{
     game::{Game, Match, View},
     mods::Mod,
     rom::RomSet,
+    smooth::{Smoother, Smoothing},
 };
 use menu::{Menu, Press, Request, Style};
 use sdl3::{
@@ -426,8 +427,9 @@ impl App {
         self.menu.press(press, &mut self.settings, self.gamepads.len())
     }
 
-    fn view(&self) -> View {
-        if self.settings.wide { View::Wide } else { View::Original }
+    fn view(&self) -> (View, Smoothing) {
+        let view = if self.settings.wide { View::Wide } else { View::Original };
+        (view, self.settings.smoothing)
     }
 
     fn draw(
@@ -442,15 +444,17 @@ impl App {
         let (width, height) = canvas.output_size()?;
         let (width, height) = (width as f32, height as f32);
         if self.game.is_some() {
-            let columns = self.view().size().0;
-            texture.update(None, picture, columns * 4)?;
+            let (view, smoothing) = self.view();
+            let columns = view.size().0;
+            let points = columns * smoothing.scale();
+            texture.update(None, picture, points * 4)?;
             // Both views have pixels of the same shape.
             let ratio = columns as f32 / View::Original.size().0 as f32 * 4.0 / 3.0;
             let h = height.min(width / ratio);
             let w = h * ratio;
             let place = FRect::new((width - w) / 2.0, (height - h) / 2.0, w, h);
             if self.paused && !self.menu.bar {
-                blur.update(None, &blurred(picture, columns), columns / BLUR * 4)?;
+                blur.update(None, &blurred(picture, points), points / BLUR * 4)?;
                 canvas.copy(blur, None, place)?;
             } else {
                 canvas.copy(texture, None, place)?;
@@ -509,11 +513,14 @@ fn run() -> Result<(), Failure> {
         .build()?;
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
-    let screen = |view: View| -> Result<_, Failure> {
+    let screen = |(view, smoothing): (View, Smoothing)| -> Result<_, Failure> {
         let (width, height) = view.size();
+        let [width, height] = [width, height].map(|side| side * smoothing.scale());
         let (columns, rows) = (width as u32, height as u32);
         let mut texture = creator.create_texture_streaming(PixelFormat::RGBA32, columns, rows)?;
-        texture.set_scale_mode(ScaleMode::Nearest);
+        // The smooth ones do not have squares to keep.
+        let is_fine = smoothing.scale() > 1;
+        texture.set_scale_mode(if is_fine { ScaleMode::Linear } else { ScaleMode::Nearest });
         let small = [columns, rows].map(|size| size / BLUR as u32);
         let mut blur = creator.create_texture_streaming(PixelFormat::RGBA32, small[0], small[1])?;
         blur.set_scale_mode(ScaleMode::Linear);
@@ -541,6 +548,7 @@ fn run() -> Result<(), Failure> {
     }
 
     let mut view = app.view();
+    let mut smoother = Smoother::default();
     let (mut texture, mut blur, mut picture) = screen(view)?;
     let mut events = sdl.event_pump()?;
     let (send_path, chosen_path) = mpsc::channel();
@@ -654,7 +662,8 @@ fn run() -> Result<(), Failure> {
             }
         }
         if let Some(game) = app.game.as_ref().filter(|_| changed)
-            && let Err(error) = guarded(|| game.draw(view, &mut picture))
+            && let Err(error) =
+                guarded(|| game.draw_smooth(view.0, view.1, &mut smoother, &mut picture))
         {
             app.stop(&error);
         }

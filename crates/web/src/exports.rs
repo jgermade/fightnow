@@ -6,6 +6,7 @@ use fightnow_core::{
     game::{Game, HARDEST, Match, View},
     mods::Mod,
     rom::RomSet,
+    smooth::{Smoother, Smoothing},
     sound::SAMPLE_RATE,
 };
 use std::cell::RefCell;
@@ -21,6 +22,8 @@ struct State {
     /// What was asked for, which can wait for a game that has it.
     choice: Option<Choice>,
     view: View,
+    smoothing: Smoothing,
+    smoother: Smoother,
     picture: Vec<u8>,
     sound: Vec<i16>,
     error: String,
@@ -37,6 +40,16 @@ struct Choice {
 impl Choice {
     fn playing(self, champion: bool) -> Option<Match> {
         Match::choose(champion, self.players, self.stage, self.computer)
+    }
+}
+
+impl State {
+    fn draw(&mut self) -> Result<(), String> {
+        let (width, height) = self.view.size();
+        self.picture.resize(width * height * 4 * self.smoothing.scale().pow(2), 0);
+        let Some(game) = &self.game else { return Ok(()) };
+        game.draw_smooth(self.view, self.smoothing, &mut self.smoother, &mut self.picture)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -122,18 +135,13 @@ pub extern "C" fn load_rom(luck: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn frame(inputs: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
-        let (width, height) = state.view.size();
-        state.picture.resize(width * height * 4, 0);
-        let result = match &mut state.game {
-            Some(game) => {
-                let result =
-                    game.step(inputs).and_then(|()| game.draw(state.view, &mut state.picture));
-                state.sound = game.take_samples();
-                result
-            }
-            None => return finish(state, Err("no ROM loaded".into())),
+        let Some(game) = &mut state.game else {
+            return finish(state, Err("no ROM loaded".into()));
         };
-        finish(state, result.map_err(|e| e.to_string()))
+        let result = game.step(inputs).map_err(|e| e.to_string());
+        state.sound = game.take_samples();
+        let result = result.and_then(|()| state.draw());
+        finish(state, result)
     })
 }
 
@@ -204,23 +212,22 @@ pub extern "C" fn waits_for_start() -> u32 {
     STATE.with_borrow(|state| state.game.as_ref().is_some_and(Game::waits_for_start).into())
 }
 
-/// Chooses the wide view, or the original one with a zero, and returns how many columns it has.
+/// Chooses the wide view, or the original one with a zero, and how its edges are smoothed, by the
+/// place in [`Smoothing::ALL`]. Returns how many columns the picture has.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_wide(wide: u32) -> usize {
+pub extern "C" fn set_view(wide: u32, smoothing: usize) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
-        let (width, height) = state.view.size();
-        state.picture.resize(width * height * 4, 0);
-        if let Some(game) = &state.game
-            && let Err(error) = game.draw(state.view, &mut state.picture)
-        {
-            state.error = error.to_string();
+        state.smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
+        if let Err(error) = state.draw() {
+            state.error = error;
         }
-        width
+        state.view.size().0 * state.smoothing.scale()
     })
 }
 
-/// Where the last picture is, in RGBA: 224 rows, with the columns of [`set_wide`].
+/// Where the last picture is, in RGBA, with the columns of [`set_view`]. It has 224 rows, or more in
+/// the same proportion.
 #[unsafe(no_mangle)]
 pub extern "C" fn picture() -> *const u8 {
     STATE.with_borrow(|state| state.picture.as_ptr())
@@ -280,6 +287,15 @@ mod tests {
         assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
         assert_eq!((set_match(13, 0, 0, 5), waits_for_start()), (1, 0));
         assert_eq!(STATE.with_borrow(|s| (s.playing.arcade, s.playing.computer)), (true, Some(5)));
+    }
+
+    #[test]
+    fn smooth_pictures_can_be_larger() {
+        let size = || STATE.with_borrow(|s| s.picture.len());
+        assert_eq!((set_view(0, 0), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(0, 1), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(1, 3), size()), (1536, 1536 * 672 * 4));
+        assert_eq!(set_view(1, 9), 512);
     }
 
     #[test]
