@@ -37,6 +37,19 @@ impl Fighter {
         kind: Attack,
         started: bool,
     ) -> Result<(), DataError> {
+        if world.program.is_champion() && !started && self.hitstop > 0 {
+            // Something hit it in the step in which it chose to attack. Bison looks at it in each special move, and two
+            // others start theirs in the last step of the pause.
+            let style = self.character.style;
+            let special = self.cpu.plan.attack.is_special;
+            if !(special && style == Style::Bison) {
+                self.hitstop -= 1;
+                self.feel_hit();
+                if !(special && style.is_numbered() && self.hitstop == 0) {
+                    return Ok(());
+                }
+            }
+        }
         let started = if self.advance_combination(world, opponent, kind, started)? {
             return Ok(());
         } else {

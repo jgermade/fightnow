@@ -225,6 +225,11 @@ impl Fighter {
             self.advance_pose(program)?;
             self.move_in_air();
             if self.velocity.1 < 0 && self.touches_ground() {
+                if self.cpu.plays {
+                    // It does not forget what it was asked for, so it may attack again.
+                    self.prepare_landing(world, opponent)?;
+                    return self.move_cpu(world, opponent);
+                }
                 return self.finish_on_feet(world, opponent);
             }
             return Ok(());

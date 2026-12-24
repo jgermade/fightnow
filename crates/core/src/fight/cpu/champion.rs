@@ -169,7 +169,7 @@ impl Fighter {
         let area = program.at(CHANCE_AREAS) + 4 * u32::from(self.character.index);
         let number = |i| byte(program, area + i).map(|number| i16::from(number as i8));
         let (x, y, width, height) = (number(0)?, number(1)?, number(2)?, number(3)?);
-        let room = opponent.character.half_width;
+        let room = opponent.half_width();
         let front = opponent.pixel_x() + if opponent.faces_right { room } else { -room };
         let is_in = |distance: i16, room: i16| (distance + room) as u16 <= 2 * room as u16;
         Ok(is_in(self.pixel_x() + x - front, width)
@@ -634,7 +634,7 @@ impl Fighter {
 
     /// Where it has to go, and to which side (`0x3B950`).
     fn aim(&mut self, opponent: &Fighter) {
-        let gap = opponent.character.half_width + self.cpu.plan.gap;
+        let gap = opponent.half_width() + self.cpu.plan.gap;
         self.cpu.plan.target =
             opponent.pixel_x() + if opponent.opponent_at_right { gap } else { -gap };
     }

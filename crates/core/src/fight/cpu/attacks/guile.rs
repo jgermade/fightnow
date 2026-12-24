@@ -103,7 +103,11 @@ impl Fighter {
             world.sounds.push(orders::SWING + u16::from(self.strength));
         }
         self.state = State::Attack { kind, started: true };
-        if kind == Attack::Standing && self.variant == HOP_KICK && program.is_champion() {
+        if kind == Attack::Standing
+            && self.kick
+            && self.variant == HOP_KICK
+            && program.is_champion()
+        {
             self.start_hop();
         }
         self.show(program, action, self.variant)?;

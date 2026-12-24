@@ -284,7 +284,16 @@ fn draw_claw(
         let mut claw = Sprite::read(program, claw)?;
         claw.offset = (-place.0, -place.1);
         claw.attributes ^= (Sprite::read(program, fighter.pose.sprite)?.attributes & 3) << 5;
-        list.push(claw.draw(&fighter.pose, &placement(fighter, view)));
+        // Shaking, it goes to the side that its own flip says, which in some poses is not that of the
+        // fighter.
+        let at = (fighter.pixel_x(), fighter.pixel_y());
+        let place = Placement {
+            flip: fighter.faces_right.into(),
+            shift: fighter.shaking(),
+            wide: view.1,
+            ..Placement::screen(at, view.0)
+        };
+        list.push(claw.draw(&fighter.pose, &place));
     }
     Ok(())
 }

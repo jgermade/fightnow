@@ -175,7 +175,10 @@ impl Fighter {
 
     /// Decides whether to attack because the opponent is near (`0x29BCC`).
     pub(super) fn watch(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
-        let near = self.character.half_width + NEAR;
+        // In *Champion Edition* Bison is also wider for this when he celebrates.
+        let champion = world.program.is_champion();
+        let width = if champion { self.half_width() } else { self.character.half_width };
+        let near = width + NEAR;
         if (self.pixel_x() - opponent.pixel_x()).abs() > near {
             self.cpu.sight.stop_waiting();
             return Ok(());

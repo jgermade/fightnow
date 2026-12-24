@@ -21,7 +21,7 @@ const ALREADY_DOWN: u8 = 2;
 
 impl Fighter {
     /// Advances one step of the states that are not an attack or its consequences.
-    pub(super) fn move_cpu(
+    pub(in crate::fight) fn move_cpu(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -73,7 +73,7 @@ impl Fighter {
     }
 
     /// The same, after falling on its feet (`0x2A176`).
-    pub(super) fn prepare_landing(
+    pub(in crate::fight) fn prepare_landing(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -393,8 +393,9 @@ impl Fighter {
                     self.drill_cpu(world)?;
                 }
                 if matches!(self.state, State::Attack { .. }) {
-                    // A throw, which starts now.
-                    if self.hitstop > 0 {
+                    // A throw, which starts now, or Chun-Li going down on the opponent.
+                    let throws = !matches!(self.state, State::Attack { kind: Attack::Stomp, .. });
+                    if self.hitstop > 0 && (throws || !world.program.is_champion()) {
                         return Ok(());
                     }
                     self.move_in_air();
@@ -465,6 +466,10 @@ impl Fighter {
         } else if self.opponent_at_right != self.faces_right {
             self.start_turn(world, opponent)
         } else if self.cpu.plan.crouches {
+            if world.program.is_champion() {
+                // If it changes its mind now, the time that was left is forgotten.
+                self.state = State::Jump(JumpPhase::Landing(0));
+            }
             if self.act_crouching_cpu(world, opponent)? {
                 return Ok(());
             }
@@ -474,8 +479,32 @@ impl Fighter {
         } else if left == 1 {
             self.stand_again(world, opponent)
         } else {
-            self.state = State::Jump(JumpPhase::Landing(left - 1));
+            self.state = State::Jump(JumpPhase::Landing(after_landing(left)));
             Ok(())
         }
+    }
+}
+
+/// What is left of a landing on the next step. When it was forgotten, the count goes below zero, and then it starts
+/// again.
+fn after_landing(left: u8) -> u8 {
+    if left > LANDING { LANDING - 1 } else { left.wrapping_sub(1) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn a_forgotten_landing_starts_again() {
+        let mut left = 0;
+        let steps: Vec<u8> = core::iter::repeat_with(|| {
+            left = after_landing(left);
+            left
+        })
+        .take(3)
+        .collect();
+        assert_eq!(steps, [u8::MAX, LANDING - 1, LANDING - 2]);
     }
 }

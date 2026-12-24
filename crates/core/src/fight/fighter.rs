@@ -31,6 +31,10 @@ pub(super) const WALK_TABLE: Table = Table(0x2_D1E6);
 const JUMP_TABLE: Table = Table(0x2_D066);
 /// How a player falls from the height where a hit left them.
 const FALL_GRAVITY: i16 = 0x48;
+/// The mark of the poses of the crusher of Bison in *Champion Edition*, and up to where he can be guarded when he
+/// has gone past.
+const CRUSHER_MARK: u8 = 0x71;
+const CRUSHER_NEAR: i16 = 0x68;
 /// Times between random numbers when standing still.
 const STILL_TABLE: Table = Table(0x2_87A0);
 
@@ -693,6 +697,11 @@ impl Fighter {
         self.pixel_x() + if self.faces_right { -self.shaking } else { self.shaking }
     }
 
+    /// How far it is moved by a hit that makes it shake.
+    pub(crate) fn shaking(&self) -> i16 {
+        self.shaking
+    }
+
     /// Horizontal position without the fraction.
     pub fn pixel_x(&self) -> i16 {
         (self.x >> 16) as i16
@@ -1184,6 +1193,15 @@ impl Fighter {
 
     /// Guards when away from the opponent is held and there is an attack near (`0x2CCEE`).
     fn should_guard(&self, world: &World, opponent: &Fighter) -> bool {
+        if world.program.is_champion()
+            && opponent.character.style == Style::Bison
+            && opponent.pose_mark() == CRUSHER_MARK
+        {
+            let past = opponent.pixel_x() - self.pixel_x();
+            if let Some(guards) = guards_crusher(past, opponent.faces_right, world.buttons.held) {
+                return guards;
+            }
+        }
         let projectile = world.projectiles.of(opponent.player);
         let near = projectile.is_some_and(|p| {
             let away = p.pixel_x() - self.pixel_x();
@@ -1526,5 +1544,32 @@ impl Fighter {
 
     pub(crate) fn animation_ended(&self) -> bool {
         self.pose.flags & 0x8000 != 0
+    }
+}
+
+/// Once the crusher of Bison has gone past (`0x39EFC` in *Champion Edition*), the player guards holding where he goes,
+/// and only while he is near. `past` is how far he is to the right.
+fn guards_crusher(past: i16, to_right: bool, held: u16) -> Option<bool> {
+    let (past, ahead, least) =
+        if to_right { (past, input::RIGHT, 0) } else { (-past, input::LEFT, 1) };
+    (past >= least).then_some(past < CRUSHER_NEAR && held & ahead != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_crusher_that_has_gone_past_is_guarded_the_other_way() {
+        // Coming, it is as with the rest.
+        assert_eq!(guards_crusher(-20, true, input::LEFT), None);
+        assert_eq!(guards_crusher(0, false, input::RIGHT), None);
+        for (past, to_right, ahead, back) in
+            [(20, true, input::RIGHT, input::LEFT), (-20, false, input::LEFT, input::RIGHT)]
+        {
+            assert_eq!(guards_crusher(past, to_right, ahead), Some(true));
+            assert_eq!(guards_crusher(past, to_right, back), Some(false));
+            assert_eq!(guards_crusher(6 * past, to_right, ahead), Some(false));
+        }
     }
 }
