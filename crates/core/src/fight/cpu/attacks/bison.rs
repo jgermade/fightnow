@@ -144,7 +144,13 @@ impl Fighter {
         match phase {
             ThrowPhase::Hold if self.pose_mark() != 0 => {
                 self.state = state(ThrowPhase::Fall);
-                let damage = if world.program.is_champion() { 0x0D } else { THROW_DAMAGE };
+                let damage = if world.program.is_super() {
+                    0x0B
+                } else if world.program.is_champion() {
+                    0x0D
+                } else {
+                    THROW_DAMAGE
+                };
                 self.release(world, opponent, !self.faces_right, damage, Toss::Normal)
             }
             ThrowPhase::End if self.animation_ended() => self.end_special(world, opponent),

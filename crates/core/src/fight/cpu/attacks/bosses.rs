@@ -373,7 +373,7 @@ impl Fighter {
     }
 
     /// Raises dust while he goes ahead (`0x4554A`).
-    pub(super) fn raise_dust(&mut self, world: &mut World) {
+    pub(in crate::fight) fn raise_dust(&mut self, world: &mut World) {
         if self.boss.dust == 0 {
             let at = (self.pixel_x(), self.pixel_y());
             world.effects.push(Effect::rush_dust(self.player.into(), at, self.faces_right));

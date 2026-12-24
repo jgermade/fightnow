@@ -92,7 +92,7 @@ impl Fighter {
         self.new_roll_vega(world, opponent)
     }
 
-    pub(super) fn start_flip(
+    pub(in crate::fight) fn start_flip(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,

@@ -10,6 +10,7 @@ use super::{
     hurt::Toss,
     input,
     motion::Readiness,
+    revised::{self, by_game},
     score,
 };
 use crate::rom::Table;
@@ -28,6 +29,8 @@ const AIR_THROW_AREAS: [Area; 2] = [[-30, 72, 32, 16], [-30, 40, 32, 16]];
 /// Entries of the table of damage, for throws.
 const THROW_DAMAGE: u8 = 13;
 const AIR_THROW_DAMAGE: u8 = 15;
+/// In *Super Street Fighter II*, with a punch.
+const SUPER_AIR_DAMAGE: u8 = 12;
 /// For reaching the floor before letting the opponent go. It depends on their health.
 const CRASH_DAMAGE: u8 = 0x20;
 /// Pause of both players in the throws that crash.
@@ -45,6 +48,8 @@ const NO_SPECIAL: u8 = 0x42;
 const NO_FLASH_KICK: u8 = 0x24;
 /// Steps that he stays still at the end of a sonic boom.
 const RECOVERY: u8 = 15;
+/// In *Super*, from the throw.
+const REVISED_RECOVERY: u8 = 20;
 
 /// Distances up to which each attack is the close one, by strength.
 pub(super) const CLOSE_PUNCH: [u16; 3] = [0x14, 0x28, 0x3D];
@@ -465,13 +470,15 @@ impl Fighter {
             self.faces_right = world.buttons.held & side == 0;
             return self.show(world.program, Action::Punch, self.variant);
         }
-        if phase == ThrowPhase::Hold && self.pose_mark() != 0 {
+        let lets_go = if slams { self.pose_mark() != 0 } else { self.reaches_mark(world) };
+        if phase == ThrowPhase::Hold && lets_go {
             self.state = state(ThrowPhase::End);
+            let damage = by_game(world.program, THROW_DAMAGE, revised::THROW_DAMAGE);
             if slams {
                 let place = (HIT_STRONG, (-0x80, 0));
-                return self.slam(world, opponent, THROW_DAMAGE, Toss::Slam, place);
+                return self.slam(world, opponent, damage, Toss::Slam, place);
             }
-            return self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal);
+            return self.release(world, opponent, !self.faces_right, damage, Toss::Normal);
         }
         if phase == ThrowPhase::End && self.animation_ended() {
             self.faces_right ^= !slams;
@@ -526,7 +533,8 @@ impl Fighter {
                     if self.animation_ended() {
                         self.state = state(AirThrowPhase::Fall);
                         let to_right = self.faces_right;
-                        self.release(world, opponent, to_right, AIR_THROW_DAMAGE, Toss::Down)?;
+                        let damage = by_game(program, AIR_THROW_DAMAGE, SUPER_AIR_DAMAGE);
+                        self.release(world, opponent, to_right, damage, Toss::Down)?;
                     }
                 }
                 self.move_in_air();
@@ -547,8 +555,13 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
                     let to_right = self.faces_right;
-                    let damage =
-                        if program.is_champion() { AIR_THROW_DAMAGE } else { CRASH_DAMAGE };
+                    let damage = if program.is_super() {
+                        SUPER_AIR_DAMAGE
+                    } else if program.is_champion() {
+                        AIR_THROW_DAMAGE
+                    } else {
+                        CRASH_DAMAGE
+                    };
                     self.release(world, opponent, to_right, damage, Toss::Normal)?;
                     return self.end_air_throw(world, opponent);
                 }
@@ -605,6 +618,30 @@ impl Fighter {
         opponent: &mut Fighter,
         damage: u8,
         toss: Toss,
+        spark: (u8, (i16, i16)),
+    ) -> Result<(), DataError> {
+        self.slam_with(world, opponent, (damage, None), toss, spark)
+    }
+
+    /// The same, with the best score for winning with it and random damage. *Super Street Fighter
+    /// II* does it with some of the holds (`0x48EE`).
+    pub(super) fn slam_with_spread(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        (damage, spread): (u8, [u8; 2]),
+        toss: Toss,
+        spark: (u8, (i16, i16)),
+    ) -> Result<(), DataError> {
+        self.slam_with(world, opponent, (damage | SCORES_MORE, Some(spread)), toss, spark)
+    }
+
+    fn slam_with(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        (damage, spread): (u8, Option<[u8; 2]>),
+        toss: Toss,
         (spark, (x, y)): (u8, (i16, i16)),
     ) -> Result<(), DataError> {
         (self.hitstop, opponent.hitstop) = (THROW_PAUSE, THROW_PAUSE);
@@ -615,7 +652,17 @@ impl Fighter {
         world.sounds.push(orders::FALL);
         if world.outcome.is_none() && !world.is_show {
             let entry = damage & !SCORES_MORE;
-            let (taken, mut points) = self.throw_damage(world.program, opponent, entry)?;
+            let (mut taken, mut points) = self.throw_damage(world.program, opponent, entry)?;
+            if let Some([healthy, hurt]) = spread {
+                let spread = if self.health >= 60 { healthy } else { hurt };
+                taken = hit::spread_throw(
+                    world.program,
+                    (entry, self.level),
+                    spread,
+                    opponent,
+                    world.rng,
+                )?;
+            }
             if damage & SCORES_MORE != 0 && opponent.health < taken {
                 points = score::attack_points(world.program, entry, true)?;
             }
@@ -656,6 +703,10 @@ impl Fighter {
                     let strength = if new { self.special_strength } else { self.strength };
                     world.projectiles.throw(self, strength);
                     self.state = state(SpecialPhase::Prepare);
+                    if world.program.is_super() {
+                        self.state = state(SpecialPhase::End);
+                        self.special_timer = REVISED_RECOVERY;
+                    }
                 }
             }
             SpecialPhase::Prepare => {

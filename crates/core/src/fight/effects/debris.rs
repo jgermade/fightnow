@@ -250,7 +250,7 @@ impl Effect {
                 let speed = if self.faces_right { -CLAW_SPEED.0 } else { CLAW_SPEED.0 };
                 debris.velocity = (speed, CLAW_SPEED.1);
                 debris.pull = (0, CLAW_GRAVITY);
-                if program.is_champion() {
+                if program.is_only_champion() {
                     // For a check against copies.
                     rng.next();
                 }

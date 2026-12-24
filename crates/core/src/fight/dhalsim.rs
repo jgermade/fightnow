@@ -10,6 +10,7 @@ use super::{
     input,
     motion::{Motion, Readiness},
     projectile::Shot,
+    revised::Teleport,
 };
 use crate::{
     DataError,
@@ -19,10 +20,10 @@ use crate::{
 };
 
 /// The stick movement of a special move.
-struct Shape {
-    special: Special,
+pub(super) struct Shape {
+    pub(super) special: Special,
     /// Low bits of the input words, for a fighter that faces left.
-    directions: &'static [u16],
+    pub(super) directions: &'static [u16],
     /// Address of 32 waiting times.
     waits: Table,
 }
@@ -91,10 +92,18 @@ enum DhalsimAction {
     Hold = 40,
 }
 
+/// In *Super Street Fighter II* the hold and the throw are among the punches.
+const REVISED_HOLD: u8 = 6;
+
+fn hold_action(program: &Program) -> u16 {
+    2 * if program.is_super() { Action::Punch as u16 } else { DhalsimAction::Hold as u16 }
+}
+
 /// What the original keeps for his moves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Dhalsim {
     motions: [Motion; 2],
+    pub(super) teleport: Teleport,
     /// Steps left in which a special move can start.
     window: u8,
     /// Part of a slide or a throw.
@@ -107,6 +116,18 @@ pub(super) struct Dhalsim {
     floating: u8,
     /// Celebrating. The camera does not follow him up.
     celebrates: bool,
+}
+
+impl Dhalsim {
+    pub(super) fn motion_of(&mut self, index: usize) -> &mut Motion {
+        &mut self.motions[index]
+    }
+}
+
+/// Draws how many steps there are for the next direction.
+pub(super) fn fire_wait(program: &Program, shape: &Shape, rng: &mut Rng) -> Result<u8, DataError> {
+    let address = program.at(shape.waits) + u32::from(rng.next() % 32);
+    program.u8(address).ok_or(DataError { address })
 }
 
 /// Follows a movement (`0x2D97E`). Returns the button that ends it. `used` tells whether a
@@ -152,16 +173,21 @@ fn follow(
     }
     if next.is_some() {
         motion.done += 1;
-        let address = program.at(shape.waits) + u32::from(rng.next() % 32);
-        motion.wait = program.u8(address).ok_or(DataError { address })?;
+        motion.wait = fire_wait(program, shape, rng)?;
     }
     Ok(None)
 }
 
 impl Fighter {
     /// Follows the stick and the punches (`0x2D938`), and starts the move of one that ends.
-    pub(super) fn follow_dhalsim(&mut self, world: &mut World) -> Result<(), DataError> {
-        if self.scene_ended {
+    pub(super) fn follow_dhalsim(
+        &mut self,
+        world: &mut World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.follow_revised_dhalsim(world, opponent, &SHAPES);
+        } else if self.scene_ended {
             return Ok(());
         }
         let buttons = world.buttons;
@@ -318,13 +344,21 @@ impl Fighter {
         self.state = State::Attack { kind, started: true };
         let action = match (kind, self.kick) {
             (Attack::Throw(_) | Attack::AirThrow(_), _) => {
-                return if self.variant == 0 {
+                let hold = if world.program.is_super() { REVISED_HOLD } else { 0 };
+                return if self.variant == hold {
                     self.advance_dhalsim_hold(world, opponent, started)
                 } else {
                     self.advance_dhalsim_throw(world, opponent, started)
                 };
             }
-            (Attack::Stomp, _) => return self.advance_drill(world, opponent),
+            (Attack::Stomp, kick) => {
+                if !started && world.program.is_super() {
+                    self.hop = 0;
+                    let action = if kick { Action::JumpKick } else { Action::JumpPunch };
+                    self.show(world.program, action, self.variant)?;
+                }
+                return self.advance_drill(world, opponent);
+            }
             (Attack::Standing, false) => Action::Punch,
             (Attack::Standing, true) => Action::Kick,
             (Attack::Crouching, false) => Action::CrouchPunch,
@@ -385,10 +419,13 @@ impl Fighter {
                 }
             }
             1 => {
+                let brakes_first = world.program.is_super();
+                self.dhalsim.speed -= if brakes_first { SLIDE_BRAKE } else { 0 };
                 let speed = self.dhalsim.speed;
                 self.x += if self.faces_right { speed } else { -speed };
-                self.dhalsim.speed -= SLIDE_BRAKE;
-                if self.dhalsim.speed < 0 {
+                self.dhalsim.speed -= if brakes_first { 0 } else { SLIDE_BRAKE };
+                let stops_before = brakes_first && !self.faces_right;
+                if self.dhalsim.speed < i32::from(stops_before) {
                     self.dhalsim.phase = 2;
                 }
                 return Ok(());
@@ -416,7 +453,8 @@ impl Fighter {
             };
         }
         let new = world.program.is_champion();
-        let (x, y) = if new { CHAMPION_DRILLS } else { DRILLS }[usize::from(self.kick)];
+        let faster = new && !world.program.is_super();
+        let (x, y) = if faster { CHAMPION_DRILLS } else { DRILLS }[usize::from(self.kick)];
         self.x += i32::from(if self.faces_right { x } else { -x }) << 8;
         self.y += i32::from(y) << 8;
         if self.touches_ground() {
@@ -445,7 +483,7 @@ impl Fighter {
         opponent: &mut Fighter,
         started: bool,
     ) -> Result<(), DataError> {
-        let action = 2 * DhalsimAction::Hold as u16;
+        let action = hold_action(world.program);
         if !started {
             self.start_hold(world)?;
             self.numbered.efforts.0 += HOLD_EFFORT;
@@ -487,7 +525,7 @@ impl Fighter {
             };
             self.faces_right = !to_right;
             opponent.faces_right = !self.faces_right;
-            let action = 2 * DhalsimAction::Hold as u16;
+            let action = hold_action(program);
             return self.show_entry(program, action, self.variant).map(drop);
         }
         if self.dhalsim.phase == 0 {
@@ -553,7 +591,7 @@ impl Fighter {
         let changes = self.timer == 1;
         self.advance_pose(program)?;
         // The original looks at whatever the change of pose leaves in the flags of the processor.
-        if !flame && changes && self.pose.flags == 0 {
+        if !program.is_super() && !flame && changes && self.pose.flags == 0 {
             return self.end_dhalsim_attack(world, opponent, Attack::Standing);
         }
         Ok(())
@@ -576,10 +614,12 @@ impl Fighter {
             return Ok(false);
         }
         let first = FIRST_POSE[wins] >> (world.rng.next() % 32) & 1 != 0;
-        self.variant = u8::from(!first);
+        // *Super Street Fighter II* has them the other way round.
+        let new = world.program.is_super();
+        self.variant = u8::from(first == new);
         self.dhalsim.floating = 0;
         self.dhalsim.celebrates = true;
-        if world.program.is_champion() {
+        if world.program.is_champion() && !new {
             self.faces_right = self.opponent_at_right;
         }
         self.show_entry(world.program, 2 * DhalsimAction::Victory as u16, self.variant)?;

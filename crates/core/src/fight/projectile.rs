@@ -50,6 +50,14 @@ const OWN_ANIMATIONS: u8 = 3;
 const RED_ANIMATIONS: u8 = 4;
 /// Poses are read this far from each other.
 const POSE_SIZE: u32 = 24;
+/// That of Chun-Li: how far each one gets, and when it gets there it shows its last animation.
+const KIKOKEN_SHAPE: Shape = Shape {
+    animations: Table::only_super(0x6_5B34),
+    boxes: Table::only_super(0x6_6352),
+    start: (0x28, 0x38),
+};
+const KIKOKEN_VELOCITIES: Table = Table::only_super(0x6_5A4C);
+const KIKOKEN_REACH: Table = Table::encrypted(0x6_5A58);
 /// How much lower the low one is.
 const LOW_TIGER: i16 = -0x28;
 /// It appears somewhere else, but it is not seen until it goes to the mouth.
@@ -74,6 +82,8 @@ pub(super) enum Shot {
     Changing {
         red: bool,
     },
+    /// That of Chun-Li.
+    Kikoken,
     /// It does not fly: it goes with the mouth of Dhalsim.
     Flame,
 }
@@ -179,6 +189,7 @@ impl Projectile {
         match self.shot {
             Shot::Fireball => &FIREBALL_SHAPE,
             Shot::Changing { .. } => &CHANGING_SHAPE,
+            Shot::Kikoken => &KIKOKEN_SHAPE,
             Shot::SonicBoom => &SONIC_BOOM_SHAPE,
             Shot::Fire => &FIRE_SHAPE,
             Shot::Flame => &FLAME_SHAPE,
@@ -246,6 +257,9 @@ impl Projectile {
         self.advance(program)?;
         if matches!(self.shot, Shot::Changing { .. }) {
             self.change(program)?;
+        } else if self.shot == Shot::Kikoken && self.runs_out(program)? {
+            self.look(camera);
+            return Ok(());
         }
         self.animate(program)?;
         self.look(camera);
@@ -257,6 +271,7 @@ impl Projectile {
         let list = program.at(match self.shot {
             _ if tiger => TIGER_VELOCITIES,
             Shot::Changing { .. } => CHANGING_VELOCITIES,
+            Shot::Kikoken => KIKOKEN_VELOCITIES,
             _ => VELOCITIES,
         });
         let address = list + 4 * u32::from(self.strength);
@@ -268,6 +283,18 @@ impl Projectile {
         self.y += i32::from(speed(address + 2)?) << 8;
         self.gone += start.abs_diff(self.pixel_x());
         Ok(())
+    }
+
+    /// The one of Chun-Li ends after some distance (`0x65A5E`).
+    fn runs_out(&mut self, program: &Program) -> Result<bool, DataError> {
+        let address = program.at(KIKOKEN_REACH) + 2 * u32::from(self.strength);
+        let reach = program.u16(address).ok_or(DataError { address })?;
+        if self.gone > reach {
+            self.fades = true;
+            self.phase = Phase::Ending;
+            self.show(program, 3)?;
+        }
+        Ok(self.fades)
     }
 
     /// Changes with the distance (`0x62058`).
@@ -466,7 +493,9 @@ impl Projectiles {
                 }
                 // The one that fades goes on until its pose says so.
                 Phase::Ending if one.fades && one.on_screen => {
-                    one.advance(program)?;
+                    if one.shot != Shot::Kikoken {
+                        one.advance(program)?;
+                    }
                     one.animate(program)?;
                     if one.pose.flags & 0x8000 != 0 {
                         one.phase = Phase::Gone;

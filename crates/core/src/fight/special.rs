@@ -40,6 +40,10 @@ pub enum Special {
     Piledriver,
     /// Zangief's turns with his arms open. In *The World Warrior* it is one more punch.
     Lariat,
+    /// The same with the kicks, only in *Super Street Fighter II*, as the next one.
+    QuickLariat,
+    /// Zangief's other hold with a turn of the stick.
+    Suplex,
     /// Blanka's roll and Honda's headbutt. In *The World Warrior* they are attacks, as the next.
     Rush,
     /// Blanka's electricity and Honda's slaps.
@@ -48,6 +52,8 @@ pub enum Special {
     YogaFire,
     /// Dhalsim's fire that stays at his mouth.
     YogaFlame,
+    /// Dhalsim goes away and comes back somewhere else, only in *Super Street Fighter II*.
+    Teleport,
     /// Sagat's projectile.
     HighTiger,
     /// The same one near the floor.
@@ -68,15 +74,38 @@ pub enum Special {
     DashUppercut,
     /// Balrog's punch after turning his back.
     TurnPunch,
+    /// Balrog's jump with the head. This one and the next four are only in *Super Street Fighter
+    /// II*.
+    BuffaloHeadbutt,
+    /// M. Bison's jump over the opponent.
+    DevilReverse,
+    /// Vega's dive ahead from the edge of the screen.
+    SkyClaw,
+    /// Vega's shorter jump back.
+    ShortFlip,
     /// Vega's roll with the claw.
     RollingClaw,
     /// Vega's dive from the wall.
     WallDive,
     /// Vega's jump back.
     BackFlip,
+    /// Honda's jump that falls on the opponent. This one and the next are only in *Super Street
+    /// Fighter II*.
+    SumoSmash,
+    /// Blanka's roll upwards.
+    VerticalRoll,
+    /// Blanka's roll after jumping back.
+    BackRoll,
+    /// Chun-Li's projectile.
+    Kikoken,
 }
 
 impl Special {
+    /// Whether it is one of those that *Super Street Fighter II* added to who already had others.
+    fn is_added(self) -> bool {
+        matches!(self, Self::SumoSmash | Self::VerticalRoll | Self::BackRoll | Self::Kikoken)
+    }
+
     /// Whether it throws something that has to disappear before throwing another one.
     pub(super) fn shoots(self) -> bool {
         matches!(
@@ -88,6 +117,7 @@ impl Special {
                 | Self::YogaFlame
                 | Self::HighTiger
                 | Self::LowTiger
+                | Self::Kikoken
         )
     }
 }
@@ -129,6 +159,10 @@ impl Fighter {
         kind: Special,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
+        let rolls = world.program.is_super() && self.is_blanka() && kind == Special::Rush;
+        if rolls || kind.is_added() || kind == Special::SpinningKick && self.spins_above_ground() {
+            return self.advance_added_special(world, opponent, kind);
+        }
         if matches!(kind, Special::Rush | Special::Rapid) {
             return self.advance_reworked_special(world, opponent, kind);
         }
@@ -146,6 +180,9 @@ impl Fighter {
             self.hitstop -= 1;
             return Ok(());
         }
+        if world.program.is_super() && self.character.style == Style::Zangief {
+            return self.advance_grapple(world, opponent, kind);
+        }
         match kind {
             Special::Fireball => self.advance_fireball(world, opponent, phase),
             Special::HurricaneKick => self.advance_hurricane(world, opponent, phase),
@@ -158,6 +195,10 @@ impl Fighter {
             Special::Lariat => self.advance_new_lariat(world, opponent),
             Special::YogaFire | Special::YogaFlame => {
                 self.advance_fire(world, opponent, kind, phase)
+            }
+            Special::Teleport => {
+                self.state = Doing { kind, phase: SpecialPhase::Prepare };
+                self.advance_teleport(world, opponent, phase == SpecialPhase::Start)
             }
             // The others are before.
             _ => Ok(()),

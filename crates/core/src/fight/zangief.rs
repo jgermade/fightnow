@@ -11,6 +11,7 @@ use super::{
     hurt::Toss,
     input,
     motion::Readiness,
+    revised::Grapple,
 };
 use crate::{
     DataError,
@@ -92,6 +93,9 @@ enum ZangiefAction {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Zangief {
     turn: Turn,
+    /// The same for the kicks, in *Super Street Fighter II*.
+    kick_turn: Turn,
+    pub(super) grapple: Grapple,
     /// Steps left in which the piledriver can start.
     window: u8,
     /// Its strength, and to which side.
@@ -104,18 +108,18 @@ pub(super) struct Zangief {
     pub(super) phase: u8,
     pub(super) timer: u8,
     /// The pose of the suplex waits for the floor.
-    waits: bool,
+    pub(super) waits: bool,
     dust_wait: u8,
 }
 
 /// The turn of the stick for the piledriver. It does not need the diagonals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Turn {
+pub(super) struct Turn {
     first: u16,
     second: u16,
     phase: TurnPhase,
     /// Steps left for the next direction, and then steps since the last one.
-    wait: u8,
+    pub(super) wait: u8,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -143,9 +147,24 @@ fn opposite(direction: u16) -> u16 {
     direction ^ if direction & X != 0 { X } else { Y }
 }
 
+impl Zangief {
+    pub(super) fn turn_of(&mut self, kick: bool) -> &mut Turn {
+        if kick { &mut self.kick_turn } else { &mut self.turn }
+    }
+}
+
 impl Turn {
+    pub(super) fn forget(&mut self) {
+        self.phase = TurnPhase::None;
+    }
+
     /// Follows the stick (`0x2E902`). Returns true once the turn is done.
-    fn follow(&mut self, program: &Program, held: u16, rng: &mut Rng) -> Result<bool, DataError> {
+    pub(super) fn follow(
+        &mut self,
+        program: &Program,
+        held: u16,
+        rng: &mut Rng,
+    ) -> Result<bool, DataError> {
         if self.phase == TurnPhase::Done {
             return Ok(true);
         }
@@ -190,12 +209,15 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.follow_revised_zangief(world, opponent);
+        }
         let buttons = world.buttons;
         let new = world.program.is_champion();
         if new && buttons.pressed & input::PUNCHES == input::PUNCHES {
             match self.readiness(world) {
                 Readiness::Free => {
-                    self.start_zangief_special(world, opponent, Special::Lariat)?;
+                    self.start_zangief_special(world, opponent, Special::Lariat, 0)?;
                 }
                 Readiness::Hurt => {
                     self.waiting_special = Some((Special::Lariat, input::PUNCHES));
@@ -241,7 +263,7 @@ impl Fighter {
         if world.program.is_champion() {
             let ready = self.readiness(world);
             if ready == Readiness::Free
-                && self.start_zangief_special(world, opponent, Special::Piledriver)?
+                && self.start_zangief_special(world, opponent, Special::Piledriver, strength)?
             {
                 return Ok(Attempt::Starts);
             } else if ready == Readiness::Hurt {
@@ -273,7 +295,11 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
         kind: Special,
+        strength: u8,
     ) -> Result<bool, DataError> {
+        if world.program.is_super() {
+            return self.start_grapple(world, opponent, kind, strength).map(|()| true);
+        }
         if kind == Special::Lariat {
             world.sounds.push(SHOUT);
         } else if !self.grab(opponent, world.program, PILEDRIVER_AREA, false)? {

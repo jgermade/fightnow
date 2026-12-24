@@ -58,7 +58,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.character.style == Style::Guile {
+        if world.program.is_super() {
+            return self.revised_standing(world, opponent);
+        } else if self.character.style == Style::Guile {
             return self.guile_standing(world, opponent);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_standing(world, opponent);
@@ -73,9 +75,6 @@ impl Fighter {
             return self.numbered_standing(world, opponent);
         } else if self.character.style.is_boss() {
             return self.boss_standing(world, opponent);
-        }
-        if world.program.is_super() {
-            return self.revised_standing(world, opponent);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -96,7 +95,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.character.style == Style::Guile {
+        if world.program.is_super() {
+            return self.revised_crouching(world, opponent);
+        } else if self.character.style == Style::Guile {
             return self.guile_crouching(world);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_crouching(world);
@@ -112,9 +113,6 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             return Ok(self.boss_crouching(world));
         }
-        if world.program.is_super() {
-            return Ok(self.revised_crouching(world));
-        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
@@ -129,7 +127,9 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<bool, DataError> {
-        if self.character.style == Style::Guile {
+        if world.program.is_super() {
+            return self.revised_in_air(world, opponent);
+        } else if self.character.style == Style::Guile {
             return self.guile_in_air(world, opponent);
         } else if self.character.style == Style::ChunLi {
             return self.chun_li_in_air(world, opponent);
@@ -144,9 +144,6 @@ impl Fighter {
             return self.numbered_in_air(world);
         } else if self.character.style.is_boss() {
             return self.boss_in_air(world, opponent);
-        }
-        if world.program.is_super() {
-            return self.revised_in_air(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -204,7 +201,9 @@ impl Fighter {
         if world.program.is_champion() || self.character.style == Style::Ryu {
             self.cancel_timer = self.cancel_timer.saturating_sub(1);
         }
-        if self.character.style == Style::Guile {
+        if world.program.is_super() {
+            return self.advance_revised_attack(world, opponent, kind, started);
+        } else if self.character.style == Style::Guile {
             return self.advance_guile_attack(world, opponent, kind, started);
         } else if self.character.style == Style::ChunLi {
             return self.advance_chun_li_attack(world, opponent, kind, started);
@@ -219,9 +218,6 @@ impl Fighter {
             return self.advance_numbered_attack(world, opponent, kind, started);
         } else if self.character.style.is_boss() {
             return self.advance_boss_attack(world, opponent, kind, started);
-        }
-        if world.program.is_super() {
-            return self.advance_revised_attack(world, opponent, kind, started);
         }
         if let Attack::Throw(phase) = kind {
             return self.advance_throw(world, opponent, phase, started);
@@ -533,14 +529,7 @@ impl Fighter {
         holder: &Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let table = if program.is_super() {
-            let address = program.at(SUPER_HOLDS) + 4 * holder_index(holder);
-            program.u32(address).ok_or(DataError { address })?
-        } else {
-            program.at(HOLDS)
-                + u32::from(word(program, program.at(HOLDS) + 2 * holder_index(holder))?)
-        };
-        let table = table + u32::from(word(program, table + 2 * holder_index(self))?);
+        let table = holds(program, holder, self)?;
         let address = table + 4 * u32::from(holder.pose.hold);
         let [x, y, flags, variant] = program.bytes::<4>(address).ok_or(DataError { address })?;
         self.set_pixel_x(holder.pixel_x() + holder.mirrored((x as i8).into()));
@@ -549,6 +538,17 @@ impl Fighter {
         self.faces_right = (flags & 0x20 != 0) != holder.faces_right;
         self.show(program, Action::Held, variant)
     }
+}
+
+/// Where the list of places of who is held is, which depends on both characters.
+pub(super) fn holds(program: &Program, holder: &Fighter, held: &Fighter) -> Result<u32, DataError> {
+    let table = if program.is_super() {
+        let address = program.at(SUPER_HOLDS) + 4 * holder_index(holder);
+        program.u32(address).ok_or(DataError { address })?
+    } else {
+        program.at(HOLDS) + u32::from(word(program, program.at(HOLDS) + 2 * holder_index(holder))?)
+    };
+    Ok(table + u32::from(word(program, table + 2 * holder_index(held))?))
 }
 
 fn holder_index(fighter: &Fighter) -> u32 {

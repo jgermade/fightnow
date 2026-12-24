@@ -9,6 +9,7 @@ use super::{
     honda::{HUG_SPARK, KNEE_SPARK, OICHO_STEP, SLAP_SOUND},
     hurt::Toss,
     input,
+    revised::{self, by_game},
 };
 use crate::rom::Table;
 use crate::{DataError, sound::orders};
@@ -25,7 +26,7 @@ const PRESS_WAITS: [u8; 3] = [15, 12, 9];
 /// strength makes it start again.
 const RAPID_STEPS: u8 = 15;
 const RAPID_LEFT: [u8; 3] = [0, 3, 6];
-const RUSH_CHARGE: ChargedMove = ChargedMove {
+pub(super) const CHARGE_AWAY: ChargedMove = ChargedMove {
     slot: 0,
     steps: CHARGE,
     buttons: input::PUNCHES,
@@ -36,6 +37,8 @@ pub(super) const RUSH_SPEEDS: [i16; 3] = [0x600, 0x800, 0xA00];
 /// By strength.
 pub(super) const ROLL_STEPS: [u8; 3] = [25, 25, 60];
 const HEADBUTT_STEPS: [u8; 2] = [10, 40];
+/// The second part of the weakest one, in *Super Street Fighter II*.
+const WEAK_HEADBUTT: u8 = 9;
 pub(super) const ROLL_SOUND: u16 = 0x6D;
 pub(super) const HEADBUTT_SOUND: u16 = 0x6C;
 const ELECTRICITY_SOUND: u16 = 0x87;
@@ -84,9 +87,22 @@ impl Fighter {
 
     /// Follows the stick and the punches (`0x3EB7E`, `0x3E02E`).
     pub(super) fn follow_reworked(&mut self, world: &mut World) -> Result<(), DataError> {
-        let (pressed, stick) = (world.buttons.pressed, world.buttons.mirrored);
+        if world.program.is_super() {
+            return if self.is_blanka() {
+                self.follow_revised_blanka(world)
+            } else {
+                self.follow_revised_honda(world)
+            };
+        }
+        let stick = world.buttons.mirrored;
         let stick = (stick & input::RIGHT != 0, stick & input::LEFT != 0);
-        self.follow_champion_charge(world, stick, &RUSH_CHARGE)?;
+        self.follow_champion_charge(world, stick, &CHARGE_AWAY)?;
+        self.follow_rapid(world)
+    }
+
+    /// Counts the presses of the punches.
+    pub(super) fn follow_rapid(&mut self, world: &World) -> Result<(), DataError> {
+        let pressed = world.buttons.pressed;
         let presses = PRESSES + u8::from(self.is_blanka());
         self.start_by_presses(world, pressed, (presses, PRESS_WAITS), Special::Rapid)
     }
@@ -96,12 +112,18 @@ impl Fighter {
         self.attacking = true;
         (self.numbered.phase, self.numbered.strength) = (0, strength);
         self.numbered.pause = 0;
+        self.revised.lands = false;
         if self.is_blanka() {
             self.numbered.pause = core::mem::take(&mut self.hitstop);
         }
-        if kind == Special::Rush {
+        if !matches!(kind, Special::Rapid) {
             self.numbered.has_hit = false;
-            self.charges[0] = Default::default();
+            if kind == Special::Rush {
+                self.charges[0] = Default::default();
+            } else {
+                (self.numbered.pause, self.hitstop) =
+                    (0, self.hitstop * u8::from(!self.is_blanka()));
+            }
             self.count_attack();
         }
     }
@@ -271,9 +293,10 @@ impl Fighter {
             }
             return self.show(world.program, Action::Punch, self.variant);
         }
-        if phase == ThrowPhase::Hold && self.pose_mark() != 0 {
+        if phase == ThrowPhase::Hold && self.reaches_mark(world) {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::End), started: true };
-            self.release(world, opponent, !self.faces_right, OICHO_DAMAGE, Toss::Normal)?;
+            let damage = by_game(world.program, OICHO_DAMAGE, revised::THROW_DAMAGE);
+            self.release(world, opponent, !self.faces_right, damage, Toss::Normal)?;
             world.sounds.push(SLAP_SOUND);
         } else if phase != ThrowPhase::Hold && self.pose.flags == 0x8000 {
             self.faces_right = !self.faces_right;
@@ -339,7 +362,7 @@ impl Fighter {
         self.show_reworked(world, ReworkedAction::Rush, strength)
     }
 
-    fn is_at_edge(&self) -> bool {
+    pub(super) fn is_at_edge(&self) -> bool {
         self.edge() == Some(if self.faces_right { Wall::Right } else { Wall::Left })
     }
 
@@ -432,7 +455,9 @@ impl Fighter {
             4 => {
                 self.numbered.timer -= 1;
                 if self.numbered.timer == 0 {
-                    (self.numbered.phase, self.numbered.timer) = (6, HEADBUTT_STEPS[1]);
+                    let weak = program.is_super() && self.numbered.strength == 0;
+                    self.numbered.phase = 6;
+                    self.numbered.timer = if weak { WEAK_HEADBUTT } else { HEADBUTT_STEPS[1] };
                 }
                 self.keep_moving();
             }
@@ -455,6 +480,9 @@ impl Fighter {
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 10;
                     world.sounds.push(orders::LAND);
+                    if program.is_super() {
+                        return Ok(());
+                    }
                 }
                 return self.advance_pose(program);
             }
@@ -500,11 +528,11 @@ impl Fighter {
                 self.numbered.timer -= 1;
                 if self.numbered.timer == 0 {
                     world.sounds.push(ELECTRICITY_SOUND);
-                    return self.finish_attack(world, opponent);
+                    return self.finish_rapid(world, opponent);
                 }
                 return self.go_on_rapid(world);
             }
-            _ if marked => return self.finish_attack(world, opponent),
+            _ if marked => return self.finish_rapid(world, opponent),
             _ => return self.advance_pose(world.program),
         }
         if !blanka && self.pose.flags & 0x8000 != 0 {
@@ -551,6 +579,13 @@ impl Fighter {
             }
         }
         self.go_on_rapid(world)
+    }
+
+    fn finish_rapid(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.end_revised(world, opponent);
+        }
+        self.finish_attack(world, opponent)
     }
 
     fn go_on_rapid(&mut self, world: &mut World) -> Result<(), DataError> {

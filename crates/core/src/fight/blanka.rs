@@ -281,8 +281,12 @@ impl Fighter {
         program: &Program,
         opponent: &Fighter,
     ) -> Result<(), DataError> {
-        let list = program.at(BITE_HOLDS) + 2 * u32::from(opponent.character.index);
-        let list = program.at(BITE_HOLDS) + u32::from(super::word(program, list)?);
+        let list = if program.is_super() {
+            super::attack::holds(program, self, opponent)?
+        } else {
+            let list = program.at(BITE_HOLDS) + 2 * u32::from(opponent.character.index);
+            program.at(BITE_HOLDS) + u32::from(super::word(program, list)?)
+        };
         let address = list + 4 * u32::from(self.pose.hold);
         let [x, y] = program.bytes::<2>(address).ok_or(DataError { address })?;
         self.set_pixel_x(opponent.pixel_x() - self.mirrored((x as i8).into()));

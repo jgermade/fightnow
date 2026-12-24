@@ -10,6 +10,7 @@ use super::{
     input,
     motion::Readiness,
     numbered::PRESS_WAITS,
+    revised::by_game,
 };
 use crate::rom::{Program, Table};
 use crate::{DataError, sound::orders};
@@ -39,8 +40,8 @@ pub(super) const THROW_DISTANCE: u16 = 0x23;
 pub(super) const THROW_AREA: Area = [-32, 53, 32, 16];
 /// Variants of her kicks that jump, and their horizontal speed and the loss of the vertical one. Only
 /// in *Champion Edition*.
-const FLIP_BACK: u8 = 3;
-const FLIP_OVER: u8 = 6;
+pub(super) const FLIP_BACK: u8 = 3;
+pub(super) const FLIP_OVER: u8 = 6;
 const FLIP_BACK_SPEED: (i16, i16) = (0x180, 0x68);
 const FLIP_OVER_SPEED: (i16, i16) = (-0x180, 0x50);
 /// By strength.
@@ -50,6 +51,9 @@ pub(super) const CHAMPION_AIR_THROW_AREA: Area = [-30, 56, 34, 32];
 pub(super) const AIR_THROW_HEIGHT: u16 = 0x30;
 /// Entries of the table of damage.
 const THROW_DAMAGE: u8 = 13;
+/// In *Super*, the other one of her two throws, and letting go before the floor.
+const SECOND_THROW_DAMAGE: u8 = 11;
+const REVISED_AIR_THROW_DAMAGE: u8 = 12;
 pub(super) const AIR_THROW_DAMAGE: u8 = 14;
 pub(super) const THROW_SOUND: u16 = 0x48;
 /// Steps that she stays still after a throw.
@@ -70,6 +74,8 @@ const SPIN_SPEED: ((i16, i16), i16) = ((0x380, 0x400), 0x60);
 /// and for how many steps it goes at full speed.
 const SPIN_POSES: [(u16, u16, u8); 3] =
     [(0x400, 0x46, 0x08), (0x480, 0x50, 0x10), (0x500, 0x5C, 0x28)];
+const REVISED_SPIN_POSES: [(u16, u16, u8); 3] =
+    [(0x400, 0xA0, 0x04), (0x480, 0x70, 0x08), (0x500, 0x6C, 0x14)];
 const SPIN_FASTEST: u16 = 0x100;
 const SPIN_END: u8 = 12;
 const SPIN_FALL: (i16, i16) = (-0x400, -0x60);
@@ -162,6 +168,9 @@ impl Fighter {
         }
         let stick = (world.down(), world.buttons.held & input::UP != 0);
         self.follow_champion_charge(world, stick, &SPIN_CHARGE)?;
+        if world.program.is_super() {
+            self.follow_kikoken(world)?;
+        }
         let (presses, waits, _) = CHAMPION_PRESSES;
         self.start_by_presses(world, pressed, (presses, waits), Special::LightningKick)
     }
@@ -194,9 +203,16 @@ impl Fighter {
         kind: Special,
         strength: u8,
     ) -> Result<bool, DataError> {
-        match self.readiness(world) {
+        let spins_in_air =
+            world.program.is_super() && self.airborne && kind == Special::SpinningKick;
+        if spins_in_air && !self.can_spin_in_air(world) {
+            return Ok(false);
+        }
+        let ready = if spins_in_air { Readiness::Free } else { self.readiness(world) };
+        match ready {
             Readiness::Free => {
-                if matches!(kind, Special::Rush | Special::Rapid) {
+                self.revised.in_air = spins_in_air;
+                if self.character.style.is_numbered() {
                     self.start_reworked_special(kind, strength);
                 } else if self.character.style.is_boss() {
                     self.start_boss_special(kind, strength);
@@ -206,9 +222,9 @@ impl Fighter {
                 return Ok(true);
             }
             // By mistake, the original does not remember this one (`0x44D2C`).
-            Readiness::Hurt if kind == Special::DashPunch => {}
+            Readiness::Hurt if kind == Special::DashPunch && !world.program.is_super() => {}
             Readiness::Hurt => {
-                let kick = !matches!(kind, Special::Rush | Special::Rapid);
+                let kick = !matches!(kind, Special::Rush | Special::Rapid | Special::Kikoken);
                 let button = input::attack(kick, strength);
                 self.waiting_special = self.waiting_special.or(Some((kind, button)));
             }
@@ -230,6 +246,11 @@ impl Fighter {
         let buttons = world.buttons;
         let mut charge = self.charges[slot];
         match charge.phase {
+            // This one does not start until the stick is there.
+            ChargePhase::Idle if kind == Special::BuffaloHeadbutt && !holds => {}
+            ChargePhase::Holding if kind == Special::BuffaloHeadbutt && !holds => {
+                charge.phase = ChargePhase::Idle;
+            }
             ChargePhase::Idle => {
                 charge = Charge { phase: ChargePhase::Holding, hold: steps, ..Charge::default() };
             }
@@ -262,7 +283,9 @@ impl Fighter {
                 };
                 // Blanka and Honda never get there, because the original adds two to the wrong
                 // number: they need the button while the stick is still in that direction.
-                let stuck = kind == Special::Rush && charge.phase == ChargePhase::Button;
+                let stuck = kind == Special::Rush
+                    && !world.program.is_super()
+                    && charge.phase == ChargePhase::Button;
                 if charge.phase == ChargePhase::Button {
                     let strength = input::strength(button);
                     let tries = button != 0 && 2 * strength + 2 <= charge.reach;
@@ -270,6 +293,8 @@ impl Fighter {
                         charge.phase = ChargePhase::Idle;
                     } else if stuck {
                         charge.phase = ChargePhase::Released;
+                    } else if tries && kind == Special::SpinningKick && self.airborne {
+                        // In the air it does not count the step.
                     } else if button != 0 || !released {
                         charge.count();
                     }
@@ -289,7 +314,10 @@ impl Fighter {
     ) -> Result<(), DataError> {
         self.start_own_special(kind, strength);
         let (action, variant) = match kind {
-            Special::SpinningKick => (ChunLiAction::SpinStart, 0),
+            // Its pose comes later.
+            Special::Kikoken => return Ok(()),
+            Special::SpinningKick if self.spins_above_ground() => return Ok(()),
+            Special::SpinningKick => (ChunLiAction::SpinStart, by_game(program, 0, strength)),
             _ => (ChunLiAction::Lightning, strength),
         };
         self.show_entry(program, 2 * action as u16, variant).map(drop)
@@ -563,7 +591,7 @@ impl Fighter {
 
     /// The kicks of *Champion Edition* that jump: one goes back, and the other to the other side of
     /// the opponent (`0x41192` and `0x4120E` there).
-    fn advance_flip(
+    pub(super) fn advance_flip(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -626,7 +654,10 @@ impl Fighter {
                     self.chun_li.timer = THROW_WAIT as i8;
                     self.opponent_at_right = self.faces_right;
                     let to_right = self.faces_right;
-                    self.release(world, opponent, to_right, THROW_DAMAGE, Toss::Far)?;
+                    let revised =
+                        if self.variant == 6 { THROW_DAMAGE } else { SECOND_THROW_DAMAGE };
+                    let damage = by_game(program, THROW_DAMAGE, revised);
+                    self.release(world, opponent, to_right, damage, Toss::Far)?;
                 }
                 Ok(())
             }
@@ -680,7 +711,13 @@ impl Fighter {
                 }
                 self.state = State::Jump(JumpPhase::Attack);
                 self.attacking = false;
-                self.release(world, opponent, to_right, AIR_THROW_DAMAGE, Toss::Down)
+                self.release(
+                    world,
+                    opponent,
+                    to_right,
+                    by_game(program, AIR_THROW_DAMAGE, REVISED_AIR_THROW_DAMAGE),
+                    Toss::Down,
+                )
             }
             AirThrowPhase::Crash => {
                 self.state = state(AirThrowPhase::End);
@@ -730,6 +767,12 @@ impl Fighter {
         self.deceleration.0 = -self.deceleration.0;
     }
 
+    fn wall_action(&self, program: &Program, action: ChunLiAction) -> u16 {
+        // Vega has others in *Super Street Fighter II*.
+        let moved = program.is_super() && self.character.style == super::fighter::Style::Vega;
+        2 * action as u16 + if moved { 4 } else { 0 }
+    }
+
     /// Jumps on the edge of the screen, holding to the other side (`0x2B058`).
     pub(super) fn jump_on_wall(&mut self, world: &mut World) -> Result<(), DataError> {
         if self.chun_li.wall_wait > 0 {
@@ -747,7 +790,8 @@ impl Fighter {
         self.faces_right = wall == Wall::Right;
         self.state = State::Jump(JumpPhase::Wall(WALL_STEPS));
         world.sounds.push(orders::LAND);
-        self.show_entry(world.program, 2 * ChunLiAction::WallJump as u16, 0).map(|_| ())
+        self.show_entry(world.program, self.wall_action(world.program, ChunLiAction::WallJump), 0)
+            .map(|_| ())
     }
 
     /// `0x2B166`
@@ -763,7 +807,8 @@ impl Fighter {
         if !self.faces_right {
             self.turn_back();
         }
-        self.show_entry(world.program, 2 * ChunLiAction::LeaveWall as u16, 0).map(|_| ())
+        self.show_entry(world.program, self.wall_action(world.program, ChunLiAction::LeaveWall), 0)
+            .map(|_| ())
     }
 
     /// The spinning kick (`0x2FB00`).
@@ -773,7 +818,8 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let (slowest, change, fastest_steps) = SPIN_POSES[usize::from(self.chun_li.strength)];
+        let poses = by_game(program, &SPIN_POSES, &REVISED_SPIN_POSES);
+        let (slowest, change, fastest_steps) = poses[usize::from(self.chun_li.strength)];
         match self.chun_li.phase {
             0 => {
                 if self.pose.flags >> 8 != 0 {
@@ -820,7 +866,8 @@ impl Fighter {
                 if self.chun_li.timer < 0 {
                     if self.touches_ground() {
                         self.chun_li.phase = 10;
-                        self.show_entry(program, 2 * ChunLiAction::SpinEnd as u16, 0)?;
+                        let variant = by_game(program, 0, self.chun_li.strength);
+                        self.show_entry(program, 2 * ChunLiAction::SpinEnd as u16, variant)?;
                         return self.advance_pose(program);
                     }
                     (self.velocity.1, self.deceleration.1) = SPIN_FALL;
@@ -834,7 +881,17 @@ impl Fighter {
                 self.chun_li.turn_steps = (self.chun_li.turn_steps + change).min(slowest);
                 self.show_turn(world)
             }
-            _ if self.animation_ended() => {
+            10 if program.is_super() => {
+                if self.pose_mark() == 0 {
+                    return self.advance_pose(program);
+                }
+                self.chun_li.phase = 12;
+                world.sounds.push(orders::LAND);
+                self.airborne = false;
+                Ok(())
+            }
+            12 if self.animation_ended() => self.end_revised(world, opponent),
+            10 if self.animation_ended() => {
                 world.sounds.push(orders::LAND);
                 self.airborne = false;
                 self.finish_attack(world, opponent)

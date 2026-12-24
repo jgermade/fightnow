@@ -2,7 +2,9 @@
 //! with the [other ones of the computer](super::cpu), and those of a person who plays with them, in
 //! [`chosen`](super::chosen).
 
-use super::{Entrance, Fighter, World, effects::Effect, fighter::Style, score, word};
+use super::{
+    Entrance, Fighter, World, effects::Effect, fighter::Style, revised::by_game, score, word,
+};
 use crate::{
     DataError,
     boxes::BoxTable,
@@ -13,6 +15,7 @@ use crate::{
 /// For a boss, the actions of the table of animations from here on are not those of the others.
 const VICTORY: u16 = 0x40;
 const BALROG_VICTORY: u16 = 0x4E;
+const REVISED_BALROG_VICTORY: u16 = 0x52;
 /// Which random numbers choose the second pose, after one and two rounds won.
 const BISON_SECOND: [u32; 2] = [0x1044, 0xEFBB];
 const SAGAT_SECOND: [u32; 2] = [0x2210, 0xF77B];
@@ -31,6 +34,8 @@ const CAPE: u16 = 0x42;
 const CLAWS: Table = Table(0x3_C890);
 /// The table of boxes of Vega without his claw.
 const BOXES_WITHOUT_CLAW: u32 = 0xA_AB44;
+/// In *Super Street Fighter II*, they are after those of the sixteen characters.
+const NUMBER_WITHOUT_CLAW: u8 = 16;
 const CLAW_HITS: u8 = 8;
 const CLAW_STAYS: u16 = 0xDFDF;
 const CLAW_POINTS: u32 = 0x12;
@@ -168,7 +173,9 @@ impl Fighter {
     /// The boxes of the character. In *Champion Edition*, Vega reaches less without his claw
     /// (`0x27C6A` there).
     pub(super) fn boxes(&self, program: &Program) -> Result<BoxTable, DataError> {
-        if self.boss.claw_lost && program.is_champion() {
+        if self.boss.claw_lost && program.is_super() {
+            return BoxTable::for_character(program, NUMBER_WITHOUT_CLAW);
+        } else if self.boss.claw_lost && program.is_champion() {
             return Ok(BoxTable::at(BOXES_WITHOUT_CLAW));
         }
         BoxTable::for_character(program, self.character.index)
@@ -214,12 +221,15 @@ impl Fighter {
                     world.sounds.push(LAUGH);
                 }
                 self.show_entry(program, VICTORY, second.into())?;
-                self.advance_pose(program)?;
+                if !program.is_super() {
+                    self.advance_pose(program)?;
+                }
             }
             Style::Balrog => {
                 let second = second(BALROG_SECOND, 16);
                 self.boss.special = !second;
-                self.show_entry(program, BALROG_VICTORY, second.into())?;
+                let action = by_game(program, BALROG_VICTORY, REVISED_BALROG_VICTORY);
+                self.show_entry(program, action, second.into())?;
                 self.advance_pose(program)?;
             }
             _ => {
@@ -288,6 +298,7 @@ mod tests {
             outcome: None,
             time_over: false,
             time_left: 99,
+            camera_y: 0,
             is_show: false,
             camera_x: 448,
             clock: 0,

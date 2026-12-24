@@ -36,6 +36,10 @@ const FALL_GRAVITY: i16 = 0x48;
 /// The mark of the poses of the crusher of Bison in *Champion Edition*, and up to where he can be guarded when he
 /// has gone past.
 const CRUSHER_MARK: u8 = 0x71;
+/// The same for M. Bison's stomp and Blanka's roll in *Super Street Fighter II*.
+const STOMP_MARK: u16 = 0x22;
+const ROLL_MARK: u8 = 0x41;
+const PASSED_NEAR: i16 = 0x40;
 const CRUSHER_NEAR: i16 = 0x68;
 /// Times between random numbers when standing still.
 const STILL_TABLE: Table = Table(0x2_87A0);
@@ -488,7 +492,7 @@ pub struct Fighter {
     /// Of the special move of Guile that is going on.
     pub(super) special_strength: u8,
     /// The sonic boom and the flash kick.
-    pub(super) charges: [Charge; 3],
+    pub(super) charges: [Charge; 4],
     pub(super) numbered: Numbered,
     pub(super) revised: Revised,
     pub(super) chun_li: ChunLi,
@@ -631,7 +635,7 @@ impl Fighter {
             variant: 0,
             attack_steps: 0,
             special_strength: 0,
-            charges: [Charge::default(); 3],
+            charges: [Charge::default(); 4],
             numbered: Numbered::new(character.style),
             revised: Revised::default(),
             chun_li: ChunLi::default(),
@@ -802,7 +806,7 @@ impl Fighter {
         } else if self.character.style == Style::Zangief {
             self.follow_zangief(world, opponent)?;
         } else if self.character.style == Style::Dhalsim {
-            self.follow_dhalsim(world)?;
+            self.follow_dhalsim(world, opponent)?;
         } else if self.character.style.is_numbered() {
             if program.is_champion() {
                 self.follow_reworked(world)?;
@@ -890,7 +894,8 @@ impl Fighter {
         }
         match followed.special {
             Some(special) if self.character.style.is_boss() => {
-                self.start_boss_special(special, self.strength);
+                let new = followed.button.filter(|_| world.program.is_super());
+                self.start_boss_special(special, new.map_or(self.strength, input::strength));
             }
             Some(special) if world.program.is_super() => {
                 let strength = followed.button.map_or(0, input::strength);
@@ -951,12 +956,14 @@ impl Fighter {
             return Ok(false);
         }
         if self.character.style == Style::Zangief {
-            if !self.start_zangief_special(world, opponent, special)? {
+            let strength = input::strength(button);
+            if !self.start_zangief_special(world, opponent, special, strength)? {
                 return Ok(false);
             }
         } else if self.character.style == Style::Dhalsim {
             self.read_button(button);
             self.start_dhalsim_special(special);
+            self.attacking |= world.program.is_super();
         } else if self.character.style == Style::ChunLi {
             self.start_kicks(world.program, special, input::strength(button))?;
         } else if self.character.style == Style::Guile {
@@ -966,7 +973,7 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             self.start_boss_special(special, input::strength(button));
             // The original forgets to say it, and the computer does not see it.
-            self.attacking = self.character.style != Style::Sagat;
+            self.attacking = world.program.is_super() || self.character.style != Style::Sagat;
         } else {
             if world.program.is_super() {
                 self.start_revised_special(special, input::strength(button));
@@ -1245,12 +1252,30 @@ impl Fighter {
 
     /// Guards when away from the opponent is held and there is an attack near (`0x2CCEE`).
     fn should_guard(&self, world: &World, opponent: &Fighter) -> bool {
-        if world.program.is_champion()
+        let near = world.distance <= 0xE0;
+        if world.program.is_super() {
+            // The ones that go over somebody. The numbers are at the end of the poses.
+            let reach = match (opponent.character.style, opponent.pose.flags >> 8) {
+                (Style::Bison, STOMP_MARK) => Some(PASSED_NEAR),
+                (Style::Bison, _) if opponent.pose_mark() == CRUSHER_MARK => Some(CRUSHER_NEAR),
+                (Style::Blanka, _) if opponent.pose_mark() == ROLL_MARK => Some(PASSED_NEAR),
+                _ => None,
+            };
+            if let Some(reach) = reach.filter(|_| opponent.attacking && near) {
+                let past = opponent.pixel_x() - self.pixel_x();
+                let held = world.buttons.held;
+                if let Some(guards) = guards_past(past, opponent.faces_right, held, reach) {
+                    return guards;
+                }
+            }
+        } else if world.program.is_champion()
             && opponent.character.style == Style::Bison
             && opponent.pose_mark() == CRUSHER_MARK
         {
             let past = opponent.pixel_x() - self.pixel_x();
-            if let Some(guards) = guards_crusher(past, opponent.faces_right, world.buttons.held) {
+            if let Some(guards) =
+                guards_past(past, opponent.faces_right, world.buttons.held, CRUSHER_NEAR)
+            {
                 return guards;
             }
         }
@@ -1622,10 +1647,10 @@ impl Fighter {
 
 /// Once the crusher of Bison has gone past (`0x39EFC` in *Champion Edition*), the player guards holding where he goes,
 /// and only while he is near. `past` is how far he is to the right.
-fn guards_crusher(past: i16, to_right: bool, held: u16) -> Option<bool> {
+fn guards_past(past: i16, to_right: bool, held: u16, reach: i16) -> Option<bool> {
     let (past, ahead, least) =
         if to_right { (past, input::RIGHT, 0) } else { (-past, input::LEFT, 1) };
-    (past >= least).then_some(past < CRUSHER_NEAR && held & ahead != 0)
+    (past >= least).then_some(past < reach && held & ahead != 0)
 }
 
 #[cfg(test)]
@@ -1635,14 +1660,14 @@ mod tests {
     #[test]
     fn the_crusher_that_has_gone_past_is_guarded_the_other_way() {
         // Coming, it is as with the rest.
-        assert_eq!(guards_crusher(-20, true, input::LEFT), None);
-        assert_eq!(guards_crusher(0, false, input::RIGHT), None);
+        assert_eq!(guards_past(-20, true, input::LEFT, CRUSHER_NEAR), None);
+        assert_eq!(guards_past(0, false, input::RIGHT, CRUSHER_NEAR), None);
         for (past, to_right, ahead, back) in
             [(20, true, input::RIGHT, input::LEFT), (-20, false, input::LEFT, input::RIGHT)]
         {
-            assert_eq!(guards_crusher(past, to_right, ahead), Some(true));
-            assert_eq!(guards_crusher(past, to_right, back), Some(false));
-            assert_eq!(guards_crusher(6 * past, to_right, ahead), Some(false));
+            assert_eq!(guards_past(past, to_right, ahead, CRUSHER_NEAR), Some(true));
+            assert_eq!(guards_past(past, to_right, back, CRUSHER_NEAR), Some(false));
+            assert_eq!(guards_past(6 * past, to_right, ahead, CRUSHER_NEAR), Some(false));
         }
     }
 }

@@ -59,6 +59,7 @@ const VEGA_AREA: Area = [-24, 53, 24, 16];
 pub(in crate::fight) const AIR_AREAS: [Area; 2] = [[-30, 91, 32, 16], [0, 49, 53, 48]];
 pub(in crate::fight) const THROW_HEIGHT: u16 = 0x30;
 const THROW_DAMAGE: u8 = 0x0E;
+const REVISED_THROW_DAMAGE: u8 = 0x0B;
 const SLAM_PLACE: (i16, i16) = (-0x40, 0);
 const SLAM_SHOUT: u16 = 0x46;
 const SHOUT: u16 = 0x75;
@@ -575,6 +576,9 @@ impl Fighter {
         if self.boss.phase == 0 {
             if self.pose_mark() != 0 {
                 self.boss.phase = 2;
+                if world.program.is_super() {
+                    return self.drop_from_claw(world, opponent, REVISED_THROW_DAMAGE);
+                }
                 return self.drop_from_claw(world, opponent, THROW_DAMAGE);
             }
         } else if self.has_stopped() {
@@ -584,7 +588,7 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
-    fn drop_from_claw(
+    pub(in crate::fight) fn drop_from_claw(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,

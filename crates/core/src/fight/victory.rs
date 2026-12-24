@@ -109,6 +109,10 @@ impl Fighter {
                     return Ok(());
                 }
                 self.scene_ended = true;
+                if world.program.is_super() {
+                    self.state = State::Victory(VictoryPhase::Pose);
+                    return Ok(());
+                }
                 VictoryPhase::Pose
             }
             VictoryPhase::Prepare if chun_li => {
@@ -134,8 +138,9 @@ impl Fighter {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
                 }
-                // *Super Street Fighter II* waits one step less, and does not advance the pose.
-                if self.special_timer < if world.program.is_super() { 1 } else { 2 } {
+                // *Super Street Fighter II* waits one step less, and does not advance the pose. Sagat waits as before.
+                let waits = !world.program.is_super() || self.character.style == Style::Sagat;
+                if self.special_timer < if waits { 2 } else { 1 } {
                     return Ok(());
                 }
                 self.scene_ended = true;

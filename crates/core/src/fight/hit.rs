@@ -574,6 +574,29 @@ fn final_damage(
     rng: &mut Rng,
 ) -> Result<i16, DataError> {
     let spread = if striker.health >= 60 { effect.spread } else { effect.spread_hurt };
+    spread_damage(program, base, spread, victim, rng)
+}
+
+/// Damage of the throws that have a random part (`0x4706` of *Super Street Fighter II*).
+pub(super) fn spread_throw(
+    program: &Program,
+    (attack, level): (u8, u8),
+    spread: u8,
+    victim: &Fighter,
+    rng: &mut Rng,
+) -> Result<i16, DataError> {
+    // With this health, nothing is spared yet.
+    let base = throw_damage(program, attack, level, i16::MAX)?;
+    spread_damage(program, base, spread, victim, rng)
+}
+
+fn spread_damage(
+    program: &Program,
+    base: i16,
+    spread: u8,
+    victim: &Fighter,
+    rng: &mut Rng,
+) -> Result<i16, DataError> {
     let entry = program.at(SPREAD) + 32 * u32::from(spread) + u32::from(rng.next() % 32);
     let damage = (base + i16::from(byte(program, entry)? as i8)).max(1);
     // In *Champion Edition* it depends on the character (`0xC6202` there).

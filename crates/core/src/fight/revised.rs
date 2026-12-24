@@ -1,17 +1,26 @@
 //! Attacks and special moves in *Super Street Fighter II*, where every character says when an
 //! attack can be repeated and how near it has to be. This is what Ryu and Ken do (`0x71792`).
 
+mod blows;
+mod bosses;
+mod dhalsim;
+mod moves;
+mod zangief;
+
+pub(super) use {dhalsim::Teleport, zangief::Grapple};
+
 use super::{
     Attack, Effect, Fighter, KEN, Special, State, ThrowPhase, World,
-    attack::Area,
-    fighter::Action,
+    chun_li::{FLIP_BACK, FLIP_OVER},
+    fighter::{Action, Style},
+    guile::HOP_KICK,
     hurt::Toss,
     input,
     motion::{Readiness, Shape},
     projectile::Shot,
     special::SpecialPhase,
 };
-use crate::rom::Table;
+use crate::rom::{Program, Table};
 use crate::{DataError, sound::orders};
 
 /// The stick movements, with those of Ken first (`0x717B6`).
@@ -47,14 +56,14 @@ pub(super) const REVISED_SHAPES: [Shape; 4] = [
 ];
 const WAITS: Table = Table(0x3_2C58);
 
-/// How near the opponent has to be for the near version, by strength.
-const NEAR_PUNCH: [u16; 3] = [0x19, 0x1F, 0x29];
-const NEAR_KICK: [u16; 3] = [0, 0, 0x28];
-/// Where a punch and a kick hold the opponent (`0x8C51E`).
-const THROW_AREAS: Table = Table(0x3_25AE);
+/// Where each character holds the opponent: a list of areas for each one.
+const THROW_LISTS: Table = Table::encrypted(0x8_C4FE);
 /// Variant of the attacks that hold.
 const THROW: u8 = 6;
-const THROW_DAMAGE: u8 = 11;
+/// The only low kick of Dhalsim that does not slide.
+const NEAR_LOW_KICK: u8 = 2;
+/// The usual one, as an entry of the table of damage.
+pub(super) const THROW_DAMAGE: u8 = 11;
 /// The throw of Ken with a kick is a roll: how it moves.
 const ROLL: ((i16, i16), i16) = ((-0x480, 0x200), 0x20);
 
@@ -84,6 +93,11 @@ const AIR_SPIN: u8 = 5;
 const AIR_FALL: u8 = 8;
 const AIR_LAND: u8 = 9;
 
+/// What a character has in the games before this one, or in this one.
+pub(super) fn by_game<T>(program: &Program, before: T, now: T) -> T {
+    if program.is_super() { now } else { before }
+}
+
 /// How an attack can be repeated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Repeat {
@@ -91,7 +105,16 @@ pub(super) struct Repeat {
     allowed: bool,
     /// From this distance on it becomes the far one.
     limit: u16,
+    near: u8,
     far: u8,
+}
+
+/// Which list of attacks it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    Standing,
+    Crouching,
+    Air,
 }
 
 /// What only this game needs to know of a player.
@@ -101,9 +124,12 @@ pub(super) struct Revised {
     /// Strength of the last fireball, which chooses the pose of the red one.
     fireball: u8,
     /// The hurricane kick started in the air.
-    in_air: bool,
+    pub in_air: bool,
     /// It does not turn any more.
     spent: bool,
+    /// Blanka is landing from a roll, and which number of steps he takes.
+    pub lands: bool,
+    landing: u8,
 }
 
 impl Fighter {
@@ -121,6 +147,11 @@ impl Fighter {
     /// Whether a hurricane kick can start in the air (`0x7192A`).
     pub(super) fn spins_in_air(&self, world: &World) -> Readiness {
         let high = self.is_ken() || self.pixel_y() >= AIR_HEIGHT;
+        if high { self.is_free_in_air(world) } else { Readiness::Busy }
+    }
+
+    /// Whether a special move can start even in the air (`0x41F0`).
+    fn is_free_in_air(&self, world: &World) -> Readiness {
         let free = !self.cpu.plays
             && world.outcome.is_none()
             && !world.waiting
@@ -129,7 +160,12 @@ impl Fighter {
             && !(self.is_attacking_with_button() && self.cancel_timer == 0)
             && self.health == self.settled_health
             && !self.blocked;
-        if high && free { Readiness::Free } else { Readiness::Busy }
+        if free { Readiness::Free } else { Readiness::Busy }
+    }
+
+    /// Chun-Li turns in the air.
+    pub(super) fn spins_above_ground(&self) -> bool {
+        self.revised.in_air
     }
 
     fn is_attacking_with_button(&self) -> bool {
@@ -146,83 +182,21 @@ impl Fighter {
         pressed != 0
     }
 
-    /// Chooses an attack standing (`0x71DD6`).
-    pub(super) fn revised_standing(
-        &mut self,
-        world: &mut World,
-        opponent: &mut Fighter,
-    ) -> Result<bool, DataError> {
-        if !self.read_revised_button(world) {
-            return Ok(false);
+    /// The animations of the attacks with a button.
+    fn revised_action(&self, program: &Program, place: Place) -> u16 {
+        if self.character.style.is_boss() {
+            return self.boss_action(program, place);
         }
-        let limit = (if self.kick { NEAR_KICK } else { NEAR_PUNCH })[usize::from(self.strength)];
-        let (near, far) = (2 * self.strength, 2 * self.strength + 1);
-        if self.strength > 0 && world.sideways() && self.holds_near(world, opponent, THROW_AREAS)? {
-            self.variant = THROW;
-            self.start_attack(Attack::Throw(ThrowPhase::Hold));
-            return Ok(true);
-        }
-        // These two kicks are the near ones only when both touch.
-        let distance = world.distance as u16;
-        let is_near = distance < limit || self.kick && self.strength < 2 && distance == 0;
-        self.variant = if is_near { near } else { far };
-        self.revised.repeat = Repeat {
-            allowed: self.strength == 0 && (self.kick || !is_near),
-            limit: if self.strength == 0 && self.kick { 0 } else { limit },
-            far,
+        let actions = match place {
+            Place::Standing => [Action::Punch, Action::Kick],
+            Place::Crouching => [Action::CrouchPunch, Action::CrouchKick],
+            Place::Air => [Action::JumpPunch, Action::JumpKick],
         };
-        world.sounds.push(orders::SWING + u16::from(self.strength));
-        self.start_attack(Attack::Standing);
-        Ok(true)
+        2 * actions[usize::from(self.kick)] as u16
     }
 
-    /// Tries to hold the opponent, with the areas of a punch and of a kick at `areas`.
-    fn holds_near(
-        &mut self,
-        world: &World,
-        opponent: &mut Fighter,
-        areas: Table,
-    ) -> Result<bool, DataError> {
-        let address = world.program.at(areas) + 8 * u32::from(self.kick);
-        let mut area: Area = [0; 4];
-        for (value, at) in area.iter_mut().zip([0, 2, 4, 6]) {
-            *value = world.program.i16(address + at).ok_or(DataError { address })?;
-        }
-        self.grab(opponent, world.program, area, false)
-    }
-
-    /// Chooses an attack crouching (`0x71F9C`).
-    pub(super) fn revised_crouching(&mut self, world: &mut World) -> bool {
-        let starts = self.read_revised_button(world);
-        if starts {
-            self.variant = self.strength;
-            self.revised.repeat =
-                Repeat { allowed: self.strength == 0, limit: 0, far: self.strength };
-            world.sounds.push(orders::SWING + u16::from(self.strength));
-            self.start_attack(Attack::Crouching);
-        }
-        starts
-    }
-
-    /// Attacks in the air (`0x71FE4`).
-    pub(super) fn revised_in_air(&mut self, world: &mut World) -> Result<bool, DataError> {
-        let starts = self.read_revised_button(world);
-        if starts {
-            self.show_jump_attack(world)?;
-        }
-        Ok(starts)
-    }
-
-    fn revised_action(&self, kind: Attack) -> Action {
-        match (kind, self.kick) {
-            (Attack::Crouching, false) => Action::CrouchPunch,
-            (Attack::Crouching, true) => Action::CrouchKick,
-            (_, false) => Action::Punch,
-            (_, true) => Action::Kick,
-        }
-    }
-
-    /// Advances an attack from the ground (`0x7202A`).
+    /// Advances an attack from the ground, or a throw. Those of each character that are not like
+    /// the others are nearly the same as in *Champion Edition*.
     pub(super) fn advance_revised_attack(
         &mut self,
         world: &mut World,
@@ -230,19 +204,56 @@ impl Fighter {
         kind: Attack,
         started: bool,
     ) -> Result<(), DataError> {
-        if let Attack::Throw(phase) = kind {
-            return self.advance_revised_throw(world, opponent, phase, started);
+        let style = self.character.style;
+        let place = if kind == Attack::Crouching { Place::Crouching } else { Place::Standing };
+        let strongest = self.strength == 2;
+        match (kind, style) {
+            (Attack::Throw(phase), Style::Ryu) => {
+                return self.advance_revised_throw(world, opponent, phase, started);
+            }
+            (Attack::Throw(_) | Attack::AirThrow(_) | Attack::Stomp, _) => {
+                return self.advance_own_attack(world, opponent, kind, started);
+            }
+            (Attack::Standing, Style::Guile) if self.kick && self.variant == HOP_KICK => {
+                if started {
+                    return self.advance_hop(world, opponent);
+                }
+                self.start_hop();
+            }
+            (Attack::Standing, Style::ChunLi)
+                if self.kick && [FLIP_BACK, FLIP_OVER].contains(&self.variant) =>
+            {
+                return self.advance_flip(world, opponent, started);
+            }
+            (Attack::Crouching, Style::Dhalsim) if self.kick && self.variant != NEAR_LOW_KICK => {
+                self.state = State::Attack { kind, started: true };
+                return self.advance_slide(world, opponent, started);
+            }
+            (Attack::Crouching, Style::Bison | Style::Vega) if self.kick && strongest => {
+                return self.advance_own_attack(world, opponent, kind, started);
+            }
+            _ => {}
         }
-        let action = self.revised_action(kind);
+        let action = self.revised_action(world.program, place);
+        self.state = State::Attack { kind, started: true };
         if !started {
-            self.state = State::Attack { kind, started: true };
-            return self.show(world.program, action, self.variant);
-        } else if self.animation_ended() {
+            return self.show_entry(world.program, action, self.variant).map(drop);
+        }
+        let mark = self.pose_mark();
+        if style == Style::Guile
+            && place == Place::Crouching
+            && self.kick
+            && self.strength > 0
+            && mark > 0
+        {
+            world.sounds.push(orders::SWING + if mark == 1 { 1 } else { 2 });
+        }
+        if self.animation_ended() {
             return self.end_revised(world, opponent);
         }
         let button = input::attack(self.kick, self.strength);
         let repeat = self.revised.repeat;
-        if self.pose_mark() == 0 || !repeat.allowed || world.buttons.pressed & button == 0 {
+        if mark == 0 || !repeat.allowed || world.buttons.pressed & button == 0 {
             return self.advance_pose(world.program);
         }
         // The kick forgets the punches of this step for whatever comes next.
@@ -258,16 +269,61 @@ impl Fighter {
         self.count_attack();
         opponent.hit_by = 0;
         world.sounds.push(orders::SWING + u16::from(self.strength));
-        if world.distance as u16 >= repeat.limit {
-            self.variant = repeat.far;
+        let is_far = world.distance as u16 >= repeat.limit;
+        self.variant = if is_far { repeat.far } else { repeat.near };
+        self.show_entry(world.program, action, self.variant)?;
+        match (style, kind, self.kick) {
+            // It starts from the beginning in the next step.
+            (Style::Guile, Attack::Crouching, true) => {
+                self.state = State::Attack { kind, started: false };
+            }
+            (Style::Ryu, ..) => self.timer += 1,
+            _ => {}
         }
-        self.show(world.program, action, self.variant)?;
-        self.timer += 1;
         Ok(())
     }
 
+    fn advance_own_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+        kind: Attack,
+        started: bool,
+    ) -> Result<(), DataError> {
+        match self.character.style {
+            Style::Guile => self.advance_guile_attack(world, opponent, kind, started),
+            Style::ChunLi => self.advance_chun_li_attack(world, opponent, kind, started),
+            Style::Zangief if matches!(kind, Attack::AirThrow(_)) => {
+                self.advance_zangief_air_throw(world, opponent, started)
+            }
+            Style::Zangief => self.advance_zangief_throw(world, opponent, started),
+            Style::Dhalsim => self.advance_dhalsim_attack(world, opponent, kind, started),
+            Style::Honda | Style::Blanka => {
+                self.advance_reworked_attack(world, opponent, kind, started)
+            }
+            _ => self.advance_revised_boss_attack(world, opponent, kind, started),
+        }
+    }
+
+    /// Whether the pose has the mark for letting the opponent go. *Super Street Fighter II* has
+    /// another one before it, for a sound.
+    pub(super) fn reaches_mark(&mut self, world: &mut World) -> bool {
+        let mark = self.pose_mark();
+        let sounds = world.program.is_super() && mark >= 0x80;
+        if sounds {
+            world.sounds.push(orders::THROW);
+            // It is heard once for each pose.
+            self.pose.flags &= 0xFF00;
+        }
+        mark != 0 && !sounds
+    }
+
     /// Stands or goes on crouching, as the last pose (`0x41B2`).
-    fn end_revised(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+    pub(super) fn end_revised(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         if self.pose.crouched {
             return self.stay_down(world, opponent);
         }

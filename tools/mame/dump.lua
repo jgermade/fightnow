@@ -391,7 +391,9 @@ out:write(table.concat(header, ","), "\n")
 local function on_frame()
   frame = frame + 1
   -- The list is ready since both players have started, and it is read before the fight.
-  if first_stage and mem:read_u16(ram(0xFF89CC)) == 0 then mem:write_u16(ram(0xFFDD7E), first_stage) end
+  if first_stage and mem:read_u16(super and 0xFF8BD0 or ram(0xFF89CC)) == 0 then
+    mem:write_u16(super and 0xFFE08A or ram(0xFFDD7E), first_stage)
+  end
   -- The opponents that were beaten, those bonus stages that were played, and whether Vega was beaten.
   if first_bonus and mem:read_u8(ram(0xFF89E0)) == 0 and mem:read_u16(ram(0xFF89CC)) == 0 then
     mem:write_u8(ram(0xFF89F9), ({ [12] = 3, [13] = 6, [14] = 0 })[first_bonus])

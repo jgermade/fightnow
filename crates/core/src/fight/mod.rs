@@ -178,6 +178,7 @@ struct World<'a> {
     is_show: bool,
     /// Left edge of the screen.
     camera_x: i16,
+    camera_y: i16,
     /// See [`Fight::clock`].
     clock: u8,
     /// The slow motion before this step.
@@ -213,6 +214,12 @@ pub enum Outcome {
 }
 
 impl World<'_> {
+    /// Those of these buttons pressed in this step or, without any, the released ones.
+    fn pressed_or_released(&self, buttons: u16) -> u16 {
+        let pressed = self.buttons.pressed & buttons;
+        if pressed != 0 { pressed } else { self.buttons.released & buttons }
+    }
+
     fn down(&self) -> bool {
         self.buttons.held & input::DOWN != 0
     }
@@ -1040,6 +1047,7 @@ impl Fight {
             time_left: self.time.seconds,
             is_show: self.is_show,
             camera_x: self.camera.x,
+            camera_y: self.camera.y,
             clock: self.clock,
             slow_motion: self.slow_motion,
             wins: self.wins[index],

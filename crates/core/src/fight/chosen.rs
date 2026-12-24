@@ -14,8 +14,9 @@ use super::{
     hurt::Toss,
     input,
     motion::{Readiness, Shape},
+    revised::Place,
 };
-use crate::rom::Table;
+use crate::rom::{Program, Table};
 use crate::{DataError, sound::orders};
 
 /// How far each one reaches to hold the opponent.
@@ -76,23 +77,29 @@ const TIGER_SHAPES: [Shape; 4] = [
     },
 ];
 
-const fn charged(slot: usize, steps: u8, waits: u32, kick: bool, kind: Special) -> ChargedMove {
+pub(super) const fn charged(
+    slot: usize,
+    steps: u8,
+    waits: Table,
+    kick: bool,
+    kind: Special,
+) -> ChargedMove {
     let buttons = if kick { input::KICKS } else { input::PUNCHES };
-    ChargedMove { slot, steps, buttons, waits: Table::champion(waits), kind }
+    ChargedMove { slot, steps, buttons, waits, kind }
 }
 
 const BALROG_CHARGES: [ChargedMove; 2] = [
-    charged(0, BALROG_CHARGE, 0x4_4C7E, false, Special::DashPunch),
-    charged(1, BALROG_CHARGE, 0x4_4DD2, true, Special::DashUppercut),
+    charged(0, BALROG_CHARGE, Table::champion(0x4_4C7E), false, Special::DashPunch),
+    charged(1, BALROG_CHARGE, Table::champion(0x4_4DD2), true, Special::DashUppercut),
 ];
 const BISON_CHARGES: [ChargedMove; 3] = [
-    charged(0, CHARGE, 0x4_3514, false, Special::PsychoCrusher),
-    charged(1, SCISSORS_CHARGE, 0x4_3668, true, Special::ScissorKick),
-    charged(2, CHARGE, 0x4_37C8, true, Special::HeadStomp),
+    charged(0, CHARGE, Table::champion(0x4_3514), false, Special::PsychoCrusher),
+    charged(1, SCISSORS_CHARGE, Table::champion(0x4_3668), true, Special::ScissorKick),
+    charged(2, CHARGE, Table::champion(0x4_37C8), true, Special::HeadStomp),
 ];
 const VEGA_CHARGES: [ChargedMove; 2] = [
-    charged(0, CHARGE, 0x4_5688, false, Special::RollingClaw),
-    charged(1, CHARGE, 0x4_5884, true, Special::WallDive),
+    charged(0, CHARGE, Table::champion(0x4_5688), false, Special::RollingClaw),
+    charged(1, CHARGE, Table::champion(0x4_5884), true, Special::WallDive),
 ];
 
 /// What the original keeps of the buttons and the stick for them.
@@ -103,30 +110,28 @@ pub(super) struct Chosen {
     /// Which button. The original forgets to change it for one of the kicks.
     again: u16,
     /// For three punches and three kicks held: steps left, and what is next.
-    turns: [(TurnPhase, u8); 2],
+    pub(super) turns: [(TurnPhase, u8); 2],
+    /// In *Super Street Fighter II*, steps that they have been held, and how strong the punch is.
+    pub(super) held: [u16; 2],
+    pub(super) level: u8,
     /// Steps left for the second press.
     tap: u8,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum TurnPhase {
+pub(super) enum TurnPhase {
     #[default]
     Idle,
     Holding,
     Charged,
 }
 
-/// Which list of attacks it is.
-#[derive(Clone, Copy)]
-enum Place {
-    Standing,
-    Crouching,
-    Air,
-}
-
 impl Fighter {
     /// Follows the stick and the buttons (`0x44B88`, `0x43412` and `0x45586`).
     pub(super) fn follow_boss(&mut self, world: &mut World) -> Result<(), DataError> {
+        if world.program.is_super() {
+            return self.follow_revised_boss(world);
+        }
         let stick = world.buttons.mirrored & input::DIRECTIONS;
         let away = (stick & input::RIGHT != 0, stick == input::LEFT);
         let down = (world.down(), world.up());
@@ -216,6 +221,8 @@ impl Fighter {
         let charges = BALROG_CHARGES.iter().chain(&BISON_CHARGES).chain(&VEGA_CHARGES);
         if let Some(charged) = charges.into_iter().find(|charged| charged.kind == kind) {
             self.charges[charged.slot] = Default::default();
+        } else if let Some(slot) = Self::revised_charge(kind) {
+            self.charges[slot] = Default::default();
         }
     }
 
@@ -330,7 +337,7 @@ impl Fighter {
             return Ok(true);
         }
         self.variant = self.strength + if self.velocity.0 != 0 { 3 } else { 0 };
-        let action = self.boss_action(Place::Air);
+        let action = self.boss_action(world.program, Place::Air);
         if self.character.style == Style::Vega {
             self.swing_with(world, action, self.variant, self.strength.into())?;
         } else {
@@ -352,8 +359,11 @@ impl Fighter {
     }
 
     /// The animation of the attacks of a kind.
-    fn boss_action(&self, place: Place) -> u16 {
+    pub(super) fn boss_action(&self, program: &Program, place: Place) -> u16 {
         let actions = match self.character.style {
+            Style::Balrog if program.is_super() => [[0x40, 0x42], [0x44, 0x46], [0x48, 0x4A]],
+            Style::Sagat if program.is_super() => [[0x42, 0x44], [0x46, 0x4E], [0x52, 0x48]],
+            Style::Vega if program.is_super() => [[0x44, 0x46], [0x48, 0x4A], [0x4C, 0x4E]],
             Style::Balrog => [[0x40, 0x42], [0x44, 0x44], [0x46, 0x46]],
             Style::Bison => [[0x44, 0x46], [0x48, 0x4A], [0x4C, 0x4E]],
             Style::Sagat => [[0x42, 0x44], [0x46, 0x4E], [0x48, 0x48]],
@@ -372,7 +382,8 @@ impl Fighter {
     ) -> Result<(), DataError> {
         self.state = State::Attack { kind, started: true };
         let crouching = kind == Attack::Crouching;
-        let action = self.boss_action(if crouching { Place::Crouching } else { Place::Standing });
+        let action = self
+            .boss_action(world.program, if crouching { Place::Crouching } else { Place::Standing });
         let style = self.character.style;
         if !started {
             self.show_entry(world.program, action, self.variant)?;
@@ -429,7 +440,7 @@ impl Fighter {
             opponent.hit_by = 0;
             world.sounds.push(orders::SWING + u16::from(self.strength));
             let place = if crouching { Place::Crouching } else { Place::Standing };
-            let action = self.boss_action(place);
+            let action = self.boss_action(world.program, place);
             return self.show_entry(world.program, action, self.variant).map(drop);
         }
         self.advance_pose(world.program)
@@ -463,6 +474,10 @@ impl Fighter {
         kind: Special,
         phase: SpecialPhase,
     ) -> Result<(), DataError> {
+        let starts = phase == SpecialPhase::Start;
+        if world.program.is_super() {
+            return self.advance_revised_boss_special(world, opponent, kind, starts);
+        }
         if self.hitstop > 0 && kind != Special::HeadStomp {
             self.hitstop -= 1;
             // Two moves of Bison go on right then.
@@ -471,7 +486,6 @@ impl Fighter {
                 return Ok(());
             }
         }
-        let starts = phase == SpecialPhase::Start;
         self.state = State::Special { kind, phase: SpecialPhase::Prepare };
         match kind {
             Special::DashPunch | Special::DashUppercut if starts => {
@@ -512,7 +526,7 @@ impl Fighter {
     /// Whether the special move that was waiting can start (`0x37FD2`).
     pub(super) fn can_start_waited(&self, world: &World, kind: Special) -> bool {
         // Sagat does not look at anything else for two of them.
-        matches!(kind, Special::TigerUppercut | Special::TigerKnee)
+        !world.program.is_super() && matches!(kind, Special::TigerUppercut | Special::TigerKnee)
             || self.readiness(world) == Readiness::Free
     }
 }
