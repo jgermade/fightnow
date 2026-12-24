@@ -33,7 +33,8 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
         ["compare", rom, trace_path] => {
             let rom = load_rom(Path::new(rom))?;
             let data = fs::read(trace_path).map_err(|e| format!("{trace_path}: {e}"))?;
-            let frames = trace::frames(&data).map_err(|e| format!("{trace_path}: {e}"))?;
+            let frames = trace::frames(&data, rom.program.is_champion())
+                .map_err(|e| format!("{trace_path}: {e}"))?;
             let report = compare(&rom, &frames).map_err(|e| e.to_string())?;
             println!("{report}");
             Ok(report.mismatches.is_empty())

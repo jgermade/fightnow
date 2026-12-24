@@ -233,18 +233,20 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
 const STEPS_BEFORE_CLOCK: usize = 159;
 const FIRST_SECOND: usize = 40;
 const SECOND: usize = 30;
+const CHAMPION_SECOND: usize = 40;
 
 /// The frame before the first step of a bonus stage, in every script that starts with one.
 const BONUS_START: u32 = 1370;
 
 /// Steps from the start of the fight to the first frame. The clock can still be waiting there, so
 /// it is counted back from the first change of the clock.
-fn first_steps(frames: &[Frame]) -> usize {
+fn first_steps(frames: &[Frame], champion: bool) -> usize {
+    let second = if champion { CHAMPION_SECOND } else { SECOND };
     let Some(first) = frames.first() else { return 0 };
     let clock = |frame: &Frame| {
         let [seconds, left] = frame.u16(CLOCK).to_be_bytes();
         let whole = 99 - usize::from(seconds >> 4) * 10 - usize::from(seconds & 0xF);
-        let next = if whole == 0 { FIRST_SECOND } else { FIRST_SECOND + whole * SECOND };
+        let next = if whole == 0 { FIRST_SECOND } else { FIRST_SECOND + whole * second };
         next - usize::from(left)
     };
     let runs = frames.iter().find(|frame| clock(frame) > 0).unwrap_or(first);
@@ -257,7 +259,8 @@ const STAGE_OBJECTS: u32 = 60;
 const fn stage_object(place: u32) -> u32 {
     0xFF_A58A + 0xC0 * place
 }
-/// The two things of Sagat's stage with a place at random, and that place without it.
+/// The two things of Sagat's stage with a place at random, and that place without it. *Champion Edition* does not have
+/// the palm tree, whose two parts come before.
 const TREES: [(u32, i16); 2] = [(55, 781), (54, 463)];
 /// The dancers of Balrog's stage.
 const WALKERS: [u32; 2] = [stage_object(57), stage_object(56)];
@@ -266,8 +269,9 @@ const OBJECTS: RangeInclusive<u32> = 0xFF_998A..=0xFF_A4CA;
 const DRUM: u8 = 5;
 /// The kind of who breaks the lamps in that of M. Bison.
 const LAMP: u8 = 0x18;
-/// The kind of his cape, and whether he has it on.
+/// The kind of his cape, and whether he has it on, in the first round.
 const CAPE: u8 = 0x3C;
+const ROUND: u32 = 0xFF_8A4C;
 const WEARS_CAPE: u32 = 0xFF_8306;
 
 /// The people of the stage that depend on the random numbers of the fight, which are not in the trace.
@@ -312,6 +316,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let camera = if fight::is_bonus(number) { 0 } else { camera };
     let mut stage = Stage::new(&rom.program, number, true, camera)?;
     let still = stage.state().far;
+    let without_tree = if rom.program.is_champion() { 2 } else { 0 };
     let mut stages = Vec::new();
     let mut last_step = None;
     let mut changed = false;
@@ -327,14 +332,16 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
         } else {
             let first = || match fight::is_bonus(number) {
                 true => (first.number() - BONUS_START) as usize,
-                false => first_steps(frames),
+                false => first_steps(frames, rom.program.is_champion()),
             };
             last_step.map_or_else(first, |last| step.wrapping_sub(last).into())
         };
         let mut performers = performers(rom, number, frame)?;
         let shifts = match number {
             stage::CHUN_LI => SHIFTED.map(|(at, x)| frame.i16(at + 6) - x),
-            stage::SAGAT => TREES.map(|(place, x)| frame.i16(stage_object(place) + 6) - x),
+            stage::SAGAT => {
+                TREES.map(|(place, x)| frame.i16(stage_object(place + without_tree) + 6) - x)
+            }
             _ => [0; 2],
         };
         // What they did before is not known, but if they did something they were drawn. A frame can have several
@@ -469,7 +476,8 @@ fn compare_stage_objects(
 fn has_cape(frame: &Frame) -> bool {
     // In its last step it is not there any more.
     let flies = |at| frame.u8(at) != 0 && frame.u8(at + KIND) == CAPE && frame.u8(at + 2) < 6;
-    frame.u8(WEARS_CAPE) != 0 || (0..STAGE_OBJECTS).map(stage_object).any(flies)
+    let wears = frame.u16(ROUND) == 0 && frame.u8(WEARS_CAPE) != 0;
+    wears || (0..STAGE_OBJECTS).map(stage_object).any(flies)
 }
 
 /// Compares our palettes of the sprites with those of the game. Pen 15 is never drawn.

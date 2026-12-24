@@ -537,6 +537,9 @@ const SAGAT_LAYOUT: Layout = Layout {
     shakes: (true, true),
     shines: false,
 };
+/// *Champion Edition* does not have the palm tree of the third layer, and leaves it behind the rest, with other
+/// things in its place (`0x9CFAC` there).
+const CHAMPION_SAGAT_LAYOUT: Layout = Layout { order: [2, 0, 1], covers: false, ..SAGAT_LAYOUT };
 const BALROG_LAYOUT: Layout = Layout {
     places: 11,
     far: 35,
@@ -652,6 +655,14 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
         BARRELS => &BARRELS_LAYOUT,
         DRUMS => &DRUMS_LAYOUT,
         _ => &BLANKA_LAYOUT,
+    }
+}
+
+/// The same, with what each variant changes.
+fn layout_of(program: &Program, number: u32) -> &'static Layout {
+    match number {
+        SAGAT if program.is_champion() => &CHAMPION_SAGAT_LAYOUT,
+        _ => layout(number),
     }
 }
 
@@ -1063,7 +1074,7 @@ impl Stage {
         let start =
             |at| word(program, program.at(STARTS) + 12 * number + at).map(|value| value as i16);
         let camera = (start(4)?, start(6)?);
-        let layout = layout(number);
+        let layout = layout_of(program, number);
         // The wind already blows while the camera goes from the middle of the stage to its place.
         let steps = if first_round && matches!(layout.sky, Sky::Wind | Sky::Rising(_)) {
             1 + (camera_x - camera.0).unsigned_abs().div_ceil(CAMERA_SPEED)
@@ -1312,7 +1323,9 @@ impl Stage {
         self.cheering |= cheering;
         if starts && self.layout.shines {
             for number in SHINES {
-                self.cycles.push(Cycle::new(program, number, 1)?);
+                // In *Champion Edition* they start one step later.
+                let wait = if program.is_champion() { 2 } else { 1 };
+                self.cycles.push(Cycle::new(program, number, wait)?);
             }
         }
         for cycle in &mut self.cycles {
@@ -2117,6 +2130,16 @@ mod tests {
         };
         assert_eq!([step(8), step(8), step(11), step(8), step(11)], [4, 4, 7, 4, 7]);
     }
+    #[test]
+    fn champion_edition_hides_what_was_the_palm_tree_of_sagat() {
+        let shown = |program: Program| {
+            let layout = layout_of(&program, SAGAT);
+            (layout.order, layout.covers)
+        };
+        assert_eq!(shown(Program::new(vec![0; 16])), ([0, 1, 2], true));
+        assert_eq!(shown(Program::champion(vec![0; 16])), ([2, 0, 1], false));
+    }
+
     #[test]
     fn the_first_layer_of_zangief_covers_the_rest() {
         let mut data = vec![0; 0x10_0000];

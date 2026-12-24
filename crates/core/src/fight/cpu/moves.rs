@@ -320,7 +320,8 @@ impl Fighter {
         ending: bool,
     ) -> Result<(), DataError> {
         let program = world.program;
-        if !crouching && !ending {
+        // Crouching, only in *Champion Edition* (`0x3B116` there).
+        if !ending && (!crouching || program.is_champion()) {
             if self.celebrate(world)? {
                 return Ok(());
             } else if self.opponent_at_right != self.faces_right {

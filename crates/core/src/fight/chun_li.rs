@@ -45,7 +45,7 @@ const FLIP_BACK_SPEED: (i16, i16) = (0x180, 0x68);
 const FLIP_OVER_SPEED: (i16, i16) = (-0x180, 0x50);
 /// By strength.
 pub(super) const AIR_THROW_AREAS: [Area; 2] = [[-30, 56, 53, 46], [-30, 56, 37, 36]];
-const CHAMPION_AIR_THROW_AREA: Area = [-30, 56, 34, 32];
+pub(super) const CHAMPION_AIR_THROW_AREA: Area = [-30, 56, 34, 32];
 /// How far from the floor those can be.
 pub(super) const AIR_THROW_HEIGHT: u16 = 0x30;
 /// Entries of the table of damage.

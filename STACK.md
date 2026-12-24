@@ -63,6 +63,8 @@ the same states on every step, from the wait before a round to the pose of the w
 `RECORD/2026-12-22.stage`. The stage is compared too, and so is the whole list of sprites that
 the game draws (`RECORD/2026-12-22.hud`).
 
+With `SET=sf2ceea` in the environment, those two compare *Champion Edition*, with `roms/sf2ce.zip`.
+
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
 `compare_sound.sh` checks what the program of the sound board writes to its chips, and when. The

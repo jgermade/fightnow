@@ -18,7 +18,9 @@ use crate::{
     sound::orders,
 };
 
-const BISON_AREA: Area = [-29, 53, 44, 16];
+/// Bison has another area, but the game reads it from a table and he does not say which one of his. It takes what comes
+/// after it by the strength, which are those of Sagat and Balrog (`0x4BFA6`).
+const BISON_AREAS: [Area; 2] = [[-24, 53, 24, 16], [-32, 53, 32, 16]];
 const BISON_THROW: u8 = 3;
 const CRUSHERS: [u16; 3] = [0x50, 0x52, 0x54];
 const STOMP: u16 = 0x56;
@@ -175,7 +177,10 @@ impl Fighter {
                 (BISON_KICK, self.strength)
             }
             _ => {
-                if strength > 0 && asked.near && self.grab(opponent, program, BISON_AREA, false)? {
+                if strength > 0
+                    && asked.near
+                    && self.grab(opponent, program, BISON_AREAS[strength - 1], false)?
+                {
                     self.state =
                         State::Attack { kind: Attack::Throw(ThrowPhase::Hold), started: true };
                     self.faces_right = !asked.to_right;

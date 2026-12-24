@@ -1016,9 +1016,10 @@ impl Camera {
         if steady {
             return;
         }
-        let highest = one.height().max(two.height()).min(0xA8);
-        // The original forgets the sign: if both are under the floor, it goes up.
-        let height = (highest - Fighter::GROUND) as u16 / 8;
+        // The original forgets the sign. It goes up if both are under the floor, or if one is a lot, as below zero is the
+        // highest of all.
+        let [one, two] = [one, two].map(|fighter| fighter.height() as u16);
+        let height = one.max(two).min(0xA8).wrapping_sub(Fighter::GROUND as u16) / 8;
         let wanted = match height as i16 - self.y {
             3.. => 2,
             ..=-3 => -2,
@@ -1079,6 +1080,8 @@ mod tests {
         assert_eq!(look(40, 104), 2);
         assert_eq!(look(40, 20), 0);
         assert_eq!(look(33, 20), 2);
+        assert_eq!(look(40, 20), 0);
+        assert_eq!(look(40, -7), 2);
         assert_eq!(look(40, 20), 0);
     }
 

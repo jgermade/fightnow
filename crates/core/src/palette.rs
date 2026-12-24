@@ -41,12 +41,13 @@ pub fn decode_color(raw: u16) -> Rgb {
 
 /// Reads one of the palettes shared by all stages, as raw hardware colors.
 ///
-/// The ROM stores them without brightness, and the code at `0x1DA2` adds the maximum.
+/// The ROM stores them without brightness, and the code at `0x1DA2` adds the maximum. In *Champion Edition* a few have
+/// it, and there the code sets it.
 pub fn common_sprite_palette(program: &Program, index: u8) -> Result<[u16; 16], DataError> {
     let address = program.at(COMMON_SPRITE_PALETTES) + 32 * u32::from(index);
     let mut colors = [0; 16];
     for (color, at) in colors.iter_mut().zip((address..).step_by(2)) {
-        *color = program.u16(at).ok_or(DataError { address: at })?.wrapping_add(0xF000);
+        *color = program.u16(at).ok_or(DataError { address: at })? | 0xF000;
     }
     Ok(colors)
 }
@@ -55,7 +56,7 @@ pub(crate) fn read(program: &Program, address: u32) -> Result<[Rgb; 16], DataErr
     let mut colors = [[0; 3]; 16];
     for (color, at) in colors.iter_mut().zip((address..).step_by(2)) {
         let raw = program.u16(at).ok_or(DataError { address: at })?;
-        *color = decode_color(raw.wrapping_add(0xF000));
+        *color = decode_color(raw | 0xF000);
     }
     Ok(colors)
 }
@@ -130,13 +131,21 @@ pub fn sprites(program: &Program, stage: u32) -> Result<[[Rgb; 16]; SPRITE_PALET
     let mut palettes = screen(program, stage)?;
     let address = program.at(SHADOW_COLORS) + 2 * stage;
     let shadow = program.u16(address).ok_or(DataError { address })?;
-    palettes[SHADOW_PALETTE][0] = decode_color(shadow.wrapping_add(0xF000));
+    palettes[SHADOW_PALETTE][0] = decode_color(shadow | 0xF000);
     Ok(palettes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_color_stored_with_its_brightness_keeps_the_maximum() {
+        let program = Program::new([0x08, 0x54, 0xF8, 0x54].repeat(8));
+        let colors = read(&program, 0).unwrap();
+        assert_eq!(colors[0], colors[1]);
+        assert_eq!(colors[0], decode_color(0xF854));
+    }
 
     #[test]
     fn brightness_scales_every_channel() {

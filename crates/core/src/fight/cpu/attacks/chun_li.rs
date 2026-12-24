@@ -6,9 +6,9 @@ use crate::{
     fight::{
         AirThrowPhase, Attack, JumpPhase, Special, SpecialPhase, State, ThrowPhase,
         chun_li::{
-            AIR_THROW_AREAS, AIR_THROW_DAMAGE, AIR_THROW_HEIGHT, AIR_THROW_PAUSE, CLOSE_KICK,
-            CLOSE_PUNCH, ChunLiAction, EDGES, REBOUND, SPIN_SHOUT, THROW_AREA, THROW_DISTANCE,
-            THROW_SOUND,
+            AIR_THROW_AREAS, AIR_THROW_DAMAGE, AIR_THROW_HEIGHT, AIR_THROW_PAUSE,
+            CHAMPION_AIR_THROW_AREA, CLOSE_KICK, CLOSE_PUNCH, ChunLiAction, EDGES, REBOUND,
+            SPIN_SHOUT, THROW_AREA, THROW_DISTANCE, THROW_SOUND,
         },
         fighter::Action,
         hurt::Toss,
@@ -167,11 +167,12 @@ impl Fighter {
         let asked = self.cpu.plan.attack;
         (self.kick, self.strength) = (asked.kind != 0, asked.strength / 2);
         let high = (self.pixel_y() - Self::GROUND) as u16 >= AIR_THROW_HEIGHT;
+        let area = if program.is_champion() { CHAMPION_AIR_THROW_AREA } else { AIR_THROW_AREAS[1] };
         if !self.kick
             && asked.near
             && self.strength > 0
             && high
-            && self.grab(opponent, program, AIR_THROW_AREAS[1], true)?
+            && self.grab(opponent, program, area, true)?
         {
             self.start_attack(Attack::AirThrow(AirThrowPhase::Hold));
             return Ok(());

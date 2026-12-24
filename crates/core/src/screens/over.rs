@@ -199,7 +199,7 @@ impl Continue {
         let raw = |address: u32| {
             let mut raw = [0; 16];
             for (color, at) in raw.iter_mut().zip((address..).step_by(2)) {
-                *color = word(program, at)?.wrapping_add(0xF000);
+                *color = word(program, at)? | 0xF000;
             }
             Ok::<_, DataError>(raw)
         };

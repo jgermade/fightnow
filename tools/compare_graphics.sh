@@ -5,10 +5,12 @@
 # but rounds-* and cpu-*, which go on after a round: there the game runs late and then does several steps
 # in one frame, and between rounds the picture fades)
 # The trace of each script takes some hundred MB in dumps/ and is deleted if it matches.
+# With SET=sf2ceea in the environment, it is with *Champion Edition*.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-rom=$(realpath "${ROM_DIR:-$root/roms}/sf2.zip")
+export SET=${SET:-sf2}
+rom=$(realpath "${ROM_DIR:-$root/roms}/$([[ $SET == sf2 ]] && echo sf2 || echo sf2ce).zip")
 shopt -s extglob
 [[ $# -gt 0 ]] || set -- "$root"/tools/mame/inputs/!(rounds-*|cpu-*).txt
 cargo build --quiet --release --manifest-path "$root/Cargo.toml"
@@ -19,8 +21,9 @@ compare() {
   frames=$(sed -n 's/.*un at least \([0-9]*\) frames.*/\1/p' "$inputs")
   # After a bonus stage the picture fades.
   [[ $inputs != */bonus-* || $frames -lt 3300 ]] || frames=3300
-  out=$root/dumps/graphics-$(basename "$inputs" .txt).csv
-  FN_FROM=1811 FN_TRACE=1811-$frames FN_BOXES=1 \
+  out=$root/dumps/graphics-$SET-$(basename "$inputs" .txt).csv
+  # The aid that draws the boxes only draws some of them in *Champion Edition*.
+  FN_FROM=1811 FN_TRACE=1811-$frames FN_BOXES=$([[ $SET == sf2 ]] && echo 1 || echo 0) \
     "$root/tools/mame/dump.sh" "$inputs" "$frames" "$out" &&
     "$root/target/release/fightnow-viewer" compare "$rom" "$out.trace" && rm "$out.trace"
 }
