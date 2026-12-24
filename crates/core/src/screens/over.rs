@@ -686,17 +686,26 @@ fn draw_detail(program: &Program, index: u32) -> Result<Vec<Object>, DataError> 
     let address = entry(program, program.at(DETAILS), index)?;
     let part = |number: u32| word(program, address + 2 * number);
     let (x, y, count, attributes, layout) = (part(1)?, part(2)?, part(3)?, part(4)?, part(5)?);
+    // With this mark each tile has its own attributes after it, only in *Super Street Fighter II*.
+    let has_own = program.is_super() && count & 0x8000 != 0;
+    let count = if has_own { count & 0xFF } else { count };
     // The places without a tile do not count.
-    let mut codes = Vec::new();
-    let mut found = 0;
-    while found < count {
-        let code = part(6 + codes.len() as u32)?;
-        found += u16::from(code != 0);
+    let (mut codes, mut own) = (Vec::new(), Vec::new());
+    while own.len() < count.into() {
+        let place = codes.len() as u32;
+        let code = part(6 + if has_own { 2 * place } else { place })?;
+        if code != 0 {
+            own.push(if has_own { part(7 + 2 * place)? } else { attributes });
+        }
         codes.push(code);
     }
     let sprite = Sprite::from_codes(program, attributes, layout, &codes)?;
     let at = Placement::screen((x as i16, y as i16), (0, 0));
-    Ok(sprite.compose(&Pose::default(), &at))
+    let mut objects: Vec<_> = sprite.compose(&Pose::default(), &at);
+    if has_own {
+        objects.iter_mut().zip(own).for_each(|(object, own)| object.attributes = own);
+    }
+    Ok(objects)
 }
 
 /// One step of a color towards the gray (`0x7D1E6`): the lowest channel goes up, and the others go down.
@@ -722,6 +731,7 @@ fn grayer(program: &Program, raw: u16) -> Result<u16, DataError> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     #[test]
@@ -749,5 +759,21 @@ mod tests {
         }
         let [_, red, green, blue] = [12, 8, 4, 0].map(|shift| color >> shift & 0xF);
         assert!(red.abs_diff(green) <= 1 && green.abs_diff(blue) <= 1, "{color:x}");
+    }
+
+    #[test]
+    #[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+    fn the_faces_of_all_the_sixteen_fit_in_the_list() {
+        let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+        let rom = crate::rom::RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let program = &rom.program;
+        let ends = (0..16).flat_map(|character| {
+            let details = (0..20).flat_map(move |picture| super_details(character, picture));
+            details.map(|detail| {
+                let first = place_of_detail(program, detail).unwrap();
+                first + draw_detail(program, detail).unwrap().len()
+            })
+        });
+        assert!(ends.max().is_some_and(|end| end <= super::super::SUPER_PLACES));
     }
 }

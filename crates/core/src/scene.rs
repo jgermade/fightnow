@@ -288,6 +288,10 @@ pub(crate) fn draw_fighter(
     view: View,
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
+    // Before the first step they have no pose.
+    if fighter.pose.sprite == 0 {
+        return Ok(());
+    }
     let mut sprite = Sprite::read(program, fighter.pose.sprite)?;
     if let Some(palette) = palette {
         if program.is_super() {
@@ -306,6 +310,9 @@ pub(crate) fn draw_claw(
     view: View,
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
+    if fighter.pose.sprite == 0 {
+        return Ok(());
+    }
     if let Some((claw, place)) = fighter.claw(program)? {
         // It is placed from the feet. The original flips it with these bits of the attributes of the
         // sprite of the fighter, which are not those of its flips.

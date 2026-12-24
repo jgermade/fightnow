@@ -1699,7 +1699,7 @@ impl Stage {
                                 && index == PROP_MOVES
                             || other == Some(Other::Thrower))
                         // One that waits does not count the step in which it comes.
-                        .then(|| pose.duration + u16::from(!waits)),
+                        .then(|| pose.duration.saturating_add((!waits).into())),
                     });
                 }
                 Kind::Breakable(_) | Kind::Fight => {}
@@ -2170,7 +2170,8 @@ impl Stage {
             Some(Other::Actor(_)) if self.number == BALROG => false,
             _ => self.number != BARRELS,
         };
-        if self.hidden == 0 || !waits {
+        // Some have no pose before the first step.
+        if (self.hidden == 0 || !waits) && prop.pose.sprite != 0 {
             let (at, camera) = self.place(prop);
             let sprite = Sprite::read(program, prop.pose.sprite)?;
             let second = match prop.other {

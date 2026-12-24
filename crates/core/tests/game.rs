@@ -3,7 +3,7 @@
 use fightnow_core::{
     fight::{BLANKA, GUILE, input},
     game::{Game, HARDEST, Match, SCREEN, SECOND_PLAYER, STAGES, View},
-    rom::RomSet,
+    rom::{RomSet, Variant},
 };
 
 #[test]
@@ -176,7 +176,7 @@ fn the_computer_beats_who_does_nothing() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
     // Against M. Bison, in his stage.
-    let playing = Match::choose(false, [0, 8], 8, Some(HARDEST)).unwrap();
+    let playing = Match::choose(Variant::WorldWarrior, [0, 8], 8, Some(HARDEST)).unwrap();
     let mut game = Game::new(rom, playing).unwrap();
     let (mut wins, mut points) = (Vec::new(), Vec::new());
     for _ in 0..12_000 {
@@ -260,4 +260,33 @@ fn two_players_choose_in_the_arcade() {
     }
     assert!(game.is_fighting() && game.fight().rank().is_none() && game.ladder().is_none());
     assert_eq!([0, 1].map(|i| game.fight().fighters[i].character.index), [0, 5]);
+}
+
+#[test]
+#[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+fn all_the_sixteen_play_in_their_stages() {
+    let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+    let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+    let variant = rom.program.variant();
+    let mut game = Game::new(rom, Match::default()).unwrap();
+    let mut pictures = [View::Original, View::Wide].map(|view| {
+        let (width, height) = view.size();
+        (view, vec![0; width * height * 4])
+    });
+    for (one, stage) in variant.characters().zip(variant.stages()) {
+        let playing = Match { players: [one; 2], stage, ..Match::default() };
+        game.set_match(playing).unwrap();
+        // Also before the first step, when nobody has a pose.
+        for (view, picture) in &mut pictures {
+            game.draw(*view, picture).unwrap();
+        }
+        (0..150).for_each(|_| game.step(0).unwrap());
+        for (view, picture) in &mut pictures {
+            game.draw(*view, picture).unwrap();
+            assert!(picture.chunks_exact(4).any(|pixel| pixel[..3] != [0; 3]));
+        }
+        // It has no sound yet, but time goes on in it.
+        let samples = game.take_samples();
+        assert!(samples.len() > 100_000 && samples.iter().all(|sample| *sample == 0));
+    }
 }

@@ -5,7 +5,7 @@
 use fightnow_core::{
     game::{Game, HARDEST, Match, View},
     mods::Mod,
-    rom::RomSet,
+    rom::{RomSet, Variant},
     smooth::{Smoother, Smoothing},
     sound::SAMPLE_RATE,
 };
@@ -38,8 +38,8 @@ struct Choice {
 }
 
 impl Choice {
-    fn playing(self, champion: bool) -> Option<Match> {
-        Match::choose(champion, self.players, self.stage, self.computer)
+    fn playing(self, variant: Variant) -> Option<Match> {
+        Match::choose(variant, self.players, self.stage, self.computer)
     }
 }
 
@@ -117,11 +117,10 @@ pub extern "C" fn mod_length() -> usize {
 pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let rom = RomSet::from_zip(&data).and_then(RomSet::playable);
+        let rom = RomSet::from_zip(&data);
         let game = rom.map_err(|e| e.to_string()).and_then(|mut rom| {
             state.mods.iter().for_each(|one| one.apply(&mut rom));
-            let champion = rom.program.is_champion();
-            let playing = state.choice.and_then(|choice| choice.playing(champion));
+            let playing = state.choice.and_then(|choice| choice.playing(rom.program.variant()));
             let playing = playing.unwrap_or_default();
             state.playing = playing;
             Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string())
@@ -145,10 +144,13 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Whether the game is *Champion Edition*, where everybody can be chosen.
+/// Which game it is: *The World Warrior* (0), *Champion Edition* (1) or *Super Street Fighter II* (2).
 #[unsafe(no_mangle)]
-pub extern "C" fn is_champion() -> u32 {
-    STATE.with_borrow(|state| state.game.as_ref().is_some_and(Game::is_champion).into())
+pub extern "C" fn variant() -> u32 {
+    STATE.with_borrow(|state| {
+        let variant = state.game.as_ref().map(Game::variant);
+        Variant::ALL.iter().position(|one| Some(*one) == variant).unwrap_or(0) as u32
+    })
 }
 
 /// Chooses who fights and where, as [`Match::choose`]. The computer moves the second one with this
@@ -160,12 +162,11 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
         let choice = Choice { players: [one, two], stage, computer };
-        let editions = match &state.game {
-            Some(game) => vec![game.is_champion()],
-            None => vec![false, true],
+        let variants = match &state.game {
+            Some(game) => vec![game.variant()],
+            None => Variant::ALL.to_vec(),
         };
-        let Some(playing) = editions.into_iter().find_map(|champion| choice.playing(champion))
-        else {
+        let Some(playing) = variants.into_iter().find_map(|variant| choice.playing(variant)) else {
             return finish(state, Err("no such fight".into()));
         };
         state.choice = Some(choice);
@@ -274,6 +275,7 @@ pub extern "C" fn self_check() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fightnow_core::game::{ARCADE, EVERYONE};
 
     #[test]
     fn the_bosses_need_the_computer_or_champion_edition() {
@@ -282,10 +284,12 @@ mod tests {
         assert_eq!(STATE.with_borrow(|s| (s.playing.computer, s.playing.stage)), (Some(3), 8));
         // Only *Champion Edition* has them for a player, and there may still be no game.
         assert_eq!(set_match(0, 8, 8, u32::MAX), 1);
-        assert_eq!(set_match(0, 12, 8, u32::MAX), 0);
+        assert_eq!(set_match(0, EVERYONE, 8, u32::MAX), 0);
+        // Cammy and T. Hawk in the stage of Dee Jay, which only one of the games has.
+        assert_eq!(set_match(12, 13, 19, u32::MAX), 1);
         assert_eq!(set_match(0, 4, 8, u32::MAX), 1);
         assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
-        assert_eq!((set_match(13, 0, 0, 5), waits_for_start()), (1, 0));
+        assert_eq!((set_match(ARCADE, 0, 0, 5), waits_for_start()), (1, 0));
         assert_eq!(STATE.with_borrow(|s| (s.playing.arcade, s.playing.computer)), (true, Some(5)));
     }
 

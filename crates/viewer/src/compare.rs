@@ -181,7 +181,7 @@ pub fn compare(rom: &RomSet, frames: &[Frame]) -> Result<Report, DataError> {
     if let Some(frame) = frames.first() {
         let players = PLAYERS.map(|(_, address)| address);
         let characters = players.map(|address| frame.u8(address + 0x291).into());
-        if let Some(playing) = Match::choose(true, characters, 0, None) {
+        if let Some(playing) = Match::choose(rom.program.variant(), characters, 0, None) {
             let mut fight = Fight::new(playing.players, number, Rng::POWER_ON);
             for (fighter, address) in fight.fighters.iter_mut().zip(players) {
                 fighter.outfit =
@@ -323,7 +323,7 @@ fn stages(rom: &RomSet, number: u32, frames: &[Frame]) -> Result<Vec<Stage>, Dat
     let Some(first) = frames.first() else { return Ok(Vec::new()) };
     // The camera starts in another place if they are not as wide.
     let players = PLAYERS.map(|(_, address)| first.u8(address + 0x291).into());
-    let camera = Match::choose(rom.program.is_champion(), players, number, Some(0))
+    let camera = Match::choose(rom.program.variant(), players, number, Some(0))
         .map_or(448, |playing| Fight::new(playing.players, number, Rng::POWER_ON).camera.x);
     let camera = if fight::is_bonus(number) { 0 } else { camera };
     let mut stage = Stage::new(&rom.program, number, true, camera)?;

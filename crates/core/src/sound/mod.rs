@@ -167,7 +167,12 @@ impl Board {
     /// last instruction.
     pub fn run_until(&mut self, time: u64) {
         while self.machine.time < time {
-            let clocks = self.processor.step(&mut self.machine, self.interrupt);
+            // Without a program there are only the tracks of the mods.
+            let clocks = if self.machine.program.is_empty() {
+                SAMPLE_CLOCKS
+            } else {
+                self.processor.step(&mut self.machine, self.interrupt)
+            };
             // Here the chips see each instruction when it starts, but it reaches them near its
             // end. So their interrupt also has to come an instruction later.
             self.interrupt = self.machine.ym.interrupts();

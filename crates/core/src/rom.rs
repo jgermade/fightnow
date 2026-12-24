@@ -26,7 +26,8 @@ pub enum Variant {
 }
 
 impl Variant {
-    const ALL: [Self; 3] = [Self::WorldWarrior, Self::ChampionEdition, Self::Super];
+    /// All of them, from the first one.
+    pub const ALL: [Self; 3] = [Self::WorldWarrior, Self::ChampionEdition, Self::Super];
 
     fn chips(self) -> &'static [Chip] {
         match self {
@@ -219,8 +220,6 @@ pub enum RomError {
     File(String, ZipError),
     /// These chips of that variant are missing.
     Missing(Variant, Vec<MissingChip>),
-    /// It is complete, but that variant cannot be played yet.
-    NotYet(Variant),
 }
 
 impl fmt::Display for RomError {
@@ -228,7 +227,6 @@ impl fmt::Display for RomError {
         match self {
             Self::Zip(error) => write!(f, "{error}"),
             Self::File(name, error) => write!(f, "{name}: {error}"),
-            Self::NotYet(variant) => write!(f, "{variant} cannot be played yet"),
             Self::Missing(variant, chips) => {
                 write!(
                     f,
@@ -316,14 +314,6 @@ impl RomSet {
             })
             .collect();
         Self::assemble(find_variant(&candidates), &candidates, |i| Ok(files[i].1.clone()))
-    }
-
-    /// Rejects what can be read but not played.
-    pub fn playable(self) -> Result<Self, RomError> {
-        match self.program.variant {
-            Variant::Super => Err(RomError::NotYet(Variant::Super)),
-            Variant::WorldWarrior | Variant::ChampionEdition => Ok(self),
-        }
     }
 
     fn assemble(

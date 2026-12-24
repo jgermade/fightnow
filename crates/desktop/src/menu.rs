@@ -7,7 +7,9 @@ use crate::{
     settings::Settings,
 };
 use fightnow_core::{
-    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, STAGES},
+    fight::Character,
+    game::{EVERYONE, HARDEST},
+    rom::Variant,
     smooth::Smoothing,
 };
 use sdl3::keyboard::Scancode;
@@ -99,9 +101,9 @@ enum Item {
 }
 
 /// Names of the characters, by their numbers. The stages have the numbers of their owners.
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 16] = [
     "Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim", "M. Bison",
-    "Sagat", "Balrog", "Vega",
+    "Sagat", "Balrog", "Vega", "Cammy", "T. Hawk", "Fei Long", "Dee Jay",
 ];
 const VOLUME_STEP: u32 = 10;
 
@@ -267,13 +269,16 @@ impl Menu {
             (_, Item::Players) => settings.change_players(),
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
-                let bosses = if plays || settings.champion { BOSSES.as_slice() } else { &[] };
-                let everyone = plays.then_some(EVERYONE);
-                let one = CHARACTERS.iter().chain(bosses).map(|one| one.index.into());
-                let mut numbers: Vec<_> = everyone.into_iter().chain(one).collect();
+                let number = |one: Character| u32::from(one.index);
+                let mut numbers: Vec<_> = plays.then_some(EVERYONE).into_iter().collect();
+                if plays {
+                    numbers.extend(settings.variant.opponents().map(number));
+                } else {
+                    numbers.extend(settings.variant.characters().map(number));
+                }
                 // The computer leaves player 1 as they are.
                 numbers.retain(|number| {
-                    settings.champion || !plays || *number != settings.characters[0]
+                    settings.variant.has_mirrors() || !plays || *number != settings.characters[0]
                 });
                 let chosen = next(&numbers, settings.characters[player], press == Press::Left);
                 settings.set_character(player, chosen);
@@ -285,7 +290,8 @@ impl Menu {
             }
             (_, Item::Stage) if settings.has_own_stage() => {}
             (_, Item::Stage) => {
-                settings.stage = next(&STAGES, settings.stage, press == Press::Left);
+                let stages: Vec<_> = settings.variant.stages().collect();
+                settings.stage = next(&stages, settings.stage, press == Press::Left);
             }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
@@ -511,7 +517,11 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Stage if settings.has_own_stage() => {
             ("Stage", format!("{}'s", name(settings.characters[1])))
         }
-        Item::Stage => ("Stage", format!("{}'s", name(settings.stage))),
+        Item::Stage => {
+            // Those of the bonus stages are before the last four.
+            let owner = settings.stage - if settings.stage >= 16 { 4 } else { 0 };
+            ("Stage", format!("{}'s", name(owner)))
+        }
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
         Item::Wide => ("Wide view", is(settings.wide).into()),
@@ -535,7 +545,7 @@ fn note(item: Item, settings: &Settings) -> &'static str {
     match item {
         Item::Restart if settings.arcade => "From the title. The game of now is lost",
         Item::Restart => "From the first round",
-        Item::Rom => "The zip file that MAME calls sf2 (World 910522)",
+        Item::Rom => "The zip file of the arcade game",
         Item::Game if settings.arcade => "From the title to the last opponent",
         Item::Game => "You choose here who fights, and where",
         Item::Players if settings.controls.two => "One against the other",
@@ -546,7 +556,9 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Level => "How well the computer plays, from 0 to 7",
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
+        Item::AddMod if settings.variant == Variant::Super => "Mods do not change this game yet",
         Item::AddMod => "A zip file with changes to the game",
+        Item::Volume if settings.variant == Variant::Super => "This game has no sound yet",
         Item::Wide => "16:9, with more of the stage at the sides",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
@@ -671,7 +683,7 @@ mod tests {
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(settings.controls.two);
         // Player 1 takes Ken from player 2, who then goes from Guile to E. Honda.
-        assert_eq!((settings.characters, settings.stage), ([4, 1], STAGES[1]));
+        assert_eq!((settings.characters, settings.stage), ([4, 1], 1));
     }
 
     #[test]

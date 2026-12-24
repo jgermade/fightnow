@@ -7,8 +7,8 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
-Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there. Next come *Super Street Fighter II* and
-*Street Fighter Alpha 3*.
+Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`),
+still without its sound. Next comes *Street Fighter Alpha 3*.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -64,7 +64,7 @@ the same states on every step, from the wait before a round to the pose of the w
 the game draws (`RECORD/2026-12-22.hud`).
 
 With `SET=sf2ceea` in the environment, those two compare *Champion Edition*, with `roms/sf2ce.zip`.
-`SET=ssf2r1` is for *Super Street Fighter II*, which cannot be played yet: `tools/mame/dump.sh` already works with it, and also needs
+`SET=ssf2r1` is for *Super Street Fighter II*: `tools/mame/dump.sh` works with it, and also needs
 `roms/ssf2.key` and `roms/dl-1425.bin`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.

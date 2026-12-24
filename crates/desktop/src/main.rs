@@ -83,7 +83,7 @@ fn load_game(
     mods: impl Fn(&mut RomSet) -> Result<(), String>,
 ) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let mut rom = RomSet::from_zip(data).and_then(RomSet::playable).map_err(|e| context(&e))?;
+    let mut rom = RomSet::from_zip(data).map_err(|e| context(&e))?;
     mods(&mut rom)?;
     // Not the same order of the opponents each time.
     let luck =
@@ -104,7 +104,8 @@ fn guarded<T>(what: impl FnOnce() -> Result<T, DataError>) -> Result<T, String> 
 /// Where the ROM set can be when nobody says it.
 fn usual_places(last: Option<PathBuf>) -> Vec<PathBuf> {
     let folders = [get_base_path().ok().map(Path::to_path_buf), Some(PathBuf::new())];
-    let names = ["sf2.zip", "roms/sf2.zip", "sf2ce.zip", "roms/sf2ce.zip"];
+    let names =
+        ["sf2.zip", "roms/sf2.zip", "sf2ce.zip", "roms/sf2ce.zip", "ssf2.zip", "roms/ssf2.zip"];
     let usual = folders.iter().flatten().flat_map(|folder| names.map(|name| folder.join(name)));
     last.into_iter().chain(usual).filter(|path| path.is_file()).collect()
 }
@@ -251,7 +252,7 @@ impl App {
         };
         let playing = |rom: &RomSet| {
             let mut settings = self.settings.clone();
-            settings.play_edition(rom.program.is_champion());
+            settings.play_variant(rom.program.variant());
             settings.playing()
         };
         load_game((path, data), playing, change)
@@ -275,7 +276,7 @@ impl App {
         }
         match game {
             Ok(game) => {
-                self.settings.play_edition(game.is_champion());
+                self.settings.play_variant(game.variant());
                 self.game = Some(game);
                 self.started = self.chosen();
                 self.paused = false;

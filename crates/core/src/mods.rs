@@ -7,7 +7,7 @@
 use crate::{
     palette::{self, Rgb},
     png::Picture,
-    rom::{Program, RomSet},
+    rom::{Program, RomSet, Variant},
     sound::track::{self, Track},
     video::{LAYER_GRAPHICS, SPRITE_TILE_COUNT},
     zip::{Zip, ZipError},
@@ -406,7 +406,13 @@ impl Mod {
     /// Makes the changes. After several mods, what more than one of them changes is as the last
     /// one says.
     pub fn apply(&self, rom: &mut RomSet) {
-        for Change { region, at, bytes } in &self.changes {
+        // The other games have their data in other places. *Champion Edition* still shares graphics and music.
+        let variant = rom.program.variant();
+        if variant == Variant::Super {
+            return;
+        }
+        let is_there = |region| variant == Variant::WorldWarrior || region == Region::Graphics;
+        for Change { region, at, bytes } in self.changes.iter().filter(|one| is_there(one.region)) {
             let all = match region {
                 Region::Program => rom.program.all_mut(),
                 Region::Graphics => &mut rom.graphics,
@@ -492,6 +498,17 @@ mod tests {
         assert_eq!(palette::sprites(program, 9).unwrap()[16][0], [0, 0, 255]);
         assert_eq!(super::palette(program, "sagat").unwrap()[0], [0, 0, 255]);
         assert_eq!(super::palette(program, "0xFFFF0"), None);
+    }
+
+    #[test]
+    fn the_other_games_keep_their_program() {
+        let mut rom = blank();
+        rom.program = Program::champion(vec![0; 0x1000]);
+        read("data 0x100 01", &[]).unwrap().apply(&mut rom);
+        assert_eq!(rom.program.u8(0x100), Some(0));
+        rom.program = Program::super_game(vec![0; 0x1000]);
+        read("music 1 a.wav", &[("a.wav", &wav(1, 16, 8000, &[1]))]).unwrap().apply(&mut rom);
+        assert!(rom.tracks.is_empty());
     }
 
     #[test]

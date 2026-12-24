@@ -175,8 +175,9 @@
 
 <section id="welcome">
   <h1 class="name">fightnow</h1>
-  <p id="intro">Play <em>Street Fighter II: The World Warrior</em> in your browser. The game needs your own copy
-    of the arcade ROM set: the zip file that MAME calls <code>sf2</code> (World 910522).</p>
+  <p id="intro">Play <em>Street Fighter II</em> in your browser. The game needs your own copy of the arcade
+    ROM set: <em>The World Warrior</em> (<code>sf2</code>), <em>Champion Edition</em> (<code>sf2ceea</code>) or
+    <em>Super Street Fighter II</em> (<code>ssf2r1</code>, still without its sound).</p>
   <div class="actions">
     <button id="play" class="big" hidden>Play</button>
     <button id="choose" class="big">Choose the zip file</button>
@@ -227,10 +228,14 @@
   <option value="11">Vega</option>
   <option value="9">Sagat</option>
   <option value="8">M. Bison</option>
+  <option value="12">Cammy</option>
+  <option value="13">T. Hawk</option>
+  <option value="14">Fei Long</option>
+  <option value="15">Dee Jay</option>
 </select></label>
     <label class="row option fight" data-note=""><span><span id="opponent">Computer</span></span> <select id="player-2">
   <option value="0">Ryu</option>
-  <option value="12" selected>Everyone</option>
+  <option value="64" selected>Everyone</option>
   <option value="4">Ken</option>
   <option value="3">Guile</option>
   <option value="5">Chun-Li</option>
@@ -242,6 +247,10 @@
   <option value="11">Vega</option>
   <option value="9">Sagat</option>
   <option value="8">M. Bison</option>
+  <option value="12">Cammy</option>
+  <option value="13">T. Hawk</option>
+  <option value="14">Fei Long</option>
+  <option value="15">Dee Jay</option>
 </select></label>
     <label class="row option" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
     <label class="row option fight" data-note=""><span>Stage</span> <select id="place">
@@ -257,7 +266,11 @@
   <option value="11">Vega's</option>
   <option value="9">Sagat's</option>
   <option value="8">M. Bison's</option>
-  <option value="12" hidden>Of each one</option>
+  <option value="16">Cammy's</option>
+  <option value="17">T. Hawk's</option>
+  <option value="18">Fei Long's</option>
+  <option value="19">Dee Jay's</option>
+  <option value="64" hidden>Of each one</option>
 </select></label>
   </div>
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
@@ -281,7 +294,7 @@
   </div>
   <div class="page" id="rom-page" data-title="ROM set" hidden>
     <button class="row" id="change-rom"
-      data-note="The zip file that MAME calls sf2 (World 910522).">Choose another file</button>
+      data-note="The game depends on it: sf2, sf2ceea or ssf2r1, as MAME calls them.">Choose another file</button>
     <button class="row" id="forget-rom"
       data-note="You will have to choose it again to play.">Remove it from this browser</button>
     <a class="row small" href="LICENSE-ymfm.txt"
@@ -296,7 +309,7 @@
 <script type="module">
 // 167,680 cycles of a 10 MHz clock: 59.64 frames per second, whatever the monitor does.
 const FRAME_MS = 167680 / 1e4;
-const START = 0x1000, ARCADE = 13;
+const START = 0x1000, ARCADE = 65;
 const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, SECOND_PLAYER = 16;
 const PUNCHES = [0x10, 0x20, 0x40], KICKS = [0x100, 0x200, 0x400];
 const ACTIONS = [RIGHT, LEFT, DOWN, UP, ...PUNCHES, ...KICKS];
@@ -359,23 +372,27 @@ for (const choice of choices) {
     value => [...choice.options].some(option => option.value === value), choice.value);
 }
 const alone = () => players.value === "1";
-// In The World Warrior only the computer has the bosses, and both players cannot be the same one. In any game only the
-// computer is everyone, one after another.
-let champion = kept("champion", value => value === true, false);
-const EVERYONE = "12", BOSSES = ["8", "9", "10", "11"];
-const isUsual = value => value !== EVERYONE && !BOSSES.includes(value);
+// The World Warrior (0), Champion Edition (1) or Super Street Fighter II (2). In the first one only the computer has the
+// bosses, and both players cannot be the same one. In any game only the computer is everyone, one after another.
+let variant = kept("variant", value => [0, 1, 2].includes(value), 0);
+const EVERYONE = "64", BOSSES = ["8", "9", "10", "11"], CHALLENGERS = ["12", "13", "14", "15"];
+const hasMirrors = () => variant > 0;
+const isUsual = value => ![EVERYONE, ...BOSSES, ...CHALLENGERS].includes(value);
 function canBe(player, value) {
   const computer = player === 1 && alone();
-  return value !== "" && (isUsual(value) || computer || champion && value !== EVERYONE);
+  if (value === EVERYONE) return computer;
+  if (CHALLENGERS.includes(value)) return variant === 2;
+  return value !== "" && (isUsual(value) || computer || variant > 0);
 }
 const freeFor = player => [...fighters[0].options].find(
   option => isUsual(option.value) && option.value !== fighters[1 - player].value).value;
 function choosePlayers() {
   fighters.forEach((choice, player) => {
     for (const option of choice.options) option.hidden = option.disabled = !canBe(player, option.value);
-    if (!canBe(player, choice.value)) choice.value = freeFor(player);
+    if (canBe(player, choice.value)) return;
+    choice.value = player === 1 && alone() ? EVERYONE : freeFor(player);
   });
-  if (!champion && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
+  if (!hasMirrors() && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
   document.getElementById("level-label").hidden = !alone() && !isArcade();
   document.body.classList.toggle("arcade", isArcade());
@@ -384,11 +401,14 @@ function choosePlayers() {
 const place = choices[2];
 function showPlace() {
   const { value } = fighters[1];
-  const fixed = value === EVERYONE || !champion && BOSSES.includes(value);
+  const fixed = value === EVERYONE || !hasMirrors() && BOSSES.includes(value);
+  for (const option of place.options) {
+    option.hidden = option.disabled = option.value >= 16 && (variant !== 2 || option.value === EVERYONE);
+  }
   place.disabled = fixed;
   place.value = fixed ? value : kept("place", isPlace, "2");
 }
-const isPlace = value => [...place.options].some(option => option.value === value);
+const isPlace = value => value !== EVERYONE && [...place.options].some(option => option.value === value && !option.disabled);
 choosePlayers();
 showPlace();
 let chosen = fighters.map(choice => choice.value);
@@ -396,7 +416,7 @@ for (const choice of choices) {
   choice.addEventListener("change", () => {
     // They cannot be the same one: the other player takes the one that is left.
     const player = fighters.indexOf(choice);
-    if (!champion && player >= 0 && choice.value === fighters[1 - player].value) {
+    if (!hasMirrors() && player >= 0 && choice.value === fighters[1 - player].value) {
       fighters[1 - player].value = chosen[player];
       if (!canBe(0, fighters[0].value)) fighters[0].value = freeFor(0); // it was a boss
     }
@@ -764,7 +784,9 @@ function showValues() {
 const NOTES = {
   game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
   players: () => alone() ? "Against the computer." : "One against the other.",
-  "player-2": () => fighters[1].value === "12" ? "One after another, as in the arcade." : "",
+  "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
+  "add-mod": () => variant === 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
+  volume: () => variant === 2 ? "This game has no sound yet." : "",
 };
 function showNote() {
   const now = document.activeElement;
@@ -986,7 +1008,32 @@ const MOVES = {
   Dhalsim: { "Fire that flies": "↓ ↘ → punch", "Fire that stays": "← ↙ ↓ ↘ → punch",
     Drill: "strong button at the top of a jump", Slide: "↓ and kick" },
 };
-byId("moves-page").append(...Object.entries(MOVES).map(([who, list]) => {
+// Those of Champion Edition and Super Street Fighter II.
+const BOSS_MOVES = {
+  Balrog: { "Dash punch": "hold ←, then → punch", "Dash uppercut": "hold ←, then → kick",
+    "Turn punch": "hold the three punches or kicks, and let them go" },
+  Vega: { "Rolling claw": "hold ←, then → punch", "Wall dive": "hold ↓, then ↑ kick, and punch",
+    "Back flip": "the three punches together" },
+  Sagat: { Tiger: "↓ ↘ → punch or kick", "Tiger uppercut": "→ ↓ ↘ punch", "Tiger knee": "↓ → ↗ kick" },
+  "M. Bison": { "Psycho crusher": "hold ←, then → punch", "Scissor kick": "hold ←, then → kick",
+    "Head stomp": "hold ↓, then ↑ kick" },
+};
+const SUPER_MOVES = {
+  Cammy: { "Cannon spike": "→ ↓ ↘ kick", "Cannon drill": "↓ ↘ → kick", "Spin knuckle": "← ↙ ↓ ↘ → punch" },
+  "T. Hawk": { "Condor spire": "→ ↓ ↘ punch", "Condor dive": "in the air, the three punches together",
+    "Storm hammer": "close, turn the stick all the way around, punch" },
+  "Fei Long": { "Rekka ken": "↓ ↘ → punch, up to three times", "Flame kick": "← ↓ ↙ kick" },
+  "Dee Jay": { "Max out": "hold ←, then → punch", "Dread kicks": "hold ←, then → kick",
+    "Machine gun upper": "hold ↓, then ↑ punch" },
+  "New ones of the others": { "Ryu, fire": "← ↙ ↓ ↘ → punch", "Chun-Li, kikoken": "hold ←, then → punch",
+    "E. Honda, smash": "hold ↓, then ↑ kick", "Blanka, rolls": "hold ↓, then ↑ kick, or hold ←, then → kick",
+    "Zangief, quick arms": "the three kicks together",
+    "Dhalsim, teleport": "→ ↓ ↘ or ← ↓ ↙ and the three punches or kicks",
+    "Balrog, headbutt": "hold ↓, then ↑ punch", "Vega, dive ahead": "hold ↓, then ↑ punch",
+    "M. Bison, reverse": "hold ↓, then ↑ punch" },
+};
+const showMoves = () => byId("moves-page").replaceChildren(...Object.entries({ ...MOVES,
+  ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) }).map(([who, list]) => {
   const all = document.createElement("div"), name = document.createElement("h3");
   const table = document.createElement("dl");
   all.className = "moves";
@@ -1000,6 +1047,7 @@ byId("moves-page").append(...Object.entries(MOVES).map(([who, list]) => {
   all.append(name, table);
   return all;
 }));
+showMoves();
 
 // The page of the mods.
 let loadedMods = "";
@@ -1149,8 +1197,9 @@ function showRom() {
 }
 // The characters that can be chosen depend on the game.
 function useEdition() {
-  champion = core.is_champion() === 1;
-  keep("champion", champion);
+  variant = core.variant();
+  keep("variant", variant);
+  showMoves();
   choosePlayers();
   chosen = fighters.map(choice => choice.value);
   showPlace();

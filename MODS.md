@@ -44,7 +44,9 @@ data 0x6378 00 02
 ```
 
 The first line has the version of this format. `game` is the ROM set that the mod is for, by its
-name in MAME; now it can only be `sf2`. `name` is needed too, and `author` and `about` are not.
+name in MAME; now it can only be `sf2`. `name` is needed too, and `author` and `about` are not. In *Champion Edition*
+these mods only change the graphics and the music, since its colors and data are in other places, and in *Super Street
+Fighter II* they do nothing.
 
 The numbers can be decimal, or hexadecimal after `0x`. The names of files have no spaces, and
 folders are separated with `/`.

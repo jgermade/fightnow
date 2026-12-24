@@ -193,7 +193,8 @@ impl Fighter {
         let (x, y, width, height) = (number(0)?, number(1)?, number(2)?, number(3)?);
         let room = opponent.half_width();
         let front = opponent.pixel_x() + if opponent.faces_right { room } else { -room };
-        let is_in = |distance: i16, room: i16| (distance + room) as u16 <= 2 * room as u16;
+        let is_in =
+            |distance: i16, room: i16| (distance + room) as u16 <= (room as u16).wrapping_mul(2);
         Ok(is_in(self.pixel_x() + x - front, width)
             && is_in(self.pixel_y() + y - opponent.pixel_y(), height))
     }

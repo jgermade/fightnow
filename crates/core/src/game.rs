@@ -13,7 +13,7 @@ use crate::{
     ladder::Ladder,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
-    rom::{Program, RomSet},
+    rom::{Program, RomSet, Variant},
     scene::Scene,
     screens::Ending,
     smooth::{Canvas, Plain, Smoother, Smoothing},
@@ -60,9 +60,9 @@ pub const BOSSES: [Character; 4] = [BISON, SAGAT, BALROG, VEGA];
 /// Those that came with *Super Street Fighter II*.
 pub const CHALLENGERS: [Character; 4] = [CAMMY, HAWK, FEI_LONG, DEE_JAY];
 /// Instead of the number of an opponent: all of them, one after another, as in the arcade.
-pub const EVERYONE: u32 = 12;
+pub const EVERYONE: u32 = 0x40;
 /// Instead of the number of the first player: the game as in the arcade, with its title.
-pub const ARCADE: u32 = 13;
+pub const ARCADE: u32 = 0x41;
 /// The levels of the computer go from zero to this one.
 pub const HARDEST: u8 = 7;
 /// Sets of scripts that the computer has against each opponent.
@@ -83,6 +83,46 @@ pub const STAGES: [u32; 12] = [
     stage::BALROG,
     stage::VEGA,
 ];
+
+/// Those that came with *Super Street Fighter II*, besides them.
+pub const CHALLENGER_STAGES: [u32; 4] =
+    [stage::CAMMY, stage::HAWK, stage::FEI_LONG, stage::DEE_JAY];
+
+/// What can be chosen in each variant of the game.
+impl Variant {
+    /// Those that only the computer has.
+    fn bosses(self) -> &'static [Character] {
+        if self == Self::WorldWarrior { &BOSSES } else { &[] }
+    }
+
+    /// Who the players can be.
+    pub fn characters(self) -> impl Iterator<Item = Character> + Clone {
+        let bosses = if self == Self::WorldWarrior { &[][..] } else { &BOSSES };
+        let new = if self == Self::Super { &CHALLENGERS[..] } else { &[] };
+        CHARACTERS.iter().chain(bosses).chain(new).copied()
+    }
+
+    /// Who the computer can be.
+    pub fn opponents(self) -> impl Iterator<Item = Character> + Clone {
+        self.characters().chain(self.bosses().iter().copied())
+    }
+
+    /// Whether only the computer has this one, who never leaves their stage.
+    pub fn is_boss(self, number: u32) -> bool {
+        self.bosses().iter().any(|one| u32::from(one.index) == number)
+    }
+
+    /// Both players can be the same one.
+    pub fn has_mirrors(self) -> bool {
+        self != Self::WorldWarrior
+    }
+
+    /// Where they can fight.
+    pub fn stages(self) -> impl Iterator<Item = u32> + Clone {
+        let new = if self == Self::Super { &CHALLENGER_STAGES[..] } else { &[] };
+        STAGES.iter().chain(new).copied()
+    }
+}
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,11 +146,11 @@ pub struct Match {
 }
 
 impl Match {
-    /// By the numbers of both characters and of the stage. Nothing if they are not possible in the game, which
-    /// may be `champion`: see [`Match::players`].
+    /// By the numbers of both characters and of the stage. Nothing if they are not possible in the
+    /// variant of the game: see [`Match::players`].
     /// The computer can also be [`EVERYONE`], and the first player [`ARCADE`].
     pub fn choose(
-        champion: bool,
+        variant: Variant,
         players: [u32; 2],
         stage: u32,
         computer: Option<u8>,
@@ -118,13 +158,10 @@ impl Match {
         if players[0] == ARCADE {
             return computer.filter(|level| *level <= HARDEST).map(Self::arcade);
         }
-        let is = |number| move |one: &Character| u32::from(one.index) == number;
-        let find = |number| {
-            let bosses = BOSSES.into_iter().filter(|_| champion);
-            CHARACTERS.into_iter().chain(bosses).find(is(number))
-        };
-        let boss =
-            computer.filter(|_| !champion).and_then(|_| BOSSES.into_iter().find(is(players[1])));
+        let find = |number| variant.characters().find(|one| u32::from(one.index) == number);
+        let boss = computer
+            .and_then(|_| variant.bosses().iter().find(|one| u32::from(one.index) == players[1]))
+            .copied();
         if players[1] == EVERYONE {
             let level = computer.filter(|level| *level <= HARDEST)?;
             let one = find(players[0])?;
@@ -138,8 +175,8 @@ impl Match {
             });
         }
         let characters = [find(players[0])?, boss.or_else(|| find(players[1]))?];
-        let possible = (champion || players[0] != players[1])
-            && STAGES.contains(&stage)
+        let possible = (variant.has_mirrors() || players[0] != players[1])
+            && variant.stages().any(|one| one == stage)
             && computer.is_none_or(|level| level <= HARDEST);
         let stage = boss.map_or(stage, |boss| boss.index.into());
         possible.then_some(Self {
@@ -305,7 +342,12 @@ impl Game {
         fight.dress(&rom.program, &mut palettes)?;
         let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
-        let mut board = Board::new(&rom.sound_program, &rom.samples);
+        // The board of *Super Street Fighter II* is another one, which is not made yet: only the music of the mods is heard.
+        let mut board = if rom.program.is_super() {
+            Board::new(&[], &[])
+        } else {
+            Board::new(&rom.sound_program, &rom.samples)
+        };
         board.set_tracks(rom.tracks.clone());
         let mut orders = Queue::default();
         // The board misses the first one, as it is still starting.
@@ -363,9 +405,9 @@ impl Game {
         self.playing
     }
 
-    /// It is *Champion Edition*.
-    pub fn is_champion(&self) -> bool {
-        self.rom.program.is_champion()
+    /// Which game it is.
+    pub fn variant(&self) -> Variant {
+        self.rom.program.variant()
     }
 
     /// There is a fight, and not one of the screens around it.
@@ -711,30 +753,52 @@ mod tests {
     use crate::fight::Fighter;
     use crate::fight::Outcome;
 
+    const WW: Variant = Variant::WorldWarrior;
+    const CE: Variant = Variant::ChampionEdition;
+
     #[test]
     fn in_champion_edition_anybody_can_be_chosen() {
-        let characters = |champion, players, computer| {
-            Match::choose(champion, players, 2, computer)
+        let characters = |variant, players, computer| {
+            Match::choose(variant, players, 2, computer)
                 .map(|one| (one.players.map(|one| one.index), one.stage))
         };
-        assert_eq!(characters(false, [9, 9], None), None);
-        assert_eq!(characters(false, [4, 4], None), None);
-        assert_eq!(characters(true, [9, 9], None), Some(([9, 9], 2)));
-        assert_eq!(characters(true, [4, 4], None), Some(([4, 4], 2)));
+        assert_eq!(characters(WW, [9, 9], None), None);
+        assert_eq!(characters(WW, [4, 4], None), None);
+        assert_eq!(characters(CE, [9, 9], None), Some(([9, 9], 2)));
+        assert_eq!(characters(CE, [4, 4], None), Some(([4, 4], 2)));
         // A boss of the computer is only in his stage in the first variant.
-        assert_eq!(characters(false, [0, 8], Some(3)), Some(([0, 8], 8)));
-        assert_eq!(characters(true, [0, 8], Some(3)), Some(([0, 8], 2)));
-        assert_eq!(characters(true, [12, 0], None), None);
-        assert!(Match::choose(true, [8, EVERYONE], 0, Some(3)).unwrap().everyone);
+        assert_eq!(characters(WW, [0, 8], Some(3)), Some(([0, 8], 8)));
+        assert_eq!(characters(CE, [0, 8], Some(3)), Some(([0, 8], 2)));
+        assert_eq!(characters(CE, [12, 0], None), None);
+        assert!(Match::choose(CE, [8, EVERYONE], 0, Some(3)).unwrap().everyone);
+    }
+
+    #[test]
+    fn super_has_sixteen_characters_in_as_many_stages() {
+        let choose = |variant, players, stage| Match::choose(variant, players, stage, None);
+        let all = Variant::Super;
+        let mut numbers: Vec<_> = all.characters().map(|one| one.index).collect();
+        numbers.sort_unstable();
+        assert!(numbers.into_iter().eq(0..16));
+        assert_eq!((all.stages().count(), CE.stages().count()), (16, 12));
+        for (number, stage) in (12..16).zip(CHALLENGER_STAGES) {
+            assert_eq!(stage::from_super(number), stage);
+            let playing = choose(all, [number; 2], stage).unwrap();
+            assert_eq!((playing.players[1].index, playing.stage), (number as u8, stage));
+            assert_eq!(choose(CE, [number, 0], 0), None);
+            assert_eq!(choose(CE, [0, 4], stage), None);
+        }
+        // The bonus stages cannot be chosen.
+        assert_eq!(choose(all, [0, 4], stage::CAR), None);
     }
 
     #[test]
     fn everyone_needs_the_computer() {
-        assert_eq!(Match::choose(false, [4, EVERYONE], 0, None), None);
-        assert_eq!(Match::choose(false, [8, EVERYONE], 0, Some(3)), None);
-        let all = Match::choose(false, [4, EVERYONE], 2, Some(3)).unwrap();
+        assert_eq!(Match::choose(WW, [4, EVERYONE], 0, None), None);
+        assert_eq!(Match::choose(WW, [8, EVERYONE], 0, Some(3)), None);
+        let all = Match::choose(WW, [4, EVERYONE], 2, Some(3)).unwrap();
         assert_eq!((all.players[0], all.computer, all.everyone), (KEN, Some(3), true));
-        assert_eq!(Match::choose(false, [4, 0], 2, Some(3)).map(|one| one.everyone), Some(false));
+        assert_eq!(Match::choose(WW, [4, 0], 2, Some(3)).map(|one| one.everyone), Some(false));
     }
 
     /// Lets the time of the current fight end until it is over, always with the same winner.
@@ -762,7 +826,7 @@ mod tests {
     fn a_mod_of_colors_and_music_does_not_change_the_fight() {
         let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
         let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
-        let playing = Match::choose(false, [0, 4], 0, Some(3)).unwrap();
+        let playing = Match::choose(WW, [0, 4], 0, Some(3)).unwrap();
         let list = "fightnow-mod 1\ngame sf2\nname One\ncolors ryu - - - - - - - - 0f0\n\
                     music ryu a.wav";
         let sound = crate::sound::track::tests::wav(1, 16, 8000, &[0; 8000]);
@@ -797,7 +861,7 @@ mod tests {
     fn the_opponents_come_one_after_another() {
         let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
         let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
-        let playing = Match::choose(false, [4, EVERYONE], 0, Some(3)).unwrap();
+        let playing = Match::choose(WW, [4, EVERYONE], 0, Some(3)).unwrap();
         let mut game = Game::new(rom, playing).unwrap();
         let start = game.ladder.unwrap();
         let mut met = Vec::new();
@@ -979,7 +1043,7 @@ mod tests {
                 assert_eq!((game.hud.record().round, game.fight.wins), (last, [1, 1]));
                 let score = game.fight.fighters[0].score;
                 end(&mut game, outcome);
-                let is_champion = game.is_champion();
+                let is_champion = game.variant() != WW;
                 match game.arcade.as_ref().unwrap().screen.as_ref().unwrap() {
                     Screen::Quote(..) => assert_eq!(outcome, Outcome::Winner(0)),
                     Screen::Continue(_) => assert_eq!(outcome, Outcome::Draw),

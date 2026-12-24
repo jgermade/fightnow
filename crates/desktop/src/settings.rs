@@ -2,8 +2,9 @@
 
 use crate::controls::Controls;
 use fightnow_core::{
-    fight::Rank,
-    game::{BOSSES, CHARACTERS, EVERYONE, HARDEST, Match, STAGES},
+    fight::{Character, Rank},
+    game::{CHARACTERS, EVERYONE, HARDEST, Match},
+    rom::Variant,
     smooth::Smoothing,
 };
 use std::path::PathBuf;
@@ -23,8 +24,8 @@ pub struct Settings {
     pub smoothing: Smoothing,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
-    /// The last game was *Champion Edition*.
-    pub champion: bool,
+    /// Which one the last game was.
+    pub variant: Variant,
     /// The numbers of the characters of both players. Only the computer is [`EVERYONE`], one after another. In
     /// *The World Warrior* they are never the same, and only the computer has the bosses.
     pub characters: [u32; 2],
@@ -48,7 +49,7 @@ impl Default for Settings {
             wide: false,
             smoothing: Smoothing::Off,
             arcade: true,
-            champion: false,
+            variant: Variant::default(),
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
@@ -74,11 +75,17 @@ impl Settings {
                     settings.smoothing = one.copied().unwrap_or_default();
                 }
                 "arcade" => settings.arcade = value != "0",
-                "champion" => settings.champion = value == "1",
+                "variant" => {
+                    let one = value.parse().ok().and_then(|place: usize| Variant::ALL.get(place));
+                    settings.variant = one.copied().unwrap_or_default();
+                }
                 "player 1" => settings.choose_character(0, value),
                 "player 2" => settings.choose_character(1, value),
                 "place" => {
-                    let stage = value.parse().ok().filter(|stage| STAGES.contains(stage));
+                    let stage = value
+                        .parse()
+                        .ok()
+                        .filter(|one| settings.variant.stages().any(|stage| stage == *one));
                     settings.stage = stage.unwrap_or(settings.stage);
                 }
                 "level" => {
@@ -96,21 +103,31 @@ impl Settings {
     }
 
     fn choose_character(&mut self, player: usize, value: &str) {
-        let bosses = if player == 1 || self.champion { BOSSES.as_slice() } else { &[] };
-        let mut all = CHARACTERS.iter().chain(bosses);
-        let known = |number: &u32| {
-            player == 1 && *number == EVERYONE || all.any(|one| u32::from(one.index) == *number)
-        };
-        if let Some(number) = value.parse().ok().filter(known) {
+        if let Some(number) = value.parse().ok().filter(|number| self.can_be(player, *number)) {
             self.set_character(player, number);
         }
     }
 
+    /// Whether a player can be that one. The second one can also be the computer.
+    fn can_be(&self, player: usize, number: u32) -> bool {
+        let is = |one: Character| u32::from(one.index) == number;
+        match player {
+            0 => self.variant.characters().any(is),
+            _ => number == EVERYONE || self.variant.opponents().any(is),
+        }
+    }
+
     /// Leaves only what can be chosen in the game that is going to be played.
-    pub fn play_edition(&mut self, champion: bool) {
-        self.champion = champion;
+    pub fn play_variant(&mut self, variant: Variant) {
+        self.variant = variant;
+        if !self.can_be(1, self.characters[1]) {
+            self.characters[1] = EVERYONE;
+        }
+        if !variant.stages().any(|stage| stage == self.stage) {
+            self.stage = Match::default().stage;
+        }
         self.leave_bosses();
-        if !champion && self.characters[0] == self.characters[1] {
+        if !variant.has_mirrors() && self.characters[0] == self.characters[1] {
             self.characters[1] = self.free_for(1);
         }
     }
@@ -119,7 +136,7 @@ impl Settings {
     /// that is left.
     pub fn set_character(&mut self, player: usize, number: u32) {
         let last = core::mem::replace(&mut self.characters[player], number);
-        if !self.champion && self.characters[1 - player] == number {
+        if !self.variant.has_mirrors() && self.characters[1 - player] == number {
             self.characters[1 - player] = last;
         }
         self.leave_bosses();
@@ -133,14 +150,12 @@ impl Settings {
 
     /// The stage is the one of the opponent: they are everyone, or a boss who is only in his stage.
     pub fn has_own_stage(&self) -> bool {
-        self.characters[1] == EVERYONE
-            || !self.champion && BOSSES.iter().any(|one| u32::from(one.index) == self.characters[1])
+        self.characters[1] == EVERYONE || self.variant.is_boss(self.characters[1])
     }
 
     /// The players who cannot have a boss take somebody else.
     fn leave_bosses(&mut self) {
-        let bosses = if self.champion { BOSSES.as_slice() } else { &[] };
-        let numbers = CHARACTERS.iter().chain(bosses).map(|one| u32::from(one.index));
+        let numbers = self.variant.characters().map(|one| u32::from(one.index));
         let players = if self.controls.two { 2 } else { 1 };
         for player in 0..players {
             if !numbers.clone().any(|one| one == self.characters[player]) {
@@ -162,7 +177,7 @@ impl Settings {
             return Match::arcade(self.level);
         }
         let computer = (!self.controls.two).then_some(self.level);
-        Match::choose(self.champion, self.characters, self.stage, computer).unwrap_or_default()
+        Match::choose(self.variant, self.characters, self.stage, computer).unwrap_or_default()
     }
 
     /// The text for the file.
@@ -173,7 +188,7 @@ impl Settings {
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
         lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
-        lines.push(("champion".into(), u32::from(self.champion).to_string()));
+        lines.push(("variant".into(), (self.variant as usize).to_string()));
         lines.push(("player 1".into(), self.characters[0].to_string()));
         lines.push(("player 2".into(), self.characters[1].to_string()));
         lines.push(("level".into(), self.level.to_string()));
@@ -204,7 +219,7 @@ mod tests {
         settings.smoothing = Smoothing::Triple;
         settings.arcade = false;
         settings.level = 7;
-        (settings.characters, settings.stage) = ([4, 2], STAGES[1]);
+        (settings.characters, settings.stage) = ([4, 2], 1);
         settings.mods = vec!["a=b.zip".into(), "c d.zip".into()];
         settings.rom = Some("/some place/a=b.zip".into());
         assert_eq!(Settings::read(&settings.write()), settings);
@@ -236,8 +251,7 @@ mod tests {
 
     #[test]
     fn in_champion_edition_anybody_can_be_chosen() {
-        let mut settings =
-            Settings::read("champion=1\nplayers=2\narcade=0\nplayer 1=9\nplayer 2=9");
+        let mut settings = Settings::read("variant=1\nplayers=2\narcade=0\nplayer 1=9\nplayer 2=9");
         settings.controls.two = true;
         assert_eq!((settings.characters, settings.has_own_stage()), ([9, 9], false));
         assert_eq!(Settings::read(&settings.write()), settings);
@@ -246,11 +260,22 @@ mod tests {
         settings.set_character(1, 8);
         assert_eq!(settings.characters, [8, 8]);
         // Not in the other game.
-        settings.play_edition(false);
+        settings.play_variant(Variant::WorldWarrior);
         assert_eq!(settings.characters, [0, 4]);
         settings.characters = [2, 2];
-        settings.play_edition(false);
+        settings.play_variant(Variant::WorldWarrior);
         assert_eq!(settings.characters, [2, 0]);
+    }
+
+    #[test]
+    fn super_has_more_to_choose_and_the_others_forget_it() {
+        let text = "variant=2\narcade=0\nplayer 1=12\nplayer 2=15\nplace=19";
+        let mut settings = Settings::read(text);
+        assert_eq!((settings.characters, settings.stage), ([12, 15], 19));
+        assert_eq!(Settings::read(&settings.write()), settings);
+        assert_eq!(settings.playing().players.map(|one| one.index), [12, 15]);
+        settings.play_variant(Variant::ChampionEdition);
+        assert_eq!((settings.characters, settings.stage), ([0, EVERYONE], 0));
     }
 
     #[test]
@@ -258,7 +283,7 @@ mod tests {
         let mut settings = Settings { arcade: false, ..Settings::default() };
         assert!(settings.playing().everyone && settings.has_own_stage());
         // Not for player 1, and not without the computer.
-        assert_eq!(Settings::read("player 1=12").characters, [0, EVERYONE]);
+        assert_eq!(Settings::read("player 1=64").characters, [0, EVERYONE]);
         settings.set_character(0, 4);
         assert_eq!(Settings::read(&settings.write()).characters, [4, EVERYONE]);
         settings.change_players();
