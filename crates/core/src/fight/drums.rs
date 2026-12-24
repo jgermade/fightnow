@@ -126,6 +126,8 @@ struct Drum {
     hit_to_right: bool,
     /// See [`PLACES`].
     under: [Option<usize>; 2],
+    /// The side to which it has just pushed each player, since *Champion Edition*.
+    pushes: [Option<Wall>; 2],
     /// Another one has broken near it.
     called: bool,
     bounces: u8,
@@ -256,6 +258,13 @@ impl Drums {
                 flame.step(fighters, around)?;
             }
         }
+        if around.program.is_champion() {
+            // The last one that pushes them (`0x49238` in *Super Street Fighter II*).
+            for (i, fighter) in fighters.iter_mut().enumerate().filter(|(_, one)| !one.absent) {
+                let there = self.list.iter().filter(|one| one.phase != Phase::Gone);
+                fighter.pushed = there.filter_map(|one| one.pushes[i]).next_back();
+            }
+        }
         Ok(self.look())
     }
 
@@ -318,7 +327,11 @@ impl Drums {
                 if one.change(around)? == Some(true) {
                     one.phase = Phase::Broken;
                 }
-                fighters.iter_mut().for_each(|fighter| one.push(fighter));
+                let revised = program.is_champion();
+                one.pushes = [0, 1].map(|i| {
+                    one.push(&mut fighters[i], revised);
+                    fighters[i].pushed
+                });
                 one.draw();
             }
             Phase::Falling => {
@@ -443,6 +456,7 @@ impl Drum {
             faces_right: false,
             hit_to_right: false,
             under: [None; 2],
+            pushes: [None; 2],
             called: false,
             bounces: 0,
             rolls: false,
@@ -629,7 +643,7 @@ impl Drum {
     }
 
     /// Does not let a player enter it (`0x27106`).
-    fn push(&self, fighter: &mut Fighter) {
+    fn push(&self, fighter: &mut Fighter, revised: bool) {
         if fighter.absent {
             return;
         }
@@ -663,8 +677,11 @@ impl Drum {
                 fighter.set_pixel_y(LOWEST);
             }
         }
+        let before = fighter.pixel_x();
         fighter.set_pixel_x(if dx < 0 { x - room } else { x + room });
-        fighter.pushed = Some(if dx < 0 { Wall::Left } else { Wall::Right });
+        // Since *Champion Edition*, as if they were against the edge of the other side, and only if they have moved.
+        let side = if (dx < 0) == revised { Wall::Right } else { Wall::Left };
+        fighter.pushed = (!revised || fighter.pixel_x() != before).then_some(side);
         fighter.shadow_x = fighter.pixel_x();
         if !(0..FAR_EDGE).contains(&fighter.pixel_x()) {
             fighter.set_pixel_y(fighter.pixel_y() + FAR_LIFT);
@@ -923,17 +940,23 @@ mod tests {
         let mut game = Game::new(left - 0x10, y + HEIGHT - 2);
         let one = &game.drums.list[3];
         let fighter = &mut game.fighters[0];
-        one.push(fighter);
+        one.push(fighter, false);
         assert_eq!((fighter.pixel_y(), fighter.held), (y + HEIGHT, true));
         // On the floor, they are pushed out.
         fighter.set_pixel_y(GROUND);
         fighter.set_pixel_x(left - 0x20);
-        one.push(fighter);
+        one.push(fighter, false);
         let room = fighter.half_width() + HALF_WIDTH;
         assert_eq!((fighter.pixel_x(), fighter.pushed), (left - room, Some(Wall::Left)));
+        // Since *Champion Edition*, that is the other edge, and not if they were already there.
+        one.push(fighter, true);
+        assert_eq!((fighter.pixel_x(), fighter.pushed), (left - room, None));
+        fighter.set_pixel_x(left - 0x20);
+        one.push(fighter, true);
+        assert_eq!((fighter.pixel_x(), fighter.pushed), (left - room, Some(Wall::Right)));
         // Far from it, nothing happens.
         fighter.set_pixel_x(x + 0x100);
-        one.push(fighter);
+        one.push(fighter, false);
         assert_eq!((fighter.pixel_x(), fighter.pushed), (x + 0x100, None));
     }
 }

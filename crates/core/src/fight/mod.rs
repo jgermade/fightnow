@@ -861,8 +861,8 @@ impl Fight {
         }
         // It took one of the props of a stage, and two of another one.
         let left = match self.stage {
-            _ if is_super => 0,
             stage::BARRELS => 1,
+            _ if is_super => 0,
             stage::SAGAT => 2,
             _ => 0,
         };

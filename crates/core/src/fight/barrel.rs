@@ -4,7 +4,7 @@ use super::{
     Fighter, Projectiles,
     car::Around,
     effects::Effect,
-    hit::{self, Anchor, Blow},
+    hit::{self, Anchor, Blow, reaction},
     score,
 };
 use crate::{
@@ -451,9 +451,9 @@ impl Barrel {
             return Ok(());
         };
         for fighter in fighters.iter_mut().filter(|one| !one.absent && one.shelter == 0) {
-            if let Some(Blow { at, .. }) =
-                hit::bump(program, (self.anchor(), attack), fighter, None)?
-            {
+            let always = program.is_super().then(|| falls(fighter.airborne));
+            let blow = hit::bump(program, (self.anchor(), attack), fighter, always)?;
+            if let Some(Blow { at, .. }) = blow {
                 fighter.shelter = SHELTER;
                 around.sounds.push(orders::RUN_OVER);
                 let (kind, player) = (attack.1.strength, fighter.player.into());
@@ -522,6 +522,11 @@ impl Barrel {
         self.broken |= breaks;
         Ok(first.then_some(owner))
     }
+}
+
+/// The reaction to a barrel in *Super Street Fighter II*, wherever it touches (`0x92864` there).
+fn falls(airborne: bool) -> u8 {
+    if airborne { reaction::AIR } else { reaction::KNOCKDOWN }
 }
 
 #[cfg(test)]
@@ -691,5 +696,8 @@ mod tests {
         assert!(!hit(one, &mut player));
         player.shelter = 0;
         assert!(hit(one, &mut player));
+        // Here the head is hit as by anybody, and in *Super Street Fighter II* they would fall.
+        assert_eq!(player.next_impact.reaction, 0);
+        assert_eq!([false, true].map(falls), [reaction::KNOCKDOWN, reaction::AIR]);
     }
 }

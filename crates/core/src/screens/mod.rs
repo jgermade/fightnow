@@ -154,6 +154,37 @@ impl Painted {
     }
 }
 
+/// What burns behind M. Bison when he loses in *Super Street Fighter II* (`0x564AC` there), in the first layer.
+struct Flames {
+    layer: TileLayer,
+    painted: Painted,
+    at: (i16, i16),
+}
+
+impl Flames {
+    const FIRST: Table = Table::only_super(0x5_6528);
+    /// Where the layer starts.
+    const TOP: i32 = 0x100;
+    const PALETTE: usize = 31;
+
+    /// Only he has them.
+    fn of(program: &Program, character: u8, at: (i16, i16)) -> Result<Option<Self>, DataError> {
+        const BISON: u8 = 8;
+        const SIDE: usize = 64;
+        const NOTHING: Tile = Tile { code: 32, attributes: 0 };
+        if !program.is_super() || character != BISON {
+            return Ok(None);
+        }
+        let mut layer = TileLayer::new(8, (SIDE, SIDE), 0, |_, _| Ok(NOTHING))?;
+        let painted = Painted::new(program, program.at(Self::FIRST), at, &mut layer)?;
+        Ok(Some(Self { layer, painted, at }))
+    }
+
+    fn step(&mut self, program: &Program) -> Result<(), DataError> {
+        self.painted.step(program, self.at, &mut self.layer)
+    }
+}
+
 /// The colors of everything.
 #[derive(Clone)]
 pub(crate) struct Colors {
@@ -233,9 +264,10 @@ impl Colors {
         SUPER_SHADOW_PENS.iter().for_each(|pen| palette[*pen] = decode_color(color));
     }
 
-    /// Hides a part of the sprites of the faces that should not be seen, as from the first flash on.
+    /// Hides a part of the sprites and of the flames of the faces that should not be seen, as from the first flash on.
     fn hide(&mut self) {
         self.sprites[usize::from(SUPER_SHADOW)][0] = decode_color(BLACK);
+        self.front[Flames::PALETTE][2] = decode_color(BLACK);
     }
 }
 
@@ -303,6 +335,8 @@ pub(crate) struct Canvas<'a> {
     portraits: Option<TileLayer>,
     /// Something else in the place of the portraits, and where its first column and its first line are.
     middle: Option<(&'a TileLayer, (i32, i32))>,
+    /// Behind the portraits.
+    flames: Option<&'a Flames>,
     /// What is behind, and where its first column and its first line are.
     back: Option<(&'a TileLayer, (i32, i32))>,
     /// The layer of the smallest tiles, and its first line. It goes over the portraits.
@@ -325,6 +359,7 @@ impl<'a> Canvas<'a> {
             objects: Vec::new(),
             portraits: None,
             middle: None,
+            flames: None,
             back: None,
             front: None,
             flash: None,
@@ -431,6 +466,11 @@ impl<'a> Canvas<'a> {
                     let (palette, pen) = layer.get(graphics, left + x, top + line)?;
                     Some(self.colors.portraits[usize::from(palette)][usize::from(pen)])
                 })
+                .or_else(|| {
+                    let flames = self.flames.filter(|_| seen.is_some())?;
+                    let (palette, pen) = flames.layer.get(graphics, x, Flames::TOP + line)?;
+                    Some(self.colors.front[usize::from(palette)][usize::from(pen)])
+                })
                 .or(self.flash)
                 .or_else(|| {
                     let (back, (left, top)) = self.back?;
@@ -441,5 +481,41 @@ impl<'a> Canvas<'a> {
                 });
             put(i, color.unwrap_or_default());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn only_the_last_boss_of_super_burns() {
+        const FIRST: usize = 0x5_6528;
+        const TILES: usize = FIRST + 0x100;
+        let mut data = vec![0; TILES + 0x100];
+        let mut put = |at: usize, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[at + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        let long = |address: usize| [(address >> 16) as u16, address as u16];
+        // Two frames of one tile, with its attributes, and again.
+        let [first, second] = [TILES, TILES + 0x10].map(long);
+        put(FIRST, &[2, 0, first[0], first[1], 1, 0x8000, second[0], second[1]]);
+        put(FIRST + 16, &long(FIRST));
+        put(TILES, &[1, 1, 0x8000, 0x123, 31]);
+        put(TILES + 0x10, &[1, 1, 0x8000, 0x456, 31]);
+        let program = Program::super_game(data);
+        assert!(Flames::of(&program, 9, (8, -9)).unwrap().is_none());
+        let mut flames = Flames::of(&program, 8, (8, -9)).unwrap().unwrap();
+        let mut codes = Vec::new();
+        for _ in 0..4 {
+            let tile = *flames.layer.tile_mut(1, 1).unwrap();
+            assert_eq!(tile.attributes, 31);
+            codes.push(tile.code);
+            flames.step(&program).unwrap();
+        }
+        assert_eq!(codes, [0x123, 0x123, 0x456, 0x123]);
     }
 }

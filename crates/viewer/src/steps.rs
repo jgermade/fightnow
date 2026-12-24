@@ -381,7 +381,7 @@ fn places_difference(fight: &Fight, row: &Row, is_super: bool) -> Result<Option<
         .iter()
         .rev()
         // There, two messages have the last ones, and that of `ROUND` is before them.
-        .map(|&place| if is_super && place == 58 { 57 } else { place })
+        .map(|&place| if is_super && !fight.is_bonus() && place == 58 { 57 } else { place })
         .map(|place| place.to_string())
         .collect();
     let (free, expected) = (free.join(" "), row.text("free")?);

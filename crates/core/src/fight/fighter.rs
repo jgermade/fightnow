@@ -790,7 +790,7 @@ impl Fighter {
 
     /// What does not let them go on: an edge of the screen, or something of a bonus stage.
     pub(super) fn edge(&self) -> Option<Wall> {
-        self.wall.or(self.pushed)
+        self.pushed.or(self.wall)
     }
 
     /// Draws a random number from time to time while the player does not walk (`0x28750`).

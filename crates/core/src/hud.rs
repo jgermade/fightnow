@@ -852,7 +852,9 @@ impl Hud {
             self.board.put(place, (x, SCORES_Y), MEDIUM_FONT + u16::from(letter), TEXT);
         }
         let time = fight.time_left().into();
-        let clock = (CLOCK_X, CLOCK_Y - u16::from(program.is_super()));
+        // In *Super Street Fighter II* it is one pixel lower, unless no barrels are left (`0xE1C4` there).
+        let no_barrels = fight.stage == stage::BARRELS && fight.is_time_over();
+        let clock = (CLOCK_X, CLOCK_Y - u16::from(program.is_super() && !no_barrels));
         self.board.number(CLOCK, clock, time, 2, (LARGE_DIGITS, 16), true);
         if let Some(bonus) = &mut self.bonus {
             bonus.update(program, &mut self.board, fight)?;

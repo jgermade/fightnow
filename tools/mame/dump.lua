@@ -392,7 +392,7 @@ if os.getenv("FN_STEPS") == "1" then
     -- hit, with their kind, index, state, place, health, pose, time left, and what the car or a barrel keeps.
     local bonus = ""
     if mem:read_u8(ram(0xFF89E0)) ~= 0 then
-      local list = { string.format("%x:%x:%d:%d", mem:read_u16(ram(0xFF8ACE)), mem:read_u8(code(0xFF0AB9, 0xFF0ABD)), mem:read_u8(ram(0xFF8AD5)),
+      local list = { string.format("%x:%x:%d:%d", mem:read_u16(ram(0xFF8ACE)), mem:read_u8(code(0xFF0AB9, 0xFF0ABD, 0xFF25F5)), mem:read_u8(ram(0xFF8AD5)),
         mem:read_u8(ram(0xFF8AE6))) }
       for object = ram(0xFF998A), ram(0xFFA4CA), 0xC0 do
         if mem:read_u8(object) ~= 0 then
@@ -434,9 +434,9 @@ local function on_frame()
   end
   -- The opponents that were beaten, those bonus stages that were played, and whether Vega was beaten.
   if first_bonus and mem:read_u8(ram(0xFF89E0)) == 0 and mem:read_u16(ram(0xFF89CC)) == 0 then
-    mem:write_u8(ram(0xFF89F9), ({ [12] = 3, [13] = 6, [14] = 0 })[first_bonus])
+    mem:write_u8(ram(0xFF89F9), ({ [12] = 3, [13] = 6, [14] = super and 9 or 0 })[first_bonus])
     mem:write_u8(ram(0xFF89FA), first_bonus - 12)
-    mem:write_u8(ram(0xFF89F4), first_bonus == 14 and 1 or 0)
+    mem:write_u8(ram(0xFF89F4), first_bonus == 14 and not super and 1 or 0)
   end
   if frame >= from then
     local row = {

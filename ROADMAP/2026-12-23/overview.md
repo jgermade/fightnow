@@ -185,7 +185,8 @@ to close it is open decision 5.)
   with MAME as in the first one.
 - [x] The same for its screens from the title to the end of the game: characters, trip, versus, what the winner
   says, and going on.
-- [ ] The same for the bonus stages and the endings.
+- [x] The same for the bosses and the bonus stages.
+- [ ] The same for the endings.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.

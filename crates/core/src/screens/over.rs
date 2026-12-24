@@ -2,8 +2,8 @@
 //! end of the game (`0x856A`).
 
 use super::{
-    CORNER_PLACES, Canvas, Colors, Moving, PORTRAIT_CORNERS, PORTRAITS, SHADOW_PLACES, Shown,
-    entry, long, versus::SUPER_FACES, word,
+    CORNER_PLACES, Canvas, Colors, Flames, Moving, PORTRAIT_CORNERS, PORTRAITS, SHADOW_PLACES,
+    Shown, entry, long, portraits, versus::SUPER_FACES, word,
 };
 use crate::{
     DataError,
@@ -23,6 +23,9 @@ const LOSERS: [Table; 2] = [Table(0x1_52D2), Table::champion(0x1_DA0A)];
 /// In *Super Street Fighter II* those of each side have other palettes. The winners are as before the fight.
 const SUPER_LOSERS: [Table; 2] = [Table::only_super(0x3_A73E), Table::only_super(0x3_A7DE)];
 const LOSER_FACES: u32 = 5;
+/// Where the flames of M. Bison are, by side, and while he can go on.
+const FLAMES_AT: [(i16, i16); 2] = [(0x10, 0xC8), (0xF0, 0xC8)];
+const WAITING_FLAMES_AT: (i16, i16) = (0x30, 0xB8);
 const FACES_AT: [(i16, i16); 2] = [(0x10, 0xC0), (0xF0, 0xC0)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0x10, 0x70), (0xF0, 0x70)];
 const SHADOWS_WIDTH: u16 = 0x70;
@@ -166,6 +169,7 @@ pub(crate) struct Quote {
     /// Those of the characters, for what covers the corners of the portraits.
     characters: [u8; 2],
     is_super: bool,
+    flames: Option<Flames>,
     frames: usize,
     /// Frames since everything has been said.
     left: u8,
@@ -220,6 +224,7 @@ impl Quote {
             text,
             characters: players.map(|shown| shown.character),
             is_super,
+            flames: Flames::of(program, players[loser].character, FLAMES_AT[loser])?,
             frames: 0,
             left: READING,
         })
@@ -232,6 +237,9 @@ impl Quote {
     /// Returns whether it is over.
     pub fn step(&mut self, program: &Program) -> Result<bool, DataError> {
         self.frames += 1;
+        if let Some(flames) = &mut self.flames {
+            flames.step(program)?;
+        }
         if self.canvas(program)?.1 {
             self.left = self.left.saturating_sub(1);
         }
@@ -241,6 +249,7 @@ impl Quote {
     /// Returns also whether the text is complete.
     pub fn canvas(&self, program: &Program) -> Result<(Canvas<'_>, bool), DataError> {
         let mut canvas = Canvas::new(&self.colors);
+        canvas.flames = self.flames.as_ref();
         for (player, face) in self.faces.into_iter().enumerate() {
             canvas.portrait(program, face, FACES_AT[player], player == 0)?;
             let (at, width) = if self.narrow == Some(player) {
@@ -285,9 +294,17 @@ pub(crate) enum Decision {
     GameOver,
 }
 
+/// Where a palette is.
+#[derive(Clone, Copy)]
+enum Place {
+    Sprites,
+    Faces,
+    Flames,
+}
+
 /// A color palette that goes to gray, with its place.
 struct Fading {
-    layer: bool,
+    place: Place,
     index: usize,
     raw: [u16; 16],
 }
@@ -304,6 +321,7 @@ pub(crate) struct Continue {
     details: Vec<u32>,
     /// Those of *Super Street Fighter II* stay in their places of the list until something else takes them.
     kept: Vec<(usize, Object)>,
+    flames: Option<Flames>,
     held: u16,
     frames: u8,
 }
@@ -328,6 +346,7 @@ impl Continue {
                 detail(who.character, 0).into_iter().collect()
             },
             kept: Vec::new(),
+            flames: Flames::of(program, who.character, WAITING_FLAMES_AT)?,
             held: !0,
             frames: 0,
         };
@@ -360,10 +379,14 @@ impl Continue {
         for i in 0..SUPER_FACE_PALETTES {
             let raw = raw_palette(program, sprites + 32 * i as u32)?;
             colors.sprites[1 + i] = raw.map(decode_color);
-            fading.push(Fading { layer: false, index: 1 + i, raw });
+            fading.push(Fading { place: Place::Sprites, index: 1 + i, raw });
             let raw = raw_palette(program, faces + 32 * i as u32)?;
-            fading.push(Fading { layer: true, index: i, raw });
+            fading.push(Fading { place: Place::Faces, index: i, raw });
         }
+        let index = Flames::PALETTE;
+        let raw = palette::layer_address(program, portraits(program), 0) + 32 * index as u32;
+        let raw = raw_palette(program, raw)?;
+        fading.push(Fading { place: Place::Flames, index, raw });
         Ok((colors, fading))
     }
 
@@ -392,11 +415,11 @@ impl Continue {
                 Some(own) => raw(table + 32 * own as u32)?,
                 None => palette::common_sprite_palette(program, index as u8)?,
             };
-            fading.push(Fading { layer: false, index, raw });
+            fading.push(Fading { place: Place::Sprites, index, raw });
         }
         for &index in layer {
             let address = palette::layer_address(program, PORTRAITS, 1) + 32 * index as u32;
-            fading.push(Fading { layer: true, index, raw: raw(address)? });
+            fading.push(Fading { place: Place::Faces, index, raw: raw(address)? });
         }
         Ok((colors, fading))
     }
@@ -418,6 +441,9 @@ impl Continue {
     ) -> Result<Option<Decision>, DataError> {
         let pressed = input & !core::mem::replace(&mut self.held, input);
         self.frames = self.frames.wrapping_add(1);
+        if let Some(flames) = &mut self.flames {
+            flames.step(program)?;
+        }
         match &mut self.phase {
             Phase::Counting(seconds, left) => {
                 if self.frames == 1 {
@@ -540,12 +566,15 @@ impl Continue {
     }
 
     fn fade(&mut self, program: &Program) -> Result<(), DataError> {
-        for Fading { layer, index, raw } in &mut self.fading {
+        for Fading { place, index, raw } in &mut self.fading {
             for color in raw.iter_mut() {
                 *color = grayer(program, *color)?;
             }
-            let palettes: &mut [_] =
-                if *layer { &mut self.colors.portraits } else { &mut self.colors.sprites };
+            let palettes: &mut [_] = match place {
+                Place::Sprites => &mut self.colors.sprites,
+                Place::Faces => &mut self.colors.portraits,
+                Place::Flames => &mut self.colors.front,
+            };
             palettes[*index] = raw.map(decode_color);
         }
         Ok(())
@@ -566,6 +595,7 @@ impl Continue {
     pub fn canvas(&self, program: &Program) -> Result<Canvas<'_>, DataError> {
         let mut canvas = Canvas::new(&self.colors);
         canvas.flash = self.flash();
+        canvas.flames = self.flames.as_ref();
         self.kept.iter().for_each(|&(place, object)| canvas.board.set(place, object));
         let character = self.who.character;
         if program.is_super() {

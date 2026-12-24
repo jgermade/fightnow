@@ -324,7 +324,8 @@ impl Car {
         }
         if depth > push.abs() || depth > DEEP || rises {
             fighter.move_pixels(push);
-            let side = if push < 0 { Wall::Left } else { Wall::Right };
+            // As if they were against the edge of the other side.
+            let side = if push < 0 { Wall::Right } else { Wall::Left };
             fighter.pushed = (push != 0).then_some(side);
             return false;
         }
