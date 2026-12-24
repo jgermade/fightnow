@@ -4,7 +4,7 @@ use super::{
     DefeatPhase, Effect, Fighter, HurtPhase, Outcome, State, World, barrel,
     cpu::Chance,
     effects,
-    fighter::{Action, Style, Wall},
+    fighter::{Action, Impact, Style, Wall},
     hit::reaction,
     input, word,
 };
@@ -54,6 +54,23 @@ const HIGH_BACK: Flight = Flight { speed: (-0x200, 0x760), gravity: 0x58 };
 /// What everybody looks like in flames.
 const FLAMES: Table = Table(0x3642);
 const BLUE_FLAMES: Table = Table(0x3766);
+/// The flames of *Super Street Fighter II* are variants of being hit in the air.
+const FLAME: u8 = 3;
+const BLUE_FLAME: u8 = 4;
+/// What its attacks in the air dizzy, by strength, and for how long it is remembered.
+const LOW_SWEEPS: [(u16, u16); 3] = [(4, 40), (8, 50), (14, 60)];
+/// Which of the times of being dizzy each of 32 random numbers takes: the first time in a round, and
+/// after it.
+const DIZZY_LISTS: [[u8; 32]; 2] = [
+    [
+        1, 0, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1, 1, 2, 1, 2, 1, 0, 1, 1, 1, 2, 1, 1, 3, 1, 2, 1, 2,
+        1, 1,
+    ],
+    [
+        1, 3, 2, 2, 2, 2, 1, 2, 2, 1, 2, 0, 2, 1, 2, 1, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 1, 2, 3,
+        2, 2,
+    ],
+];
 /// From here on, the player gets dizzy.
 const STUN_LIMIT: u16 = 30;
 
@@ -200,6 +217,17 @@ impl Fighter {
             return Ok(());
         }
         let program = world.program;
+        if program.is_super() {
+            let (amount, time) = self.revised_stun(program)?;
+            let who = (!self.bumped).then_some(opponent);
+            let amount = self.change_stun(world, amount as i16, who)?;
+            self.stun = self.stun.wrapping_add(amount);
+            self.stun_timer = self.stun_timer.wrapping_add(time as i16);
+            if self.stun as u16 > STUN_LIMIT {
+                self.make_stunned();
+            }
+            return Ok(());
+        }
         let moves = if program.is_champion() { 0x10..0x20 } else { 0x20..0x80 };
         let (amount, time) = if moves.contains(&self.hit_by) {
             let list = program.at(SPECIAL_STUN) + 4 * u32::from(self.hit_by & 0xF);
@@ -229,19 +257,7 @@ impl Fighter {
         if !program.is_champion() {
             return self.stun_by(world, amount, time, program.at(STUN_SPREAD));
         }
-        let mut change = |list: u32| {
-            byte(program, list + u32::from(world.rng.next() % 32))
-                .map(|change| i16::from(change as i8))
-        };
-        let mut amount = amount as i16 + change(program.at(STUN_SPREAD))?;
-        if !self.bumped {
-            for (table, who) in CHARACTER_STUN.iter().zip([opponent, self.character.index]) {
-                amount += change(program.at(*table) + 32 * u32::from(who))?;
-                if amount < 0 {
-                    amount = 1;
-                }
-            }
-        }
+        let amount = self.change_stun(world, amount as i16, (!self.bumped).then_some(opponent))?;
         self.stun = self.stun.wrapping_add(amount);
         self.stun_timer = self.stun_timer.wrapping_add(time as i16);
         if self.stun as u16 > STUN_LIMIT {
@@ -250,9 +266,67 @@ impl Fighter {
         Ok(())
     }
 
-    pub(super) fn add_throw_stun(&mut self, world: &mut World) -> Result<(), DataError> {
+    /// The random changes of what dizzies, with those of who hits and of who is hit.
+    fn change_stun(
+        &self,
+        world: &mut World,
+        amount: i16,
+        opponent: Option<u8>,
+    ) -> Result<i16, DataError> {
+        let program = world.program;
+        let mut change = |list: u32| {
+            byte(program, list + u32::from(world.rng.next() % 32))
+                .map(|change| i16::from(change as i8))
+        };
+        let mut amount = amount + change(program.at(STUN_SPREAD))?;
+        let Some(opponent) = opponent else { return Ok(amount) };
+        for (table, who) in CHARACTER_STUN.iter().zip([opponent, self.character.index]) {
+            amount += change(program.at(*table) + 32 * u32::from(who))?;
+            if amount < 0 {
+                amount = 1;
+            }
+        }
+        Ok(amount)
+    }
+
+    /// How much an attack of *Super Street Fighter II* dizzies, and for how long it is remembered
+    /// (`0x71078`).
+    fn revised_stun(&self, program: &Program) -> Result<(u16, u16), DataError> {
+        let Impact { reaction, strength, special, stun } = self.impact;
+        let entry = |list: u32| Ok((word(program, list)?, word(program, list + 2)?));
+        if stun != 0 {
+            return entry(program.at(SPECIAL_STUN) + 4 * u32::from(stun) - 4);
+        }
+        Ok(match reaction {
+            0x16 | 0x2C if special => (8, 100),
+            _ if special => (16, 100),
+            reaction::LOW => {
+                let (amount, time) = LOW_SWEEPS[usize::from(strength.min(2))];
+                (amount, time)
+            }
+            reaction::KNOCKDOWN => (8, 130),
+            _ => entry(program.at(STUN) + 4 * u32::from(strength))?,
+        })
+    }
+
+    pub(super) fn add_throw_stun(
+        &mut self,
+        world: &mut World,
+        opponent: u8,
+    ) -> Result<(), DataError> {
         if self.stunned {
             (self.stun, self.stun_timer) = (0, 0);
+            self.dizzy_times = self.dizzy_times.saturating_add(1);
+            return Ok(());
+        }
+        if world.program.is_super() {
+            let amount = self.change_stun(world, 10, Some(opponent))?;
+            self.stun_timer = self.stun_timer.wrapping_add(100);
+            self.stun = self.stun.wrapping_add(amount);
+            if self.stun as u16 > STUN_LIMIT {
+                (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
+                self.dizzy_times = self.dizzy_times.saturating_add(1);
+            }
             return Ok(());
         }
         self.stun_by(world, 10, 100, world.program.at(THROW_STUN_SPREAD))
@@ -281,7 +355,11 @@ impl Fighter {
     /// The player falls, unless the reaction already is a fall, and will get up dizzy.
     fn make_stunned(&mut self) {
         (self.stunned, self.stun, self.stun_timer) = (true, 0, 0);
-        if !matches!(
+        self.dizzy_times = self.dizzy_times.saturating_add(1);
+        if matches!(self.impact.reaction, 0x2A | 0x30 | 0x32 | 0x36) {
+            // The new ones in flames.
+            self.impact.reaction = reaction::BURNED;
+        } else if !matches!(
             self.impact.reaction,
             0x0E | 0x18 | 0x1A | 0x1C | reaction::DRAWN | reaction::CRUSHED
         ) {
@@ -301,6 +379,9 @@ impl Fighter {
             (_, HurtPhase::Dizzy) => self.advance_dizzy(world, opponent),
             (reaction::KNOCKDOWN | reaction::AIR, _) => {
                 self.advance_knocked(world, opponent, phase)
+            }
+            (0x26 | 0x2E | 0x34, _) if world.program.is_super() => {
+                self.advance_tumble(world, opponent, phase)
             }
             (reaction::TUMBLE | reaction::BURNED | reaction::CRUSHED | reaction::LAUNCHED, _) => {
                 self.advance_tumble(world, opponent, phase)
@@ -333,6 +414,10 @@ impl Fighter {
                     }
                     self.state = State::Thrown(HurtPhase::Recoil);
                     self.tumble_phase = 0;
+                    if self.stunned && world.program.is_super() {
+                        // The fall starts in the next step.
+                        return self.draw_dizziness(world);
+                    }
                 }
                 if self.tumble(world, Fall::Throw)? {
                     if self.health < 0 {
@@ -364,6 +449,7 @@ impl Fighter {
                 if self.shake_with_shock(world, Fall::Launch)? {
                     self.state = State::Hurt(HurtPhase::Recoil);
                     self.recoil = world.program.at(AIR_RECOIL);
+                    self.draw_dizziness(world)?;
                 }
                 Ok(())
             }
@@ -412,8 +498,9 @@ impl Fighter {
             self.low_strength = self.impact.strength;
         }
         self.impact.strength = match code {
-            reaction::LOW | 0x16 => 0,
+            reaction::LOW | 0x16 | 0x2C => 0,
             0x14 => 2,
+            0x28 | 0x2A | 0x30 | 0x32 | 0x36 if program.is_super() => 2,
             _ => self.impact.strength,
         };
         let strength = self.impact.strength;
@@ -421,9 +508,20 @@ impl Fighter {
         self.recoil = program.at(RECOILS) + u32::from(recoil);
         (self.shake, self.shaking) = (program.at(SHAKES), 0);
         self.faces_right = !self.hit_to_right;
-        let turned = if code == 0x16 && self.odd_hit { 2 } else { 0 };
-        let action = word(program, program.at(REACTION_ACTIONS) + u32::from(code + turned))?;
-        self.show_entry(program, action, strength)?;
+        // The flames that do not throw are also variants of being hit in the air.
+        let burns = match code {
+            0x2A | 0x32 => Some(1),
+            0x30 => Some(2),
+            0x36 => Some(5),
+            _ => None,
+        };
+        if let Some(variant) = burns.filter(|_| program.is_super()) {
+            self.show(program, Action::KnockedInAir, variant)?;
+        } else {
+            let turned = if matches!(code, 0x16 | 0x2C) && self.odd_hit { 2 } else { 0 };
+            let action = word(program, program.at(REACTION_ACTIONS) + u32::from(code + turned))?;
+            self.show_entry(program, action, strength)?;
+        }
         world.effects.push(Effect::slide_dust(program, strength, self));
         // The strongest hits to the head or the body make something jump.
         if strength == 2
@@ -474,7 +572,16 @@ impl Fighter {
                 self.resume_guard(world, opponent)
             } else if self.pose.guard != 0 {
                 self.state = State::Guard { crouching: self.pose.crouched, ending: false };
-                self.start_waited(world, opponent).map(drop)
+                let starts = self.start_waited(world, opponent)?;
+                if !starts && world.program.is_super() && world.rng.next().is_multiple_of(2) {
+                    // Half of the times an attack comes one step sooner (`0x6B182`).
+                    if self.pose.crouched {
+                        self.attack_crouching(world, opponent)?;
+                    } else {
+                        self.attack_standing(world, opponent)?;
+                    }
+                }
+                Ok(())
             } else if self.pose.crouched {
                 self.stay_down(world, opponent)
             } else {
@@ -538,8 +645,9 @@ impl Fighter {
                 self.recoil = program.at(AIR_RECOIL);
                 if in_air {
                     self.set_pixel_y(self.pixel_y() + 16);
+                    return Ok(());
                 }
-                return Ok(());
+                return self.draw_dizziness(world);
             }
             _ => {}
         }
@@ -575,7 +683,8 @@ impl Fighter {
         opponent: &mut Fighter,
         phase: HurtPhase,
     ) -> Result<(), DataError> {
-        let launched = matches!(self.impact.reaction, reaction::LAUNCHED | reaction::DRAWN);
+        let launched = matches!(self.impact.reaction, reaction::LAUNCHED | reaction::DRAWN)
+            || world.program.is_super() && matches!(self.impact.reaction, 0x26 | 0x2E | 0x34);
         if phase == HurtPhase::Start {
             self.state = State::Hurt(HurtPhase::Recoil);
             self.tumble_phase = 0;
@@ -583,6 +692,7 @@ impl Fighter {
             if launched {
                 self.velocity.0 = 0;
             }
+            self.draw_dizziness(world)?;
         }
         if self.tumble(world, if launched { Fall::Launch } else { Fall::Hit })? {
             self.state = State::Hurt(HurtPhase::Down);
@@ -603,6 +713,8 @@ impl Fighter {
         // The flames, and the palette of the dust.
         let burns = match self.impact.reaction {
             _ if thrown => None,
+            reaction::BURNED if program.is_super() => Some((0, effects::FIRE_PALETTE)),
+            reaction::CRUSHED if program.is_super() => Some((0, effects::BLUE_FIRE_PALETTE)),
             reaction::BURNED => Some((program.at(FLAMES), effects::FIRE_PALETTE)),
             reaction::CRUSHED => Some((program.at(BLUE_FLAMES), effects::BLUE_FIRE_PALETTE)),
             _ => None,
@@ -616,6 +728,9 @@ impl Fighter {
             Fall::Throw => Action::Thrown,
             _ if drawn => Action::Drawn,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
+            _ if program.is_super() && matches!(self.impact.reaction, 0x26 | 0x2E | 0x34) => {
+                Action::Launched
+            }
             _ => Action::Tumble,
         };
         let action = if backwards { THROWN_BACK } else { 2 * action as u16 };
@@ -634,7 +749,11 @@ impl Fighter {
                 if !thrown {
                     self.set_pixel_y(self.pixel_y() + 16);
                 }
-                if let Some((flames, _)) = burns {
+                if program.is_super() && burns.is_some() {
+                    let blue = self.impact.reaction == reaction::CRUSHED;
+                    let variant = if blue { BLUE_FLAME } else { FLAME };
+                    self.show(program, Action::KnockedInAir, variant)?;
+                } else if let Some((flames, _)) = burns {
                     self.show_at(program, flames)?;
                 } else {
                     self.show_entry(program, action, 0)?;
@@ -670,7 +789,7 @@ impl Fighter {
                     if thrown {
                         self.take_throw_damage();
                     }
-                    if program.is_champion() {
+                    if program.is_only_champion() {
                         // It checks something of the machine from time to time (`0x2AA1A` there).
                         world.rng.next();
                     }
@@ -789,10 +908,30 @@ impl Fighter {
         Ok(())
     }
 
+    /// The same for *Super Street Fighter II*, when the fall starts (`0x6CD2A`).
+    fn draw_dizziness(&mut self, world: &mut World) -> Result<(), DataError> {
+        if !self.stunned || !world.program.is_super() {
+            return Ok(());
+        }
+        let list = &DIZZY_LISTS[usize::from(self.dizzy_times != 1)];
+        let list = list[usize::from(world.rng.next() % 32)];
+        let number = u32::from(world.rng.next() & 0x3E);
+        let entry = world.program.at(DIZZY_TIMES) + 64 * u32::from(list) + number;
+        self.dizzy_timer = word(world.program, entry)? as i16;
+        for number in 0..3 {
+            world.effects.push(Effect::small_star(number, self));
+        }
+        Ok(())
+    }
+
     /// On reaching the floor, decides for how long the player will be dizzy.
     fn decide_dizzy(&mut self, world: &mut World) -> Result<(), DataError> {
         if core::mem::take(&mut self.stunned) {
             self.dizzy = true;
+            if world.program.is_super() {
+                // It was decided when the fall started.
+                return Ok(());
+            }
             let entry = world.program.at(DIZZY_TIMES) + u32::from(world.rng.next() & 0x3E);
             self.dizzy_timer = word(world.program, entry)? as i16;
             let long = self.dizzy_timer >= LONG_DIZZINESS;
@@ -806,6 +945,9 @@ impl Fighter {
     fn lie_down(&mut self, world: &World, state: fn(HurtPhase) -> State) -> Result<(), DataError> {
         self.down_timer -= 1;
         if self.down_timer > 0 {
+            if world.program.is_super() {
+                return self.advance_pose(world.program);
+            }
             return Ok(());
         }
         self.state = state(HurtPhase::GetUp);
@@ -883,6 +1025,11 @@ impl Fighter {
             }
         }
         self.dizzy = false;
+        if program.is_super() {
+            // Here too all the numbers of the table are the same.
+            world.rng.next();
+            self.stun_rest = STUN_REST;
+        }
         self.recovers = true;
         self.cpu.last_chance = Chance::RISEN;
         self.start_standing(world, opponent)

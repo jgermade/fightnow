@@ -32,12 +32,14 @@ mod numbered;
 mod projectile;
 mod push;
 mod rank;
+mod revised;
 mod reworked;
 mod scenery;
 pub(crate) mod score;
 mod ship;
 mod special;
 mod street;
+mod verdict;
 mod victory;
 mod zangief;
 

@@ -95,17 +95,18 @@ pub(super) enum Readiness {
 
 /// Follows some movements. They end pressing or releasing a button while the player is free.
 /// Without
-/// `fireball`, those that throw something do not start.
+/// `fireball`, those that throw something do not start. `skipped` is one that this player does not have.
 pub(super) fn follow(
     program: &Program,
     (motions, shapes): (&mut [Motion], &[Shape]),
     buttons: Buttons,
-    ready: Readiness,
-    fireball: bool,
+    ready: impl Fn(Special) -> Readiness,
+    (fireball, skipped): (bool, Option<Special>),
     rng: &mut Rng,
 ) -> Result<Followed, DataError> {
     let mut followed = Followed::default();
-    for (motion, shape) in motions.iter_mut().zip(shapes) {
+    let shapes = motions.iter_mut().zip(shapes);
+    for (motion, shape) in shapes.filter(|(_, shape)| Some(shape.special) != skipped) {
         if motion.done > 0 {
             motion.wait = motion.wait.wrapping_sub(1);
             if motion.wait == 0 {
@@ -126,6 +127,10 @@ pub(super) fn follow(
             *motion = Motion { done: motion.done + 1, wait: draw()? };
             continue;
         }
+        if next.is_some() && program.is_super() {
+            // Here the movement has ended even if it is too soon for the move.
+            *motion = Motion { done: last, wait: BUTTON_WAIT };
+        }
         let used = match buttons.pressed & shape.buttons {
             0 => buttons.released & shape.buttons,
             pressed => pressed,
@@ -135,9 +140,23 @@ pub(super) fn follow(
                 let wait = if shape.fixed_end { BUTTON_WAIT } else { draw()? };
                 *motion = Motion { done: last, wait };
             }
-        } else if ready == Readiness::Free || program.is_champion() {
+        } else if ready(shape.special) == Readiness::Free || program.is_champion() {
+            let ready = ready(shape.special);
             // Stronger buttons have to come sooner.
-            let late = input::strength(used) * 2 >= motion.wait;
+            let limit = input::strength(used) * 2;
+            if program.is_super() {
+                // A late one does not end the movement, and the others go on after a good one.
+                let blocked = shape.special.shoots() && !fireball || followed.special.is_some();
+                if limit > motion.wait || blocked {
+                } else if ready == Readiness::Hurt {
+                    followed.later = followed.later.or(Some((shape.special, used)));
+                } else if ready == Readiness::Free {
+                    (followed.button, followed.special) = (Some(used), Some(shape.special));
+                    motion.done = 0;
+                }
+                continue;
+            }
+            let late = limit >= motion.wait;
             if !program.is_champion() {
                 followed.button = Some(used);
             }
@@ -169,8 +188,15 @@ mod tests {
         let mut hold = |held, steps| {
             let buttons = Buttons { held, mirrored: held, ..Buttons::default() };
             for _ in 0..steps {
-                follow(&program, (&mut motions, &SHAPES), buttons, Readiness::Free, true, &mut rng)
-                    .unwrap();
+                follow(
+                    &program,
+                    (&mut motions, &SHAPES),
+                    buttons,
+                    |_| Readiness::Free,
+                    (true, None),
+                    &mut rng,
+                )
+                .unwrap();
             }
             motions.map(|m| (m.done, m.wait))
         };
@@ -192,8 +218,15 @@ mod tests {
             let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
             let mut rng = Rng::POWER_ON;
             let free = if free { Readiness::Free } else { Readiness::Busy };
-            let ends = follow(&program, (&mut motions, &SHAPES), buttons, free, fireball, &mut rng)
-                .unwrap();
+            let ends = follow(
+                &program,
+                (&mut motions, &SHAPES),
+                buttons,
+                |_| free,
+                (fireball, None),
+                &mut rng,
+            )
+            .unwrap();
             (ends.special, ends.button, motions[2].done)
         };
         let (high, low) = (input::HIGH_PUNCH, input::LOW_PUNCH);
@@ -203,5 +236,42 @@ mod tests {
         assert_eq!(end(low, true, false, 2), (None, Some(low), 3));
         assert_eq!(end(low, false, true, 6), (None, None, 3));
         assert_eq!(end(input::LOW_KICK, true, true, 6), (None, None, 3));
+    }
+
+    #[test]
+    fn in_super_a_movement_can_still_be_used_after_a_button_that_came_late() {
+        let program = Program::super_game(vec![5; 0x7_3000]);
+        let end = |pressed, ready, fireball, wait| {
+            let mut motions = [Motion::default(), Motion::default(), Motion { done: 3, wait }];
+            let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
+            let ends = follow(
+                &program,
+                (&mut motions, &SHAPES),
+                buttons,
+                |_| ready,
+                (fireball, None),
+                &mut Rng::POWER_ON.clone(),
+            )
+            .unwrap();
+            (ends.special, ends.later.is_some(), motions[2].done)
+        };
+        let high = input::HIGH_PUNCH;
+        assert_eq!(end(high, Readiness::Free, true, 5), (Some(Special::Fireball), false, 0));
+        assert_eq!(end(high, Readiness::Free, true, 4), (None, false, 3));
+        assert_eq!(end(high, Readiness::Free, false, 9), (None, false, 3));
+        assert_eq!(end(high, Readiness::Busy, true, 9), (None, false, 3));
+        assert_eq!(end(high, Readiness::Hurt, true, 9), (None, true, 3));
+    }
+
+    #[test]
+    fn one_player_does_not_have_all_the_movements() {
+        let program = Program::super_game(vec![5; 0x7_3000]);
+        let mut motions = [Motion::default(); 3];
+        let buttons = Buttons { held: 4, mirrored: 4, ..Buttons::default() };
+        let skipped = Some(SHAPES[2].special);
+        let state = (&mut motions[..], &SHAPES[..]);
+        let mut rng = Rng::POWER_ON;
+        follow(&program, state, buttons, |_| Readiness::Free, (true, skipped), &mut rng).unwrap();
+        assert_eq!(motions.map(|m| m.done), [1, 0, 0]);
     }
 }

@@ -116,6 +116,9 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
     let rng = Rng::from_state(row.hex("rng")? as u16);
     // Older dumps do not have it.
     let mut stage = row.number("stage").unwrap_or(stage::BLANKA);
+    if program.is_super() {
+        stage = stage::from_super(stage);
+    }
     if row.text("mode")? == SHOW {
         // There it is still that of the last opponent.
         stage = match fighters[0].character {
@@ -178,7 +181,12 @@ fn state_number(state: State) -> u32 {
 }
 
 /// Lists what is different between our fight and a row.
-fn differences(champion: bool, fight: &Fight, row: &Row) -> Result<Vec<String>, String> {
+fn differences(
+    champion: bool,
+    revised: bool,
+    fight: &Fight,
+    row: &Row,
+) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     let mut check = |name: String, ours: i64, theirs: i64| {
         if ours != theirs {
@@ -214,7 +222,9 @@ fn differences(champion: bool, fight: &Fight, row: &Row) -> Result<Vec<String>, 
         // The parts of the attacks of some have other numbers.
         let own = [BLANKA, CHUN_LI, HONDA, ZANGIEF, DHALSIM, BISON, SAGAT, BALROG, VEGA]
             .contains(&fighter.character)
-            && matches!(fighter.state, State::Attack { .. } | State::Special { .. });
+            && matches!(fighter.state, State::Attack { .. } | State::Special { .. })
+            // Those of all, in *Super Street Fighter II*.
+            || revised && matches!(fighter.state, State::Special { .. });
         // The computer does its special moves as any other attack.
         let special =
             fighter.computer().is_some() && matches!(fighter.state, State::Special { .. });
@@ -512,7 +522,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut steps = 0;
     let mut times = [0; DOING.len()];
     let (mut wins, mut rounds, mut late) = ([0; 2], 0, 0);
-    let mut is_bonus = false;
+    let (mut is_bonus, mut has_ended) = (false, false);
     for line in lines {
         let row = Row { columns: &columns, fields: line.split(',').collect() };
         let at = |message| format!("frame {}: {message}", row.text("frame").unwrap_or("?"));
@@ -525,7 +535,12 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         if is_show && row.hex("p1_pose").map_err(at)? == 0 {
             (last, rank) = (fight.take(), None);
         }
-        if !is_show && ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
+        let mode = row.text("mode").map_err(at)?;
+        // *Super Street Fighter II* may have no step between rounds.
+        let follows = program.is_super() && mode == WAIT && has_ended;
+        has_ended = mode == VICTORY;
+        let is_between = !is_show && ![WAIT, FIGHT, VICTORY].contains(&mode);
+        if is_between || follows {
             // Between rounds.
             if let Some(mut fight) = fight.take() {
                 wins = fight.wins;
@@ -541,83 +556,112 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
             if wins.contains(&ROUNDS_TO_WIN) || is_bonus {
                 break;
             }
-            continue;
+            if is_between {
+                continue;
+            }
         }
         // Each row is the state before its step, so it is also the result of the last one.
-        let fight = match &mut fight {
-            Some(ours) => {
-                loop {
-                    ours.advance_rank(program).map_err(|e| at(e.to_string()))?;
-                    let has_step = ours.starts_step(program);
-                    if let Some(hud) = &mut hud {
-                        hud.frame(program, ours).map_err(|e| at(e.to_string()))?;
+        let fight = 'compared: {
+            match &mut fight {
+                Some(ours) => {
+                    loop {
+                        ours.advance_rank(program).map_err(|e| at(e.to_string()))?;
+                        let has_step = ours.starts_step(program);
+                        if let Some(hud) = &mut hud {
+                            hud.frame(program, ours).map_err(|e| at(e.to_string()))?;
+                        }
+                        if has_step {
+                            break;
+                        }
                     }
-                    if has_step {
-                        break;
+                    let mut found =
+                        differences(program.is_champion(), program.is_super(), ours, &row)
+                            .map_err(at)?;
+                    // What is around the fight comes later.
+                    if program.is_super() {
+                        if !found.is_empty() {
+                            return Err(at(format!(
+                                "after {steps} equal steps, {}",
+                                found.join("; ")
+                            )));
+                        }
+                        steps += 1;
+                        break 'compared ours;
                     }
-                }
-                let mut found = differences(program.is_champion(), ours, &row).map_err(at)?;
-                found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
-                found.extend(bonus_difference(ours, &row).map_err(at)?);
-                let sounds: Vec<_> =
-                    ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
-                let expected = row.text("sounds").map_err(at)?;
-                if sounds.join(" ") != expected {
-                    found.push(format!("sounds are {sounds:?}, expected {expected}"));
-                }
-                if let Some(stage) = stage.as_ref().filter(|_| !is_show) {
-                    found.extend(stage_differences(stage, &row).map_err(at)?);
-                }
-                if is_show {
-                    found.extend(places_difference(ours, &row).map_err(at)?);
-                }
-                if let (Some(hud), Some(scene)) = (&hud, &scene) {
-                    let drawn = (hud, scene);
-                    found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
-                }
-                if !found.is_empty() {
-                    return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
-                }
-                steps += 1;
-                ours
-            }
-            None => {
-                rounds += 1;
-                scene = None;
-                let fight = fight.insert(start(program, &row).map_err(at)?);
-                fight.wins = wins;
-                if is_show && let Some((points, steps, _)) = read_rank(&row).map_err(at)? {
-                    let rank = Rank::resume(program, Rank::USUAL, points, steps);
-                    let rank = rank.map_err(|e| at(e.to_string()))?.with_beaten(EVERYBODY, points);
-                    *fight = fight.clone().into_show(rank, last.as_ref());
-                }
-                if let (Some(skill), Some((points, steps, _))) =
-                    (fight.fighters[1].computer(), read_rank(&row).map_err(at)?)
-                {
-                    let new = Rank::resume(program, Rank::USUAL, points, steps);
-                    let new = rank.map_or(new, Ok).map_err(|e| at(e.to_string()))?;
-                    if !is_show {
-                        fight.play_alone(new, skill.set);
+                    found.extend(rank_difference(ours.rank(), &row).map_err(at)?);
+                    found.extend(bonus_difference(ours, &row).map_err(at)?);
+                    let sounds: Vec<_> =
+                        ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
+                    let expected = row.text("sounds").map_err(at)?;
+                    if sounds.join(" ") != expected {
+                        found.push(format!("sounds are {sounds:?}, expected {expected}"));
                     }
+                    if let Some(stage) = stage.as_ref().filter(|_| !is_show) {
+                        found.extend(stage_differences(stage, &row).map_err(at)?);
+                    }
+                    if is_show {
+                        found.extend(places_difference(ours, &row).map_err(at)?);
+                    }
+                    if let (Some(hud), Some(scene)) = (&hud, &scene) {
+                        let drawn = (hud, scene);
+                        found.extend(hud_differences(ours, drawn, &row, &board).map_err(at)?);
+                    }
+                    if !found.is_empty() {
+                        return Err(at(format!("after {steps} equal steps, {}", found.join("; "))));
+                    }
+                    steps += 1;
+                    ours
                 }
-                if let Some(found) = rank_difference(fight.rank(), &row).map_err(at)? {
-                    return Err(at(found));
+                None => {
+                    rounds += 1;
+                    scene = None;
+                    let fight = fight.insert(start(program, &row).map_err(at)?);
+                    fight.wins = wins;
+                    if is_show && let Some((points, steps, _)) = read_rank(&row).map_err(at)? {
+                        let rank = Rank::resume(program, Rank::USUAL, points, steps);
+                        let rank =
+                            rank.map_err(|e| at(e.to_string()))?.with_beaten(EVERYBODY, points);
+                        *fight = fight.clone().into_show(rank, last.as_ref());
+                    }
+                    if let (Some(skill), Some((points, steps, _))) =
+                        (fight.fighters[1].computer(), read_rank(&row).map_err(at)?)
+                    {
+                        let new = Rank::resume(program, Rank::USUAL, points, steps);
+                        let new = rank.map_or(new, Ok).map_err(|e| at(e.to_string()))?;
+                        if !is_show {
+                            fight.play_alone(new, skill.set);
+                        }
+                    }
+                    if let Some(found) = rank_difference(fight.rank(), &row).map_err(at)? {
+                        return Err(at(found));
+                    }
+                    if rounds > 1 && !is_show {
+                        fight.rest_camera();
+                    }
+                    if rounds == 1 && fight.fighters[1].computer().is_some() {
+                        scores = [0; 2];
+                    }
+                    (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
+                    let record = record.map_or_else(|| Record::new(program), Ok);
+                    let new = record.and_then(|record| Hud::new(program, record, fight));
+                    hud = if is_show || program.is_super() {
+                        None
+                    } else {
+                        Some(new.map_err(|e| at(e.to_string()))?)
+                    };
+                    stage = if program.is_super() {
+                        None
+                    } else {
+                        let new = Stage::new(
+                            program,
+                            fight.stage,
+                            rounds == 1 || is_show,
+                            fight.camera.x,
+                        );
+                        Some(new.map_err(|e| at(e.to_string()))?)
+                    };
+                    fight
                 }
-                if rounds > 1 && !is_show {
-                    fight.rest_camera();
-                }
-                if rounds == 1 && fight.fighters[1].computer().is_some() {
-                    scores = [0; 2];
-                }
-                (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
-                let record = record.map_or_else(|| Record::new(program), Ok);
-                let new = record.and_then(|record| Hud::new(program, record, fight));
-                hud = if is_show { None } else { Some(new.map_err(|e| at(e.to_string()))?) };
-                stage = Some(
-                    Stage::new(program, fight.stage, rounds == 1 || is_show, fight.camera.x)
-                        .map_err(|e| at(e.to_string()))?,
-                );
-                fight
             }
         };
         if !is_show {

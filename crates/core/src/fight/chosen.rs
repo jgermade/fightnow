@@ -155,7 +155,7 @@ impl Fighter {
             }
             _ => {
                 if !self.scene_ended {
-                    self.follow_motions(world, &TIGER_SHAPES)?;
+                    self.follow_motions(world, &TIGER_SHAPES, None)?;
                 }
             }
         }

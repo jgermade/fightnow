@@ -223,7 +223,12 @@ fn sentence(program: &Program, address: u32) -> Result<Sprite, DataError> {
         // This one goes a little lower than the rest.
         let height = LETTER_HEIGHT + i16::from(letter == b'o');
         let offset = (LETTER_WIDTH * parts.len() as i16, height);
-        parts.push(Part { offset, code: LETTER_CODES + u16::from(letter), attributes: 0 });
+        parts.push(Part {
+            offset,
+            code: LETTER_CODES + u16::from(letter),
+            attributes: 0,
+            block: 0,
+        });
     }
     let offset = (word(program, address + 6)? as i16, word(program, address + 8)? as i16);
     let count = parts.len() as u16;

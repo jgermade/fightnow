@@ -13,13 +13,23 @@ use alloc::vec::Vec;
 /// Pointers to the two sets of layouts, used by the code at `0x7F60A`.
 const LAYOUT_SETS: Table = Table(0x7_F622);
 const LAYOUT_SET_COUNT: u32 = 2;
+/// In *Super Street Fighter II* there are four sets.
+const SUPER_LAYOUT_SET_COUNT: u32 = 4;
+/// There, codes that are not tiles: the next one is a block, with its size and the positions that it takes; and
+/// the next one goes somewhere else.
+const BLOCK: u16 = 0xF000;
+const MOVED: u16 = 0xF200;
+/// The low byte says how many positions are skipped.
+const SKIP: u16 = 0xFF00;
+/// How many of the counted tiles each size of a block takes, besides itself.
+const BLOCK_TILES: Table = Table::only_super(0x9_787C);
 /// How much each direction counts for the other one when a sprite turns, in 256ths, by angle (`0x7F416`).
 const TURNS: Table = Table(0x7_F416);
 
 /// Address of the first position of a layout, unless its set does not exist.
 fn layout_address(program: &Program, layout: u16) -> Result<Option<u32>, DataError> {
     let set = u32::from(layout & 0x7F80) >> 7;
-    if set >= LAYOUT_SET_COUNT {
+    if set >= if program.is_super() { SUPER_LAYOUT_SET_COUNT } else { LAYOUT_SET_COUNT } {
         return Ok(None);
     }
     let pointer = program.at(LAYOUT_SETS) + 4 * set;
@@ -92,6 +102,8 @@ pub struct Part {
     pub code: u16,
     /// Flips and palette, combined with those of the sprite by exclusive or.
     pub attributes: u16,
+    /// The size of the block, as in [`Object::attributes`], if only this part of the sprite is one.
+    pub block: u16,
 }
 
 impl Sprite {
@@ -121,6 +133,12 @@ impl Sprite {
         let mut position =
             layout_address(program, layout)?.ok_or(DataError { address: address + 4 })?;
         let mut code_address = address + 10;
+        if program.is_super() {
+            let start = (position, code_address);
+            let parts = Self::read_super_parts(program, start, count, own_attributes)?;
+            let offset = (signed(address + 6)?, signed(address + 8)?);
+            return Ok(Self { offset, attributes, parts, count: counted });
+        }
         let mut parts = Vec::with_capacity(count.into());
         while parts.len() < usize::from(count) {
             let code = word(code_address)?;
@@ -129,6 +147,7 @@ impl Sprite {
                     offset: (signed(position)?, signed(position + 2)?),
                     code,
                     attributes: if own_attributes { word(code_address + 2)? } else { 0 },
+                    block: 0,
                 });
             }
             position += 4;
@@ -136,6 +155,61 @@ impl Sprite {
         }
         let offset = (signed(address + 6)?, signed(address + 8)?);
         Ok(Self { offset, attributes, parts, count: counted })
+    }
+
+    /// Reads the tiles of *Super Street Fighter II* (`0x96C68` there), which can be blocks, move and skip positions.
+    fn read_super_parts(
+        program: &Program,
+        (mut position, mut code_address): (u32, u32),
+        count: u16,
+        own_attributes: bool,
+    ) -> Result<Vec<Part>, DataError> {
+        let word = |address| program.u16(address).ok_or(DataError { address });
+        let signed = |address| word(address).map(|value| value as i16);
+        let mut parts = Vec::with_capacity(count.into());
+        let mut left = i32::from(count);
+        let mut moved = (0i16, 0i16);
+        while left > 0 {
+            let code = word(code_address)?;
+            if code == 0 {
+                position += 4;
+                code_address += if own_attributes { 4 } else { 2 };
+                continue;
+            } else if code == MOVED {
+                moved = (signed(code_address + 2)?, signed(code_address + 4)?);
+                code_address += 6;
+                continue;
+            } else if code & SKIP == SKIP {
+                position += 4 * u32::from(code & !SKIP);
+                code_address += 2;
+                continue;
+            }
+            let block = if code == BLOCK { word(code_address + 2)? } else { 0 };
+            if code == BLOCK {
+                let taken = program.at(BLOCK_TILES) + u32::from(block >> 8);
+                left -= i32::from(program.u8(taken).ok_or(DataError { address: taken })?);
+                code_address += 4;
+            }
+            let own = if own_attributes { word(code_address + 2)? } else { 0 };
+            parts.push(Part {
+                offset: (
+                    signed(position)?.wrapping_add(moved.0),
+                    signed(position + 2)?.wrapping_add(moved.1),
+                ),
+                code: word(code_address)?,
+                attributes: own,
+                block,
+            });
+            position += 4;
+            code_address += if own_attributes { 4 } else { 2 };
+            if code == BLOCK {
+                position += 4 * u32::from(word(code_address)?);
+                code_address += 2;
+            }
+            moved = (0, 0);
+            left -= 1;
+        }
+        Ok(parts)
     }
 
     /// A sprite that the game makes, with the codes of all the positions of a layout.
@@ -151,7 +225,7 @@ impl Sprite {
         for (address, code) in (start..).step_by(4).zip(codes).filter(|(_, code)| **code != 0) {
             let position = program.u32(address).ok_or(DataError { address })?;
             let offset = ((position >> 16) as i16, position as i16);
-            parts.push(Part { offset, code: *code, attributes: 0 });
+            parts.push(Part { offset, code: *code, attributes: 0, block: 0 });
         }
         let count = parts.len() as u16;
         Ok(Self { offset: (0, 0), attributes, parts, count })
@@ -187,7 +261,7 @@ impl Sprite {
             x: axis(placement.x, part.offset.0),
             y: axis(placement.y, part.offset.1),
             code: part.code,
-            attributes: self.attributes ^ part.attributes,
+            attributes: (self.attributes | part.block) ^ part.attributes,
         };
         self.parts.iter().map(object).collect()
     }
@@ -218,7 +292,7 @@ impl Sprite {
             x: axis(placement.x, part, turn[0], turn[2]),
             y: axis(placement.y, part, turn[1], turn[3]) & 0x1FF,
             code: part.code,
-            attributes: self.attributes ^ part.attributes,
+            attributes: (self.attributes | part.block) ^ part.attributes,
         };
         // Those out of the hardware are left out.
         let objects = self.parts.iter().map(object);
@@ -254,7 +328,8 @@ impl Sprite {
 
         // A flipped object is placed by its opposite edge. Flips of single tiles do not move
         // them.
-        let common = Object { x: 0, y: 0, code: 0, attributes };
+        let size =
+            |part: &Part| Object { x: 0, y: 0, code: 0, attributes: attributes | part.block };
         let axis = |origin: u16, offset: i16, part: i16, flipped: bool, size: u16| {
             if flipped {
                 origin.wrapping_sub_signed(part).wrapping_sub(size).wrapping_add_signed(offset)
@@ -266,17 +341,17 @@ impl Sprite {
         self.parts
             .iter()
             .map(|part| Object {
-                x: axis(placement.x, offset_x, part.offset.0, flip_x, 16 * common.columns()),
+                x: axis(placement.x, offset_x, part.offset.0, flip_x, 16 * size(part).columns()),
                 // The vertical offset has the opposite sign.
                 y: axis(
                     placement.y,
                     offset_y.wrapping_neg(),
                     part.offset.1,
                     flip_y,
-                    16 * common.rows(),
+                    16 * size(part).rows(),
                 ) & 0x1FF,
                 code: part.code,
-                attributes: attributes ^ part.attributes,
+                attributes: (attributes | part.block) ^ part.attributes,
             })
             // Objects out of the 512 pixels of the hardware are dropped, not wrapped.
             .filter(|object| placement.wide || object.x < 0x200)
@@ -330,6 +405,28 @@ mod tests {
         let placement = Placement::screen((500, 40), (400, 0));
         assert_eq!((placement.x, placement.y), (164, 216));
         assert_eq!(Placement::screen((0, 0), (0, 0)).y, 256);
+    }
+
+    #[test]
+    fn super_has_codes_that_are_not_tiles() {
+        const LAYOUTS: usize = 0x9_727C;
+        let mut data = vec![0; LAYOUTS + 0x700];
+        let mut put = |address: usize, words: &[u16]| {
+            for (i, word) in words.iter().enumerate() {
+                data[address + 2 * i..][..2].copy_from_slice(&word.to_be_bytes());
+            }
+        };
+        // Two tiles and a block of 2x1, which counts as two.
+        let codes = [0xFF01, 0x11, MOVED, 3, 4, 0x22, BLOCK, 0x0100, 0x33, 1, 0, 0];
+        put(SPRITE as usize, &[4, 0x0001, 1, 0, 0]);
+        put(SPRITE as usize + 10, &codes);
+        put(LAYOUTS, &[0, LAYOUT as u16]);
+        put(LAYOUT as usize + 2, &[8]);
+        put(LAYOUT as usize + 8, &[0, 0, 10, 0, 20, 0, 30, 0]);
+        data[0x9_787C + 1] = 1;
+        let sprite = Sprite::read(&Program::super_game(data), SPRITE).unwrap();
+        let found: Vec<_> = sprite.parts.iter().map(|p| (p.offset, p.code, p.block)).collect();
+        assert_eq!(found, [((10, 0), 0x11, 0), ((23, 4), 0x22, 0), ((30, 0), 0x33, 0x0100)]);
     }
 
     #[test]
@@ -391,7 +488,7 @@ mod tests {
         // The angle 8: what was to the right goes down.
         let turn = TURNS.0 as usize + 64;
         data[turn..turn + 8].copy_from_slice(&[0, 0, 1, 0, 0xFF, 0, 0, 0]);
-        let part = |x, code| Part { offset: (x, -8), code, attributes: 0x20 };
+        let part = |x, code| Part { offset: (x, -8), code, attributes: 0x20, block: 0 };
         let parts = vec![part(-40, 5), part(24, 6)];
         let sprite = Sprite { offset: (0, 0), attributes: 0xD, parts, count: 2 };
         let at = Placement { x: 100, y: 100, ..Placement::default() };

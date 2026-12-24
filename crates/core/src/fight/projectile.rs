@@ -38,6 +38,18 @@ const FIRE_SHAPE: Shape =
     Shape { animations: Table(0x2_2DEA), boxes: Table(0x2_410A), start: (0x38, 0x28) };
 const TIGER_SHAPE: Shape =
     Shape { animations: Table(0x2_4864), boxes: Table(0x2_4AE0), start: (0x68, 0x4E) };
+/// That of Ryu in *Super Street Fighter II*, and what goes with it: a list of its own velocities.
+const CHANGING_SHAPE: Shape =
+    Shape { animations: Table(0x2_4402), boxes: Table(0x2_49C0), start: (0x5D, 0x36) };
+const CHANGING_VELOCITIES: Table = Table::only_super(0x6_2012);
+/// How far it gets before it looks smaller, by strength, and the animations that it takes then. The
+/// weakest one goes away.
+const CHANGES: [&[(u16, u8)]; 3] = [&[(0x181, 3)], &[(0xC0, 3)], &[(0x80, 4), (0x100, 3)]];
+/// First of the animations of Ryu, and what the red ones add.
+const OWN_ANIMATIONS: u8 = 3;
+const RED_ANIMATIONS: u8 = 4;
+/// Poses are read this far from each other.
+const POSE_SIZE: u32 = 24;
 /// How much lower the low one is.
 const LOW_TIGER: i16 = -0x28;
 /// It appears somewhere else, but it is not seen until it goes to the mouth.
@@ -57,6 +69,10 @@ pub(super) enum Shot {
     /// That of Sagat.
     Tiger {
         low: bool,
+    },
+    /// That of Ryu in *Super Street Fighter II*, which changes as it goes.
+    Changing {
+        red: bool,
     },
     /// It does not fly: it goes with the mouth of Dhalsim.
     Flame,
@@ -106,6 +122,11 @@ pub struct Projectile {
     stop: Option<Stop>,
     on_screen: bool,
     visible: bool,
+    /// Pixels it has gone, and how many times it has changed for that.
+    gone: u16,
+    changes: u8,
+    /// It vanishes without hitting.
+    fades: bool,
 }
 
 /// The projectiles of a fight, at most one for each player.
@@ -157,6 +178,7 @@ impl Projectile {
     fn shape(&self) -> &'static Shape {
         match self.shot {
             Shot::Fireball => &FIREBALL_SHAPE,
+            Shot::Changing { .. } => &CHANGING_SHAPE,
             Shot::SonicBoom => &SONIC_BOOM_SHAPE,
             Shot::Fire => &FIRE_SHAPE,
             Shot::Flame => &FLAME_SHAPE,
@@ -206,22 +228,72 @@ impl Projectile {
         }
         // The low one has its own animations in *Champion Edition*.
         let is_new_low = program.is_champion() && self.shot == Shot::Tiger { low: true };
-        self.show(program, self.strength + if is_new_low { 3 } else { 0 })?;
-        self.red = self.shot == Shot::Fireball && rng.next() == 0;
+        let first = match self.shot {
+            _ if is_new_low => 3,
+            Shot::Changing { red } => OWN_ANIMATIONS + if red { RED_ANIMATIONS } else { 0 },
+            _ => 0,
+        };
+        self.show(program, self.strength + first)?;
+        self.red = match self.shot {
+            Shot::Changing { red } => red,
+            Shot::Fireball => !program.is_super() && rng.next() == 0,
+            _ => false,
+        };
         Ok(())
     }
 
     fn fly(&mut self, program: &Program, camera: &Camera) -> Result<(), DataError> {
+        self.advance(program)?;
+        if matches!(self.shot, Shot::Changing { .. }) {
+            self.change(program)?;
+        }
+        self.animate(program)?;
+        self.look(camera);
+        Ok(())
+    }
+
+    fn advance(&mut self, program: &Program) -> Result<(), DataError> {
         let tiger = matches!(self.shot, Shot::Tiger { .. });
-        let list = if tiger { program.at(TIGER_VELOCITIES) } else { program.at(VELOCITIES) };
+        let list = program.at(match self.shot {
+            _ if tiger => TIGER_VELOCITIES,
+            Shot::Changing { .. } => CHANGING_VELOCITIES,
+            _ => VELOCITIES,
+        });
         let address = list + 4 * u32::from(self.strength);
         let list = program.u32(address).ok_or(DataError { address })?;
         let address = list + if self.faces_right { 0 } else { 4 };
         let speed = |address| program.i16(address).ok_or(DataError { address });
+        let start = self.pixel_x();
         self.x += i32::from(speed(address)?) << 8;
         self.y += i32::from(speed(address + 2)?) << 8;
-        self.animate(program)?;
-        self.look(camera);
+        self.gone += start.abs_diff(self.pixel_x());
+        Ok(())
+    }
+
+    /// Changes with the distance (`0x62058`).
+    fn change(&mut self, program: &Program) -> Result<(), DataError> {
+        let changes = CHANGES[usize::from(self.strength.min(2))];
+        let Some(&(far, animation)) = changes.get(usize::from(self.changes)) else {
+            return Ok(());
+        };
+        if self.gone < far {
+            return Ok(());
+        }
+        self.changes += 1;
+        if self.strength == 0 {
+            self.fades = true;
+            self.phase = Phase::Ending;
+            return self.show(program, 6);
+        }
+        // The same place of another animation: the pose goes on for the steps it had left.
+        let animation = animation + if self.red { RED_ANIMATIONS } else { 0 };
+        let animations = program.at(self.shape().animations);
+        let entry = animations + 2 * u32::from(animation);
+        let offset = program.u16(entry).ok_or(DataError { address: entry })?;
+        let number = u32::from(self.pose.flags & 0xFF);
+        let duration = self.pose.duration;
+        self.pose = Pose::read(program, animations + u32::from(offset) + POSE_SIZE * number)?;
+        self.pose.duration = duration;
         Ok(())
     }
 
@@ -309,7 +381,7 @@ impl Projectiles {
 
     /// The one that keeps a player from throwing another.
     pub fn of(&self, player: u8) -> Option<&Projectile> {
-        self.iter().find(|one| one.owner == player && one.phase != Phase::Gone)
+        self.iter().find(|one| one.owner == player && one.phase != Phase::Gone && !one.fades)
     }
 
     pub fn of_mut(&mut self, player: u8) -> Option<&mut Projectile> {
@@ -338,6 +410,9 @@ impl Projectiles {
             stop: None,
             on_screen: true,
             visible: false,
+            gone: 0,
+            changes: 0,
+            fades: false,
         });
     }
 
@@ -387,6 +462,16 @@ impl Projectiles {
                         one.phase = Phase::Ending;
                     } else {
                         one.fly(program, camera)?;
+                    }
+                }
+                // The one that fades goes on until its pose says so.
+                Phase::Ending if one.fades && one.on_screen => {
+                    one.advance(program)?;
+                    one.animate(program)?;
+                    if one.pose.flags & 0x8000 != 0 {
+                        one.phase = Phase::Gone;
+                    } else {
+                        one.look(camera);
                     }
                 }
                 Phase::Ending => one.phase = Phase::Gone,

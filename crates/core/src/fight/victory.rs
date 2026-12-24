@@ -134,7 +134,8 @@ impl Fighter {
                 if world.slow_motion.frames == 0 {
                     self.special_timer += 1;
                 }
-                if self.special_timer < 2 {
+                // *Super Street Fighter II* waits one step less, and does not advance the pose.
+                if self.special_timer < if world.program.is_super() { 1 } else { 2 } {
                     return Ok(());
                 }
                 self.scene_ended = true;
@@ -146,6 +147,10 @@ impl Fighter {
                 let number = world.rng.next() % 16;
                 let second = SECOND_POSE[wins] >> number & 1;
                 self.show(world.program, Action::Victory, second as u8)?;
+                if world.program.is_super() {
+                    self.state = State::Victory(VictoryPhase::Pose);
+                    return Ok(());
+                }
                 VictoryPhase::Pose
             }
             // After a draw they do not move, and those who regret in a bonus stage do not either.
@@ -193,6 +198,15 @@ impl Fighter {
         world: &mut World,
         phase: DefeatPhase,
     ) -> Result<(), DataError> {
+        if phase == DefeatPhase::Start && world.program.is_super() {
+            // Each of the new ones falls as an old one (`0x6D530`).
+            self.impact.reaction = match self.impact.reaction {
+                0x2A | 0x30 | 0x32 | 0x36 => reaction::BURNED,
+                0x34 => reaction::LAUNCHED,
+                0x24..=0x2E => reaction::TUMBLE,
+                other => other,
+            };
+        }
         match phase {
             DefeatPhase::Start if self.impact.reaction == reaction::SHOCKED => {
                 world.sounds.push(self.shout());

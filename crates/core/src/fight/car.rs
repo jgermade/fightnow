@@ -544,6 +544,7 @@ mod tests {
                     id: 1,
                     sound: 0,
                     height: 0,
+                    stun: 0,
                     strength: 0,
                     spread: 0,
                     spread_hurt: 0,

@@ -446,6 +446,12 @@ impl Program {
         Self { data, code: Vec::new(), variant: Variant::ChampionEdition }
     }
 
+    /// The same as if it were *Super Street Fighter II*, with nothing encrypted.
+    #[cfg(test)]
+    pub(crate) fn super_game(data: Vec<u8>) -> Self {
+        Self { code: data.clone(), data, variant: Variant::Super }
+    }
+
     /// All of it, to change it.
     pub(crate) fn all_mut(&mut self) -> &mut [u8] {
         &mut self.data
@@ -459,6 +465,11 @@ impl Program {
     /// Whether it is *Champion Edition*, or what came from it.
     pub fn is_champion(&self) -> bool {
         self.variant != Variant::WorldWarrior
+    }
+
+    /// Whether it is *Champion Edition* itself.
+    pub fn is_only_champion(&self) -> bool {
+        self.variant == Variant::ChampionEdition
     }
 
     /// Whether it is *Super Street Fighter II*.
@@ -479,6 +490,13 @@ impl Program {
                 .binary_search_by_key(&table.0, |&(address, _)| address)
                 .map_or(NOWHERE | table.0, |i| super_game::TABLES[i].1),
         }
+    }
+
+    /// The address that a word of a table gives, from the start of that table.
+    pub fn list(&self, table: Table, offset: u32) -> Option<u32> {
+        let table = self.at(table);
+        // Only the word can be encrypted, because the rest is read through a register.
+        Some((table & !ENCRYPTED) + u32::from(self.u16(table + offset)?))
     }
 
     /// `N` consecutive bytes.
@@ -590,6 +608,20 @@ mod tests {
         assert_eq!(program.at(Table::champion(0x1234)), 0x1234);
         assert_eq!(program.at(Table(1)), NOWHERE | 1);
         assert!(champion::TABLES.is_sorted_by_key(|&(table, _)| table));
+    }
+
+    #[test]
+    fn super_has_tables_that_are_encrypted_and_tables_that_are_not() {
+        let mut program = Program::new(vec![0, 2, 0, 4, 0, 6]);
+        program.code = vec![0, 1, 0, 3, 0, 5];
+        program.variant = Variant::Super;
+        let (plain, encrypted) = (Table::only_super(2), Table::encrypted(2));
+        assert_eq!(program.u16(program.at(plain)), Some(4));
+        assert_eq!(program.u16(program.at(encrypted)), Some(3));
+        // The lists start at the table in both cases.
+        assert_eq!(program.list(plain, 2), Some(2 + 6));
+        assert_eq!(program.list(encrypted, 2), Some(2 + 5));
+        assert!(super_game::TABLES.is_sorted_by_key(|&(table, _)| table));
     }
 
     #[test]

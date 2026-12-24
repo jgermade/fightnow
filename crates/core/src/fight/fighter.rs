@@ -14,6 +14,7 @@ use super::{
     motion::{self, Motion, Readiness, SHAPES, Shape},
     numbered::Numbered,
     rank::Tally,
+    revised::Revised,
     special::{Special, SpecialPhase},
     word,
     zangief::Zangief,
@@ -369,6 +370,8 @@ pub(super) struct Impact {
     pub strength: u8,
     /// The attack chose its own reaction.
     pub special: bool,
+    /// See [`AttackEffect::stun`](crate::boxes::AttackEffect::stun).
+    pub stun: u8,
 }
 
 /// An edge of the screen that stops a player.
@@ -487,6 +490,7 @@ pub struct Fighter {
     /// The sonic boom and the flash kick.
     pub(super) charges: [Charge; 3],
     pub(super) numbered: Numbered,
+    pub(super) revised: Revised,
     pub(super) chun_li: ChunLi,
     pub(super) zangief: Zangief,
     pub(super) dhalsim: Dhalsim,
@@ -522,6 +526,8 @@ pub struct Fighter {
     /// Strength of the last low sweep, and steps left without stun. Only in *Champion Edition*.
     pub(super) low_strength: u8,
     pub(super) stun_rest: u8,
+    /// How many times they have been dizzy in the round.
+    pub(super) dizzy_times: u8,
     /// They will be dizzy after getting up.
     pub(super) stunned: bool,
     /// They are dizzy, or falling to be so.
@@ -627,6 +633,7 @@ impl Fighter {
             special_strength: 0,
             charges: [Charge::default(); 3],
             numbered: Numbered::new(character.style),
+            revised: Revised::default(),
             chun_li: ChunLi::default(),
             zangief: Zangief::default(),
             dhalsim: Dhalsim::default(),
@@ -648,6 +655,7 @@ impl Fighter {
             stun_timer: 0,
             low_strength: 0,
             stun_rest: 0,
+            dizzy_times: 0,
             stunned: false,
             dizzy: false,
             dizzy_timer: 0,
@@ -772,7 +780,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        if world.waiting && self.pose == Pose::default() && world.program.is_champion() {
+        if world.waiting && self.pose == Pose::default() && world.program.is_only_champion() {
             // It checks something of the machine from time to time (`0x3964` there).
             world.rng.next();
         }
@@ -803,8 +811,10 @@ impl Fighter {
             }
         } else if self.character.style.is_boss() {
             self.follow_boss(world)?;
+        } else if program.is_super() {
+            self.follow_revised(world)?;
         } else if !self.scene_ended {
-            self.follow_motions(world, &SHAPES)?;
+            self.follow_motions(world, &SHAPES, None)?;
         }
         self.shock_wait = self.shock_wait.saturating_sub(1);
         if world.waiting {
@@ -853,22 +863,38 @@ impl Fighter {
         &mut self,
         world: &mut World,
         shapes: &[Shape],
+        skipped: Option<Special>,
     ) -> Result<(), DataError> {
-        let ready = self.readiness(world);
+        let on_ground = self.readiness(world);
+        let in_air = (world.program.is_super() && self.airborne).then(|| self.spins_in_air(world));
+        let ready = |special| match in_air {
+            Some(ready) if special == Special::HurricaneKick => ready,
+            _ => on_ground,
+        };
         let fireball = world.projectiles.of(self.player).is_none();
         let motions = (self.motions.as_mut_slice(), shapes);
-        let followed =
-            motion::follow(world.program, motions, world.buttons, ready, fireball, world.rng)?;
+        let followed = motion::follow(
+            world.program,
+            motions,
+            world.buttons,
+            ready,
+            (fireball, skipped),
+            world.rng,
+        )?;
         self.waiting_special = followed.later;
         if world.waiting {
             return Ok(());
         }
-        if let Some(button) = followed.button {
+        if let Some(button) = followed.button.filter(|_| !world.program.is_super()) {
             self.read_button(button);
         }
         match followed.special {
             Some(special) if self.character.style.is_boss() => {
                 self.start_boss_special(special, self.strength);
+            }
+            Some(special) if world.program.is_super() => {
+                let strength = followed.button.map_or(0, input::strength);
+                self.start_revised_special(special, strength);
             }
             Some(special) => self.start_special(special),
             None => {}
@@ -909,7 +935,11 @@ impl Fighter {
         self.cancel_timer = 0;
         if world.perfect.is_none() {
             // In the bonus stages the stick decides (`0x2FF0` there).
-            world.contact.face(self, opponent);
+            if world.program.is_super() {
+                world.contact.update_sides(self, opponent);
+            } else {
+                world.contact.face(self, opponent);
+            }
         }
         if !core::mem::take(&mut self.recovers) {
             return Ok(false);
@@ -938,8 +968,12 @@ impl Fighter {
             // The original forgets to say it, and the computer does not see it.
             self.attacking = self.character.style != Style::Sagat;
         } else {
-            self.read_button(button);
-            self.start_special(special);
+            if world.program.is_super() {
+                self.start_revised_special(special, input::strength(button));
+            } else {
+                self.read_button(button);
+                self.start_special(special);
+            }
         }
         self.faces_right = self.opponent_at_right;
         self.advance_special(world, opponent, special, SpecialPhase::Start)?;
@@ -1348,6 +1382,9 @@ impl Fighter {
                     }
                     self.state = State::Jump(JumpPhase::Attack);
                     self.attacking = true;
+                    if world.program.is_super() {
+                        self.cancel_timer = 5;
+                    }
                     self.fly_unless_frozen(world, opponent)
                 } else {
                     self.fly(world, opponent)
@@ -1411,6 +1448,9 @@ impl Fighter {
             self.hitstop -= 1;
             return Ok(());
         }
+        if world.program.is_super() {
+            self.cancel_timer = self.cancel_timer.saturating_sub(1);
+        }
         self.fly(world, opponent)
     }
 
@@ -1422,6 +1462,9 @@ impl Fighter {
             self.attacking = false;
             world.sounds.push(orders::LAND);
             self.show(world.program, Action::Land, 0)?;
+            if world.program.is_super() && self.celebrate(world)? {
+                return Ok(());
+            }
             // *Champion Edition* does not wait to look at the opponent (`0x3828C` there).
             return if world.program.is_champion() && self.opponent_at_right != self.faces_right {
                 self.turn(world, opponent)
@@ -1505,6 +1548,12 @@ impl Fighter {
         self.show_entry(program, 2 * action as u16, variant).map(drop)
     }
 
+    /// The variants of the action at an offset of the table.
+    fn actions(&self, program: &Program, offset: u16) -> Result<u32, DataError> {
+        let (table, offset) = (self.character.actions, offset.into());
+        program.list(table, offset).ok_or(DataError { address: program.at(table) + offset })
+    }
+
     /// Shows the action at an offset of the table. Returns the offset of the pose from the list of
     /// the action.
     pub(crate) fn show_entry(
@@ -1513,8 +1562,7 @@ impl Fighter {
         offset: u16,
         variant: u8,
     ) -> Result<u16, DataError> {
-        let actions = program.at(self.character.actions);
-        let list = actions + u32::from(word(program, actions + u32::from(offset))?);
+        let list = self.actions(program, offset)?;
         let first = word(program, list + 2 * u32::from(variant))?;
         self.pose = Pose::read(program, list + u32::from(first))?;
         self.timer = self.pose.duration;
@@ -1529,8 +1577,7 @@ impl Fighter {
         variant: u8,
         offset: u32,
     ) -> Result<(), DataError> {
-        let actions = program.at(self.character.actions);
-        let list = actions + u32::from(word(program, actions + u32::from(action))?);
+        let list = self.actions(program, action)?;
         let first = word(program, list + 2 * u32::from(variant))?;
         self.show_at(program, list + u32::from(first) + offset)
     }

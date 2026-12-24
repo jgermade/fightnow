@@ -6,7 +6,7 @@ use super::{
     effects,
     effects::Hit,
     fighter::{Impact, Style},
-    score, word,
+    score, verdict, word,
 };
 use crate::{
     DataError,
@@ -51,6 +51,9 @@ const HURRICANE_RISES: u8 = 0x4F;
 
 /// Steps after an electric shock, or a hit like it, without another one.
 const SHOCK_WAIT: u8 = 18;
+/// Reaction to many kicks of *Super Street Fighter II*, and the same for it.
+const MANY: u8 = 0x2C;
+const MANY_WAIT: u8 = 10;
 /// Pause of a hit for both players.
 pub(super) const HITSTOP: u8 = 14;
 /// Reduces the damage when there is little health left.
@@ -144,6 +147,17 @@ pub(super) fn between(one: (Anchor, CollisionBox), two: (Anchor, CollisionBox)) 
 /// Some attacks push away from who does them, wherever they look (`0x7D3E0`). In *Champion
 /// Edition* (`0x9506E`), only one part of the hurricane kick of Ryu does.
 fn pushes_away(program: &Program, attacker: &Fighter, reaction: u8) -> bool {
+    if program.is_super() {
+        return match attacker.character.index {
+            0 => attacker.pose_mark() == HURRICANE_RISES && reaction == reaction::LAUNCHED,
+            4 => attacker.pose_mark() == HURRICANE_RISES && reaction == 0x14,
+            1 => matches!(reaction, reaction::SLAPPED | 0x34),
+            2 => reaction == reaction::SHOCKED,
+            5 => matches!(reaction, reaction::SLAPPED | reaction::HURRICANE),
+            6 => reaction == reaction::LAUNCHED,
+            _ => false,
+        };
+    }
     match attacker.character.index {
         0 if program.is_champion() => {
             attacker.pose_mark() == HURRICANE_RISES && reaction == reaction::LAUNCHED
@@ -173,7 +187,7 @@ pub(super) fn test(
         victim.hit_by = 0;
         return Ok(None);
     };
-    let shocks = matches!(effect.reaction, 0x16 | reaction::SHOCKED);
+    let shocks = matches!(effect.reaction, 0x16 | reaction::SHOCKED | MANY);
     let untouchable = victim.untouchable || victim.cpu.untouchable || victim.cpu.unhittable > 0;
     if untouchable || effect.id == victim.hit_by || shocks && victim.shock_wait > 0 {
         return Ok(None);
@@ -188,7 +202,7 @@ pub(super) fn test(
         victim.tally.hit();
     }
     if shocks {
-        victim.shock_wait = SHOCK_WAIT;
+        victim.shock_wait = if effect.reaction == MANY { MANY_WAIT } else { SHOCK_WAIT };
     }
     attacker.hitstop = HITSTOP;
     let away = pushes_away(program, attacker, effect.reaction);
@@ -198,7 +212,8 @@ pub(super) fn test(
         victim.hit_to_right = attacker.opponent_at_right;
     }
     // One of the kicks of M. Bison pulls.
-    if attacker.character.index == BISON.index && attacker.pose_mark() == PULLS {
+    let pulls = program.is_super() && effect.reaction == 0x2E || attacker.pose_mark() == PULLS;
+    if attacker.character.index == BISON.index && pulls {
         victim.hit_to_right = !victim.hit_to_right;
     }
     if effect.reaction == reaction::STOMPED {
@@ -349,6 +364,7 @@ pub(super) fn bump(
             reaction: always.unwrap_or_else(|| reaction(&effect, part, victim)),
             strength: effect.strength,
             special: is_special(&effect, victim),
+            stun: 0,
         };
     }
     Ok(blow)
@@ -386,7 +402,11 @@ fn strike(
 
     victim.hitstop = HITSTOP;
     let base = base_damage(program, effect, striker, victim)?;
-    let guard = guard(program, effect, place, victim, rng)?;
+    let guard = if program.is_super() {
+        verdict::guard(effect, place, victim)
+    } else {
+        guard(program, effect, place, victim, rng)?
+    };
     victim.blocked = guard != Guard::Open;
     if guard != Guard::Closed {
         if weak {
@@ -406,7 +426,15 @@ fn strike(
         let last = victim.health < 0 && effect.scores_more;
         victim.given_points += score::attack_points(program, effect.damage, last)?;
     }
+    if program.is_super() {
+        let (reaction, special) = verdict::react(effect, place, victim);
+        victim.next_impact =
+            Impact { reaction, strength: effect.strength, special, stun: effect.stun };
+        let sound = if victim.blocked { orders::BLOCKED } else { effect.sound.into() };
+        return Ok(Some(Strike { guard, sound, at }));
+    }
     victim.next_impact = Impact {
+        stun: 0,
         reaction: reaction(effect, place, victim),
         strength: effect.strength,
         // In *Champion Edition* this one is like the rest (`0x95758` there).
@@ -440,7 +468,7 @@ fn place(depths: [Option<i16>; 3]) -> Option<u8> {
 
 /// How much of a hit gets through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Guard {
+pub(super) enum Guard {
     Open,
     /// Blocked, but it takes some health.
     Chip,
@@ -450,7 +478,7 @@ enum Guard {
 impl Guard {
     /// What takes some health shows the same as if it was not blocked, also the scratches
     /// (`0x7DB2C`).
-    fn is_seen(self) -> bool {
+    pub(super) fn is_seen(self) -> bool {
         self == Self::Closed
     }
 }
@@ -654,6 +682,7 @@ mod tests {
             id: 1,
             sound: 0,
             height: 0,
+            stun: 0,
             strength: 0,
             spread: 0,
             spread_hurt: 0,

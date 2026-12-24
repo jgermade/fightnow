@@ -8,6 +8,8 @@ mod debris;
 mod barrel;
 pub(super) mod car;
 pub(super) mod drum;
+mod flames;
+mod stars;
 pub(super) mod trail;
 use super::{Camera, Fighter, State, word};
 use crate::{
@@ -222,6 +224,13 @@ pub(super) enum Kind {
     },
     /// See [`trail`].
     Trail(trail::Trail),
+    /// See [`flames`].
+    Flame,
+    /// See [`stars`].
+    SmallStar {
+        number: u8,
+        angle: u8,
+    },
     TrailDust {
         to_right: bool,
         low: bool,
@@ -570,6 +579,13 @@ impl Effect {
             }
             (_, Kind::DrumPiece(one)) => self.step_drum_piece(one, program, rng)?,
             (_, Kind::Embers(one)) => self.step_embers(one, program)?,
+            (_, Kind::Flame) => {
+                let odd = !(clock ^ place_number).is_multiple_of(2);
+                self.step_flame(program, fighter, odd, rng)?;
+            }
+            (_, Kind::SmallStar { number, angle }) => {
+                self.step_small_star((number, angle), program, fighter, clock)?;
+            }
             (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
             (_, Kind::TrailDust { to_right, low }) => {
                 let odd = !(clock ^ place_number).is_multiple_of(2);

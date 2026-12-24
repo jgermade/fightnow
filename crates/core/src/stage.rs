@@ -46,6 +46,15 @@ pub const BALROG: u32 = 10;
 /// See [`BLANKA`].
 pub const VEGA: u32 = 11;
 
+/// Our number for a stage of *Super Street Fighter II*, where those of the four new characters go before the bonus ones.
+pub fn from_super(number: u32) -> u32 {
+    match number {
+        12..=15 => number + 4,
+        16..=18 => number - 4,
+        _ => number,
+    }
+}
+
 /// For each layer, pointers to the numbers of its pages, by stage.
 const PAGES: [Table; 3] = [Table(0x8_A2CA), Table(0x8_A31A), Table(0x8_A36A)];
 /// Pages of the first layer: 8x8 numbers of blocks. Each block is 4x4 tiles.
@@ -701,6 +710,10 @@ struct Placed {
 }
 
 fn placed(program: &Program, number: u32) -> Result<Vec<Placed>, DataError> {
+    // The stages of *Super Street Fighter II* are not there yet.
+    if program.is_super() {
+        return Ok(Vec::new());
+    }
     let list = long(program, program.at(OBJECTS) + 4 * number)?;
     let count = usize::from(word(program, list)?) + 1;
     let read = |at| {
@@ -1928,6 +1941,15 @@ pub(crate) fn whole(program: &Program, number: u32, layer: usize) -> Result<Tile
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stages_of_super_keep_our_numbers() {
+        assert_eq!([0, 11, 16, 18, 12, 15].map(from_super), [0, 11, 12, 14, 16, 19]);
+        let mut all: Vec<_> = (0..19).map(from_super).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 19);
+    }
     use alloc::vec;
 
     /// Somebody of the second layer, and a post on the line 100 of the floor.

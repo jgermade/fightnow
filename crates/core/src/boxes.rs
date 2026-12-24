@@ -12,6 +12,9 @@ use crate::{
 /// Table with 8 bytes per character that starts with a pointer to its boxes.
 pub(crate) const CHARACTERS: Table = Table(0x3486);
 
+/// In *Super Street Fighter II* there are only the pointers.
+const SUPER_CHARACTERS: Table = Table::only_super(0x10_0180);
+
 /// Ryu's position in the tables ordered by character.
 pub const RYU: u8 = 0;
 
@@ -75,6 +78,9 @@ pub struct AttackEffect {
     pub spread_hurt: u8,
     /// Number of the reaction.
     pub reaction: u8,
+    /// Entry of the table of what the special moves dizzy, or 0. Only in *Super Street Fighter II*,
+    /// which has no height.
+    pub stun: u8,
 }
 
 /// Edges of a box in object coordinates. The right and bottom edges are exclusive.
@@ -113,7 +119,9 @@ pub struct BoxTable {
 impl BoxTable {
     /// Finds the boxes of a character.
     pub fn for_character(program: &Program, character: u8) -> Result<Self, DataError> {
-        let address = program.at(CHARACTERS) + 8 * u32::from(character);
+        let (table, size) =
+            if program.is_super() { (SUPER_CHARACTERS, 4) } else { (CHARACTERS, 8) };
+        let address = program.at(table) + size * u32::from(character);
         program.u32(address).map(|address| Self { address }).ok_or(DataError { address })
     }
 
@@ -129,7 +137,7 @@ impl BoxTable {
         kind: BoxKind,
         index: u8,
     ) -> Result<Option<CollisionBox>, DataError> {
-        if index == 0 {
+        if index == 0 || kind == BoxKind::Weak && program.is_super() {
             return Ok(None);
         }
         let address = self.entry(program, kind, index)?;
@@ -153,6 +161,25 @@ impl BoxTable {
         }
         let address = self.entry(program, BoxKind::Attack, index)? + 4;
         let raw = program.bytes::<8>(address).ok_or(DataError { address })?;
+        if program.is_super() {
+            let [damage, id, sound, stun, strength, spread, spread_hurt, reaction] = raw;
+            // A negative one is that of its place.
+            let place = address - 4;
+            let own = program.u8(place).ok_or(DataError { address: place })?;
+            return Ok(Some(AttackEffect {
+                claw: damage & 0x40 != 0,
+                damage: damage & 0x3F,
+                scores_more: damage & 0x80 != 0,
+                id: if id & 0x80 == 0 { id } else { own },
+                sound,
+                height: 0,
+                strength,
+                spread,
+                spread_hurt,
+                reaction,
+                stun,
+            }));
+        }
         let [damage, id, sound, height, strength, spread, spread_hurt, reaction] = raw;
         let new = program.is_champion();
         Ok(Some(AttackEffect {
@@ -166,12 +193,18 @@ impl BoxTable {
             spread,
             spread_hurt,
             reaction,
+            stun: 0,
         }))
     }
 
     fn entry(&self, program: &Program, kind: BoxKind, index: u8) -> Result<u32, DataError> {
         // The table starts with the offset of the list of each kind.
-        let header = self.address + 2 * kind as u32;
+        let kinds = match kind {
+            // *Super Street Fighter II* does not have the weak ones.
+            BoxKind::Attack | BoxKind::Push if program.is_super() => kind as u32 - 1,
+            _ => kind as u32,
+        };
+        let header = self.address + 2 * kinds;
         let list = program.i16(header).ok_or(DataError { address: header })?;
         let size = if kind == BoxKind::Attack { 12 } else { 4 };
         Ok(self.address.wrapping_add_signed(list.into()) + size * u32::from(index))
@@ -214,5 +247,25 @@ mod tests {
         assert_eq!(get(BoxKind::Body, 2), found(-2, 0x30, 10, 20));
         assert_eq!(get(BoxKind::Attack, 1), found(-16, 0x40, 8, 9));
         assert_eq!(get(BoxKind::Attack, 2), found(-200, 0x40, 8, 9));
+    }
+
+    #[test]
+    fn super_street_fighter_2_has_other_attack_boxes() {
+        const TABLE: usize = 0x4000;
+        let mut data = vec![0; 0x10_0200];
+        data[0x10_0184..][..4].copy_from_slice(&(TABLE as u32).to_be_bytes());
+        // Without the weak boxes, the attacks are the fourth kind.
+        data[TABLE + 7] = 0x20;
+        data[TABLE + 0x20 + 12..][..12]
+            .copy_from_slice(&[0, 0, 0, 0, 0x8C, 0xFF, 1, 2, 3, 4, 5, 6]);
+        data[TABLE + 0x20 + 24..][..12].copy_from_slice(&[0, 0, 0, 0, 0x45, 7, 1, 2, 3, 4, 5, 6]);
+        let program = Program::super_game(data);
+        let table = BoxTable::for_character(&program, 1).unwrap();
+        assert_eq!(table.get(&program, BoxKind::Weak, 1).unwrap(), None);
+        let first = table.attack(&program, 1).unwrap().unwrap();
+        assert_eq!((first.damage, first.scores_more, first.claw), (12, true, false));
+        assert_eq!((first.sound, first.stun, first.strength, first.reaction), (1, 2, 3, 6));
+        let second = table.attack(&program, 2).unwrap().unwrap();
+        assert_eq!((second.damage, second.id, second.claw), (5, 7, true));
     }
 }

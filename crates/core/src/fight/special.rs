@@ -2,7 +2,7 @@
 
 use super::{
     Fighter, KEN, World,
-    fighter::{Action, State::Special as Doing},
+    fighter::{Action, State::Special as Doing, Style},
 };
 use crate::rom::Table;
 use crate::{DataError, sound::orders};
@@ -22,6 +22,8 @@ const THROW_WAITS: Table = Table(0x3_2FAA);
 pub enum Special {
     /// Hadouken.
     Fireball,
+    /// That of Ryu with fire, in *Super Street Fighter II*.
+    RedFireball,
     /// Tatsumaki.
     HurricaneKick,
     /// Shoryuken.
@@ -80,6 +82,7 @@ impl Special {
         matches!(
             self,
             Self::Fireball
+                | Self::RedFireball
                 | Self::SonicBoom
                 | Self::YogaFire
                 | Self::YogaFlame
@@ -128,6 +131,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if matches!(kind, Special::Rush | Special::Rapid) {
             return self.advance_reworked_special(world, opponent, kind);
+        }
+        if world.program.is_super() && self.character.style == Style::Ryu {
+            return self.advance_revised_special(world, opponent, kind, phase);
         }
         if self.character.style.is_boss() {
             return self.advance_boss_special(world, opponent, kind, phase);

@@ -24,8 +24,10 @@ const CLOSE_KICK: Table = Table(0x3_255C);
 const THROW_AREA: Table = Table(0x3_25AE);
 /// Size of each character for being thrown: 8 bytes per character.
 const BODY_SIZE: Table = Table(0x3486);
+const SUPER_BODY_SIZE: Table = Table::only_super(0x7_1752);
 /// Displacements and poses of somebody held, by who holds and who is held.
 const HOLDS: Table = Table(0x9_392C);
+const SUPER_HOLDS: Table = Table::only_super(0x10_0140);
 /// Damage of the throws of Ryu and Ken, as an entry of the table of damage.
 const THROW_DAMAGE: u8 = 13;
 /// Which of 32 random numbers turn a punch into a fireball and not into a dragon punch.
@@ -72,6 +74,9 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             return self.boss_standing(world, opponent);
         }
+        if world.program.is_super() {
+            return self.revised_standing(world, opponent);
+        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
@@ -107,6 +112,9 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             return Ok(self.boss_crouching(world));
         }
+        if world.program.is_super() {
+            return Ok(self.revised_crouching(world));
+        }
         if !self.read_attack(world.buttons) {
             return Ok(false);
         }
@@ -136,6 +144,9 @@ impl Fighter {
             return self.numbered_in_air(world);
         } else if self.character.style.is_boss() {
             return self.boss_in_air(world, opponent);
+        }
+        if world.program.is_super() {
+            return self.revised_in_air(world);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -208,6 +219,9 @@ impl Fighter {
             return self.advance_numbered_attack(world, opponent, kind, started);
         } else if self.character.style.is_boss() {
             return self.advance_boss_attack(world, opponent, kind, started);
+        }
+        if world.program.is_super() {
+            return self.advance_revised_attack(world, opponent, kind, started);
         }
         if let Attack::Throw(phase) = kind {
             return self.advance_throw(world, opponent, phase, started);
@@ -309,7 +323,8 @@ impl Fighter {
         let ready = |fighter: &Fighter| {
             !fighter.blocked && fighter.health >= 0 && fighter.health == fighter.settled_health
         };
-        let boxes = &opponent.pose.boxes[..=BoxKind::Weak as usize];
+        let last = if program.is_super() { BoxKind::Legs } else { BoxKind::Weak };
+        let boxes = &opponent.pose.boxes[..=last as usize];
         if self.throw_wait > 0
             || opponent.absent
             || !ready(self)
@@ -339,7 +354,12 @@ impl Fighter {
         opponent: &Fighter,
         [x, y, width, height]: Area,
     ) -> Result<bool, DataError> {
-        let body = program.at(BODY_SIZE) + 4 + 8 * u32::from(opponent.character.index);
+        let index = u32::from(opponent.character.index);
+        let body = if program.is_super() {
+            program.at(SUPER_BODY_SIZE) + 4 * index
+        } else {
+            program.at(BODY_SIZE) + 4 + 8 * index
+        };
         let body = |at: u32| word(program, body + 2 * at).map(|word| word as i16);
         let dx = self.mirrored(x) + self.pixel_x() - opponent.pixel_x();
         let dy = self.pixel_y() + y - opponent.pixel_y() - body(1)?;
@@ -496,8 +516,9 @@ impl Fighter {
     ) -> Result<(), DataError> {
         opponent.toss = toss;
         opponent.state = State::Thrown(HurtPhase::Start);
-        if !core::mem::take(&mut opponent.held_dizzy) {
-            opponent.add_throw_stun(world)?;
+        let is_beaten = world.program.is_super() && opponent.health < 0;
+        if !core::mem::take(&mut opponent.held_dizzy) && !is_beaten {
+            opponent.add_throw_stun(world, self.character.index)?;
         }
         *world.hold = 28;
         (self.grip, opponent.grip) = (Grip::None, Grip::None);
@@ -512,8 +533,13 @@ impl Fighter {
         holder: &Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let table = program.at(HOLDS)
-            + u32::from(word(program, program.at(HOLDS) + 2 * holder_index(holder))?);
+        let table = if program.is_super() {
+            let address = program.at(SUPER_HOLDS) + 4 * holder_index(holder);
+            program.u32(address).ok_or(DataError { address })?
+        } else {
+            program.at(HOLDS)
+                + u32::from(word(program, program.at(HOLDS) + 2 * holder_index(holder))?)
+        };
         let table = table + u32::from(word(program, table + 2 * holder_index(self))?);
         let address = table + 4 * u32::from(holder.pose.hold);
         let [x, y, flags, variant] = program.bytes::<4>(address).ok_or(DataError { address })?;
