@@ -98,17 +98,17 @@ impl Fighter {
                 return self.start_bison_stomp(program, opponent);
             }
             self.show_entry(program, CRUSHERS[usize::from(strength)], 0)?;
-            world.sounds.push(CRUSHER_SHOUT);
+            self.say(world, CRUSHER_SHOUT);
             return Ok(());
         }
         let (action, variant) = match (kind, self.kick) {
             (Attack::Crouching, false) => {
-                world.sounds.push(orders::SWING);
+                self.say(world, orders::SWING);
                 (LOW_PUNCH, 0)
             }
             (Attack::Crouching, true) => {
                 self.boss.special = true;
-                world.sounds.push(orders::SWING);
+                self.say(world, orders::SWING);
                 (KICK, 0)
             }
             (_, false) => {
@@ -118,14 +118,14 @@ impl Fighter {
                     self.faces_right = !asked.to_right;
                     return self.show_entry(program, PUNCH, THROW_POSE).map(drop);
                 }
-                world.sounds.push(swing);
+                self.say(world, swing);
                 (PUNCH, strength)
             }
             (_, true) => {
                 self.boss.special = strength != 1;
                 // The strong one sounds later.
                 if strength != 2 {
-                    world.sounds.push(swing);
+                    self.say(world, swing);
                 }
                 (KICK, strength)
             }
@@ -187,7 +187,7 @@ impl Fighter {
             self.advance_pose(world.program)?;
             if hops {
                 self.airborne = true;
-                world.sounds.push(orders::SWING + 2);
+                self.say(world, orders::SWING + 2);
             }
             return Ok(());
         }
@@ -409,7 +409,7 @@ impl Fighter {
                     self.boss.step = 4;
                     self.faces_right = !self.opponent_at_right;
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return self.show_entry(program, STOMP, 4).map(drop);
                 } else if leap == Leap::Over && self.pose_mark() != 0 {
                     return Ok(());
@@ -430,7 +430,7 @@ impl Fighter {
     pub(super) fn bison_in_air(&mut self, world: &mut World) -> Result<(), DataError> {
         let strength = self.cpu.plan.attack.strength / 2;
         self.show_entry(world.program, JUMP, (self.velocity.0 != 0).into())?;
-        world.sounds.push(orders::SWING + u16::from(strength));
+        self.say(world, orders::SWING + u16::from(strength));
         Ok(())
     }
 }

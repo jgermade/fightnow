@@ -151,7 +151,7 @@ const fn cipher(name: &'static str, crc: u32, offset: usize) -> Chip {
 
 /// A chip of samples of that game.
 const fn voice(name: &'static str, crc: u32, offset: usize) -> Chip {
-    Chip { size: 0x8_0000, swapped: true, ..chip(name, crc, Region::Samples, offset) }
+    Chip { size: 0x8_0000, ..chip(name, crc, Region::Samples, offset) }
 }
 
 const SUPER: [Chip; 27] = [

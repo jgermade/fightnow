@@ -681,7 +681,7 @@ impl Fighter {
         }
         self.move_in_air();
         if self.bounce_on_wall() && !in_air {
-            world.sounds.push(orders::FALL);
+            self.say(world, orders::FALL);
         }
         if !self.touches_ground() {
             self.push_from_wall(program, opponent)?;
@@ -699,7 +699,8 @@ impl Fighter {
         self.state = State::Hurt(HurtPhase::Down);
         self.down_timer = 10;
         self.airborne = false;
-        world.sounds.push(orders::FALL);
+        // `0x6BDCC` there.
+        self.say(world, if program.is_super() { orders::LAND } else { orders::FALL });
         self.show(program, Action::KnockedDown, 1)?;
         self.decide_dizzy(world)
     }
@@ -807,7 +808,7 @@ impl Fighter {
                 }
                 self.move_in_air();
                 if self.bounce_on_wall() {
-                    world.sounds.push(orders::FALL);
+                    self.say(world, orders::FALL);
                     if thrown {
                         self.take_throw_damage();
                     }
@@ -825,7 +826,7 @@ impl Fighter {
                         self,
                         burns.map(|(_, palette)| palette),
                     ));
-                    world.sounds.push(orders::FALL);
+                    self.say(world, orders::FALL);
                     if thrown && self.toss == Toss::Down {
                         world.shake_ground();
                     }

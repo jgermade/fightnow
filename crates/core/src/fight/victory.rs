@@ -176,7 +176,7 @@ impl Fighter {
             VictoryPhase::Pose if chun_li && !regrets => {
                 let mark = self.pose_mark();
                 if self.scene_ended && (1..0x80).contains(&mark) {
-                    world.sounds.push(mark.into());
+                    self.say(world, mark.into());
                 }
                 self.advance_pose(world.program)?;
                 self.scene_ended |= self.pose_mark() != 0;
@@ -196,7 +196,7 @@ impl Fighter {
                 }
                 let vega = self.character.style == Style::Vega;
                 if (guile || zangief || numbered || vega) && !regrets && self.pose_mark() != 0 {
-                    world.sounds.push(self.pose_mark().into());
+                    self.say(world, self.pose_mark().into());
                 }
                 return self.advance_pose(world.program);
             }
@@ -231,7 +231,7 @@ impl Fighter {
         }
         match phase {
             DefeatPhase::Start if self.impact.reaction == reaction::SHOCKED => {
-                world.sounds.push(self.shout());
+                self.say(world, self.shout());
                 self.state = State::Defeated(DefeatPhase::Shock);
                 self.start_shock(world.program)
             }
@@ -243,7 +243,7 @@ impl Fighter {
             }
             DefeatPhase::Start | DefeatPhase::Fall => {
                 if phase == DefeatPhase::Start {
-                    world.sounds.push(self.shout());
+                    self.say(world, self.shout());
                 }
                 self.state = State::Defeated(DefeatPhase::Fall);
                 if self.tumble(world, Fall::LastHit)? {

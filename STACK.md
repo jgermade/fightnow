@@ -7,8 +7,8 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
-Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`),
-still without its sound. Next comes *Street Fighter Alpha 3*.
+Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
+Next comes *Street Fighter Alpha 3*.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 

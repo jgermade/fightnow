@@ -8,6 +8,7 @@ use crate::{
     DataError,
     palette::decode_color,
     rom::{Program, Table},
+    sound::orders,
     stage,
     video::TileLayer,
 };
@@ -39,7 +40,7 @@ const FIRE: (Table, u32, (i16, i16)) = (Table::only_super(0x4_D8E8), 9, (0x290, 
 const TIME: u8 = 180;
 /// See [`crate::sound::orders`].
 pub(super) const MUSIC: u16 = 0xF;
-const SUPER_MUSIC: u16 = 0x35;
+const SUPER_MUSIC: u16 = orders::OWN | 0x35;
 
 pub(crate) struct Versus {
     colors: Colors,

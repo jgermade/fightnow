@@ -249,7 +249,7 @@ impl Fighter {
                     self.state = state(SpecialPhase::End);
                     self.special_timer = RECOVERY;
                     world.projectiles.throw(self, self.strength);
-                    world.sounds.push(orders::FIREBALL);
+                    self.say(world, orders::FIREBALL);
                 }
             }
             _ => {
@@ -272,7 +272,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Prepare);
-                world.sounds.push(orders::DRAGON_PUNCH);
+                self.say(world, orders::DRAGON_PUNCH);
                 let strength = i32::from(self.strength);
                 // In *Champion Edition* that of Ken goes farther.
                 let longer = world.program.is_champion() && self.character == KEN;
@@ -304,7 +304,7 @@ impl Fighter {
                 if self.special_velocity.1 < 0 && self.touches_ground() {
                     self.state = state(SpecialPhase::Land);
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 } else if self.pose_mark() != 0 {
                     // The pose for the ground waits until the player gets there.
                     return Ok(());
@@ -336,7 +336,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Rise);
-                world.sounds.push(orders::HURRICANE_KICK);
+                self.say(world, orders::HURRICANE_KICK);
                 self.special_timer = self.strength + 2;
                 let faster = if program.is_champion() { 0xA000 } else { 0x8000 };
                 let speed = 0x2_8000 + faster * i32::from(self.strength);
@@ -354,7 +354,7 @@ impl Fighter {
             }
             SpecialPhase::Spin => {
                 if self.animation_ended() {
-                    world.sounds.push(orders::SPIN);
+                    self.say(world, orders::SPIN);
                     if self.special_timer == 0 {
                         self.state = state(SpecialPhase::Fall);
                         self.show(program, Action::HurricaneKick, FALL)?;

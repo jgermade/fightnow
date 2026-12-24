@@ -53,6 +53,9 @@ const FIRST_DUST: u8 = 3;
 const HAMMER: u16 = 0x52;
 const HAMMERS: [Leap; 3] =
     [[0x100, 0, 0x500, 0x28], [0x100, 0, 0x600, 0x28], [0x100, 0, 0x700, 0x28]];
+const FLIGHT_SHOUT: u16 = 0x9A;
+const HAMMER_SHOUT: u16 = 0x9B;
+const HAMMER_SOUND: u16 = 0x59;
 const HAMMER_FALLS: [i16; 3] = [0x70, 0x80, 0x90];
 const HAMMER_DAMAGE: [u8; 3] = [13, 14, 15];
 const HAMMER_REBOUND: Leap = [-0x380, 0, 0x500, 0x48];
@@ -151,6 +154,7 @@ impl Fighter {
             0 => {
                 self.next_own_part();
                 self.show_entry(program, SPIRE, strength)?;
+                self.say(world, orders::OWN | FLIGHT_SHOUT);
                 // That of the computer goes on in the same step.
                 if self.cpu.plays { self.advance_condor_spire(world, opponent) } else { Ok(()) }
             }
@@ -203,6 +207,7 @@ impl Fighter {
                 self.next_own_part();
                 self.revised.own.has_hit = false;
                 self.take_leap(DIVE_LEAP);
+                self.say(world, orders::OWN | FLIGHT_SHOUT);
                 return self.show_entry(program, DIVE, 0).map(drop);
             }
             1 => {
@@ -223,6 +228,7 @@ impl Fighter {
                 self.advance_pose(program)?;
                 if self.touches_ground() {
                     self.next_own_part();
+                    self.say(world, orders::SLIDE);
                     self.airborne = false;
                     self.take_leap(DIVE_ON_FLOOR);
                     self.revised.own.is_other_dust = false;
@@ -265,7 +271,7 @@ impl Fighter {
         self.advance_pose(world.program)?;
         if self.pose.flags & 0x7F00 != 0 {
             self.pose.flags &= 0xFF;
-            world.sounds.push(orders::SWING + 2);
+            self.say(world, orders::OWN | HAMMER_SOUND);
         }
         Ok(())
     }
@@ -286,6 +292,7 @@ impl Fighter {
             1 => {
                 if self.pose_mark() == 0 {
                     self.next_own_part();
+                    self.say(world, orders::OWN | HAMMER_SHOUT);
                     self.jump_with(HAMMERS[strength]);
                 }
                 self.advance_pose(program)
@@ -330,7 +337,7 @@ impl Fighter {
                 self.advance_until_mark(world)?;
                 self.move_in_air();
                 if self.lands_on_floor() {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return self.next_own_pose(world);
                 }
                 Ok(())
@@ -356,7 +363,7 @@ impl Fighter {
             }
             1 if self.pose_mark() != 0 => {
                 self.next_own_part();
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::THROW);
                 self.release(world, opponent, self.faces_right, THROW_DAMAGE, Toss::Normal)
             }
             1 => self.advance_pose(world.program),

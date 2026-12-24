@@ -132,7 +132,7 @@ impl Fighter {
                 self.boss.phase = 3;
                 if let Some(place) = world.effects.take_place() {
                     world.effects.put(place, Effect::cape(self));
-                    world.sounds.push(orders::SWING + 2);
+                    self.say(world, orders::SWING + 2);
                 }
             }
             _ => {}
@@ -218,7 +218,7 @@ impl Fighter {
                 let second = second(SAGAT_SECOND, 32);
                 self.faces_right = self.opponent_at_right;
                 if second {
-                    world.sounds.push(LAUGH);
+                    self.say(world, LAUGH);
                 }
                 self.show_entry(program, VICTORY, second.into())?;
                 if !program.is_super() {

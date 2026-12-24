@@ -55,6 +55,10 @@ pub(super) const REVISED_SHAPES: [Shape; 4] = [
         fixed_end: true,
     },
 ];
+/// Ken's voice when he throws with a kick, that comes from where he is.
+const KICK_THROW: u16 = orders::OWN | orders::ASIDE | orders::SHARED | 0x68;
+/// Steps of a hurricane kick in the air until its shout has ended.
+const SHOUT_STEPS: u8 = 0x1A;
 const WAITS: Table = Table(0x3_2C58);
 
 /// Where each character holds the opponent: a list of areas for each one.
@@ -132,6 +136,8 @@ pub(super) struct Revised {
     pub drift: i32,
     /// It does not turn any more.
     spent: bool,
+    /// Steps of the hurricane kick in the air, without those where it turns.
+    pub(super) air_steps: u8,
     /// Blanka is landing from a roll, and which number of steps he takes.
     pub lands: bool,
     landing: u8,
@@ -144,7 +150,7 @@ pub(super) struct Revised {
 }
 
 impl Fighter {
-    fn is_ken(&self) -> bool {
+    pub(super) fn is_ken(&self) -> bool {
         self.character.index == KEN.index
     }
 
@@ -272,7 +278,7 @@ impl Fighter {
             && self.strength > 0
             && mark > 0
         {
-            world.sounds.push(orders::SWING + if mark == 1 { 1 } else { 2 });
+            self.say(world, orders::SWING + if mark == 1 { 1 } else { 2 });
         }
         if self.animation_ended() {
             return self.end_revised(world, opponent);
@@ -300,7 +306,7 @@ impl Fighter {
         world.buttons = left;
         self.count_attack();
         opponent.hit_by = 0;
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         let is_far = world.distance as u16 >= repeat.limit;
         let before = self.variant;
         self.variant = if is_far { repeat.far } else { repeat.near };
@@ -355,7 +361,7 @@ impl Fighter {
         let mark = self.pose_mark();
         let sounds = world.program.is_super() && mark >= 0x80;
         if sounds {
-            world.sounds.push(orders::THROW);
+            self.say(world, orders::THROW);
             // It is heard once for each pose.
             self.pose.flags &= 0xFF00;
         }
@@ -417,7 +423,14 @@ impl Fighter {
                 match self.pose_mark() {
                     0 => {}
                     0x80.. => {
-                        world.sounds.push(orders::THROW);
+                        self.say(
+                            world,
+                            if self.is_ken() && phase == ThrowPhase::Leap {
+                                KICK_THROW
+                            } else {
+                                orders::THROW
+                            },
+                        );
                         // It is heard once for each pose.
                         self.pose.flags &= 0xFF00;
                     }
@@ -518,7 +531,7 @@ impl Fighter {
                         (false, red) => Shot::Changing { red },
                     };
                     world.projectiles.shoot(self, shot, self.special_strength);
-                    world.sounds.push(orders::FIREBALL);
+                    self.say(world, orders::FIREBALL);
                 }
             }
             _ => {
@@ -543,7 +556,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Prepare);
-                world.sounds.push(orders::DRAGON_PUNCH);
+                self.say(world, orders::DRAGON_PUNCH);
                 let [ahead, drag, up, gravity] =
                     DRAGONS[usize::from(self.is_ken())][usize::from(self.special_strength)];
                 self.velocity = (self.towards(ahead), up);
@@ -566,7 +579,7 @@ impl Fighter {
                 if self.velocity.1 < 0 && self.touches_ground() {
                     self.state = state(SpecialPhase::Land);
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     if self.is_ken() {
                         return self.show(program, Action::DragonPunch, 3 + self.special_strength);
                     }
@@ -606,6 +619,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Rise);
+                self.say(world, orders::HURRICANE_KICK);
                 self.special_timer = self.turns();
                 self.velocity = (self.towards(SPINS[usize::from(self.special_strength)]), 0x400);
                 self.deceleration = (0, 0x60);
@@ -622,7 +636,7 @@ impl Fighter {
             }
             SpecialPhase::Spin => {
                 if self.animation_ended() {
-                    world.sounds.push(orders::SPIN);
+                    self.say(world, orders::SPIN);
                     if self.special_timer == 0 {
                         self.state = state(SpecialPhase::Fall);
                         return show(self, FALL);
@@ -679,7 +693,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Spin);
-                self.revised.spent = false;
+                (self.revised.spent, self.revised.air_steps) = (false, 0);
                 if self.velocity.1 >= 0 {
                     if self.pixel_y() >= HIGH {
                         self.deceleration.1 = 0x20;
@@ -691,7 +705,7 @@ impl Fighter {
                 }
                 self.special_timer = self.turns();
                 self.move_in_air();
-                world.sounds.push(orders::HURRICANE_KICK);
+                self.say(world, orders::HURRICANE_KICK);
                 show(self, AIR_SPIN + self.special_strength)
             }
             SpecialPhase::Spin => {
@@ -701,23 +715,34 @@ impl Fighter {
                     self.airborne = false;
                     world.rng.next();
                     self.throw_wait = THROW_WAIT;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return show(self, AIR_LAND);
                 }
                 self.advance_pose(program)?;
                 if !self.revised.spent && self.animation_ended() {
-                    world.sounds.push(orders::SPIN);
+                    self.say(world, orders::SPIN);
                     if self.special_timer == 0 {
                         self.deceleration.1 = 0x50;
                         self.revised.spent = true;
                         return show(self, AIR_FALL);
                     }
                     self.special_timer -= 1;
+                } else {
+                    self.revised.air_steps = self.revised.air_steps.saturating_add(1);
                 }
                 Ok(())
             }
-            _ if self.animation_ended() => self.end_revised(world, opponent),
-            _ => self.advance_pose(program),
+            _ => {
+                // The shout stops, unless it has had time to end (`0x727B2`).
+                if self.revised.air_steps < SHOUT_STEPS {
+                    self.say(world, orders::HUSH);
+                }
+                if self.animation_ended() {
+                    self.end_revised(world, opponent)
+                } else {
+                    self.advance_pose(program)
+                }
+            }
         }
     }
 }

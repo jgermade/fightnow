@@ -82,6 +82,7 @@ const SPIN_FASTEST: u16 = 0x100;
 const SPIN_END: u8 = 12;
 const SPIN_FALL: (i16, i16) = (-0x400, -0x60);
 pub(super) const SPIN_SHOUT: u16 = 0x73;
+pub(super) const SUPER_SPIN_SHOUT: u16 = 0x6A;
 
 /// Poses after winning one and two rounds, and in a bonus stage: which of 16 random numbers choose the second one.
 const SECOND_POSE: [u16; 3] = [0x1044, 0xEFBB, 0xAAAA];
@@ -435,7 +436,7 @@ impl Fighter {
     }
 
     fn swing_by_strength(&self, world: &mut World) {
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
     }
 
     /// Chooses an attack standing (`0x2F2EC`).
@@ -579,7 +580,7 @@ impl Fighter {
             let sound = orders::SWING + u16::from(self.strength);
             // The high byte is what the original had there, and nobody looks at it.
             let left = if world.program.is_champion() { world.distance as u16 & 0xFF00 } else { 0 };
-            world.sounds.push(left | sound);
+            self.say(world, left | sound);
             return self.show(world.program, action, self.variant);
         }
         // In *The World Warrior* the weak ones should start again with the same button, but it
@@ -619,7 +620,7 @@ impl Fighter {
         if !self.touches_ground() {
             return self.advance_pose(world.program);
         }
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.airborne = false;
         if over {
             self.faces_right = !self.faces_right;
@@ -648,7 +649,7 @@ impl Fighter {
             self.state = state(ThrowPhase::Hold);
             self.chun_li.timer = 0;
             self.faces_right = world.buttons.held & input::RIGHT != 0;
-            world.sounds.push(THROW_SOUND);
+            self.say(world, THROW_SOUND);
             return self.show(program, Action::Punch, self.variant);
         }
         match phase {
@@ -703,7 +704,7 @@ impl Fighter {
                 self.state = state(phase);
                 self.faces_right = world.buttons.held & input::RIGHT != 0;
                 self.hitstop = AIR_THROW_PAUSE;
-                world.sounds.push(THROW_SOUND);
+                self.say(world, THROW_SOUND);
                 Ok(())
             }
             AirThrowPhase::Hold => {
@@ -812,7 +813,7 @@ impl Fighter {
         self.attacking &= !revised;
         self.faces_right = wall == Wall::Right;
         self.state = State::Jump(JumpPhase::Wall(WALL_STEPS));
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.show_entry(world.program, self.wall_action(world.program, ChunLiAction::WallJump), 0)
             .map(|_| ())
     }
@@ -853,6 +854,10 @@ impl Fighter {
                 Ok(())
             }
             0 | 1 => {
+                if program.is_super() && !self.cpu.plays && self.chun_li.phase == 0 {
+                    self.chun_li.phase = 1;
+                    self.say(world, orders::OWN | orders::ASIDE | SUPER_SPIN_SHOUT);
+                }
                 if self.pose.flags >> 8 != 0 {
                     self.chun_li.phase = 2;
                     self.tally.special();
@@ -863,8 +868,8 @@ impl Fighter {
                     self.velocity.0 = self.mirrored(-self.velocity.0);
                     self.airborne = true;
                     // The computer shouts before.
-                    if !self.cpu.plays {
-                        world.sounds.push(SPIN_SHOUT);
+                    if !self.cpu.plays && !program.is_super() {
+                        self.say(world, SPIN_SHOUT);
                     }
                 }
                 self.advance_pose(program)
@@ -917,13 +922,13 @@ impl Fighter {
                     return self.advance_pose(program);
                 }
                 self.chun_li.phase = 12;
-                world.sounds.push(orders::LAND);
+                self.say(world, orders::LAND);
                 self.airborne = false;
                 Ok(())
             }
             12 if self.animation_ended() => self.end_revised(world, opponent),
             10 if self.animation_ended() => {
-                world.sounds.push(orders::LAND);
+                self.say(world, orders::LAND);
                 self.airborne = false;
                 self.finish_attack(world, opponent)
             }
@@ -955,7 +960,10 @@ impl Fighter {
         };
         self.show_entry(world.program, 2 * action as u16, self.chun_li.turn)?;
         if self.animation_ended() {
-            world.sounds.push(orders::SWING);
+            self.say(
+                world,
+                if world.program.is_super() { orders::SWING + 2 } else { orders::SWING },
+            );
         }
         self.move_in_air();
         Ok(())
@@ -983,7 +991,7 @@ impl Fighter {
             _ => return self.advance_pose(program),
         }
         if self.animation_ended() {
-            world.sounds.push(THROW_SOUND);
+            self.say(world, THROW_SOUND);
         }
         if world.time_over || world.outcome.is_some() {
             return self.end_lightning(world);

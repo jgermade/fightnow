@@ -123,6 +123,10 @@ const CHAMPION_WINNERS: Table = Table::champion(0x2_D932);
 /// The text that blinks with other colors, `YOU LOSE` in the first variant.
 const LOSE_TEXT: u32 = 9;
 /// After the names.
+/// Steps until a voice has said each name (`0x4AADA` in *Super Street Fighter II*).
+const NAME_LENGTHS: [u8; 16] = [22, 42, 32, 24, 22, 36, 36, 36, 36, 36, 36, 28, 36, 40, 40, 36];
+/// Rounds to win a fight.
+const ROUNDS_TO_WIN: u8 = 2;
 const YOU_WIN: u32 = 0;
 const YOU_LOSE: u32 = 1;
 const WINNER_AT: (i16, i16) = (0xC0, 0xA0);
@@ -567,13 +571,16 @@ impl Sign {
         program: &Program,
         stage: u32,
         health: [i16; 2],
-        sounds: &mut Asked,
-    ) -> Result<(), DataError> {
+        (heard, sounds): (bool, &mut Asked),
+    ) -> Result<bool, DataError> {
         match self.phase {
             // They are not compared in the same way.
             SignPhase::Still if health[0] < LOW_HEALTH || health[1] <= LOW_HEALTH => {
                 self.phase = SignPhase::Blinking;
-                sounds.insert(orders::crowd(program, stage)?, false);
+                if heard {
+                    sounds.insert(orders::crowd(program, stage)?, false);
+                }
+                return Ok(heard);
             }
             SignPhase::Blinking => {
                 self.timer -= 1;
@@ -588,7 +595,7 @@ impl Sign {
             }
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -643,6 +650,8 @@ struct Winner {
     pose: Pose,
     /// The computer won.
     lost: bool,
+    /// Whose name is said.
+    name: Option<u8>,
     /// It has the other colors when it blinks.
     other_colors: bool,
     blink: bool,
@@ -737,6 +746,10 @@ pub struct Hud {
     last_health: Option<[i16; 2]>,
     blink: Blink,
     sign: Option<Sign>,
+    /// The music has changed because of it.
+    is_fast: bool,
+    /// It fades when somebody wins.
+    fades: bool,
     banner: Option<Banner>,
     winner: Option<Winner>,
     praises: [Option<Praise>; 2],
@@ -768,6 +781,8 @@ impl Hud {
             last_health: None,
             blink: Blink::default(),
             sign: None,
+            is_fast: false,
+            fades: !program.is_super(),
             banner: Some(Banner {
                 phase: BannerPhase::New,
                 pose: None,
@@ -904,11 +919,17 @@ impl Hud {
                     };
                     let pose = Pose::read(program, entry(program, program.at(list), text)?)?;
                     let place = fight.take_place().unwrap_or_default();
-                    fight.sounds.push(orders::FADE);
+                    let name = (program.is_super() && text < names).then_some(text as u8);
+                    self.fades =
+                        !program.is_super() || self.is_fast || fight.wins.contains(&ROUNDS_TO_WIN);
+                    if self.fades {
+                        fight.sounds.push(orders::FADE);
+                    }
                     self.winner = Some(Winner {
                         place,
                         pose,
                         lost,
+                        name,
                         // In *Champion Edition* the original does not take the new names
                         // into account.
                         other_colors: text == LOSE_TEXT && !program.is_super(),
@@ -946,7 +967,9 @@ impl Hud {
                 Ending::Before { tally: 0, frames: 4 }
             }
             Ending::Announced(frames) => {
-                fight.sounds.push(orders::FADE);
+                if self.fades {
+                    fight.sounds.push(orders::FADE);
+                }
                 Ending::Announced(frames - 1)
             }
             Ending::Before { tally, frames: 1 } => Ending::Tally(tally),
@@ -973,6 +996,11 @@ impl Hud {
         Ok(())
     }
 
+    /// The music is not the one that the round had when it started.
+    pub(crate) fn has_other_music(&self) -> bool {
+        self.is_fast
+    }
+
     /// Goes on, after a step of the fight.
     pub fn step(&mut self, program: &Program, fight: &mut Fight) -> Result<(), DataError> {
         match &mut self.sign {
@@ -982,7 +1010,11 @@ impl Hud {
                 self.sign = Some(Sign { timer: pose.duration, pose, phase: SignPhase::Still });
             }
             Some(sign) => {
-                sign.step(program, fight.stage, fight.health_before_hits(), &mut fight.sounds)?;
+                // In *Super Street Fighter II* the music is faster only when somebody can win.
+                let heard = !program.is_super() || fight.wins.iter().any(|wins| *wins > 0);
+                let health = fight.health_before_hits();
+                let sounds = (heard, &mut fight.sounds);
+                self.is_fast |= sign.step(program, fight.stage, health, sounds)?;
             }
         }
         let waiting = self.is_waiting();
@@ -1024,10 +1056,18 @@ impl Hud {
             }
         }
         if let Some(winner) = &mut self.winner {
-            if let 0 | 10 = winner.steps {
+            // The rest, when the first word ends (`0x4AADA` in *Super Street Fighter II*).
+            let rest = match winner.name {
+                _ if !program.is_super() => 10,
+                None => 24,
+                Some(name) => NAME_LENGTHS[usize::from(name) % NAME_LENGTHS.len()],
+            };
+            if winner.steps == 0 || winner.steps == rest {
                 fight.sounds.insert(
-                    match winner.steps {
-                        0 => orders::WINNER_NAME,
+                    match (winner.steps, winner.name) {
+                        (0, Some(name)) => orders::NAME + u16::from(name),
+                        (0, None) => orders::WINNER_NAME,
+                        (_, Some(_)) => orders::NAMED_WINS,
                         _ if winner.lost => orders::LOSES,
                         _ => orders::WINS,
                     },

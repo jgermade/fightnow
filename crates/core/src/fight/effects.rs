@@ -19,7 +19,7 @@ use crate::{
     animation::Pose,
     rng::Rng,
     rom::{Program, Table},
-    sound::orders::Asked,
+    sound::orders::{self, Asked, Speaker},
 };
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -84,6 +84,9 @@ const SPLINTERS_BEHIND: u16 = 0x9249;
 
 /// The numbers of the pieces from this one on are those of [`LARGE_SPLINTERS`].
 const SMALL_SPLINTERS: u8 = 5;
+/// For which random numbers the bell of a bicycle sounds, one bit for each one (`0x22D84` in *Super Street
+/// Fighter II*).
+const BELL: u32 = 0x8_0008;
 /// The pieces of the barrels that are always the same (`0x24C78` and `0x181BA`).
 pub(super) const LARGE_SPLINTERS: [LargeSplinter; 4] = [
     LargeSplinter { shape: 5, from: (-0x10, 0x28), speed: (0x300, 0x580), behind: false },
@@ -591,6 +594,10 @@ impl Effect {
         let fighter = &fighters[self.owner];
         let now = place(fighter);
         match (self.phase, self.kind) {
+            (Phase::Ending, Kind::SmallStar { .. }) => {
+                sounds.push_from(fighter.speaker(camera.x), orders::STARS_END);
+                return Ok(false);
+            }
             (Phase::Ending, _) => return Ok(false),
             (_, Kind::SlowMotion) => return Ok(fighter.slows_down),
             (_, Kind::Quake) => return Ok(shaking),
@@ -610,7 +617,7 @@ impl Effect {
                 self.step_flame(program, fighter, odd, rng)?;
             }
             (_, Kind::SmallStar { number, angle }) => {
-                self.step_small_star((number, angle), program, fighter, (clock, camera))?;
+                self.step_small_star((number, angle), program, fighter, (clock, camera), sounds)?;
             }
             (_, Kind::Hand { behind, .. }) => self.step_hand(behind, program, fighter)?,
             (_, Kind::Trail(one)) => self.step_trail(one, program, fighter)?,
@@ -908,8 +915,13 @@ impl Effect {
                 self.animate(program)?;
                 // The bell of the bicycle may sound (`0x22D50` in *Super Street Fighter II*).
                 let ends = self.pose.flags & 0x8000 != 0;
-                if program.is_super() && ends && !around.is_over {
-                    rng.next();
+                if program.is_super()
+                    && ends
+                    && !around.is_over
+                    && BELL >> (rng.next() % 32) & 1 != 0
+                {
+                    let speaker = Speaker { x: self.pixel_x() - camera.x, ..fighter.speaker(0) };
+                    sounds.push_from(speaker, orders::OWN | 0x197);
                 }
                 return Ok(true);
             }

@@ -80,7 +80,7 @@ use crate::{
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::Program,
-    sound::orders::Asked,
+    sound::orders::{self, Asked, Asking, Speaker},
     stage,
 };
 use alloc::vec::Vec;
@@ -393,6 +393,8 @@ pub struct Fight {
     pub clock: u8,
     /// Rounds won by each player, with this one if it has ended.
     pub wins: [u8; 2],
+    /// The people have already cheered the winner.
+    cheered: bool,
     /// How many rounds came before, with those that nobody won.
     round: u8,
     /// The players cannot move yet. The stick movements that they start already count.
@@ -469,6 +471,7 @@ impl Fight {
             rng,
             clock: 0,
             wins: [0; 2],
+            cheered: false,
             round: 0,
             waiting: false,
             bonus: bonus::is_bonus(stage).then(|| Bonus::new(stage)),
@@ -822,6 +825,11 @@ impl Fight {
     /// The orders for the sound board since the last call, in the order of the original. They
     /// have to go to a [`Queue`](orders::Queue).
     pub fn take_sounds(&mut self) -> Vec<u16> {
+        self.take_asked().into_iter().map(|asked| asked.order).collect()
+    }
+
+    /// The same, with who asks for each one.
+    pub fn take_asked(&mut self) -> Vec<Asking> {
         self.sounds.take()
     }
 
@@ -932,6 +940,9 @@ impl Fight {
         self.step_bonus(program)?;
         self.clock = self.clock.wrapping_add(1);
         for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
+            if core::mem::take(&mut fighter.hushed) {
+                self.sounds.push_from(fighter.speaker(self.camera.x), orders::HUSH);
+            }
             self.slow_motion.expected |= fighter.slows_down && !asked;
             fighter.lost_with_hit |= fighter.slows_down && fighter.health < 0;
             // It waits for the pause of the hit to end.
@@ -967,6 +978,22 @@ impl Fight {
         };
         let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
         scenery.step(program, cheering, shown)?;
+        if program.is_super() {
+            if let Scenery::Scene(scene) = scenery {
+                for x in scene.take_hoots().into_iter().flatten() {
+                    let x = x - self.camera.x;
+                    let speaker = Speaker { x, ..self.fighters[0].speaker(0) };
+                    if (-16..SCREEN_WIDTH + 16).contains(&x) {
+                        let hoot = if cheering { 0x19A } else { 0x1A6 };
+                        self.sounds.push_from(speaker, orders::OWN | hoot);
+                    }
+                }
+            }
+            if cheering && !self.cheered {
+                self.sounds.push(orders::CHEER + self.stage as u16);
+            }
+            self.cheered = cheering;
+        }
         self.sounds.end_stage();
         let shown = (&mut self.rng, &mut self.sounds);
         self.effects.step(effects::STAGE_END..u8::MAX, &around, shown)?;
@@ -987,6 +1014,7 @@ impl Fight {
         }
         if self.cage.as_mut().is_some_and(stage::Cage::falls) {
             self.cage = None;
+            self.sounds.push(orders::CAGE);
             let another = self.quake.is_some();
             start_quake(&mut self.quake, &mut self.effects);
             if let Some(quake) = self.quake.as_mut().filter(|_| !another) {
@@ -997,11 +1025,11 @@ impl Fight {
         if !throwing && !self.ended && self.bonus.is_none() {
             let [one, two] = &mut self.fighters;
             if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {
-                self.sounds.push(hit.sound);
+                self.sounds.push_from(one.speaker(self.camera.x), hit.sound);
                 self.effects.push_hit(hit);
             }
             if let Some(hit) = hit::test(program, two, one, &mut self.rng)? {
-                self.sounds.push(hit.sound);
+                self.sounds.push_from(two.speaker(self.camera.x), hit.sound);
                 self.effects.push_hit(hit);
             }
         }

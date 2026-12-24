@@ -20,6 +20,7 @@ use crate::{
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, Table},
+    sound::orders,
     sprite::{Drawn, Placement, Sprite},
     stage::{self, Stage},
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
@@ -95,6 +96,9 @@ const WEDDING_WAIT: u32 = 0xF0;
 const MARCH_FADE: u32 = 111;
 const MARCH_FADE_STEP: u32 = 6;
 const MARCH_MUSIC: u16 = 0x1E;
+/// Those of *Super Street Fighter II*.
+const SUPER_MARCH_MUSIC: u16 = orders::OWN | 0x28;
+const SUPER_WEDDING_MUSIC: u16 = orders::OWN | 0x21;
 
 /// The first line without a color in the pictures with a wide band.
 const BAND_TOP: i32 = 16;
@@ -110,8 +114,6 @@ const ANSWERS_LIST: u32 = 0x23;
 const FEI_LONG: u8 = 14;
 const FEI_LONG_COLORS: Table = Table::only_super(0x1_336A);
 const FEI_LONG_PLACE: usize = 18;
-/// What is heard when everybody is together, or after the last fight.
-const LAST_MUSIC: u16 = 0xDA;
 
 /// Where the position of something is counted from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -628,7 +630,8 @@ impl Ending {
     /// What is heard from the start.
     pub fn music(&self) -> u16 {
         let all = if self.is_super { &SUPER_MUSIC[..] } else { &MUSIC };
-        all.get(usize::from(self.character)).copied().unwrap_or(masters::MUSIC)
+        let music = all.get(usize::from(self.character)).copied().unwrap_or(masters::MUSIC);
+        if self.is_super && music != 0 { orders::OWN | music } else { music }
     }
 
     /// The last fight is still there.
@@ -755,6 +758,7 @@ impl Ending {
         self.texts = self.scene.texts.map(page).transpose()?;
         (self.age, self.after) = (0, 0);
         Ok(match self.scene.event {
+            Event::Sound(sound) if self.is_super => Some(orders::OWN | sound),
             Event::Sound(sound) => Some(sound),
             _ => None,
         })
@@ -879,7 +883,11 @@ impl Ending {
                     } else {
                         self.go(Phase::Leaves(Some(number)));
                         if self.scene.event == Event::March {
-                            sounds.push(MARCH_MUSIC);
+                            sounds.push(if self.is_super {
+                                SUPER_MARCH_MUSIC
+                            } else {
+                                MARCH_MUSIC
+                            });
                         }
                     }
                 }
@@ -961,7 +969,7 @@ impl Ending {
             }
             Phase::Staff => match &self.staff {
                 Some(staff) if staff.is_leaving() => {
-                    sounds.push(if self.is_super { LAST_MUSIC } else { FADE_MUSIC });
+                    sounds.push(FADE_MUSIC);
                 }
                 Some(_) => {}
                 None => self.go(Phase::Over),
@@ -988,7 +996,7 @@ impl Ending {
                     return Ok(true);
                 }
                 if roll.starts_last() {
-                    sounds.push(LAST_MUSIC);
+                    sounds.push(FADE_MUSIC);
                 }
                 roll.colors(program, &mut self.colors.sprites)?;
             }
@@ -1045,7 +1053,7 @@ impl Ending {
                     self.cameras.iter_mut().for_each(|camera| camera.1 += 1);
                     self.shown = self.cameras;
                 }
-                if self.time == RISE {
+                if self.time == RISE && !self.is_super {
                     sounds.push(RISEN_MUSIC);
                 }
                 is_said && self.time > RISE + RISEN_WAIT
@@ -1061,7 +1069,7 @@ impl Ending {
                 self.after += 1;
                 if self.after == 1 {
                     self.shown = WEDDING.into();
-                    sounds.push(WEDDING_SOUND);
+                    sounds.push(if self.is_super { SUPER_WEDDING_MUSIC } else { WEDDING_SOUND });
                 }
                 self.after > WEDDING_WAIT
             }

@@ -8,13 +8,14 @@ use crate::{
     game::Match,
     palette::{self, Rgb, SPRITE_PALETTES},
     rom::{Program, Table},
+    sound::orders,
     sprite::{Placement, Sprite},
     video::Object,
 };
 use alloc::vec::Vec;
 
 /// What is heard.
-pub(super) const MUSIC: u16 = 0x3C;
+pub(super) const MUSIC: u16 = orders::OWN | 0x3C;
 
 /// The number of the screen that has the colors of the names.
 pub(super) const NAMES_COLORS: u32 = 0x14;

@@ -368,7 +368,7 @@ impl Fighter {
             (Attack::Crouching, true) => return self.advance_slide(world, opponent, started),
         };
         if !started {
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             self.show(world.program, action, self.variant)?;
         } else if self.animation_ended() {
             self.end_dhalsim_attack(world, opponent, kind)?;
@@ -410,7 +410,7 @@ impl Fighter {
             self.dhalsim.phase = 0;
             self.dhalsim.speed = SLIDE_SPEED[usize::from(self.strength)];
             if !self.cpu.plays {
-                world.sounds.push(orders::SWING + u16::from(self.strength));
+                self.say(world, orders::SWING + u16::from(self.strength));
             }
             self.show(world.program, Action::CrouchKick, self.variant)?;
             if !self.cpu.plays || !world.program.is_super() {
@@ -427,6 +427,9 @@ impl Fighter {
             0 => {
                 if self.pose_mark() != 0 {
                     self.dhalsim.phase = 1;
+                    if world.program.is_super() {
+                        self.say(world, orders::SLIDE);
+                    }
                     if self.cpu.plays && world.program.is_super() {
                         return Ok(());
                     }
@@ -472,7 +475,7 @@ impl Fighter {
         self.x += i32::from(if self.faces_right { x } else { -x }) << 8;
         self.y += i32::from(y) << 8;
         if self.touches_ground() {
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             if new {
                 self.cpu.stop_jumping();
                 (self.airborne, self.attacking, self.hop) = (false, false, DRILL_REST);
@@ -521,10 +524,17 @@ impl Fighter {
             self.drop_held(world, opponent);
             return self.end_dhalsim_attack(world, opponent, Attack::Standing);
         }
+        let is_super = world.program.is_super();
         if self.pose_mark() == SHOUT as u8 {
-            world.sounds.push(SHOUT);
+            if !is_super {
+                self.say(world, SHOUT);
+            }
         } else if self.pose_mark() != 0 {
-            let (spark, (x, y), sound) = HOLD_SPARK;
+            let (spark, (x, y), mut sound) = HOLD_SPARK;
+            if is_super {
+                self.say(world, SHOUT);
+                sound = orders::HELD;
+            }
             let spark = (spark, (self.mirrored(x), y), sound);
             let damage =
                 if world.program.is_champion() { CHAMPION_HOLD_DAMAGE } else { HOLD_DAMAGE };
@@ -585,7 +595,7 @@ impl Fighter {
         match phase {
             SpecialPhase::Start => {
                 self.state = state(SpecialPhase::Prepare);
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.dhalsim.sound_wait = SOUND_WAIT;
                 let variant = self.strength + if flame { 3 } else { 0 };
                 let action = 2 * DhalsimAction::Fire as u16;
@@ -598,7 +608,7 @@ impl Fighter {
                     let shot = if flame { Shot::Flame } else { Shot::Fire };
                     world.projectiles.shoot(self, shot, self.strength);
                     if flame {
-                        world.sounds.push(FLAME_SOUND);
+                        self.say(world, FLAME_SOUND);
                     }
                 }
                 return self.advance_pose(program);
@@ -616,7 +626,7 @@ impl Fighter {
         }
         self.dhalsim.sound_wait = self.dhalsim.sound_wait.wrapping_sub(1);
         if self.dhalsim.sound_wait == 0 {
-            world.sounds.push(if flame { FLAME_SOUND } else { FIRE_SOUND });
+            self.say(world, if flame { FLAME_SOUND } else { FIRE_SOUND });
         }
         let changes = self.timer == 1;
         self.advance_pose(program)?;

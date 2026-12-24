@@ -68,7 +68,7 @@ impl Fighter {
             Some(1) => OICHO,
             Some(2) => HUG,
             Some(4) if world.distance as u16 <= KNEE_DISTANCE => {
-                world.sounds.push(orders::SWING + 1);
+                self.say(world, orders::SWING + 1);
                 self.start_move(program, KNEE)?;
                 return Ok(Some(Attack::Standing));
             }
@@ -134,7 +134,7 @@ impl Fighter {
             return self.advance_pose(program);
         }
         if self.pose.flags == SLAP_MARK && self.timer == 1 {
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         }
         if world.outcome.is_none() {
             if self.loses_floor() {
@@ -167,7 +167,7 @@ impl Fighter {
                     self.count_special();
                     self.velocity.1 = 0;
                     self.airborne = true;
-                    world.sounds.push(HEADBUTT_SOUND);
+                    self.say(world, HEADBUTT_SOUND);
                 }
                 return self.advance_pose(program);
             }
@@ -198,7 +198,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 8;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 return self.advance_pose(program);
             }
@@ -264,7 +264,7 @@ impl Fighter {
         if phase == ThrowPhase::Hold && self.pose_mark() != 0 {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::End), started: true };
             self.release(world, opponent, !self.faces_right, OICHO_DAMAGE, Toss::Normal)?;
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         } else if phase != ThrowPhase::Hold && self.pose.flags == 0x8000 {
             self.faces_right = !self.faces_right;
             self.move_pixels(self.mirrored(-OICHO_STEP));

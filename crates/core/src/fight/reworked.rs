@@ -73,6 +73,9 @@ pub(super) enum ReworkedAction {
 /// Honda has the slaps where Blanka has the bite.
 pub(super) const SLAPS: ReworkedAction = ReworkedAction::Bite;
 
+/// The pose of the slaps that sounds in *Super Street Fighter II*, at its end.
+const SUPER_SLAP_MARK: u16 = 0x7048;
+
 impl Fighter {
     pub(super) fn is_blanka(&self) -> bool {
         self.character.style == Style::Blanka
@@ -182,7 +185,7 @@ impl Fighter {
         self.variant = variant;
         // One of Blanka sounds like the weakest one.
         let quiet = self.is_blanka() && !self.kick && self.strength == 1;
-        world.sounds.push(orders::SWING + if quiet { 0 } else { self.strength.into() });
+        self.say(world, orders::SWING + if quiet { 0 } else { self.strength.into() });
         self.start_attack(Attack::Standing);
         Ok(true)
     }
@@ -191,7 +194,7 @@ impl Fighter {
         let starts = self.read_reworked_button(world);
         if starts {
             self.variant = self.strength;
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             self.start_attack(Attack::Crouching);
         }
         starts
@@ -202,7 +205,7 @@ impl Fighter {
         if starts {
             let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
             self.variant = self.strength + if self.velocity.0 != 0 { 3 } else { 0 };
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             self.show(world.program, action, self.variant)?;
         }
         Ok(starts)
@@ -304,7 +307,7 @@ impl Fighter {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::End), started: true };
             let damage = by_game(world.program, OICHO_DAMAGE, revised::THROW_DAMAGE);
             self.release(world, opponent, !self.faces_right, damage, Toss::Normal)?;
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         } else if phase != ThrowPhase::Hold && self.pose.flags == 0x8000 {
             self.faces_right = !self.faces_right;
             self.move_pixels(self.mirrored(-OICHO_STEP));
@@ -329,7 +332,8 @@ impl Fighter {
             self.drop_held(world, opponent);
         } else {
             let (x, y) = if self.pose_mark() == 2 { HUG_SPARK } else { KNEE_SPARK };
-            let spark = (2, (self.mirrored(x), y), SLAP_SOUND);
+            let sound = if world.program.is_super() { orders::HELD } else { SLAP_SOUND };
+            let spark = (2, (self.mirrored(x), y), sound);
             let mut damage = self.kit().hold_damage;
             if world.program.is_super() {
                 damage[0] = SUPER_HUG_DAMAGE;
@@ -393,7 +397,7 @@ impl Fighter {
             world.rng.next();
             self.start_rushing(world)?;
             if strength == 2 {
-                world.sounds.push(ROLL_SOUND);
+                self.say(world, ROLL_SOUND);
             }
             (self.airborne, self.velocity.1) = (true, 0);
             self.y &= !0xFFFF;
@@ -419,7 +423,7 @@ impl Fighter {
             return Ok(());
         }
         if self.pose_mark() != 0 && self.timer == 1 {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
         }
         self.advance_pose(world.program)?;
         if !flies {
@@ -429,7 +433,7 @@ impl Fighter {
     }
 
     fn end_new_roll(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.velocity.0 = 0;
         self.numbered.has_hit = false;
         self.finish_on_feet(world, opponent)
@@ -461,7 +465,7 @@ impl Fighter {
                     self.velocity.1 = 0;
                     self.numbered.has_hit = false;
                     self.airborne = true;
-                    world.sounds.push(HEADBUTT_SOUND);
+                    self.say(world, HEADBUTT_SOUND);
                 }
                 return self.advance_pose(program);
             }
@@ -493,7 +497,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 10;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     if program.is_super() {
                         return Ok(());
                     }
@@ -541,7 +545,7 @@ impl Fighter {
             _ if blanka => {
                 self.numbered.timer -= 1;
                 if self.numbered.timer == 0 {
-                    world.sounds.push(ELECTRICITY_SOUND);
+                    self.say(world, ELECTRICITY_SOUND);
                     return self.finish_rapid(world, opponent);
                 }
                 return self.go_on_rapid(world);
@@ -549,14 +553,19 @@ impl Fighter {
             _ if marked => return self.finish_rapid(world, opponent),
             _ => return self.advance_pose(world.program),
         }
-        if !blanka && self.pose.flags & 0x8000 != 0 {
-            world.sounds.push(SLAP_SOUND);
+        let slaps = if world.program.is_super() {
+            self.pose.flags == SUPER_SLAP_MARK && self.timer == 1
+        } else {
+            self.pose.flags & 0x8000 != 0
+        };
+        if !blanka && slaps {
+            self.say(world, SLAP_SOUND);
         }
         let mut ends = world.time_over || world.outcome.is_some();
         if !ends {
             if self.loses_floor() {
                 if blanka {
-                    world.sounds.push(ELECTRICITY_SOUND);
+                    self.say(world, ELECTRICITY_SOUND);
                 }
                 return self.drop_down(world);
             }
@@ -607,7 +616,7 @@ impl Fighter {
             self.numbered.sound_timer = self.numbered.sound_timer.wrapping_sub(1);
             if self.numbered.sound_timer == 0 {
                 self.numbered.sound_timer = ELECTRICITY_SOUND_STEPS;
-                world.sounds.push(ELECTRICITY_SOUND);
+                self.say(world, ELECTRICITY_SOUND);
             }
         } else if self.numbered.phase == 4 {
             let to_right = match world.buttons.held & input::DIRECTIONS {

@@ -58,7 +58,7 @@ impl Fighter {
             return self.advance_throw(world, opponent, ThrowPhase::Hold, false);
         }
         self.state = State::Attack { kind, started: true };
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         self.close = self.is_close(world)?;
         self.show_attack(world, kind)?;
         self.advance_pose(program)

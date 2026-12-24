@@ -78,6 +78,9 @@ fn follow_fire(
     Ok((button != 0 && 2 * strength <= motion.wait).then_some(strength))
 }
 
+/// When he goes away, and when he comes back.
+const FADE_SOUND: u16 = 0x191;
+
 impl Fighter {
     /// Follows the stick and the buttons (`0x78C26`).
     pub(in crate::fight) fn follow_revised_dhalsim(
@@ -189,7 +192,8 @@ impl Fighter {
         if starts {
             self.dhalsim.teleport.phase = Phase::Leaves;
             self.dhalsim.teleport.around = opponent.pixel_x();
-            world.sounds.push(orders::HURRICANE_KICK);
+            self.say(world, orders::HURRICANE_KICK);
+            self.say(world, orders::OWN | FADE_SOUND);
             self.show_entry(program, TELEPORT, 0)?;
         }
         let teleport = &mut self.dhalsim.teleport;
@@ -214,6 +218,7 @@ impl Fighter {
                     let (around, place) = (teleport.around, PLACES[usize::from(teleport.place)]);
                     let is_left = around >= self.pixel_x();
                     self.set_pixel_x(around + if is_left { place } else { -place });
+                    self.say(world, orders::OWN | FADE_SOUND);
                 }
                 let teleport = &mut self.dhalsim.teleport;
                 teleport.back -= 1;

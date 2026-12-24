@@ -6,6 +6,7 @@ use crate::{
     DataError,
     fight::State,
     rom::{Program, Table},
+    sound::orders::{self, Asked},
 };
 
 /// Where the head of each character is, facing left, and the poses.
@@ -30,11 +31,15 @@ impl Effect {
         program: &Program,
         fighter: &Fighter,
         (clock, camera): (u8, &Camera),
+        sounds: &mut Asked,
     ) -> Result<(), DataError> {
         let read = |address: u32| program.i16(address).ok_or(DataError { address });
         let dizzy = fighter.dizzy || fighter.stunned;
         let ends = !dizzy || !matches!(fighter.state, State::Hurt(_) | State::Thrown(_));
         let is_new = self.phase == Phase::New;
+        if is_new {
+            sounds.push_from(fighter.speaker(camera.x), orders::STARS + u16::from(number));
+        }
         self.phase = if ends { Phase::Ending } else { Phase::Moving };
         let angle = (angle + 1) % POINTS;
         self.kind = Kind::SmallStar { number, angle };

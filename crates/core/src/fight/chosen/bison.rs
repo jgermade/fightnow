@@ -26,7 +26,7 @@ impl Fighter {
             return self.show_entry(world.program, action, 0).map(drop);
         } else if self.boss.step == 1 {
             self.boss.step = 0;
-            world.sounds.push(CRUSHER_SHOUT);
+            self.say(world, CRUSHER_SHOUT);
             return Ok(());
         }
         self.advance_new_crusher(world, opponent)

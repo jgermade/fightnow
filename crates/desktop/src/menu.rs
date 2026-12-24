@@ -558,7 +558,6 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
         Item::AddMod if settings.variant == Variant::Super => "Mods do not change this game yet",
         Item::AddMod => "A zip file with changes to the game",
-        Item::Volume if settings.variant == Variant::Super => "This game has no sound yet",
         Item::Wide => "16:9, with more of the stage at the sides",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",

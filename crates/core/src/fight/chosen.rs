@@ -254,13 +254,13 @@ impl Fighter {
             let left = world.buttons.held & input::LEFT != 0;
             self.faces_right = left != (self.character.style == Style::Vega);
             match self.character.style {
-                Style::Sagat | Style::Vega => world.sounds.push(SLAM_SHOUT),
+                Style::Sagat | Style::Vega => self.say(world, SLAM_SHOUT),
                 _ => {}
             }
             self.start_attack(Attack::Throw(ThrowPhase::Hold));
             return Ok(true);
         }
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         self.start_attack(Attack::Standing);
         Ok(true)
     }
@@ -276,7 +276,7 @@ impl Fighter {
         self.chosen.again = input::LOW_PUNCH;
         if self.strength == 0 {
             self.variant = 0;
-            world.sounds.push(orders::SWING);
+            self.say(world, orders::SWING);
             self.start_attack(Attack::Standing);
             return Ok(true);
         }
@@ -301,7 +301,7 @@ impl Fighter {
             self.start_attack(Attack::Throw(ThrowPhase::Hold));
             return Ok(true);
         }
-        world.sounds.push(orders::SWING + if far { 1 } else { 2 });
+        self.say(world, orders::SWING + if far { 1 } else { 2 });
         self.start_attack(Attack::Standing);
         Ok(true)
     }
@@ -311,7 +311,7 @@ impl Fighter {
             return false;
         }
         self.variant = self.strength;
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         if self.character.style == Style::Balrog {
             self.chosen.repeats = self.strength == 0;
             if self.strength == 0 {
@@ -341,7 +341,7 @@ impl Fighter {
         if self.character.style == Style::Vega {
             self.swing_with(world, action, self.variant, self.strength.into())?;
         } else {
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             self.show_entry(world.program, action, self.variant)?;
         }
         Ok(true)
@@ -443,7 +443,7 @@ impl Fighter {
             }
             self.count_attack();
             opponent.hit_by = 0;
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             let place = if crouching { Place::Crouching } else { Place::Standing };
             let action = self.boss_action(world.program, place);
             return self.show_entry(world.program, action, self.variant).map(drop);
@@ -504,7 +504,7 @@ impl Fighter {
             }
             Special::HighTiger | Special::LowTiger => self.advance_new_tiger(world, opponent),
             Special::TigerUppercut if starts => {
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.boss.timer = 1;
                 self.boss.speed = UPPERCUT_SPEEDS[usize::from(self.strength)];
                 self.show_entry(world.program, UPPERCUT, self.strength).map(drop)
@@ -514,7 +514,7 @@ impl Fighter {
                 let (ahead, up) = KNEE_SPEEDS[usize::from(self.strength)];
                 self.velocity = (self.towards(ahead), up);
                 self.deceleration = (0, KNEE_GRAVITY);
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.show_entry(world.program, KNEE, self.strength).map(drop)
             }
             Special::TigerKnee => self.advance_knee(world, opponent),

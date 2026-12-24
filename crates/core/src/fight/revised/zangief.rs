@@ -182,7 +182,7 @@ impl Fighter {
             // The computer never says where to, and always leaps to the right.
             self.zangief.to_right = self.cpu.plays || world.buttons.held & input::RIGHT != 0;
         } else {
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
         }
         let since = self.zangief.grapple.since;
         self.zangief.grapple = Grapple { misses, since, ..Default::default() };
@@ -282,7 +282,7 @@ impl Fighter {
         }
         if world.clock.is_multiple_of(16) {
             let is_swing = quick || self.cpu.plays;
-            world.sounds.push(if is_swing { orders::SWING + 2 } else { LARIAT_SOUND });
+            self.say(world, if is_swing { orders::SWING + 2 } else { LARIAT_SOUND });
         }
         self.advance_pose(world.program)
     }
@@ -374,7 +374,7 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 return self.show_entry(program, PILEDRIVER, 0).map(drop);
             }
             1 => {
@@ -397,7 +397,7 @@ impl Fighter {
                 }
                 if self.pose_mark() != 0 {
                     self.pose.flags &= 0xFF00;
-                    world.sounds.push(orders::SWING + 2);
+                    self.say(world, orders::SWING + 2);
                 }
             }
             4 => {
@@ -487,7 +487,7 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.show_entry(program, KICK_THROW, 5).map(drop)
             }
             1 => {
@@ -556,7 +556,7 @@ impl Fighter {
         if self.falls_on_ground() {
             self.zangief.phase += 1;
             self.next_grapple_pose(world)?;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
         }
         Ok(())
     }
@@ -589,7 +589,7 @@ impl Fighter {
                 if mark == 2 {
                     self.zangief.phase = 3;
                     self.set_pixel_y(Self::GROUND);
-                    world.sounds.push(orders::FALL);
+                    self.say(world, orders::FALL);
                 }
                 self.pose.flags &= 0xFF00;
                 Ok(())
@@ -659,7 +659,7 @@ impl Fighter {
         self.hitstop = 2;
         let at = (self.pixel_x() + self.mirrored(-0x64), self.pixel_y());
         world.effects.push(Effect::spark(2, self.player.into(), at, opponent.faces_right));
-        world.sounds.push(orders::FALL);
+        self.say(world, orders::FALL);
         if world.outcome.is_none() && !world.is_show {
             let (damage, points) = self.throw_damage(world.program, opponent, FIRST_FALL_DAMAGE)?;
             opponent.health = (opponent.health - damage).max(0);
@@ -755,7 +755,7 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
-                world.sounds.push(SIDE_SHOUT);
+                self.say(world, SIDE_SHOUT);
                 self.show(program, Action::Punch, self.variant)
             }
             1 => {
@@ -802,7 +802,7 @@ impl Fighter {
         match self.zangief.phase {
             0 => {
                 self.zangief.phase = 1;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.show(program, Action::Kick, 9)
             }
             1 => {
@@ -861,7 +861,7 @@ impl Fighter {
             };
             self.hitstop = 12;
             if self.kick {
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
             }
             return Ok(());
         }
@@ -872,7 +872,7 @@ impl Fighter {
                 self.move_in_air();
                 let lands = self.falls_on_ground();
                 if lands && core::mem::take(&mut self.airborne) {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 if self.pose_mark() == 0 {
                     return self.advance_pose(program);
@@ -894,7 +894,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.falls_on_ground() {
                     self.zangief.phase = 3;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 self.advance_pose(program)
             }

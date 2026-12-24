@@ -7,6 +7,7 @@ use crate::{
     hud::bonus::{VELOCITIES, direction},
     ladder::Ladder,
     rom::{Program, Table},
+    sound::orders,
     stage,
     video::{Tile, TileLayer},
 };
@@ -446,7 +447,9 @@ impl Flag {
                 *hidden -= 1;
                 if *hidden == 0 {
                     self.phase = Phase::Shown(*shown);
-                    sounds.push(REVEAL_SOUND);
+                    if !program.is_super() {
+                        sounds.push(REVEAL_SOUND);
+                    }
                 }
             }
             Phase::Shown(left) => {
@@ -590,7 +593,12 @@ impl Plane {
                 *left -= 1;
                 if *left == 0 {
                     self.phase = PlanePhase::Flying;
-                    sounds.push(PLANE_SOUND);
+                    let way = direction(self.position(), self.to);
+                    sounds.push(if program.is_super() {
+                        orders::PLANES[usize::from(way >= 0x80)]
+                    } else {
+                        PLANE_SOUND
+                    });
                 }
             }
             PlanePhase::Flying => {

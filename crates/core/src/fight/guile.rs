@@ -234,7 +234,7 @@ impl Fighter {
     }
 
     fn swing(&self, world: &mut World) {
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
     }
 
     /// Shows an action and asks for its sound. The original leaves part of the address of the
@@ -247,7 +247,7 @@ impl Fighter {
         strength: u16,
     ) -> Result<(), DataError> {
         let offset = self.show_entry(world.program, action, variant)?;
-        world.sounds.push(offset & 0xFF00 | (orders::SWING + strength));
+        self.say(world, offset & 0xFF00 | (orders::SWING + strength));
         Ok(())
     }
 
@@ -393,7 +393,7 @@ impl Fighter {
         }
         let mark = self.pose_mark();
         if crouching && self.kick && self.variant > 0 && mark > 0 {
-            world.sounds.push(orders::SWING + if mark == 1 { 1 } else { 2 });
+            self.say(world, orders::SWING + if mark == 1 { 1 } else { 2 });
         }
         if self.animation_ended() {
             self.attack_steps = 0;
@@ -448,7 +448,7 @@ impl Fighter {
         self.move_in_air();
         if self.velocity.1 < 0 && self.touches_ground() {
             (self.airborne, self.attacking, self.hop) = (false, false, HOP_REST);
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             return self.show(world.program, Action::Land, 0);
         }
         self.advance_pose(world.program)
@@ -656,7 +656,7 @@ impl Fighter {
         let at = (self.pixel_x() + self.mirrored(x), self.pixel_y() + y);
         let owner = self.player.into();
         world.effects.push(Effect::spark(spark, owner, at, opponent.faces_right));
-        world.sounds.push(orders::FALL);
+        self.say(world, orders::FALL);
         if world.outcome.is_none() && !world.is_show {
             let entry = damage & !SCORES_MORE;
             let (mut taken, mut points) = self.throw_damage(world.program, opponent, entry)?;
@@ -698,7 +698,7 @@ impl Fighter {
                 if phase == SpecialPhase::Start {
                     self.state = state(SpecialPhase::Aim);
                     self.show_guile(world.program, GuileAction::SonicBoom, self.special_strength)?;
-                    world.sounds.push(orders::SONIC_BOOM);
+                    self.say(world, orders::SONIC_BOOM);
                     if self.cpu.plays && world.program.is_super() {
                         return Ok(());
                     }
@@ -765,7 +765,7 @@ impl Fighter {
             if self.velocity.1 < 0 && self.touches_ground() {
                 self.state = state(SpecialPhase::Land);
                 self.airborne = false;
-                world.sounds.push(orders::LAND);
+                self.say(world, orders::LAND);
             } else if self.velocity.1 < 0 && self.pose_mark() != 0 {
                 // The pose for the ground waits until he gets there.
                 return Ok(());

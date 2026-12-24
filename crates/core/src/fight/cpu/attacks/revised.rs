@@ -348,7 +348,7 @@ impl Fighter {
                 return self.show_entry(program, action, 3 + strength).map(drop);
             }
             if self.pose.flags == 0x7048 && self.timer == 1 {
-                world.sounds.push(SLAP_SOUND);
+                self.say(world, SLAP_SOUND);
             }
             return self.advance_pose(program);
         }
@@ -365,7 +365,7 @@ impl Fighter {
         self.numbered.sound_timer -= 1;
         if self.numbered.sound_timer == 0 {
             self.numbered.sound_timer = ELECTRICITY_SOUND_STEPS;
-            world.sounds.push(ELECTRICITY_SOUND);
+            self.say(world, ELECTRICITY_SOUND);
         }
         self.advance_pose(program)
     }
@@ -397,7 +397,7 @@ impl Fighter {
                     (self.numbered.phase, self.numbered.timer) = (4, HEADBUTT_STEPS);
                     self.velocity.1 = 0;
                     self.airborne = true;
-                    world.sounds.push(HEADBUTT_SOUND);
+                    self.say(world, HEADBUTT_SOUND);
                 }
             }
             4 if has_hit || world.contact.touching => {
@@ -419,7 +419,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 10;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             _ => {

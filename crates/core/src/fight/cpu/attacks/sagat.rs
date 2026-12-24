@@ -59,7 +59,7 @@ impl Fighter {
         (self.boss.phase, self.boss.step) = (0, 0);
         let (action, variant) = match (self.boss.special, kind) {
             (true, _) if uppercut => {
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.boss.timer = 1;
                 self.boss.speed = UPPERCUT_SPEEDS[usize::from(self.strength)];
                 (UPPERCUT, self.strength)
@@ -82,7 +82,7 @@ impl Fighter {
                 self.boss.phase = 2;
                 self.boss.timer = TIGER_STEPS;
                 world.projectiles.shoot(self, Shot::Tiger { low: self.kick }, self.strength);
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
             }
         } else {
             self.boss.timer -= 1;
@@ -116,7 +116,7 @@ impl Fighter {
                 self.boss.speed.0 += UPPERCUT_CHANGE.0;
                 self.boss.timer = self.boss.timer.wrapping_sub(1);
                 if self.boss.timer == 0 {
-                    world.sounds.push(SECOND_SHOUT);
+                    self.say(world, SECOND_SHOUT);
                 }
             }
             4 => {
@@ -124,7 +124,7 @@ impl Fighter {
                 if self.boss.speed.1 < 0 && self.touches_ground() {
                     self.boss.step = 6;
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 } else if self.pose_mark() != 0 {
                     return Ok(());
                 }
@@ -146,7 +146,7 @@ impl Fighter {
     /// `0x37086`
     pub(super) fn sagat_in_air(&mut self, world: &mut World) -> Result<(), DataError> {
         let strength = self.cpu.plan.attack.strength;
-        world.sounds.push(orders::SWING + u16::from(strength / 2));
+        self.say(world, orders::SWING + u16::from(strength / 2));
         let variant = strength + u8::from(self.velocity.0 != 0);
         self.show_entry(world.program, JUMP, variant).map(drop)
     }

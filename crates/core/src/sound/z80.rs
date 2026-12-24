@@ -66,10 +66,15 @@ fn result_flags(value: u8) -> u8 {
 }
 
 impl Z80 {
+    /// Whether an interrupt would be accepted now.
+    pub fn accepts_interrupts(&self) -> bool {
+        self.enabled && !self.just_enabled
+    }
+
     /// Does the next instruction, or accepts an interrupt if there is one waiting. Returns how
     /// many clocks it takes.
     pub fn step(&mut self, bus: &mut impl Bus, interrupt: bool) -> u32 {
-        if interrupt && self.enabled && !self.just_enabled {
+        if interrupt && self.accepts_interrupts() {
             (self.enabled, self.saved_enabled, self.halted) = (false, false, false);
             self.push(bus, self.pc);
             if self.mode == 2 {

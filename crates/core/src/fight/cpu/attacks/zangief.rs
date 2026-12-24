@@ -50,7 +50,7 @@ impl Fighter {
                 self.zangief.crouching = false;
                 self.zangief.timer = LARIAT_STEPS;
                 self.variant = LARIAT;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.tally.special();
                 return self.show(world.program, Action::Punch, LARIAT);
             }
@@ -101,7 +101,7 @@ impl Fighter {
                 self.faces_right = !to_right;
             }
             let from_side = crouching || !self.kick && self.strength == 1;
-            world.sounds.push(if from_side { SIDE_SHOUT } else { SHOUT });
+            self.say(world, if from_side { SIDE_SHOUT } else { SHOUT });
         }
         // The claws need another step to start.
         self.state = State::Attack { kind: Attack::Throw(ThrowPhase::Hold), started: !claws };
@@ -161,7 +161,7 @@ impl Fighter {
         };
         // The strong kick sounds like a weak one.
         let sound = if self.kick && self.strength == 2 { 0 } else { self.strength };
-        world.sounds.push(orders::SWING + u16::from(sound));
+        self.say(world, orders::SWING + u16::from(sound));
         self.show(world.program, action, variant)
     }
 }

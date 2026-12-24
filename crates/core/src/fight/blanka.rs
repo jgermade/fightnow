@@ -58,7 +58,7 @@ impl Fighter {
     ) -> Result<Option<Attack>, DataError> {
         let program = world.program;
         if button == Some(1) && world.distance as u16 <= HEADBUTT_DISTANCE {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
             self.start_move(program, HEADBUTT)?;
             return Ok(Some(Attack::Standing));
         } else if button == Some(2) && self.grab(opponent, program, BITE_AREA, false)? {
@@ -131,7 +131,7 @@ impl Fighter {
             2 if world.outcome.is_some() => (self.numbered.phase, self.numbered.timer) = (4, 1),
             2 => {
                 if self.loses_floor() {
-                    world.sounds.push(ELECTRICITY_SOUND);
+                    self.say(world, ELECTRICITY_SOUND);
                     return self.drop_down(world);
                 }
                 self.faces_right = self.opponent_at_right;
@@ -144,7 +144,7 @@ impl Fighter {
             _ => {
                 self.numbered.timer -= 1;
                 if self.numbered.timer == 0 {
-                    world.sounds.push(ELECTRICITY_SOUND);
+                    self.say(world, ELECTRICITY_SOUND);
                     return self.start_standing(world, opponent);
                 }
             }
@@ -152,7 +152,7 @@ impl Fighter {
         self.numbered.sound_timer -= 1;
         if self.numbered.sound_timer == 0 {
             self.numbered.sound_timer = ELECTRICITY_SOUND_STEPS;
-            world.sounds.push(ELECTRICITY_SOUND);
+            self.say(world, ELECTRICITY_SOUND);
         }
         self.advance_pose(program)
     }
@@ -206,7 +206,7 @@ impl Fighter {
             }
         }
         if self.pose_mark() != 0 && self.timer == 1 {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
         }
         self.advance_pose(world.program)?;
         if matches!(phase, 4 | 6) {
@@ -223,7 +223,7 @@ impl Fighter {
     }
 
     fn end_roll(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.velocity.0 = 0;
         self.numbered.has_hit = false;
         self.land_on_feet(world, opponent)
@@ -247,7 +247,7 @@ impl Fighter {
             if self.pose_mark() == 0 {
                 return self.advance_pose(program);
             }
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             self.set_pixel_y(Self::GROUND);
             if self.cpu.plays {
                 return self.end_cpu_attack(world, opponent);

@@ -38,7 +38,7 @@ impl Fighter {
         }
         let mark = self.pose_mark();
         if crouching && self.kick && self.variant > 0 && mark > 0 {
-            world.sounds.push(orders::SWING + if mark == 1 { 1 } else { 2 });
+            self.say(world, orders::SWING + if mark == 1 { 1 } else { 2 });
         }
         let can_repeat = self.variant == 0 || (!crouching && !self.kick && self.variant == 1);
         if self.animation_ended() {
@@ -100,7 +100,7 @@ impl Fighter {
         // The strongest kick crouching sounds later.
         let sounds_later = kind == Attack::Crouching && self.kick && strength == 2;
         if !sounds_later && !matches!(kind, Attack::Throw(_)) {
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
         }
         self.state = State::Attack { kind, started: true };
         if kind == Attack::Standing
@@ -129,7 +129,7 @@ impl Fighter {
         }
         let (kind, phase) = (Special::SonicBoom, SpecialPhase::Aim);
         self.state = State::Special { kind, phase };
-        world.sounds.push(orders::SONIC_BOOM);
+        self.say(world, orders::SONIC_BOOM);
         self.show_guile(world.program, GuileAction::SonicBoom, self.strength)
     }
 

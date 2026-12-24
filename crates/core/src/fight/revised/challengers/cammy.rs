@@ -19,6 +19,10 @@ const SPIKE: u16 = 0x4E;
 const SPIKE_SPEEDS: [i16; 3] = [0x500, 0x600, 0x700];
 const SPIKE_STEPS: u8 = 7;
 const SPIKE_BRAKE: i16 = 0x30;
+const SPIKE_SHOUT: u16 = 0xA6;
+const DRILL_SHOUT: u16 = 0xA4;
+/// With a punch, and with a kick.
+const THROW_SHOUTS: [u16; 2] = [0xA8, 0xA9];
 const SPIKE_RISES: [(i16, i16); 3] = [(0x600, 0x60), (0x800, 0x60), (0xA00, 0x60)];
 const SPIKE_FALL: i16 = 0x80;
 const SPIKE_REBOUND: Leap = [-0xC0, 0, 0xA00, 0x80];
@@ -60,6 +64,7 @@ impl Fighter {
             0 => {
                 self.next_own_part();
                 self.revised.own.has_hit = false;
+                self.say(world, orders::OWN | SPIKE_SHOUT);
                 return self.show_entry(program, SPIKE, strength as u8).map(drop);
             }
             1 => {
@@ -128,6 +133,7 @@ impl Fighter {
         match self.revised.own.phase {
             0 => {
                 self.next_own_part();
+                self.say(world, orders::OWN | orders::ASIDE | DRILL_SHOUT);
                 return self.show_entry(program, DRILL, strength as u8).map(drop);
             }
             1 => {
@@ -144,6 +150,7 @@ impl Fighter {
                 if self.lands_on_floor() {
                     self.next_own_part();
                     self.revised.own.dust = 0;
+                    self.say(world, orders::SLIDE);
                     let (speed, brake) = DRILL_ON_FLOOR[strength];
                     self.take_leap([speed, brake, 0, 0]);
                     return self.show_entry(program, DRILL, 3).map(drop);
@@ -204,7 +211,8 @@ impl Fighter {
                 self.move_in_air();
                 self.advance_until_mark(world)?;
                 if self.lands_on_floor() {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
+                    self.say(world, orders::OWN | THROW_SHOUTS[0]);
                     self.stop_moving();
                     self.move_pixels(self.towards(KNUCKLE_STEP));
                     return self.next_own_pose(world);
@@ -248,7 +256,7 @@ impl Fighter {
                 self.next_own_part();
                 self.forget_mark();
                 self.set_pixel_y(Self::GROUND);
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::OWN | THROW_SHOUTS[0]);
                 Ok(())
             }
             2 if self.pose_mark() != 0 => {
@@ -282,7 +290,7 @@ impl Fighter {
                 }
                 self.next_own_part();
                 self.take_leap(NECK_LEAP);
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::OWN | THROW_SHOUTS[1]);
                 Ok(())
             }
             2 => {
@@ -305,7 +313,7 @@ impl Fighter {
                 }
                 self.move_in_air();
                 if self.lands_on_floor() {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return self.next_own_pose(world);
                 }
                 Ok(())
@@ -325,7 +333,7 @@ impl Fighter {
                 self.next_own_part();
                 self.faces_right = world.buttons.held & input::LEFT == 0;
                 self.hitstop = AIR_PAUSE;
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::OWN | THROW_SHOUTS[0]);
                 return Ok(());
             }
             1 => {
@@ -349,7 +357,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.lands_on_floor() {
                     self.next_own_part();
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             _ => return self.end_revised(world, opponent),
@@ -370,7 +378,7 @@ impl Fighter {
                 self.velocity = (0, 0);
                 self.deceleration = (0, NECK_GRAVITY);
                 (self.hitstop, opponent.hitstop) = (AIR_PAUSE, AIR_PAUSE);
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::OWN | THROW_SHOUTS[1]);
                 Ok(())
             }
             1 => {

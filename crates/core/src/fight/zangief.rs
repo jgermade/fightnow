@@ -301,7 +301,7 @@ impl Fighter {
             return self.start_grapple(world, opponent, kind, strength).map(|()| true);
         }
         if kind == Special::Lariat {
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
         } else if !self.grab(opponent, world.program, PILEDRIVER_AREA, false)? {
             return Ok(false);
         }
@@ -368,7 +368,7 @@ impl Fighter {
         }
         if turns {
             self.variant = 8;
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
             self.start_attack(Attack::Standing);
             return Ok(true);
         } else if strength > 0
@@ -448,7 +448,7 @@ impl Fighter {
     }
 
     pub(super) fn swing_as(&self, world: &mut World, strength: u8) {
-        world.sounds.push(orders::SWING + u16::from(strength));
+        self.say(world, orders::SWING + u16::from(strength));
     }
 
     /// Advances an attack (`0x2E210`).
@@ -554,7 +554,7 @@ impl Fighter {
             return self.finish_attack(world, opponent);
         }
         if world.clock.is_multiple_of(16) {
-            world.sounds.push(LARIAT_SOUND);
+            self.say(world, LARIAT_SOUND);
         }
         self.advance_pose(world.program)
     }
@@ -585,7 +585,7 @@ impl Fighter {
             return self.finish_attack(world, opponent);
         }
         if world.clock.is_multiple_of(16) {
-            world.sounds.push(LARIAT_SOUND);
+            self.say(world, LARIAT_SOUND);
         }
         self.advance_pose(world.program)
     }
@@ -631,7 +631,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         if !started {
-            world.sounds.push(SIDE_SHOUT);
+            self.say(world, SIDE_SHOUT);
             return self.show(program, Action::Punch, self.variant);
         }
         match self.zangief.phase {
@@ -700,7 +700,7 @@ impl Fighter {
             // The kicks throw to the other side.
             let side = if self.kick { input::LEFT } else { input::RIGHT };
             self.faces_right = world.buttons.held & side == 0;
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
             return self.show(program, action, self.variant);
         }
         match self.zangief.phase {
@@ -743,7 +743,7 @@ impl Fighter {
             if turns {
                 self.faces_right = world.buttons.held & input::LEFT != 0;
             }
-            world.sounds.push(SIDE_SHOUT);
+            self.say(world, SIDE_SHOUT);
             return self.show(program, Action::CrouchPunch, self.variant);
         }
         match self.zangief.phase {
@@ -805,7 +805,7 @@ impl Fighter {
                 self.zangief.phase = 1;
                 self.count_attack();
                 self.count_special();
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.show_entry(program, action, 0)?;
             }
             1 => {
@@ -824,7 +824,7 @@ impl Fighter {
                 }
                 if leaps && self.cpu.plays {
                     self.pose.flags = 0;
-                    world.sounds.push(HIGHEST_SOUND);
+                    self.say(world, HIGHEST_SOUND);
                 } else {
                     self.advance_pose(program)?;
                 }
@@ -845,7 +845,7 @@ impl Fighter {
                         return Ok(());
                     } else if self.pose_mark() != 0 {
                         self.pose.flags &= 0xFF00;
-                        world.sounds.push(HIGHEST_SOUND);
+                        self.say(world, HIGHEST_SOUND);
                         if self.cpu.plays {
                             self.pose.flags = 0;
                             return Ok(());

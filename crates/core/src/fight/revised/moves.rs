@@ -4,7 +4,7 @@ use crate::{
     DataError,
     fight::{
         Fighter, Special, SpecialPhase, State, World,
-        chun_li::{self, ChargedMove, SPIN_SHOUT},
+        chun_li::{self, ChargedMove, SUPER_SPIN_SHOUT},
         guile::{Charge, ChargePhase},
         input,
         motion::Readiness,
@@ -270,7 +270,7 @@ impl Fighter {
             2 if self.pose_mark() == 0 => {
                 self.numbered.phase = 4;
                 self.airborne = true;
-                world.sounds.push(HEADBUTT_SOUND);
+                self.say(world, HEADBUTT_SOUND);
             }
             4 => {
                 self.move_in_air();
@@ -290,7 +290,7 @@ impl Fighter {
                 if self.touches_ground() {
                     self.numbered.phase = 10;
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 } else if self.pose_mark() != 0 {
                     return Ok(());
                 }
@@ -303,7 +303,7 @@ impl Fighter {
 
     fn roll_pose(&mut self, world: &mut World) -> Result<(), DataError> {
         if self.pose.flags & 0x100 != 0 && self.timer == 1 {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
         }
         self.advance_pose(world.program)
     }
@@ -316,7 +316,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if !self.revised.lands {
             self.revised.lands = true;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             self.stop();
             self.numbered.has_hit = false;
             self.numbered.timer = LANDING_STEPS[usize::from(self.revised.landing)];
@@ -358,7 +358,7 @@ impl Fighter {
                 self.show_entry(world.program, ROLL, strength)?;
                 self.revised.landing = 2 * strength;
                 if strength == 2 {
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
                 self.numbered.phase = 4;
                 self.count_special();
@@ -415,7 +415,7 @@ impl Fighter {
                 self.take_leap(VERTICAL_LEAPS[usize::from(strength)]);
                 self.airborne = true;
                 if strength == 2 {
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
                 Ok(())
             }
@@ -540,7 +540,7 @@ impl Fighter {
                 }
                 self.chun_li.phase = 4;
                 world.projectiles.shoot(self, Shot::Kikoken, self.chun_li.strength);
-                world.sounds.push(orders::FIREBALL);
+                self.say(world, orders::FIREBALL);
                 self.special_timer = KIKOKEN_STEPS[usize::from(last)];
             }
             _ => {
@@ -568,7 +568,7 @@ impl Fighter {
             0 => {
                 self.chun_li.phase = 2;
                 self.velocity.1 += AIR_SPIN_LIFT[usize::from(self.velocity.1 > FAST_RISE)];
-                world.sounds.push(SPIN_SHOUT);
+                self.say(world, orders::OWN | orders::ASIDE | SUPER_SPIN_SHOUT);
                 self.show_entry(program, AIR_SPIN, strength).map(drop)
             }
             2 if self.animation_ended() => {
@@ -592,7 +592,7 @@ impl Fighter {
             4 => {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
-                    world.sounds.push(orders::SWING + 2);
+                    self.say(world, orders::SWING + 2);
                     self.chun_li.timer -= 1;
                     if self.chun_li.timer == 0 {
                         self.chun_li.phase = 6;
@@ -618,7 +618,7 @@ impl Fighter {
     fn land_from_spin(&mut self, world: &mut World, variant: u8) -> Result<(), DataError> {
         self.chun_li.phase = 8;
         self.faces_right = !self.faces_right;
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.stop();
         self.show_entry(world.program, AIR_SPIN, variant).map(drop)
     }

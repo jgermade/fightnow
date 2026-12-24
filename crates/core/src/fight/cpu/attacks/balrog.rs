@@ -71,13 +71,13 @@ impl Fighter {
             return Ok(());
         } else if kind == Attack::Crouching {
             self.variant = self.strength.min(1);
-            world.sounds.push(orders::SWING + u16::from(self.variant));
+            self.say(world, orders::SWING + u16::from(self.variant));
             self.show_entry(program, LOW_PUNCH, self.variant)?;
         } else {
             let strength = self.strength;
             let far = world.distance as u16 >= FAR[usize::from(strength)];
             self.variant = if strength == 0 { 0 } else { 2 * strength - 1 + u8::from(far) };
-            world.sounds.push(orders::SWING + u16::from(strength));
+            self.say(world, orders::SWING + u16::from(strength));
             self.show_entry(program, if self.kick { KICK } else { PUNCH }, self.variant)?;
         }
         self.advance_pose(program)
@@ -96,7 +96,7 @@ impl Fighter {
                     return Ok(());
                 }
                 self.boss.phase = 2;
-                world.sounds.push(orders::SWING + 2);
+                self.say(world, orders::SWING + 2);
             }
         } else if self.animation_ended() {
             return self.end_special(world, opponent);
@@ -135,7 +135,7 @@ impl Fighter {
             return Ok(());
         }
         let strength = (asked.strength / 2).min(1);
-        world.sounds.push(orders::SWING + u16::from(strength));
+        self.say(world, orders::SWING + u16::from(strength));
         let variant = strength + if self.velocity.0 == 0 { 0 } else { 2 };
         self.show_entry(world.program, JUMP_PUNCH, variant).map(drop)
     }

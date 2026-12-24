@@ -179,7 +179,7 @@ to close it is open decision 5.)
 
 - [x] CPS2: decrypt the program with the files that the set of the user brings, and read its graphics.
 - [ ] Decrypt it with a key, for the sets that bring that instead.
-- [ ] QSound: the sound chip of the board, which is not that of CPS1.
+- [x] QSound: the sound chip of the board, which is not that of CPS1, and what the game asks it for.
 - [ ] Separate what is common to the games from what is only of the first one.
 - [x] What the game changes and adds in the fights: characters, stages, board and computer, compared
   with MAME as in the first one.
@@ -187,7 +187,7 @@ to close it is open decision 5.)
   says, and going on.
 - [x] The same for the bosses and the bonus stages.
 - [x] The same for the endings.
-- [x] Play it in the desktop and the web, for now without its sound and without mods.
+- [x] Play it in the desktop and the web, for now without mods that change its colors, data or music.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.

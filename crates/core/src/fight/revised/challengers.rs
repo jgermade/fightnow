@@ -203,13 +203,29 @@ impl Fighter {
                 // changes nothing (`0x8223A`).
                 match self.pose_mark() {
                     0 => {}
-                    1 => world.sounds.push(MARACAS.0),
-                    2 => world.sounds.push(MARACAS.1),
+                    1 => self.say(world, MARACAS.0),
+                    2 => self.say(world, MARACAS.1),
                     _ => {
                         world.rng.next();
-                        world.sounds.push(DEE_JAY_SPEAKS);
+                        self.say(world, DEE_JAY_SPEAKS);
                     }
                 }
+            }
+            if self.pose_mark() != 0
+                && self.character.style == Style::FeiLong
+                && world.program.is_super()
+            {
+                // What he shouts (`0x81086`).
+                self.say(
+                    world,
+                    orders::OWN
+                        | orders::SHARED
+                        | match self.pose_mark() {
+                            0x45 => 0x46,
+                            0x46 => 0x175,
+                            _ => 0xA2,
+                        },
+                );
             }
             if self.pose_mark() != 0 && self.character.style != Style::Hawk {
                 self.forget_mark();
@@ -315,7 +331,7 @@ impl Fighter {
 
     fn land_with_sound(&mut self, world: &mut World) {
         self.airborne = false;
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
     }
 }
 

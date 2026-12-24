@@ -88,7 +88,7 @@ impl Fighter {
     }
 
     fn swing_loudly(&self, world: &mut World) {
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
     }
 
     /// In the air (`0x49C88`).
@@ -164,7 +164,7 @@ impl Fighter {
         let strength = usize::from(self.strength);
         let (action, variant) = match (asked.is_special, asked.kind, kind) {
             (true, 0, _) => {
-                world.sounds.push(CRUSHER_SHOUT);
+                self.say(world, CRUSHER_SHOUT);
                 (CRUSHERS[strength], 0)
             }
             (true, 2, _) => {
@@ -308,7 +308,7 @@ impl Fighter {
                 }
                 self.airborne = true;
                 self.advance_pose(world.program)?;
-                world.sounds.push(orders::SWING + 2);
+                self.say(world, orders::SWING + 2);
             }
             2 => {
                 if self.velocity.1 < 0 && self.touches_ground() {
@@ -546,7 +546,7 @@ impl Fighter {
                 self.faces_right = asked.to_right;
                 self.opponent_at_right = !asked.to_right;
                 self.variant += 2;
-                world.sounds.push(SLAM_SHOUT);
+                self.say(world, SLAM_SHOUT);
                 return self.show_entry(program, PUNCH, self.variant).map(drop);
             }
             PUNCH
@@ -674,7 +674,7 @@ impl Fighter {
                 if self.pose_mark() == 0 {
                     self.boss.phase = 2;
                     self.airborne = true;
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
             }
             2 => {
@@ -707,7 +707,7 @@ impl Fighter {
                 return Ok(());
             }
             self.boss.phase = 2;
-            world.sounds.push(ROLL_SOUND);
+            self.say(world, ROLL_SOUND);
         }
         match self.boss.phase {
             2 => {
@@ -723,7 +723,7 @@ impl Fighter {
                     self.boss.phase = 6;
                     self.set_pixel_y(Self::GROUND);
                     self.velocity.1 = 0;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             6 => {
@@ -737,13 +737,13 @@ impl Fighter {
             8 => {
                 self.boss.timer = self.boss.timer.wrapping_sub(1);
                 if self.boss.timer == 0 {
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
                 self.move_in_air();
                 if self.touches_ground() {
                     (self.boss.phase, self.timer) = (10, 1);
                     self.advance_pose(program)?;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 } else if self.pose_mark() == 0 {
                     self.advance_pose(program)?;
                 }
@@ -886,7 +886,7 @@ impl Fighter {
                 self.deceleration = (0, 0x70);
                 // The original looks at the opponent, and then at the other side.
                 self.faces_right = self.velocity.0 < 0;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.cpu.unhittable = UNHITTABLE;
                 let pose = CLAW_POSES[usize::from(self.strength)];
                 return self.show_entry(program, DIVE, pose).map(drop);
@@ -985,7 +985,7 @@ impl Fighter {
             );
             self.deceleration = (0, 0x140);
             self.faces_right = self.velocity.0 >= 0;
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
             self.show_entry(program, DIVE, 4)?;
         }
         if self.boss.step == 4 {

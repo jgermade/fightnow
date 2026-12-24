@@ -113,7 +113,7 @@ impl Cast {
         self.open += u32::from(self.act.is_open());
         let mut asked = Asked::default();
         self.act.step(program, clock, rng, &mut asked)?;
-        sounds.extend(asked.take());
+        sounds.extend(asked.take().into_iter().map(|one| one.order));
         Ok(false)
     }
 

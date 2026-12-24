@@ -109,7 +109,7 @@ impl Fighter {
             has_hit: false,
         });
         self.show_entry(program, number(1)?, number(2 + far)? as u8)?;
-        world.sounds.push(orders::SWING + number(6)?);
+        self.say(world, orders::SWING + number(6)?);
         Ok(())
     }
 }

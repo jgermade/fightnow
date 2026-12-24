@@ -285,8 +285,12 @@ fn all_the_sixteen_play_in_their_stages() {
             game.draw(*view, picture).unwrap();
             assert!(picture.chunks_exact(4).any(|pixel| pixel[..3] != [0; 3]));
         }
-        // It has no sound yet, but time goes on in it.
+        // Each stage has its music, not the same for each ear.
         let samples = game.take_samples();
-        assert!(samples.len() > 100_000 && samples.iter().all(|sample| *sample == 0));
+        assert!(samples.len() > 100_000);
+        let (ears, _) = samples.as_chunks::<2>();
+        let loud = |ear: usize| ears.iter().filter(|both| both[ear].unsigned_abs() > 500).count();
+        assert!(loud(0) > 5_000 && loud(1) > 5_000, "{one:?} {} {}", loud(0), loud(1));
+        assert!(ears.iter().any(|both| both[0] != both[1]));
     }
 }

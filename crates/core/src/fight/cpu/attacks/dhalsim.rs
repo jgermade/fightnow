@@ -76,7 +76,7 @@ impl Fighter {
         if self.kick && kind == Attack::Standing {
             self.variant *= 2;
         }
-        world.sounds.push(orders::SWING + u16::from(strength));
+        self.say(world, orders::SWING + u16::from(strength));
         self.show(program, action, self.variant)?;
         if kind == Attack::Standing { self.advance_pose(program) } else { Ok(()) }
     }

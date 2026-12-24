@@ -51,7 +51,7 @@ impl Fighter {
                 (false, true) => {
                     self.numbered.phase = 0;
                     self.numbered.timer = asked.steps;
-                    world.sounds.push(ELECTRICITY_START);
+                    self.say(world, ELECTRICITY_START);
                     self.show_reworked(world, ReworkedAction::Electricity, asked.strength / 2)
                 }
                 (false, false) => self.new_slaps_cpu(world, opponent, started),
@@ -126,7 +126,7 @@ impl Fighter {
             sound = 0;
         }
         self.variant = variant;
-        world.sounds.push(orders::SWING + u16::from(sound));
+        self.say(world, orders::SWING + u16::from(sound));
         self.show(world.program, action, variant)
     }
 
@@ -140,7 +140,7 @@ impl Fighter {
         if phase == ThrowPhase::Hold && self.pose_mark() != 0 {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::End), started: true };
             self.release(world, opponent, !self.faces_right, OICHO_DAMAGE, Toss::Normal)?;
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         } else if phase != ThrowPhase::Hold && self.pose.flags == 0x8000 {
             self.faces_right = !self.faces_right;
             self.move_pixels(self.mirrored(-OICHO_STEP));
@@ -173,7 +173,7 @@ impl Fighter {
             self.numbered.phase = 4;
             return self.show_reworked(world, SLAPS, 3 + asked.strength / 2);
         } else if self.pose.flags == SLAP_MARK && self.timer == 1 {
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         }
         self.advance_pose(world.program)
     }
@@ -206,7 +206,7 @@ impl Fighter {
                     (self.numbered.phase, self.numbered.timer) = (2, HEADBUTT_STEPS);
                     self.velocity.1 = 0;
                     self.airborne = true;
-                    world.sounds.push(HEADBUTT_SOUND);
+                    self.say(world, HEADBUTT_SOUND);
                 }
             }
             2 => {
@@ -230,7 +230,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 8;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             _ => {
@@ -256,7 +256,7 @@ impl Fighter {
         if !started {
             self.start_rush_cpu(world)?;
             if strength == 2 {
-                world.sounds.push(ROLL_SOUND);
+                self.say(world, ROLL_SOUND);
             }
             self.y &= !0xFFFF;
             (self.airborne, self.velocity.1) = (true, 0);
@@ -280,7 +280,7 @@ impl Fighter {
             }
         }
         if self.pose_mark() != 0 && self.timer == 1 {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
         }
         self.advance_pose(world.program)?;
         if !flies {
@@ -294,7 +294,7 @@ impl Fighter {
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.velocity.0 = 0;
         self.land_from_attack(world, opponent)
     }
@@ -304,7 +304,7 @@ impl Fighter {
         let asked = self.cpu.plan.attack;
         (self.kick, self.strength) = (asked.kind != 0, asked.strength / 2);
         self.variant = self.strength + if self.velocity.0 != 0 { 3 } else { 0 };
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
         self.show(world.program, action, self.variant)
     }

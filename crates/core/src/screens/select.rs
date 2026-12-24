@@ -11,6 +11,7 @@ use crate::{
     ladder::Ladder,
     palette,
     rom::{Program, Table},
+    sound::orders,
 };
 use alloc::vec::Vec;
 
@@ -69,9 +70,11 @@ const SUPER_TIME: u16 = 26 * 60;
 const SUPER_CHOICE_WAIT: u8 = 70;
 
 const MUSIC: u16 = 0xE;
-const SUPER_MUSIC: u16 = 0x34;
+const SUPER_MUSIC: u16 = orders::OWN | 0x34;
 const MOVE_SOUND: u16 = 0x21;
 const CHOOSE_SOUND: u16 = 0x22;
+/// Moving and choosing in *Super Street Fighter II*, where each player has a side.
+const SUPER_SOUNDS: [u16; 2] = [orders::OWN | 0x42, orders::OWN | 0x43];
 
 #[derive(Clone, Copy)]
 struct Player {
@@ -295,6 +298,7 @@ impl Select {
         sounds: &mut Vec<u16>,
     ) -> bool {
         let other = self.players[1 - number];
+        let side = if number == 0 { 0 } else { orders::AT_RIGHT };
         let Some(player) = &mut self.players[number] else { return false };
         let pressed = input & !core::mem::replace(&mut player.held, input);
         if self.locked > 0 {
@@ -325,7 +329,7 @@ impl Select {
             moved(before, pressed, other.map(|other| other.character))
         };
         if player.character != before {
-            sounds.push(MOVE_SOUND);
+            sounds.push(if program.is_super() { SUPER_SOUNDS[0] | side } else { MOVE_SOUND });
             player.outfit = 0;
         }
         if !is_over && pressed & !input::DIRECTIONS == 0 {
@@ -347,7 +351,7 @@ impl Select {
             };
             player.outfit = is_other.into();
         }
-        sounds.push(CHOOSE_SOUND);
+        sounds.push(if program.is_super() { SUPER_SOUNDS[1] | side } else { CHOOSE_SOUND });
         player.chosen = Some(if program.is_super() { SUPER_CHOICE_WAIT } else { CHOICE_WAIT });
         true
     }

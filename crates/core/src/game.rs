@@ -17,10 +17,7 @@ use crate::{
     scene::Scene,
     screens::Ending,
     smooth::{Canvas, Plain, Smoother, Smoothing},
-    sound::{
-        Board,
-        orders::{self, Queue},
-    },
+    sound::{Format, Sound, orders},
     stage::{self, Stage},
     video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
 };
@@ -312,8 +309,7 @@ pub struct Game {
     fight: Fight,
     stage: Stage,
     hud: Hud,
-    board: Board,
-    orders: Queue,
+    sound: Sound,
     /// How the computer is after the last fight.
     rank: Option<Rank>,
     /// The stage of the last fight that was not a bonus one.
@@ -342,19 +338,12 @@ impl Game {
         fight.dress(&rom.program, &mut palettes)?;
         let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
-        // The board of *Super Street Fighter II* is another one, which is not made yet: only the music of the mods is heard.
-        let mut board = if rom.program.is_super() {
-            Board::new(&[], &[])
-        } else {
-            Board::new(&rom.sound_program, &rom.samples)
-        };
-        board.set_tracks(rom.tracks.clone());
-        let mut orders = Queue::default();
+        let mut sound = Sound::new(&rom);
         // The board misses the first one, as it is still starting.
-        orders::SILENCE.into_iter().for_each(|order| orders.push(order));
+        orders::SILENCE.into_iter().for_each(|order| sound.ask(order));
         let arcade = playing.arcade.then(|| Arcade::new(&rom.program, &fight.rng)).transpose()?;
         if arcade.is_none() {
-            orders.push(orders::music(&rom.program, number)?);
+            sound.ask(orders::music(&rom.program, number)?);
         }
         let (frames, ended) = (0, 0);
         Ok(Self {
@@ -367,8 +356,7 @@ impl Game {
             fight,
             stage,
             hud,
-            board,
-            orders,
+            sound,
             rank: None,
             last_stage: number,
             arcade,
@@ -393,9 +381,9 @@ impl Game {
         (self.fight, self.frames, self.ended) = (fight, 0, 0);
         self.arcade = playing.arcade.then(|| Arcade::new(program, &self.fight.rng)).transpose()?;
         self.rank = None;
-        orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
+        orders::SILENCE.into_iter().for_each(|order| self.sound.ask(order));
         if self.arcade.is_none() {
-            self.orders.push(orders::music(program, current.stage)?);
+            self.sound.ask(orders::music(program, current.stage)?);
         }
         Ok(())
     }
@@ -427,12 +415,10 @@ impl Game {
 
     /// Advances one frame. The inputs are those of [`crate::fight::input`].
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
-        if let Some((order, fade)) = self.orders.pop() {
-            self.board.send(order, fade);
-        }
+        self.sound.send();
         self.play(inputs)?;
-        self.fight.take_sounds().into_iter().for_each(|order| self.orders.push(order));
-        self.board.frame();
+        self.fight.take_asked().into_iter().for_each(|order| self.sound.ask(order));
+        self.sound.frame();
         Ok(())
     }
 
@@ -448,7 +434,12 @@ impl Game {
             }
             self.ended += 1;
             if self.ended == SILENCE_DELAY {
-                orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
+                // In *Super Street Fighter II* the music goes on in the next round.
+                let ends = !self.rom.program.is_super()
+                    || self.fight.is_bonus()
+                    || self.fight.wins.contains(&ROUNDS_TO_WIN);
+                let orders = if ends { orders::SILENCE } else { orders::NEXT_ROUND };
+                orders.into_iter().for_each(|order| self.sound.ask(order));
             }
             if self.ended < PAUSE {
                 return Ok(());
@@ -527,8 +518,11 @@ impl Game {
         }
         self.stage =
             Stage::new(program, self.current.stage, record.round == 0, self.fight.camera.x)?;
+        let other = self.hud.has_other_music() || record.round == 0;
         self.hud = Hud::new(program, record, &self.fight)?;
-        self.orders.push(orders::music(program, self.current.stage)?);
+        if other || !program.is_super() {
+            self.sound.ask(orders::music(program, self.current.stage)?);
+        }
         (self.frames, self.ended) = (1, 0);
         Ok(())
     }
@@ -701,10 +695,14 @@ impl Game {
         ending.lit_pixel(&self.rom.graphics, x, place / width)
     }
 
-    /// The sound since the last call: one channel, with
-    /// [`SAMPLE_RATE`](crate::sound::SAMPLE_RATE) samples per second.
+    /// How the samples of [`take_samples`](Self::take_samples) are.
+    pub fn sound_format(&self) -> Format {
+        self.sound.format()
+    }
+
+    /// The sound since the last call.
     pub fn take_samples(&mut self) -> Vec<i16> {
-        self.board.take_samples()
+        self.sound.take_samples()
     }
 
     /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with

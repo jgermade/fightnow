@@ -33,6 +33,8 @@ const SHOUT_MARK: u8 = 0x21;
 /// Steps for the button after the last direction.
 const BUTTON_WAIT: u8 = 12;
 
+const REKKA_SHOUT: u16 = 0x9E;
+const LAST_REKKA_SHOUT: u16 = 0x9F;
 const REKKA: u16 = 0x52;
 /// Speed of each punch, and what it loses. The three are the same.
 const REKKA_SPEEDS: [(i16, i16); 3] = [(0x380, 0x18), (0x500, 0x20), (0x700, 0x30)];
@@ -53,6 +55,7 @@ const EARLY: u8 = 10;
 const CLOUDS: [u8; 2] = [4, 3];
 const DUST_WAIT: u8 = 5;
 
+const FLAME_SHOUT: u16 = 0xA0;
 const FLAME: u16 = 0x50;
 const FLAMES: [Leap; 3] =
     [[0, 0, 0x500, 0x58], [0x320, 0x80, 0x680, 0x58], [0x5E0, 0x80, 0x800, 0x58]];
@@ -205,6 +208,7 @@ impl Fighter {
                 (self.velocity.1, self.deceleration.1) = (0, 0);
                 self.revised.own.is_other_dust = false;
                 self.revised.own.dust = DUST_WAIT;
+                self.say(world, orders::OWN | REKKA_SHOUT);
                 return self.show_entry(program, REKKA, self.revised.own.strength).map(drop);
             }
             1 => {
@@ -309,8 +313,10 @@ impl Fighter {
         (own.fists.phase, own.fists.motion.done) = (NextFist::Motion, 0);
         own.fists.done += 1;
         let variant = 3 * own.fists.done + own.strength;
+        let own_done = self.revised.own.fists.done;
         self.throw_fist();
-        world.sounds.push(orders::SWING + 2);
+        let shout = if own_done == 1 { REKKA_SHOUT } else { LAST_REKKA_SHOUT };
+        self.say(world, orders::OWN | shout);
         self.show_entry(world.program, REKKA, variant).map(drop)
     }
 
@@ -339,6 +345,7 @@ impl Fighter {
             0 => {
                 self.next_own_part();
                 self.take_leap(FLAMES[usize::from(strength)]);
+                self.say(world, orders::OWN | FLAME_SHOUT);
                 self.show_entry(program, FLAME, strength).map(drop)
             }
             1 | 2 => {
@@ -398,7 +405,7 @@ impl Fighter {
                 if self.pose_mark() != 0 {
                     self.next_own_part();
                     self.forget_mark();
-                    world.sounds.push(orders::THROW);
+                    self.say(world, orders::THROW);
                 }
                 self.stay_with_opponent(world, opponent)
             }
@@ -412,7 +419,7 @@ impl Fighter {
                     }
                     SHOUT_MARK => {
                         self.forget_mark();
-                        world.sounds.push(orders::THROW);
+                        self.say(world, orders::THROW);
                         Ok(())
                     }
                     _ => {
@@ -456,7 +463,7 @@ impl Fighter {
                     self.next_own_part();
                     self.jump_with(HOP_LEAP);
                     self.forget_mark();
-                    world.sounds.push(orders::SWING + 1);
+                    self.say(world, orders::SWING + 1);
                 }
                 self.advance_pose(program)
             }
@@ -520,7 +527,7 @@ impl Fighter {
                     self.airborne = false;
                     self.pose.flags &= 0xFF;
                     self.stop_moving();
-                    world.sounds.push(orders::SWING + 2);
+                    self.say(world, orders::SWING + 2);
                     return self.next_own_pose(world);
                 }
                 Ok(())

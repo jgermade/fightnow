@@ -316,7 +316,7 @@ impl Fighter {
     }
 
     fn swing_with_strength(&self, world: &mut World, strength: u8) {
-        world.sounds.push(orders::SWING + u16::from(strength));
+        self.say(world, orders::SWING + u16::from(strength));
     }
 
     /// Chooses an attack standing.
@@ -404,7 +404,7 @@ impl Fighter {
             }
         }
         if let Some(sound) = sound {
-            world.sounds.push(sound);
+            self.say(world, sound);
         }
         self.start_attack(Attack::Standing);
         Ok(true)

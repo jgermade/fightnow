@@ -38,7 +38,7 @@ impl Fighter {
             self.start_button(world, (kind == Attack::Crouching).into(), button)
         } else if asked.kind == 0 {
             if blanka {
-                world.sounds.push(ELECTRICITY_START);
+                self.say(world, ELECTRICITY_START);
             }
             self.numbered.timer = asked.steps;
             self.start_move(world.program, self.kit().rapid[strength])

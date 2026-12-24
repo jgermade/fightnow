@@ -3,12 +3,18 @@
 
 pub mod oki;
 pub mod orders;
+pub mod qsound;
+pub mod second;
 pub mod track;
+pub mod voices;
 pub mod ym2151;
 pub mod z80;
 
-use alloc::{sync::Arc, vec::Vec};
+use crate::rom::RomSet;
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use oki::Oki;
+use orders::{Asking, Queue};
+use second::SecondBoard;
 use track::{Player, Track};
 use ym2151::{SAMPLE_CLOCKS, Ym2151};
 use z80::{Bus, Z80};
@@ -167,12 +173,7 @@ impl Board {
     /// last instruction.
     pub fn run_until(&mut self, time: u64) {
         while self.machine.time < time {
-            // Without a program there are only the tracks of the mods.
-            let clocks = if self.machine.program.is_empty() {
-                SAMPLE_CLOCKS
-            } else {
-                self.processor.step(&mut self.machine, self.interrupt)
-            };
+            let clocks = self.processor.step(&mut self.machine, self.interrupt);
             // Here the chips see each instruction when it starts, but it reaches them near its
             // end. So their interrupt also has to come an instruction later.
             self.interrupt = self.machine.ym.interrupts();
@@ -199,6 +200,79 @@ impl Board {
     /// The samples since the last call, [`SAMPLE_RATE`] per second.
     pub fn take_samples(&mut self) -> Vec<i16> {
         core::mem::take(&mut self.samples)
+    }
+}
+
+/// How the samples of a game are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    /// How many there are per second and channel, almost.
+    pub rate: u32,
+    /// With two of them, there is one sample for the left and one for the right by turns.
+    pub channels: u32,
+}
+
+/// The sound of a game: its board, and what waits to be asked for.
+#[derive(Debug, Clone)]
+pub(crate) enum Sound {
+    First(Box<Board>, Queue),
+    /// That of *Super Street Fighter II*.
+    Second(Box<SecondBoard>),
+}
+
+impl Sound {
+    pub fn new(rom: &RomSet) -> Self {
+        if rom.program.is_super() {
+            let tables = qsound::Tables::new();
+            return Self::Second(SecondBoard::new(&rom.sound_program, &rom.samples, tables).into());
+        }
+        let mut board = Board::new(&rom.sound_program, &rom.samples);
+        board.set_tracks(rom.tracks.clone());
+        Self::First(board.into(), Queue::default())
+    }
+
+    pub fn format(&self) -> Format {
+        match self {
+            Self::First(..) => Format { rate: SAMPLE_RATE, channels: 1 },
+            Self::Second(_) => Format { rate: second::SAMPLE_RATE, channels: 2 },
+        }
+    }
+
+    /// Asks for something, that sounds when what was asked for before is done.
+    pub fn ask(&mut self, asked: impl Into<Asking>) {
+        let asked = asked.into();
+        match self {
+            Self::First(_, queue) => queue.push(asked.order),
+            Self::Second(board) => {
+                if let Some(order) = voices::orders(asked) {
+                    board.send(order);
+                }
+            }
+        }
+    }
+
+    /// The board gets something of what was asked for.
+    pub fn send(&mut self) {
+        if let Self::First(board, queue) = self
+            && let Some((order, fade)) = queue.pop()
+        {
+            board.send(order, fade);
+        }
+    }
+
+    /// Goes on for a frame of the game.
+    pub fn frame(&mut self) {
+        match self {
+            Self::First(board, _) => board.frame(),
+            Self::Second(board) => board.frame(),
+        }
+    }
+
+    pub fn take_samples(&mut self) -> Vec<i16> {
+        match self {
+            Self::First(board, _) => board.take_samples(),
+            Self::Second(board) => board.take_samples(),
+        }
     }
 }
 

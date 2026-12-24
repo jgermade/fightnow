@@ -12,6 +12,7 @@ use crate::{
     palette::{self, decode_color},
     rng::Rng,
     rom::{Program, Table},
+    sound::orders,
     sprite::{Placement, Sprite},
     video::Object,
 };
@@ -43,7 +44,7 @@ const LETTER: usize = 2;
 const SUPER_LETTER: usize = 3;
 const READING: u8 = 180;
 const QUOTE_MUSIC: u16 = 0x10;
-const SUPER_QUOTE_MUSIC: u16 = 0x36;
+const SUPER_QUOTE_MUSIC: u16 = orders::OWN | 0x36;
 
 /// The face of who can go on: the pictures that it changes between (`0x158EE`), that of when they do
 /// (`0x158CC`), where it is, and the frames of each picture by the seconds that are left (`0x1587C`).
@@ -127,7 +128,7 @@ const SECONDS: u8 = 9;
 const SECOND: u8 = 0x50;
 const CAN_HURRY: u8 = 7;
 const CONTINUE_MUSIC: u16 = 0x11;
-const SUPER_CONTINUE_MUSIC: u16 = 0x37;
+const SUPER_CONTINUE_MUSIC: u16 = orders::OWN | 0x37;
 const TICK: u16 = 0x23;
 /// What is heard when somebody goes on, by character (`0x8526`).
 const READY_VOICES: Table = Table(0x8526);
@@ -151,9 +152,23 @@ const WHITE: [u8; 3] = [255; 3];
 const GAME_OVER: u32 = 0x15;
 const OVER_WAIT: u8 = 150;
 const OVER_MUSIC: u16 = 0x13;
+const SUPER_OVER_MUSIC: u16 = orders::OWN | 0x39;
 const CHUN_LI: u8 = 5;
 /// The shout of the end: that of Chun-Li, and that of the others.
 const SHOUTS: [u16; 2] = [0x45, 0x43];
+/// The voices of *Super Street Fighter II*: of who goes on, and of who does not.
+const SUPER_READY_VOICES: Table = Table::encrypted(0xC87E);
+const SUPER_SHOUTS: Table = Table::encrypted(0xC83E);
+
+/// The voice that says the seconds. In *Super Street Fighter II* there is none for the last one.
+fn count(program: &Program, seconds: u8) -> Result<Option<u16>, DataError> {
+    let voice = word(program, program.at(VOICES) + 2 * u32::from(seconds))?;
+    Ok(match program.is_super() {
+        true if voice == 0 => None,
+        true => Some(orders::COUNT | voice),
+        false => Some(voice),
+    })
+}
 /// How much a color goes to the gray, by its distance to it (`0x7D28A`), and how often.
 const FADES: Table = Table(0x7_D28A);
 const FADE_FRAMES: u8 = 8;
@@ -447,11 +462,13 @@ impl Continue {
         match &mut self.phase {
             Phase::Counting(seconds, left) => {
                 if self.frames == 1 {
-                    sounds.push(word(program, program.at(VOICES) + 2 * u32::from(*seconds))?);
+                    sounds.extend(count(program, *seconds)?);
                 }
                 if pressed & input::START != 0 {
-                    let address = program.at(READY_VOICES) + 2 * u32::from(self.who.character);
-                    sounds.push(word(program, address)?);
+                    let voices = if program.is_super() { SUPER_READY_VOICES } else { READY_VOICES };
+                    let address = program.at(voices) + 2 * u32::from(self.who.character);
+                    let mark = if program.is_super() { orders::ALOUD } else { 0 };
+                    sounds.push(mark | word(program, address)?);
                     self.phase = Phase::Ready(READY_WAIT);
                     if program.is_super() {
                         let (_, moving) = SUPER_DETAILS[usize::from(self.who.character)];
@@ -467,7 +484,13 @@ impl Continue {
                 *left -= 1;
                 if *left == 0 {
                     if *seconds == 0 {
-                        sounds.push(SHOUTS[usize::from(self.who.character != CHUN_LI)]);
+                        sounds.push(if program.is_super() {
+                            let address = program.at(SUPER_SHOUTS);
+                            let address = address + 2 * u32::from(self.who.character);
+                            orders::ALOUD | word(program, address)?
+                        } else {
+                            SHOUTS[usize::from(self.who.character != CHUN_LI)]
+                        });
                         self.phase = Phase::Flash(FLASH);
                         if program.is_super() {
                             self.colors.hide();
@@ -475,8 +498,10 @@ impl Continue {
                         return Ok(None);
                     }
                     (*seconds, *left) = (*seconds - 1, SECOND);
-                    sounds.push(TICK);
-                    sounds.push(word(program, program.at(VOICES) + 2 * u32::from(*seconds))?);
+                    if !program.is_super() {
+                        sounds.push(TICK);
+                    }
+                    sounds.extend(count(program, *seconds)?);
                     self.digit = Moving::of(program, program.at(DIGITS), *seconds)?;
                 }
                 let seconds = *seconds;
@@ -503,7 +528,7 @@ impl Continue {
                 *left -= 1;
                 if *left == 0 {
                     self.phase = Phase::Over(OVER_WAIT);
-                    sounds.push(OVER_MUSIC);
+                    sounds.push(if program.is_super() { SUPER_OVER_MUSIC } else { OVER_MUSIC });
                 }
             }
             Phase::Over(left) => {

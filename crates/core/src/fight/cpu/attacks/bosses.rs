@@ -110,13 +110,13 @@ impl Fighter {
             let strength = usize::from(self.strength);
             let (action, variant) = match (asked.is_special, asked.kind, kind) {
                 (true, UPPERCUT_KIND, _) => {
-                    world.sounds.push(SHOUT);
+                    self.say(world, SHOUT);
                     self.boss.timer = 1;
                     self.boss.speed = UPPERCUT_SPEEDS[strength];
                     (UPPERCUT, self.strength)
                 }
                 (true, KNEE_KIND, _) => {
-                    world.sounds.push(SHOUT);
+                    self.say(world, SHOUT);
                     let (ahead, up) = KNEE_SPEEDS[strength];
                     self.velocity = (self.towards(ahead), up);
                     self.deceleration = (0, KNEE_GRAVITY);
@@ -155,7 +155,7 @@ impl Fighter {
                 (self.boss.phase, self.boss.timer) = (2, TIGER_STEPS);
                 if world.projectiles.of(self.player).is_none() {
                     world.projectiles.shoot(self, Shot::Tiger { low: self.kick }, self.strength);
-                    world.sounds.push(SHOUT);
+                    self.say(world, SHOUT);
                 }
             }
         } else {
@@ -194,7 +194,7 @@ impl Fighter {
                 if self.touches_ground() {
                     self.boss.phase = 6;
                     self.airborne = false;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 } else if self.pose_mark() != 0 {
                     return Ok(());
                 }
@@ -214,7 +214,7 @@ impl Fighter {
     fn show_boss_jump(&mut self, world: &mut World, sounds: [u16; 3]) -> Result<(), DataError> {
         self.strength = self.cpu.plan.attack.strength / 2;
         self.variant = self.strength + if self.velocity.0 != 0 { 3 } else { 0 };
-        world.sounds.push(orders::SWING + sounds[usize::from(self.strength)]);
+        self.say(world, orders::SWING + sounds[usize::from(self.strength)]);
         Ok(())
     }
 
@@ -274,7 +274,7 @@ impl Fighter {
             return self.start_new_rush(world, asked.kind == 4);
         } else if kind == Attack::Crouching {
             self.variant = strength + u8::from(self.kick && strength == 2);
-            world.sounds.push(orders::SWING + u16::from(strength));
+            self.say(world, orders::SWING + u16::from(strength));
             // There is only one table for both.
             const LOW: u16 = 0x44;
             self.show_entry(program, LOW, self.variant)?;
@@ -300,7 +300,7 @@ impl Fighter {
             }
         };
         if let Some(sound) = sound {
-            world.sounds.push(orders::SWING + u16::from(sound));
+            self.say(world, orders::SWING + u16::from(sound));
         }
         const PUNCH: u16 = 0x40;
         const KICK: u16 = 0x42;
@@ -401,7 +401,7 @@ impl Fighter {
                 self.boss.phase = 4;
                 self.velocity = (self.towards(TURN_SPEED.0), 0);
                 self.deceleration = (self.towards(TURN_SPEED.1), 0);
-                world.sounds.push(orders::SWING + 2);
+                self.say(world, orders::SWING + 2);
             }
             _ if self.animation_ended() => return self.end_special(world, opponent),
             _ => {

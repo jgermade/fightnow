@@ -380,7 +380,7 @@ impl Fighter {
         let entry = program.bytes::<4>(address).ok_or(DataError { address })?;
         let [distance, sound, close, far] = entry;
         let near = world.distance as u16 <= distance as i8 as u16;
-        world.sounds.push(orders::SWING + u16::from(sound) - 1);
+        self.say(world, orders::SWING + u16::from(sound) - 1);
         self.start_move(program, if near { close } else { far }.into())
     }
 
@@ -582,7 +582,7 @@ impl Fighter {
         self.hitstop = HOLD_PAUSE;
         let at = (self.pixel_x() + x, self.pixel_y() + y);
         world.effects.push(Effect::spark(spark, self.player.into(), at, opponent.faces_right));
-        world.sounds.push(sound);
+        self.say(world, sound);
         let again = core::mem::replace(&mut self.numbered.has_hurt, true);
         if world.outcome.is_none() && !world.is_show {
             let entry = damage[usize::from(again)];

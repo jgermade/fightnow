@@ -8,7 +8,7 @@ use crate::{
     DataError,
     rng::Rng,
     rom::{Program, Table},
-    sound::orders::Asked,
+    sound::orders::{self, Asked},
     stage::Animation,
 };
 use alloc::vec::Vec;
@@ -22,6 +22,9 @@ const TRUMPETING: Table = Table(0xD976);
 const CHEERING: Table = Table(0xDA2E);
 const TRUMPET_STEPS: u8 = 0x70;
 const TRUMPET: u16 = 0x39;
+/// In *Super Street Fighter II* (`0x242A0` there), and that of the winner.
+const SUPER_TRUMPETS: [u16; 4] = [0x135, 0x135, 0x134, 0x134];
+const SUPER_CHEER: u16 = 0x5F;
 /// Steps until the next one trumpets, one of 8 at random (`0xD7FC`).
 const TRUMPET_WAITS: Table = Table(0xD7FC);
 /// The place in memory of who chooses it, the first of the list of the stage.
@@ -137,19 +140,27 @@ impl Elephants {
                         self.noted[i] = animation.flags(program)? as u8 != 0;
                     }
                     if core::mem::take(&mut self.noted[i]) && SOUNDS >> (rng.next() % 16) & 1 != 0 {
-                        sounds.push(TRUMPET);
+                        let side = if i.is_multiple_of(2) { 0 } else { orders::AT_RIGHT };
+                        sounds.push(orders::OWN | side | SUPER_TRUMPETS[i]);
                     }
                 }
             }
             Phase::Told => {
                 self.phases[i] = Phase::Cheering;
                 *animation = Animation::entry(program, program.at(CHEERING), i as u8)?;
-                if i == 0 {
+                if i == 0 && !program.is_super() {
                     sounds.push(TRUMPET);
                 }
             }
             Phase::Cheering => {
                 animation.step(program)?;
+                if program.is_super()
+                    && i == 0
+                    && animation.changed
+                    && animation.flags(program)? as u8 != 0
+                {
+                    sounds.push(orders::OWN | orders::AT_CENTER | SUPER_CHEER);
+                }
                 if i == 0 {
                     let flags = animation.flags(program)?;
                     self.performers[i].sky_y = Some(match flags >> 8 & 1 {
@@ -267,11 +278,11 @@ mod tests {
         for _ in 0..4 {
             assert_eq!(step(&mut elephants, false), (0, vec![]));
         }
-        assert_eq!(step(&mut elephants, false), (1, vec![TRUMPET]));
+        assert_eq!(step(&mut elephants, false), (1, vec![TRUMPET.into()]));
         let waiting = Elephants { keeper: Keeper::Waiting(9), ..elephants };
         let mut elephants = waiting;
         // They do not cheer until it ends.
-        let quiet = (0..200).position(|_| step(&mut elephants, true).1 == [TRUMPET]);
+        let quiet = (0..200).position(|_| step(&mut elephants, true).1 == [TRUMPET.into()]);
         assert_eq!(quiet, Some(usize::from(TRUMPET_STEPS) + 1));
         assert!(elephants.performers.iter().all(|one| one.animation.pose == CHEERING.0 + 8));
         // The first one moves the first layer.

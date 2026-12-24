@@ -211,11 +211,21 @@ if os.getenv("FN_SOUND") == "1" then
     sound:write(string.format("%d.%09d,%s,%x,%02x\n", now.seconds * 1000000 + now.attoseconds // 1000000000000,
       now.attoseconds // 1000 % 1000000000, kind, address, value))
   end
-  FN_SOUND_MAIN = mem:install_write_tap(0x800180, 0x80018F, "fn_sound_main", guarded(function(address, data)
-    write("main", address, data & 0xFF)
-  end))
-  FN_SOUND_BOARD = machine.devices[":audiocpu"].spaces["program"]:install_write_tap(0xF000, 0xF006, "fn_sound_board",
-    guarded(function(address, data) write("board", address, data) end))
+  local board = machine.devices[":audiocpu"].spaces["program"]
+  if super then
+    -- The game shares a memory of bytes with the board, and what it reads is not needed.
+    FN_SOUND_MAIN = mem:install_write_tap(0x618000, 0x619FFF, "fn_sound_main", guarded(function(address, data, mask)
+      if mask & 0xFF ~= 0 then write("main", 0xC000 + (address - 0x618000) // 2, data & 0xFF) end
+    end))
+    FN_SOUND_BOARD = board:install_write_tap(0xD000, 0xD003, "fn_sound_board",
+      guarded(function(address, data) write("board", address, data) end))
+  else
+    FN_SOUND_MAIN = mem:install_write_tap(0x800180, 0x80018F, "fn_sound_main", guarded(function(address, data)
+      write("main", address, data & 0xFF)
+    end))
+    FN_SOUND_BOARD = machine.devices[":audiocpu"].spaces["program"]:install_write_tap(0xF000, 0xF006, "fn_sound_board",
+      guarded(function(address, data) write("board", address, data) end))
+  end
 end
 
 local function game_mode()
@@ -226,6 +236,19 @@ end
 -- the code at 0x62A4, and the board gets one order every frame. After each order goes 0xFF.
 local asked = {}
 local function watch_orders()
+  if super then
+    -- Here each order has three numbers of 32 bits, in another queue. With them goes the object that asks.
+    local state, order = machine.devices[":maincpu"].state, {}
+    FN_ORDERS_TAP = mem:install_write_tap(0xFF0A76, 0xFF1A75, "fn_orders", guarded(function(address, data)
+      local place = (address - 0xFF0A76) % 16
+      if place > 10 or state["CURPC"].value < 0x7672 or state["CURPC"].value > 0x7692 then return end
+      order[place // 2 + 1] = data
+      if place < 10 then return end
+      asked[#asked + 1] = string.format("%04x%04x.%04x%04x.%04x%04x@%x", order[1], order[2], order[3], order[4],
+        order[5], order[6], state["A6"].value & 0xFFFFFF)
+    end))
+    return
+  end
   local pc = machine.devices[":maincpu"].state["CURPC"]
   FN_ORDERS_TAP = mem:install_write_tap(ram(0xFF81A2), ram(0xFF8221), "fn_orders", guarded(function(_, data)
     if pc.value == code(0x62AC, 0x634A) and data ~= 0xFF then asked[#asked + 1] = string.format("%x", data) end

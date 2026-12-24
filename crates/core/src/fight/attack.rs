@@ -157,7 +157,7 @@ impl Fighter {
     pub(super) fn show_jump_attack(&mut self, world: &mut World) -> Result<(), DataError> {
         let action = if self.kick { Action::JumpKick } else { Action::JumpPunch };
         let variant = 2 * self.strength + u8::from(self.velocity.0 != 0);
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         self.show(world.program, action, variant)
     }
 
@@ -224,7 +224,7 @@ impl Fighter {
         }
         if !started {
             self.state = State::Attack { kind, started: true };
-            world.sounds.push(orders::SWING + u16::from(self.strength));
+            self.say(world, orders::SWING + u16::from(self.strength));
             self.show_attack(world, kind)?;
         } else if self.animation_ended() {
             match kind {
@@ -322,6 +322,7 @@ impl Fighter {
         (self.grip, opponent.grip) = (Grip::Holding, Grip::Held);
         self.tally.throw();
         opponent.attacking = false;
+        opponent.hushed = program.is_super();
         // The original keeps the dizziness for later, only to add no more to it.
         opponent.held_dizzy = core::mem::take(&mut opponent.dizzy);
         Ok(true)
@@ -390,7 +391,7 @@ impl Fighter {
                 self.special_velocity =
                     (if self.faces_right { -0x4_8000 } else { 0x4_8000 }, 0x2_0000);
             }
-            world.sounds.push(orders::THROW);
+            self.say(world, orders::THROW);
             return self.show(program, Action::Throw, self.kick.into());
         }
         match phase {
@@ -491,7 +492,7 @@ impl Fighter {
             (opponent.health, opponent.throw_damage) = (-1, 0);
             opponent.given_points += core::mem::take(&mut opponent.throw_points);
             opponent.lose_by_throw(world);
-            world.sounds.push(opponent.shout());
+            self.say(world, opponent.shout());
         }
         self.let_go(world, opponent, toss)
     }

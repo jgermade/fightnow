@@ -140,7 +140,7 @@ impl Game {
             next = self.advance_screen(inputs, &mut sounds)?;
         }
         self.arcade.iter_mut().for_each(|arcade| arcade.next = next);
-        sounds.into_iter().for_each(|order| self.orders.push(order));
+        sounds.into_iter().for_each(|order| self.sound.ask(order));
         Ok(true)
     }
 
@@ -274,7 +274,7 @@ impl Game {
             (self.fight.rng, self.fight.clock),
             arcade.has_lost,
         )?;
-        self.orders.push(ending.music());
+        self.sound.ask(ending.music());
         arcade.screen = Some(Screen::Ending(Box::new(ending)));
         self.ladder = None;
         (self.frames, self.ended) = (0, 0);
@@ -285,7 +285,7 @@ impl Game {
         (self.frames, self.ended) = (0, 0);
         // What is heard goes on until something else is asked for.
         if matches!(next, Next::Title | Next::Select(_)) {
-            orders::SILENCE.into_iter().for_each(|order| self.orders.push(order));
+            orders::SILENCE.into_iter().for_each(|order| self.sound.ask(order));
         }
         let Self { rom, fight, arcade, .. } = self;
         let (program, Some(arcade)) = (&rom.program, arcade) else { return Ok(()) };
@@ -323,7 +323,7 @@ impl Game {
         };
         arcade.screen = screen;
         match music {
-            Some(music) => self.orders.push(music),
+            Some(music) => self.sound.ask(music),
             None if next == Next::Fight => {
                 let record = self.hud.record();
                 self.enter(record)?;
@@ -388,7 +388,7 @@ impl Game {
                 let music = quote.music();
                 arcade.screen = Some(Screen::Quote(quote, winner));
                 (self.frames, self.ended) = (0, 0);
-                self.orders.push(music);
+                self.sound.ask(music);
                 Ok(())
             }
             None if is_lost_by_both && is_duel => {

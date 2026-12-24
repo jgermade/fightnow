@@ -241,7 +241,7 @@ impl Fighter {
                 );
                 self.deceleration = (0, 0x70);
                 self.faces_right = self.velocity.0 >= 0;
-                world.sounds.push(SHOUT);
+                self.say(world, SHOUT);
                 self.cpu.unhittable = UNHITTABLE;
                 return self.show_entry(program, DIVE, 4).map(drop);
             }

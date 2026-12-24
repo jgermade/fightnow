@@ -530,11 +530,11 @@ fn run() -> Result<(), Failure> {
 
     let mut app = App::new();
     // The game can be played without sound.
-    let speaker = sdl.audio().map_err(|e| e.to_string()).and_then(|audio| Speaker::new(&audio));
-    if let Err(error) = &speaker {
+    let mut audio = sdl.audio().map_err(|error| error.to_string());
+    if let Err(error) = &audio {
         app.menu.message = format!("There is no sound: {error}");
     }
-    let mut speaker = speaker.ok();
+    let mut speaker: Option<Speaker> = None;
     if let Some(path) = env::args_os().nth(1) {
         app.open(Path::new(&path));
     }
@@ -647,6 +647,18 @@ fn run() -> Result<(), Failure> {
         }
         if !app.paused && app.started != app.chosen() {
             app.restart();
+        }
+        // Each game sounds in its way.
+        if let (Ok(system), Some(game)) = (&audio, &app.game)
+            && speaker.as_ref().map(Speaker::format) != Some(game.sound_format())
+        {
+            match Speaker::new(system, game.sound_format()) {
+                Ok(one) => speaker = Some(one),
+                Err(error) => {
+                    app.menu.message = format!("There is no sound: {error}");
+                    (speaker, audio) = (None, Err(error));
+                }
+            }
         }
         while pending >= frame {
             pending -= frame;

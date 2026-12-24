@@ -177,7 +177,7 @@
   <h1 class="name">fightnow</h1>
   <p id="intro">Play <em>Street Fighter II</em> in your browser. The game needs your own copy of the arcade
     ROM set: <em>The World Warrior</em> (<code>sf2</code>), <em>Champion Edition</em> (<code>sf2ceea</code>) or
-    <em>Super Street Fighter II</em> (<code>ssf2r1</code>, still without its sound).</p>
+    <em>Super Street Fighter II</em> (<code>ssf2r1</code>).</p>
   <div class="actions">
     <button id="play" class="big" hidden>Play</button>
     <button id="choose" class="big">Choose the zip file</button>
@@ -712,15 +712,22 @@ volume.value = kept("volume", value => typeof value === "number", 100);
 volume.value ||= 100; // the page had other steps
 let speaker, gain;
 async function openSpeaker() {
-  if (speaker || !window.AudioWorkletNode) return; // it needs https, or this same machine
+  if (!window.AudioWorkletNode) return; // it needs https, or this same machine
+  const [rate, channels] = [core.sound_rate(), core.sound_channels()];
+  if (speaker?.channels === channels) return;
+  // Each game sounds in its way.
+  speaker?.close();
+  speaker = undefined;
   try {
-    speaker = new AudioContext({ sampleRate: core.sound_rate(), latencyHint: "interactive" });
-    await speaker.audioWorklet.addModule("sound.js");
-    const player = new AudioWorkletNode(speaker, "player",
-      { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { rate: core.sound_rate() } });
-    const level = gain = new GainNode(speaker, { gain: volume.value / 100 });
-    player.connect(level).connect(speaker.destination);
-    speaker.player = player.port;
+    const opened = speaker = new AudioContext({ sampleRate: rate, latencyHint: "interactive" });
+    opened.channels = channels;
+    await opened.audioWorklet.addModule("sound.js");
+    if (speaker !== opened) return;
+    const player = new AudioWorkletNode(opened, "player",
+      { numberOfInputs: 0, outputChannelCount: [channels], processorOptions: { rate, channels } });
+    const level = gain = new GainNode(opened, { gain: volume.value / 100 });
+    player.connect(level).connect(opened.destination);
+    opened.player = player.port;
   } catch (error) { console.warn("There is no sound:", error); }
 }
 function play() {
@@ -786,7 +793,6 @@ const NOTES = {
   players: () => alone() ? "Against the computer." : "One against the other.",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
   "add-mod": () => variant === 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
-  volume: () => variant === 2 ? "This game has no sound yet." : "",
 };
 function showNote() {
   const now = document.activeElement;
@@ -1207,7 +1213,6 @@ function useEdition() {
   setMatch();
 }
 function begin() {
-  openSpeaker();
   message.textContent = "";
   const start = () => guarded(() => {
     useMods();
@@ -1224,6 +1229,7 @@ function begin() {
     fail(modsFailed());
     return false;
   }
+  openSpeaker();
   useEdition();
   playing = chosenMatch();
   welcome.hidden = true;
@@ -1239,7 +1245,6 @@ function begin() {
 }
 async function openFile(file) {
   if (!file) return;
-  openSpeaker();
   const data = new Uint8Array(await file.arrayBuffer());
   upload(data);
   if (core.is_mod()) { addMod(data); return; }

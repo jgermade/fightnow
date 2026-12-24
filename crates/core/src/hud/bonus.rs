@@ -33,6 +33,8 @@ const PRIZE_WAIT: u8 = 0x29;
 /// Steps between the seconds that score, and the points of each one.
 const SECOND: u8 = 10;
 const SECOND_POINTS: u32 = 8;
+/// What is heard in *Super Street Fighter II* while the points are counted.
+const SUPER_NOISE: u16 = orders::OWN | orders::AT_CENTER | 0x45;
 /// What goes from the counter to the score, twice in each step.
 const PART: u32 = 100;
 
@@ -274,7 +276,8 @@ impl Bonus {
                     }
                 }
                 if clock.is_multiple_of(4) {
-                    fight.sounds.insert(orders::POINTS, early);
+                    let sound = if program.is_super() { SUPER_NOISE } else { orders::POINTS };
+                    fight.sounds.insert(sound, early);
                 }
                 task
             }

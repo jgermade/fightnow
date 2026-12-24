@@ -52,6 +52,15 @@ pub(super) fn wait(rng: &mut Rng, list: &[u16; 8]) -> u16 {
 }
 
 impl Scene {
+    /// The column of each owl that hoots now.
+    pub fn take_hoots(&mut self) -> [Option<i16>; 2] {
+        let Self::Castle(castle) = self else { return [None; 2] };
+        castle
+            .owls
+            .each_mut()
+            .map(|owl| core::mem::take(&mut owl.hoots).then_some((owl.at.0 >> 16) as i16))
+    }
+
     pub fn step(
         &mut self,
         program: &Program,
@@ -345,6 +354,7 @@ pub(super) struct Flyer {
     steps: i16,
     timer: u16,
     noted: u8,
+    hoots: bool,
     speed: (i16, i16),
     slowing: (i16, i16),
     at: (i32, i32),
@@ -397,6 +407,9 @@ enum FlyerPhase {
     Flying,
 }
 
+/// For which random numbers an owl hoots, one bit for each one.
+const HOOTS: u32 = 0xFF4B_3BDF;
+
 impl Flyer {
     const WAITS: [u16; 8] = [60, 120, 240, 30, 100, 140, 80, 180];
 
@@ -407,6 +420,7 @@ impl Flyer {
             steps: 0,
             timer: 0,
             noted: 0,
+            hoots: false,
             speed: (0, 0),
             slowing: (0, 0),
             at: (i32::from(kind.at.0) << 16, i32::from(kind.at.1) << 16),
@@ -446,6 +460,7 @@ impl Flyer {
             }
             FlyerPhase::Still if self.kind.is_owl => {
                 if cheering {
+                    self.hoots = true;
                     self.phase = FlyerPhase::Leaving;
                     self.actor.faces_right = self.kind.to_right;
                     return self.show(program, entry(program, others, 2)?);
@@ -457,10 +472,8 @@ impl Flyer {
                 if self.steps < 0 {
                     self.phase = FlyerPhase::Moving;
                     let other = rng.next() % 2;
-                    if other != 0 {
-                        // It may hoot.
-                        rng.next();
-                    }
+                    // It may hoot (`0x4C4A6`).
+                    self.hoots = other != 0 && HOOTS >> (rng.next() % 32) & 1 != 0;
                     self.show(program, entry(program, others, other)?)?;
                 }
             }

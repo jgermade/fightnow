@@ -53,6 +53,12 @@ const LAST_PUNCH: u8 = 12;
 
 const MAX_OUT_ACTION: u16 = 0x52;
 const MAX_OUT_STEPS: u8 = 37;
+const KICKS_SHOUT: u16 = 0x1BC;
+const KICK_SHOUT: u16 = 0x1BE;
+const GUN_SHOUT: u16 = 0x1B8;
+const LAST_SHOUT: u16 = 0x1BA;
+const MAX_OUT_SHOUT: u16 = 0x1C2;
+const THROW_SHOUT: u16 = 0x1B2;
 const SLIDE: (i16, i16) = (0x700, 0x80);
 /// Part of that of the computer.
 const SHOWS_SLIDE: u8 = 3;
@@ -91,13 +97,16 @@ impl Fighter {
             0 => {
                 self.next_own_part();
                 self.jump_with(FIRST_KICKS[usize::from(strength)]);
+                if strength > 0 {
+                    self.say(world, orders::OWN | KICKS_SHOUT);
+                }
                 return self.show_entry(program, DREAD, strength).map(drop);
             }
             phase @ (1 | 3) => {
                 self.move_in_air();
                 if self.lands_on_floor() {
                     self.revised.own.phase = if phase == 1 { 2 } else { 5 };
-                    world.sounds.push(orders::SWING + 1);
+                    self.say(world, orders::OWN | KICK_SHOUT);
                     self.airborne = false;
                     self.timer = 1;
                 } else if self.pose_mark() >= 0x80 {
@@ -163,7 +172,7 @@ impl Fighter {
         if !self.animation_ended() {
             return Ok(());
         }
-        world.sounds.push(orders::SWING + 1);
+        self.say(world, orders::OWN | GUN_SHOUT);
         let upper = &mut self.revised.own.upper;
         upper.repeats -= 1;
         if upper.repeats > 0 {
@@ -186,7 +195,7 @@ impl Fighter {
     /// It starts in the pose that goes on with this one.
     fn throw_last_punch(&mut self, world: &mut World) -> Result<(), DataError> {
         self.next_own_part();
-        world.sounds.push(orders::SWING + 2);
+        self.say(world, orders::OWN | LAST_SHOUT);
         let pose = u32::from(self.pose_mark()) / 2;
         self.show_entry_from(world.program, GUN, LAST_PUNCH, pose * crate::animation::POSE_SIZE)
     }
@@ -203,6 +212,7 @@ impl Fighter {
                 if self.revised.own.phase == 0 {
                     self.next_own_part();
                     self.show_entry(program, MAX_OUT_ACTION, 0)?;
+                    self.say(world, orders::OWN | orders::ASIDE | MAX_OUT_SHOUT);
                 }
                 self.advance_pose(program)?;
                 if self.pose_mark() == 0 {
@@ -210,7 +220,7 @@ impl Fighter {
                 }
                 self.next_own_part();
                 world.projectiles.shoot(self, Shot::MaxOut, self.revised.own.strength);
-                world.sounds.push(orders::FIREBALL);
+                self.say(world, orders::FIREBALL);
                 self.revised.own.timer = MAX_OUT_STEPS;
             }
             _ => {
@@ -233,11 +243,15 @@ impl Fighter {
         match self.revised.own.phase {
             0 if self.cpu.plays => {
                 // The computer only makes the sound, and shows it in the next step.
+                self.say(world, orders::SLIDE);
                 self.revised.own.phase = SHOWS_SLIDE;
                 Ok(())
             }
             0 | SHOWS_SLIDE => {
                 self.revised.own.phase = 1;
+                if !self.cpu.plays {
+                    self.say(world, orders::SLIDE);
+                }
                 let (speed, brake) = SLIDE;
                 self.velocity.0 = self.towards(speed);
                 self.deceleration.0 = self.towards(brake);
@@ -287,7 +301,7 @@ impl Fighter {
                 }
                 self.next_own_part();
                 self.set_pixel_y(Self::GROUND);
-                world.sounds.push(orders::THROW);
+                self.say(world, orders::OWN | THROW_SHOUT);
                 Ok(())
             }
             1 | 2 if self.kick || self.revised.own.phase == 1 => {
@@ -295,6 +309,9 @@ impl Fighter {
                     return self.advance_pose(program);
                 }
                 self.next_own_part();
+                if !self.kick {
+                    self.say(world, orders::OWN | THROW_SHOUT);
+                }
                 self.release(world, opponent, !self.faces_right, THROW_DAMAGE, Toss::Normal)
             }
             _ => {

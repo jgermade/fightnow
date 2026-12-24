@@ -28,6 +28,18 @@ use crate::{
     sound::orders,
 };
 
+/// Of Sagat: in the uppercut, and in the knee.
+const UPPERCUT_SHOUT: u16 = 0x91;
+const KNEE_SHOUT: u16 = 0x77;
+const KNEE_SOUND: u16 = 0x18B;
+/// Of Vega: when he leaves the wall, and when he falls with who he holds.
+const DIVE_SHOUT: u16 = 0x75;
+const SLAM_SHOUT: u16 = 0x8C;
+/// What Balrog shouts when he runs, how he counts the levels of his turn, and what he says in the last one.
+const RUSH_SHOUT: u16 = 0x8A;
+const COUNT: u16 = 0x1E9;
+const FINAL_COUNT: u16 = 0xBE;
+const LAST_LEVEL: u8 = 7;
 const CHARGE: u8 = 60;
 /// The computer has just shown a slide of Vega, and shows it again.
 const SHOWS_AGAIN: u8 = 0xFF;
@@ -289,6 +301,7 @@ impl Fighter {
         if !started && self.cpu.plays {
             // It shows it twice (`0x88FEA`).
             self.boss.phase = SHOWS_AGAIN;
+            self.say(world, orders::SLIDE);
             return self.show_entry(world.program, SLIDE, self.variant).map(drop);
         }
         let again = self.boss.phase == SHOWS_AGAIN;
@@ -299,6 +312,7 @@ impl Fighter {
             let (speed, brake) = SLIDE_SPEED;
             self.velocity = (self.towards(speed), 0);
             self.deceleration = (self.towards(brake), 0);
+            self.say(world, orders::SLIDE);
             return self.show_entry(world.program, SLIDE, self.variant).map(drop);
         }
         match self.boss.phase {
@@ -343,7 +357,7 @@ impl Fighter {
                     }
                     self.airborne = false;
                     self.show_entry(program, THROW_ACTION, 1)?;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 self.boss.phase = 2;
                 return self.release(world, opponent, self.faces_right, THROW_DAMAGE, Toss::Far);
@@ -463,7 +477,8 @@ impl Fighter {
             self.deceleration = (0, 0);
             self.boss.start = self.pixel_x();
             self.restart_dust();
-            world.sounds.push(orders::SWING + 2);
+            self.say(world, orders::SWING + 2);
+            self.say(world, orders::OWN | orders::ASIDE | RUSH_SHOUT);
             self.show_entry(world.program, RUSHES[usize::from(uppercut)], self.strength)?;
             self.move_in_air();
             return Ok(());
@@ -545,7 +560,7 @@ impl Fighter {
         self.move_in_air();
         if self.touches_ground() {
             self.airborne = false;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             self.next_boss_part(world)?;
         }
         Ok(())
@@ -565,6 +580,9 @@ impl Fighter {
             let address = program.at(TURN_WAITS) + u32::from(world.rng.next() % 32);
             self.boss.timer = program.u8(address).ok_or(DataError { address })?;
             self.show_entry(program, TURN, level)?;
+            // He says the number (`0x7C5C0`).
+            let count = if level == LAST_LEVEL { FINAL_COUNT } else { COUNT + u16::from(level) };
+            self.say(world, orders::OWN | count);
         } else if self.boss.phase == 1 {
             if self.animation_ended() {
                 return self.end_revised(world, opponent);
@@ -584,7 +602,7 @@ impl Fighter {
             self.boss.phase = 1;
             self.velocity = (self.towards(0x800 + 0x100 * i16::from(level)), 0);
             self.deceleration = (self.towards(TURN_BRAKE), 0);
-            world.sounds.push(orders::SWING + 2);
+            self.say(world, orders::SWING + 2);
         }
         self.advance_pose(program)
     }
@@ -603,7 +621,7 @@ impl Fighter {
                 (self.boss.phase, self.boss.timer) = (1, TIGER_STEPS);
                 if world.projectiles.of(self.player).is_none() {
                     world.projectiles.shoot(self, Shot::Tiger { low: self.kick }, self.strength);
-                    world.sounds.push(SHOUT);
+                    self.say(world, SHOUT);
                 }
             }
         } else {
@@ -623,7 +641,7 @@ impl Fighter {
         starts: bool,
     ) -> Result<(), DataError> {
         if starts {
-            world.sounds.push(SHOUT);
+            self.say(world, orders::OWN | UPPERCUT_SHOUT);
             self.take_leap(UPPERCUTS[usize::from(self.strength)]);
             return self.show_entry(world.program, UPPERCUT, self.strength).map(drop);
         }
@@ -657,7 +675,7 @@ impl Fighter {
         if self.velocity.1 < 0 && self.touches_ground() {
             self.boss.phase += 1;
             self.airborne = false;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             return self.advance_pose(world.program);
         }
         self.advance_unmarked(world)
@@ -674,7 +692,8 @@ impl Fighter {
         if starts {
             self.boss.step = 0;
             self.take_leap(KNEES[strength]);
-            world.sounds.push(SHOUT);
+            self.say(world, KNEE_SHOUT);
+            self.say(world, orders::OWN | orders::ASIDE | KNEE_SOUND);
             self.show_entry(world.program, KNEE, self.strength)?;
         }
         match self.boss.phase {
@@ -730,7 +749,7 @@ impl Fighter {
             0 => {
                 if self.boss.step == 0 {
                     self.boss.step = 1;
-                    world.sounds.push(CRUSHER_SHOUT);
+                    self.say(world, CRUSHER_SHOUT);
                 }
                 if !self.animation_ended() {
                     return self.advance_pose(program);
@@ -803,7 +822,7 @@ impl Fighter {
                     if !self.cpu.plays {
                         self.advance_pose(world.program)?;
                     }
-                    world.sounds.push(orders::SWING + 2);
+                    self.say(world, orders::SWING + 2);
                 }
                 self.advance_pose(world.program)
             }
@@ -1060,7 +1079,7 @@ impl Fighter {
             _ => {
                 self.advance_pose(program)?;
                 if self.animation_ended() {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return self.end_revised(world, opponent);
                 }
                 Ok(())
@@ -1121,7 +1140,7 @@ impl Fighter {
             0 => {
                 if self.pose_mark() == 0 {
                     self.boss.phase = 1;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 self.advance_pose(world.program)
             }
@@ -1129,7 +1148,7 @@ impl Fighter {
                 self.advance_unmarked(world)?;
                 self.move_in_air();
                 if self.touches_ground() {
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                     return self.next_boss_part(world);
                 }
                 Ok(())
@@ -1224,6 +1243,7 @@ impl Fighter {
                 );
                 self.deceleration = (0, 0x70);
                 self.faces_right = self.velocity.0 >= 0;
+                self.say(world, DIVE_SHOUT);
                 return self.show_entry(program, DIVE_ACTION, 1).map(drop);
             }
             1 if self.cpu.plays => {
@@ -1290,7 +1310,7 @@ impl Fighter {
         opponent: &Fighter,
     ) -> Result<(), DataError> {
         self.boss.step = 3;
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.faces_right = opponent.pixel_x() >= self.pixel_x();
         self.take_leap([-0x300, 0, 0x800, 0x200]);
         self.show_entry(world.program, DIVE_ACTION, 0).map(drop)
@@ -1340,6 +1360,7 @@ impl Fighter {
                 (self.boss.step, self.boss.timer) = (1, 8);
                 (self.velocity, self.deceleration) = ((-0x10, 0x600), (0, 0x80));
             }
+            self.say(world, orders::OWN | SLAM_SHOUT);
             return self.show_entry(program, DIVE_ACTION, 6).map(drop);
         } else if self.boss.step == 1 {
             self.boss.timer -= 1;
@@ -1406,7 +1427,7 @@ impl Fighter {
                 } else if world.buttons.pressed & input::PUNCHES != 0 {
                     self.boss.falls = true;
                     self.show_entry(program, SKY_ACTION, 1 + self.strength)?;
-                    world.sounds.push(orders::SWING + u16::from(self.strength));
+                    self.say(world, orders::SWING + u16::from(self.strength));
                 }
                 self.move_in_air();
                 let (leap, variant) = if self.boss.special {
@@ -1428,7 +1449,7 @@ impl Fighter {
                     self.boss.step = 3;
                     self.airborne = false;
                     self.show_entry(program, SKY_ACTION, 5)?;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
                 self.advance_pose(program)
             }

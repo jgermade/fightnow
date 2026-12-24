@@ -56,7 +56,7 @@ impl Fighter {
                 // The original does not choose a sound. It takes one from what it used last,
                 // which is the level.
                 if self.level > 0 {
-                    world.sounds.push(orders::SWING + u16::from(self.level) - 1);
+                    self.say(world, orders::SWING + u16::from(self.level) - 1);
                 }
                 self.start_move(world.program, HEADBUTT)?;
                 Ok(Some(Attack::Standing))
@@ -109,7 +109,7 @@ impl Fighter {
             }
         }
         if self.pose_mark() != 0 && self.timer == 1 {
-            world.sounds.push(orders::SWING + 1);
+            self.say(world, orders::SWING + 1);
         }
         self.advance_pose(program)?;
         if matches!(phase, 2 | 4) {
@@ -119,7 +119,7 @@ impl Fighter {
     }
 
     fn end_roll_cpu(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.land_from_attack(world, opponent)
     }
 
@@ -145,7 +145,7 @@ impl Fighter {
         self.numbered.sound_timer -= 1;
         if self.numbered.sound_timer == 0 {
             self.numbered.sound_timer = ELECTRICITY_SOUND_STEPS;
-            world.sounds.push(ELECTRICITY_SOUND);
+            self.say(world, ELECTRICITY_SOUND);
         }
         self.advance_pose(world.program)
     }

@@ -7,7 +7,6 @@ use fightnow_core::{
     mods::Mod,
     rom::{RomSet, Variant},
     smooth::{Smoother, Smoothing},
-    sound::SAMPLE_RATE,
 };
 use std::cell::RefCell;
 
@@ -246,10 +245,16 @@ pub extern "C" fn sound_length() -> usize {
     STATE.with_borrow(|state| state.sound.len())
 }
 
-/// Samples per second.
+/// Samples per second, or zero without a game.
 #[unsafe(no_mangle)]
 pub extern "C" fn sound_rate() -> u32 {
-    SAMPLE_RATE
+    STATE.with_borrow(|state| state.game.as_ref().map_or(0, |game| game.sound_format().rate))
+}
+
+/// How many speakers the samples are for. Each one has one of them by turns.
+#[unsafe(no_mangle)]
+pub extern "C" fn sound_channels() -> u32 {
+    STATE.with_borrow(|state| state.game.as_ref().map_or(0, |game| game.sound_format().channels))
 }
 
 /// Where the text of the last error is, in UTF-8.

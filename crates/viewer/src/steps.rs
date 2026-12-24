@@ -11,6 +11,7 @@ use fightnow_core::{
     rng::Rng,
     rom::Program,
     scene::Scene,
+    sound::{orders::Asking, voices},
     stage::{self, Stage},
     video::Object,
 };
@@ -520,6 +521,27 @@ fn bonus_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> 
     Ok((ours != expected).then(|| format!("bonus is {ours}, expected {expected}")))
 }
 
+/// What we ask the board of *Super Street Fighter II* for, and what the original asked for, written in the same
+/// way. The first sound of a pair is not there if it is not used, and neither is what does not count of the rest.
+fn own_sounds(asked: &[Asking], expected: &str) -> (Vec<String>, Vec<String>) {
+    let write = |[both, place, detail]: [u32; 3]| {
+        let pair = both >> 16 != 0x5555 && matches!(place >> 16, 0 | 3 | 4);
+        let both = if pair { both } else { both & 0xFFFF };
+        let detail = if place & 0xFF == 0 { 0 } else { detail & 0xFFFF };
+        format!("{both:x}.{place:x}.{detail:x}")
+    };
+    let ours = asked.iter().flat_map(|asked| voices::orders(*asked)).map(|order| {
+        let pair = |[a, b]: [u16; 2]| u32::from(a) << 16 | u32::from(b);
+        let place = [0, order.group, order.pan, order.kind];
+        write([pair(order.sounds), u32::from_be_bytes(place), pair(order.detail)])
+    });
+    let theirs = expected.split_whitespace().map(|order| {
+        let mut numbers = order.split(['.', '@']).map(|one| u32::from_str_radix(one, 16));
+        write(std::array::from_fn(|_| numbers.next().and_then(Result::ok).unwrap_or_default()))
+    });
+    (ours.collect(), theirs.collect())
+}
+
 /// Plays the rounds of a dump, each one until the winner has celebrated. Returns a summary, or
 /// the first step that is different.
 pub fn check(program: &Program, dump: &str) -> Result<String, String> {
@@ -538,6 +560,8 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let mut board = String::new();
     let mut steps = 0;
     let mut times = [0; DOING.len()];
+    // Sounds of *Super Street Fighter II* that are the same, those of the original, and ours.
+    let mut heard = (0, 0, 0);
     let (mut wins, mut rounds, mut late) = ([0; 2], 0_u8, 0);
     let (mut is_bonus, mut has_ended) = (false, false);
     for line in lines {
@@ -601,6 +625,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                     let mut found =
                         differences(program.is_champion(), program.is_super(), ours, &row)
                             .map_err(at)?;
+                    if program.is_super() {
+                        let asked = ours.take_asked();
+                        let (ours, theirs) = own_sounds(&asked, row.text("sounds").map_err(at)?);
+                        heard.0 += ours.iter().filter(|one| theirs.contains(one)).count();
+                        heard.1 += theirs.len();
+                        heard.2 += ours.len();
+                    }
                     let sounds: Vec<_> =
                         ours.take_sounds().iter().map(|order| format!("{order:x}")).collect();
                     let expected = row.text("sounds").map_err(at)?;
@@ -730,9 +761,13 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         .filter(|(times, _)| **times > 0)
         .map(|(times, name)| format!("{times} {name}"))
         .collect();
+    let sounds = match heard {
+        (_, 0, _) => String::new(),
+        (same, theirs, ours) => format!("; {same} sounds equal of {theirs}, we make {ours}"),
+    };
     Ok(format!(
         "{steps} steps equal in {rounds} rounds, {late} of them until the time ended (both players: \
-         {})",
+         {}){sounds}",
         done.join(", ")
     ))
 }

@@ -87,8 +87,8 @@ impl Fighter {
                 }
                 return Ok(());
             }
-            world.sounds.push(SPIN_SHOUT);
-            world.sounds.push(SPIN_SHOUT);
+            self.say(world, SPIN_SHOUT);
+            self.say(world, SPIN_SHOUT);
             return self.advance_spinning_kick(world, opponent);
         }
         if kind == Attack::Standing
@@ -101,7 +101,7 @@ impl Fighter {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::Hold), started: false };
             self.faces_right = asked.to_right;
             self.variant = 5 + self.strength;
-            world.sounds.push(THROW_SOUND);
+            self.say(world, THROW_SOUND);
             return self.show(program, Action::Punch, self.variant);
         }
         self.state = State::Attack { kind, started: true };
@@ -124,7 +124,7 @@ impl Fighter {
             }
         };
         self.variant = variant;
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         self.show(world.program, action, variant)
     }
 
@@ -143,7 +143,7 @@ impl Fighter {
             };
         }
         if self.animation_ended() {
-            world.sounds.push(THROW_SOUND);
+            self.say(world, THROW_SOUND);
         }
         if world.outcome.is_none() {
             self.chun_li.timer = self.chun_li.timer.wrapping_sub(1);
@@ -188,7 +188,7 @@ impl Fighter {
             self.numbered.has_hit = false;
             self.start_attack(Attack::Stomp);
         }
-        world.sounds.push(orders::SWING + u16::from(self.strength));
+        self.say(world, orders::SWING + u16::from(self.strength));
         self.show(program, action, variants[usize::from(self.strength)][moves])
     }
 
@@ -206,7 +206,7 @@ impl Fighter {
             self.state = state(phase);
             self.hitstop = AIR_THROW_PAUSE;
             self.faces_right = self.cpu.plan.attack.to_right;
-            world.sounds.push(THROW_SOUND);
+            self.say(world, THROW_SOUND);
             return self.show(program, Action::JumpPunch, 6);
         } else if phase == AirThrowPhase::Hold {
             self.move_in_air();

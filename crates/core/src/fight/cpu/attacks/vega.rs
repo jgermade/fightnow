@@ -150,7 +150,7 @@ impl Fighter {
         let asked = self.cpu.plan.attack;
         let button = usize::from(asked.strength / 2 + if asked.kind != 0 { 3 } else { 0 });
         let (sound, number) = NORMAL[group][button];
-        world.sounds.push(orders::SWING + sound);
+        self.say(world, orders::SWING + sound);
         self.start_vega_move(world.program, number)
     }
 
@@ -199,7 +199,7 @@ impl Fighter {
                 if self.pose_mark() == 0 {
                     self.boss.step = 2;
                     self.airborne = true;
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
             }
             2 => {
@@ -266,7 +266,7 @@ impl Fighter {
             (attack.near, attack.strength, attack.kind) = (true, 2, 0);
             self.show_vega(program, LOOK_FOR_THROW)?;
             self.faces_right = self.velocity.0 >= 0;
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
         }
         if self.boss.step == 4 {
             self.boss.timer -= 1;
@@ -330,7 +330,7 @@ impl Fighter {
             self.boss.step = 2;
             self.faces_right = self.cpu.plan.attack.to_right;
             self.opponent_at_right = !self.faces_right;
-            world.sounds.push(SLAM_SHOUT);
+            self.say(world, SLAM_SHOUT);
         }
         if self.boss.step == 2 {
             if self.pose_mark() != 0 {
@@ -463,7 +463,7 @@ impl Fighter {
             self.boss.step = 2;
             self.aim_dive(opponent);
             self.faces_right = self.velocity.0 >= 0;
-            world.sounds.push(SHOUT);
+            self.say(world, SHOUT);
             self.cpu.untouchable = true;
             return self.show_vega(program, CLAW_DIVE);
         }
@@ -516,7 +516,7 @@ impl Fighter {
                 return Ok(());
             }
             self.boss.step = 4;
-            world.sounds.push(ROLL_SOUND);
+            self.say(world, ROLL_SOUND);
         }
         match self.boss.step {
             4 => {
@@ -531,7 +531,7 @@ impl Fighter {
                 if self.touches_ground() {
                     self.boss.step = 8;
                     self.velocity.1 = 0;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             8 => {
@@ -545,7 +545,7 @@ impl Fighter {
             _ => {
                 self.boss.timer = self.boss.timer.wrapping_sub(1);
                 if self.boss.timer == 0 {
-                    world.sounds.push(ROLL_SOUND);
+                    self.say(world, ROLL_SOUND);
                 }
                 self.move_in_air();
                 if self.touches_ground() {

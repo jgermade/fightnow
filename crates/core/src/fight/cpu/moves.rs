@@ -89,7 +89,7 @@ impl Fighter {
         self.stop_attack();
         self.airborne = false;
         self.state = State::Jump(JumpPhase::Landing(LANDING));
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.show(world.program, Action::Land, 0)?;
         world.contact.separate_from(world.program, self, opponent)
     }
@@ -486,7 +486,7 @@ impl Fighter {
             self.airborne = false;
             self.stop_attack();
             self.cpu.plan.jumps = false;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             return self.show(world.program, Action::Land, 0);
         } else if falls
             && self.cpu.plan.jumps_on_wall

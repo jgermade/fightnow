@@ -60,7 +60,7 @@ impl Fighter {
             self.numbered.phase = 2;
             return self.show_move(world.program, SLAPS_END, 0);
         } else if self.pose.flags == SLAP_MARK && self.timer == 1 {
-            world.sounds.push(SLAP_SOUND);
+            self.say(world, SLAP_SOUND);
         }
         self.advance_pose(world.program)
     }
@@ -78,7 +78,7 @@ impl Fighter {
                     (self.numbered.phase, self.numbered.timer) = (2, HEADBUTT_STEPS);
                     self.velocity.1 = 0;
                     self.airborne = true;
-                    world.sounds.push(HEADBUTT_SOUND);
+                    self.say(world, HEADBUTT_SOUND);
                 }
             }
             2 => {
@@ -102,7 +102,7 @@ impl Fighter {
                 self.move_in_air();
                 if self.pose_mark() == 2 {
                     self.numbered.phase = 8;
-                    world.sounds.push(orders::LAND);
+                    self.say(world, orders::LAND);
                 }
             }
             _ => {

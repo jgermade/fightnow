@@ -25,7 +25,7 @@ use crate::{
     animation::Pose,
     rng::Rng,
     rom::{Program, Table},
-    sound::orders,
+    sound::orders::{self, Speaker},
 };
 
 /// Walking speeds: 16 bytes per character.
@@ -534,6 +534,8 @@ pub struct Fighter {
     pub(super) grip: Grip,
     /// They were dizzy when the opponent held them.
     pub(super) held_dizzy: bool,
+    /// Somebody has just held them, so they stop speaking.
+    pub(super) hushed: bool,
     /// The attack of Guile, as a variant of the action.
     pub(super) variant: u8,
     /// Steps since the attack of Guile started. It goes on if something else cuts it.
@@ -684,6 +686,7 @@ impl Fighter {
             close: false,
             grip: Grip::None,
             held_dizzy: false,
+            hushed: false,
             variant: 0,
             attack_steps: 0,
             special_strength: 0,
@@ -772,6 +775,22 @@ impl Fighter {
     /// How far it is moved by a hit that makes it shake.
     pub(crate) fn shaking(&self) -> i16 {
         self.shaking
+    }
+
+    /// Who makes the sounds of this one.
+    pub(super) fn speaker(&self, camera_x: i16) -> Speaker {
+        Speaker {
+            character: self.character.index,
+            is_second: self.player == 1,
+            faces_right: self.faces_right,
+            x: self.pixel_x() - camera_x,
+        }
+    }
+
+    /// Asks for a sound.
+    pub(super) fn say(&self, world: &mut World, order: u16) {
+        let speaker = self.speaker(world.camera_x);
+        world.sounds.push_from(speaker, order);
     }
 
     /// Horizontal position without the fraction.
@@ -1512,7 +1531,7 @@ impl Fighter {
         }
         self.attacking = false;
         self.airborne = false;
-        world.sounds.push(orders::LAND);
+        self.say(world, orders::LAND);
         self.state = State::Jump(JumpPhase::Landing(7));
         if self.start_waited(world, opponent)? {
             return Ok(());
@@ -1565,7 +1584,7 @@ impl Fighter {
             self.state = State::Jump(JumpPhase::Landing(7));
             self.airborne = false;
             self.attacking = false;
-            world.sounds.push(orders::LAND);
+            self.say(world, orders::LAND);
             self.show(world.program, Action::Land, 0)?;
             if world.program.is_super() && self.celebrate(world)? {
                 return Ok(());

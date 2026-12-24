@@ -13,7 +13,7 @@ use crate::{
     boxes::{AttackEffect, BoxKind, BoxTable, CollisionBox},
     rng::Rng,
     rom::{Program, Table},
-    sound::orders::Asked,
+    sound::orders::{self, Asked, Speaker},
 };
 
 /// Addresses of the velocities of each strength: 4 bytes to the right and 4 to the left.
@@ -270,6 +270,20 @@ impl Projectile {
         Ok(())
     }
 
+    /// The noise of each one in *Super Street Fighter II*.
+    fn sound(&self, owner: &Fighter) -> Option<u16> {
+        Some(match self.shot {
+            Shot::Fireball | Shot::Changing { .. } if owner.is_ken() => 0x183,
+            Shot::Fireball | Shot::Changing { .. } => 0x181,
+            Shot::Kikoken => 0x185,
+            Shot::SonicBoom => 0x187,
+            Shot::Fire => 0x189,
+            Shot::Tiger { .. } => 0x18B,
+            Shot::MaxOut => 0x18F,
+            Shot::Flame => return None,
+        })
+    }
+
     fn appear(&mut self, program: &Program, rng: &mut Rng) -> Result<(), DataError> {
         self.phase = Phase::Flying;
         self.on_screen = true;
@@ -503,7 +517,17 @@ impl Projectiles {
             let Some(mut one) = self.places[place].take() else { continue };
             one.visible = false;
             match one.phase {
-                Phase::New => one.appear(program, rng)?,
+                Phase::New => {
+                    one.appear(program, rng)?;
+                    let owner = &fighters[usize::from(one.owner)];
+                    if program.is_super()
+                        && let Some(sound) = one.sound(owner)
+                    {
+                        let speaker = owner.speaker(camera.x);
+                        let speaker = Speaker { faces_right: true, ..speaker };
+                        sounds.push_from(speaker, orders::OWN | orders::ASIDE | sound);
+                    }
+                }
                 Phase::Flying => {
                     let opponent = 1 - one.owner;
                     if odd == (place == 0) {
@@ -520,7 +544,9 @@ impl Projectiles {
                             one.hits(program, &mut fighters[usize::from(opponent)], rng)?
                     {
                         one.stop = Some(Stop::Hit);
-                        sounds.push(hit.sound);
+                        let x = one.pixel_x() - camera.x;
+                        let speaker = fighters[usize::from(one.owner)].speaker(camera.x);
+                        sounds.push_from(Speaker { x, ..speaker }, hit.sound);
                         effects.push_hit(hit);
                     }
                     if one.shot == Shot::Flame {
