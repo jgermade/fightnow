@@ -58,6 +58,21 @@ pub struct Character {
     pub(super) style: Style,
 }
 
+impl Character {
+    /// Where one of their poses is, by its action, the entry of it and its place there.
+    pub(crate) fn pose_at(
+        &self,
+        program: &Program,
+        (action, entry, place): (u16, u16, u16),
+    ) -> Result<u32, DataError> {
+        const POSE_BYTES: u32 = 24;
+        let missing = DataError { address: program.at(self.actions) + u32::from(action) };
+        let list = program.list(self.actions, action.into()).ok_or(missing)?;
+        let first = u32::from(word(program, list + 2 * u32::from(entry))?);
+        Ok(list + first + POSE_BYTES * u32::from(place))
+    }
+}
+
 /// How a character attacks. Everything else is data in the ROM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Style {

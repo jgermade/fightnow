@@ -1408,6 +1408,10 @@ pub struct Stage {
     risen: bool,
     /// Steps before the props are seen.
     hidden: u8,
+    /// The first layer is seen.
+    has_sky: bool,
+    /// Where the third layer always is.
+    fixed_far: Option<(i16, i16)>,
     far: (i16, i16),
     /// Height of the third layer if it does not go with the camera, with 16 fractional bits.
     far_height: i32,
@@ -1460,6 +1464,8 @@ impl Stage {
             cheering: false,
             number,
             cycles: Vec::new(),
+            has_sky: true,
+            fixed_far: None,
             flickers: Vec::new(),
             aurora: Vec::new(),
             aurora_turn: AURORA_START,
@@ -1524,6 +1530,21 @@ impl Stage {
         stage.cycles.clear();
         stage.flickers.clear();
         (stage.camera, stage.line_camera, stage.far) = (STILL_AT, STILL_AT.0, STILL_AT);
+        Ok(stage)
+    }
+
+    /// Without the first layer and the things in it, for the names of who made *Super Street Fighter II*. The third
+    /// layer does not go with the camera.
+    pub(crate) fn behind_names(
+        program: &Program,
+        number: u32,
+        camera: i16,
+        far: i16,
+    ) -> Result<Self, DataError> {
+        let mut stage = Self::new(program, number, false, camera)?;
+        stage.props.clear();
+        (stage.cage, stage.has_sky, stage.fixed_far) = (None, false, Some((far, 0)));
+        stage.far = (far, 0);
         Ok(stage)
     }
 
@@ -1994,7 +2015,7 @@ impl Stage {
             camera.1 - height
         };
         let far_x = if self.layout.far_is_still { self.far.0 } else { camera.0 + self.far_shift };
-        self.far = (far_x, far_y);
+        self.far = self.fixed_far.unwrap_or((far_x, far_y));
         self.load_columns();
     }
 
@@ -2293,6 +2314,9 @@ impl Stage {
 
     /// Heights are measured from different places in each layer (`0x1736`).
     fn layer_pixel(&self, graphics: &[u8], layer: usize, x: i32, y: usize) -> Option<Rgb> {
+        if layer == 0 && !self.has_sky {
+            return None;
+        }
         let row = (y + SCREEN_ORIGIN.1) as i32;
         let split = self.layout.split.filter(|(first, _)| y >= *first).map(|(_, split)| split);
         let (column, row) = match (layer, split) {

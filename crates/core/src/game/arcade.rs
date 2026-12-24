@@ -15,7 +15,7 @@ use crate::{
     sound::orders,
     stage,
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 pub(super) enum Screen {
     Title(Title),
@@ -26,7 +26,7 @@ pub(super) enum Screen {
     /// With the player that has won.
     Quote(Quote, usize),
     Continue(Continue),
-    Ending(Ending),
+    Ending(Box<Ending>),
 }
 
 /// What comes after a screen.
@@ -237,7 +237,7 @@ impl Game {
                 if ending.shows_fight() {
                     ending.step_fight(program, fight, stage, palettes)?;
                 }
-                ending.step(program, sounds)?.then_some(Next::Title)
+                ending.step(program, inputs[0], sounds)?.then_some(Next::Title)
             }
             None => None,
         })
@@ -275,7 +275,7 @@ impl Game {
             arcade.has_lost,
         )?;
         self.orders.push(ending.music());
-        arcade.screen = Some(Screen::Ending(ending));
+        arcade.screen = Some(Screen::Ending(Box::new(ending)));
         self.ladder = None;
         (self.frames, self.ended) = (0, 0);
         Ok(())

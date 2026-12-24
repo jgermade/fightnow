@@ -77,6 +77,7 @@ const QUOTES: Table = Table::only_super(0x1_B400);
 const LARGE_TEXTS: Table = Table(0x8_E37C);
 /// Those of the endings, in the medium font too.
 const ENDING_TEXTS: Table = Table(0x9_0770);
+const SUPER_ENDING_TEXTS_LOWER: u16 = 2;
 /// Numbers of the texts: `1P` and `2P`, and `BATTLE`.
 const PLAYERS: [u32; 2] = [0, 2];
 const BATTLE: u32 = 0x14;
@@ -235,7 +236,7 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.medium_letters_of(program, (program.at(MEDIUM_TEXTS), text, most))
+        self.medium_letters_of(program, (program.at(MEDIUM_TEXTS), text, most), 0)
     }
 
     /// The same with what the winners say in *Super Street Fighter II* (`0x6E18` there).
@@ -245,7 +246,7 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.medium_letters_of(program, (program.at(QUOTES), text, most))
+        self.medium_letters_of(program, (program.at(QUOTES), text, most), 0)
     }
 
     /// The first letters of a text of the endings (`0x5280`). Returns whether that is all.
@@ -255,20 +256,22 @@ impl Board {
         text: u32,
         most: usize,
     ) -> Result<bool, DataError> {
-        self.medium_letters_of(program, (program.at(ENDING_TEXTS), text, most))
+        // They are a little lower in *Super Street Fighter II*.
+        let lower = if program.is_super() { SUPER_ENDING_TEXTS_LOWER } else { 0 };
+        self.medium_letters_of(program, (program.at(ENDING_TEXTS), text, most), lower)
     }
 
     fn medium_letters_of(
         &mut self,
         program: &Program,
         text: (u32, u32, usize),
+        lower: u16,
     ) -> Result<bool, DataError> {
         self.bytes(program, text, MEDIUM_FONT, 12, |at| {
             let position = (byte(program, at)?, byte(program, at + 1)?);
             let height = (byte(program, at + 2)?, byte(program, at + 3)?);
-            let position =
-                [position, height].map(|(high, low)| u16::from_be_bytes([high, low])).into();
-            Ok((5, position, (byte(program, at + 4)? & 0x1F).into()))
+            let [x, y] = [position, height].map(|(high, low)| u16::from_be_bytes([high, low]));
+            Ok((5, (x, y - lower), (byte(program, at + 4)? & 0x1F).into()))
         })
     }
 

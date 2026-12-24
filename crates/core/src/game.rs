@@ -158,7 +158,7 @@ impl Match {
     }
 
     /// One of all of them, by number.
-    fn character(number: u8) -> Option<Character> {
+    pub(crate) fn character(number: u8) -> Option<Character> {
         CHARACTERS.into_iter().chain(BOSSES).chain(CHALLENGERS).find(|one| one.index == number)
     }
 

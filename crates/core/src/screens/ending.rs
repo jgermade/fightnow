@@ -2,17 +2,20 @@
 //! then who made the game (`0xB0CA`).
 
 use super::{
-    Colors, Moving,
+    Colors, Moving, Painted,
     cast::{self, Cast},
     entry, long,
     masters::{self, Masters},
+    pictures::{Event, Mask, Part, SCENES, SUPER_SCENES, Scene, Travel},
     prologue::Prologue,
+    roll::{self, Roll},
+    shimmer::{self, Shimmer},
     staff::{self, Staff},
     word,
 };
 use crate::{
     DataError,
-    fight::{Fight, TARGET_PALETTE},
+    fight::{Fight, TARGET_PALETTE, input},
     hud::{Board, SMALL_TEXTS},
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
@@ -38,11 +41,15 @@ const LAST_FADE_STEP: u32 = 4;
 const LAST_FADE: u32 = 65;
 const LAST_WAIT: u32 = 601;
 const DARK: u32 = 14;
-/// Frames from the last words in the last fight until its light goes out.
-const PROLOGUE_WAIT: u32 = 2;
+/// The same two in *Super Street Fighter II*.
+const SUPER_LAST_WAIT: u32 = 481;
+const SUPER_DARK: u32 = 3;
 
 /// The music of each character (`0xA9F6`), and what makes it stop.
 const MUSIC: [u16; 8] = [0, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0, 0x1F];
+/// The same in *Super Street Fighter II* (`0x12852` there).
+const SUPER_MUSIC: [u16; 16] =
+    [0x23, 0x24, 0x27, 0x29, 0x22, 0x25, 0, 0x2A, 0x2E, 0x2D, 0x2B, 0x2C, 0x30, 0x31, 0x2F, 0x32];
 const FADE_MUSIC: u16 = 0x30F9;
 const CREDITS_MUSIC: u16 = 0x11;
 
@@ -52,8 +59,13 @@ const TEXTS: Table = Table(0x9_50D0);
 const NO_MORE: u16 = 0x8000;
 /// Frames that each letter takes, those that a text is seen, and those until the next one.
 const LETTER: u32 = 8;
+/// The same in *Super Street Fighter II*.
+const SUPER_LETTER: u32 = 6;
 const READING: u32 = 81;
 const GAP: u32 = 11;
+/// The mark of a silence, with its frames, and those that come after it.
+const SILENCE: u16 = 0xC000;
+const AFTER_SILENCE: u32 = 10;
 /// Places of the object list for the texts.
 const PLACES: usize = 256;
 
@@ -65,209 +77,6 @@ const OBJECT_BYTES: u32 = 12;
 const HOLE: ([i32; 2], [i32; 2]) = ([80, 304], [48, 160]);
 /// How much each line moves in the hot air.
 const HAZE: [i32; 4] = [0, 1, 1, 0];
-
-/// What the small tiles cover, which are black.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mask {
-    /// All of the screen but a window.
-    Window,
-    /// The same, but what moves is also hidden over the window.
-    Front,
-    /// Only what is over and under the window. What moves is hidden over it.
-    Band,
-}
-
-/// What else happens in a picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Event {
-    Nothing,
-    /// The picture rises before something is said.
-    Rises,
-    /// It goes sideways, and nothing is said.
-    Walk,
-    Sunset,
-    /// Nobody else is in this one, which is only a text.
-    Dark,
-    /// The clothes change, and then all the colors.
-    Wedding,
-    /// It takes longer to disappear, with another music.
-    March,
-    /// Something is heard at the start.
-    Sound(u16),
-}
-
-/// A picture.
-#[derive(Debug, Clone, Copy)]
-struct Scene {
-    /// Its number in the list of objects.
-    objects: Option<u32>,
-    /// What is seen of each layer: the lowest corner, with a height that grows upwards.
-    near: Option<(i16, i16)>,
-    far: Option<(i16, i16)>,
-    /// The third layer covers the second one.
-    is_far_in_front: bool,
-    mask: Mask,
-    texts: Option<u32>,
-    event: Event,
-}
-
-const PLAIN: Scene = Scene {
-    objects: None,
-    near: None,
-    far: None,
-    is_far_in_front: false,
-    mask: Mask::Window,
-    texts: None,
-    event: Event::Nothing,
-};
-
-/// The palettes and the layers of each character, and the pictures (`0x98EA`).
-const SCENES: [(u32, &[Scene]); 8] = [
-    (0x12, &RYU),
-    (0x12, &HONDA),
-    (0x12, &BLANKA),
-    (0x12, &GUILE),
-    (0x13, &KEN),
-    (0x13, &CHUN_LI),
-    (0x13, &ZANGIEF),
-    (0x13, &DHALSIM),
-];
-const RYU: [Scene; 3] = [
-    Scene {
-        objects: Some(16),
-        near: Some((0, 0x618)),
-        far: Some((0, 0x600)),
-        mask: Mask::Band,
-        texts: Some(0),
-        event: Event::Rises,
-        ..PLAIN
-    },
-    Scene { near: Some((0x200, 0x700)), far: Some((0x200, 0x700)), event: Event::Walk, ..PLAIN },
-    Scene {
-        objects: Some(9),
-        near: Some((0x200, 0x600)),
-        far: Some((0x400, 0x700)),
-        texts: Some(2),
-        event: Event::Sunset,
-        ..PLAIN
-    },
-];
-const HONDA: [Scene; 2] = [
-    Scene {
-        objects: Some(5),
-        far: Some((0, 0x500)),
-        is_far_in_front: true,
-        mask: Mask::Front,
-        texts: Some(0),
-        ..PLAIN
-    },
-    Scene {
-        objects: Some(4),
-        near: Some((0, 0x500)),
-        far: Some((0x200, 0x500)),
-        texts: Some(1),
-        ..PLAIN
-    },
-];
-const BLANKA: [Scene; 2] = [
-    Scene {
-        objects: Some(7),
-        near: Some((0, 0x300)),
-        far: Some((-0x20, 0x300)),
-        is_far_in_front: true,
-        mask: Mask::Front,
-        texts: Some(1),
-        ..PLAIN
-    },
-    Scene {
-        objects: Some(8),
-        near: Some((0x200, 0x300)),
-        far: Some((0x200, 0x300)),
-        is_far_in_front: true,
-        texts: Some(2),
-        ..PLAIN
-    },
-];
-const GUILE: [Scene; 2] = [
-    Scene {
-        objects: Some(6),
-        near: Some((0x200, 0x100)),
-        far: Some((0x200, 0x100)),
-        is_far_in_front: true,
-        mask: Mask::Front,
-        texts: Some(1),
-        ..PLAIN
-    },
-    Scene {
-        objects: Some(10),
-        near: Some((0, 0x100)),
-        far: Some((0, 0x100)),
-        texts: Some(2),
-        ..PLAIN
-    },
-];
-const KEN: [Scene; 1] = [Scene {
-    objects: Some(3),
-    near: Some((0x400, 0x700)),
-    far: Some((0x420, 0x700)),
-    is_far_in_front: true,
-    texts: Some(1),
-    event: Event::Wedding,
-    ..PLAIN
-}];
-const CHUN_LI: [Scene; 2] = [
-    Scene {
-        near: Some((0, 0x500)),
-        far: Some((0, 0x500)),
-        mask: Mask::Front,
-        texts: Some(0),
-        ..PLAIN
-    },
-    Scene {
-        near: Some((0x200, 0x500)),
-        far: Some((0x600, 0x600)),
-        is_far_in_front: true,
-        texts: Some(1),
-        event: Event::Sound(0x35),
-        ..PLAIN
-    },
-];
-const ZANGIEF: [Scene; 2] = [
-    Scene {
-        near: Some((0, 0x300)),
-        far: Some((0x20, 0x300)),
-        mask: Mask::Front,
-        texts: Some(1),
-        event: Event::March,
-        ..PLAIN
-    },
-    Scene {
-        objects: Some(11),
-        near: Some((0x200, 0x300)),
-        far: Some((0x200, 0x300)),
-        texts: Some(2),
-        ..PLAIN
-    },
-];
-const DHALSIM: [Scene; 3] = [
-    Scene {
-        objects: Some(2),
-        near: Some((0, 0x700)),
-        far: Some((0, 0x710)),
-        is_far_in_front: true,
-        mask: Mask::Front,
-        texts: Some(0),
-        ..PLAIN
-    },
-    Scene { texts: Some(1), event: Event::Dark, ..PLAIN },
-    Scene {
-        near: Some((0x200, 0x700)),
-        far: Some((0x200, 0x700)),
-        is_far_in_front: true,
-        texts: Some(2),
-        ..PLAIN
-    },
-];
 
 /// How far the first picture of Ryu goes up, what is heard then, and the frames until the next one can come.
 const RISE: u32 = 0x100;
@@ -286,6 +95,23 @@ const WEDDING_WAIT: u32 = 0xF0;
 const MARCH_FADE: u32 = 111;
 const MARCH_FADE_STEP: u32 = 6;
 const MARCH_MUSIC: u16 = 0x1E;
+
+/// The first line without a color in the pictures with a wide band.
+const BAND_TOP: i32 = 16;
+/// The color of what is around the pictures, in the last palette of the first layer.
+const COVER_PEN: usize = 1;
+/// Frames that each level of the light of what comes later lasts.
+const DAWN_STEP: u32 = 8;
+/// Frames that the player has to answer, and those from the answer until the end of the picture.
+const ANSWER: u32 = 0x1E0;
+const ANSWERED: u32 = 0x30;
+const ANSWERS_LIST: u32 = 0x23;
+/// The face of Fei Long has its own colors, in this palette.
+const FEI_LONG: u8 = 14;
+const FEI_LONG_COLORS: Table = Table::only_super(0x1_336A);
+const FEI_LONG_PLACE: usize = 18;
+/// What is heard when everybody is together, or after the last fight.
+const LAST_MUSIC: u16 = 0xDA;
 
 /// Where the position of something is counted from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,6 +140,16 @@ enum Act {
     Patches,
     /// The colors change.
     Recolors,
+    /// It waits until what is said wakes it up.
+    Wakes,
+    /// It gets darker from time to time.
+    Dims,
+    /// It is seen from this frame on, and does not move.
+    Late(u8),
+    /// It is part of one of the layers.
+    Paints,
+    /// The answers of who plays.
+    Asks,
 }
 
 struct Actor {
@@ -325,9 +161,14 @@ struct Actor {
     flipped: bool,
     palette: Option<u16>,
     look: Option<Moving>,
+    painted: Option<Painted>,
     timer: u8,
     second: bool,
     is_new: bool,
+    /// Frames since it is there, or since it moves.
+    age: u32,
+    /// How much darker it is.
+    shade: u16,
 }
 
 /// Poses of the ones that only have an animation, from the kind 2 on, and of the second one of Ken.
@@ -351,8 +192,32 @@ const PATCH_CODES: u16 = 0x2800;
 const BOUNCE: i32 = -0xA000;
 const GRAVITY: i32 = 0x1000;
 const BOUNCE_WAIT: u8 = 0x1E;
-/// Heights of the land behind Ryu.
-const LANDS: [i16; 2] = [0x500, 0x700];
+/// Where the land behind Ryu is. The last one is only in *Super Street Fighter II*.
+const LANDS: [(i16, i16); 3] = [(0x400, 0x500), (0x400, 0x700), (0x600, 0x700)];
+
+/// Those of *Super Street Fighter II*: what the third kind has, which of them do not come in the first frame, and
+/// those in front of the rest.
+const FIGURES: Table = Table::only_super(0x5_4C5C);
+const LATE: [(u8, u8); 3] = [(0x13, 10), (0x14, 20), (0x15, 30)];
+const AHEAD: [u8; 2] = [5, 6];
+/// The one that gets darker, when, and the last palette.
+const DIMS: u8 = 4;
+const DIMS_AT: [u32; 5] = [60, 180, 360, 600, 900];
+/// The frames from the word that wakes them up until they move.
+const WAKING: u32 = 2;
+/// Pieces of the layers, and people that do not move.
+const PAINTINGS: Table = Table::only_super(0x5_43E8);
+const PEOPLE: Table = Table::only_super(0x5_5AE4);
+/// The answers of Chun-Li, and the first of those in English.
+const ANSWERS: Table = Table::only_super(0x4_3184);
+const ENGLISH: u32 = 2;
+const ANSWERS_AT: (i16, i16) = (0, 0x2E);
+const RAY: Table = Table::only_super(0x4_1922);
+const RAY_AT: (i16, i16) = (0xC0, 0xC0);
+/// Where the kind of an object is, and that of those that only change some colors. They are apart from the rest.
+const APART: u8 = 0xA;
+const FLASHES: u8 = 0x34;
+const TURNING: u8 = 0x19;
 
 impl Actor {
     /// Reads one of the 12 byte entries.
@@ -386,9 +251,37 @@ impl Actor {
                 palette = Some(word(program, program.at(WINNER_PALETTES) + 2 * who)?);
                 (Act::Pose, Some(long(program, program.at(WINNERS) + 4 * who)?), 0)
             }
+            (0x24, 10) => {
+                (at, anchor) = (RAY_AT, Anchor::Screen);
+                (Act::Pose, Some(program.at(RAY)), 2)
+            }
             (0x24, _) => {
                 (at, anchor) = (PODIUM_AT, Anchor::Screen);
                 (Act::Pose, Some(program.at(Table(0x1_BA14))), 2)
+            }
+            (0x63, _) => (Act::Paints, None, 0),
+            (0x64, _) => {
+                anchor = match number {
+                    2 | 13 => Anchor::Far,
+                    16 => Anchor::Near,
+                    _ => Anchor::Screen,
+                };
+                let act = match number {
+                    0 | 1 => Act::Wakes,
+                    2 | 8 => Act::Pose,
+                    DIMS => Act::Dims,
+                    _ => Act::Late(LATE.iter().find(|late| late.0 == number).map_or(1, |it| it.1)),
+                };
+                let order = if AHEAD.contains(&number) { 6 } else { 0 };
+                flipped = raw[3] != 0;
+                (act, Some(entry(program, program.at(FIGURES), number.into())?), order)
+            }
+            (0x68, _) => {
+                (Act::Late(1), Some(entry(program, program.at(PEOPLE), number.into())?), 0)
+            }
+            (_, 0x10) => {
+                (at, anchor) = (ANSWERS_AT, Anchor::Screen);
+                (Act::Asks, Some(entry(program, program.at(ANSWERS), ENGLISH)?), 0)
             }
             (_, 0) => (Act::Recolors, None, 0),
             (_, 1) => (Act::Pose, Some(program.at(Table(0x1_BB24))), 0),
@@ -406,22 +299,69 @@ impl Actor {
         };
         let look = pose.map(|address| Moving::new(program, address)).transpose()?;
         let (timer, second, is_new) = (TURN, false, true);
-        Ok(Self { act, at, anchor, order, flipped, palette, look, timer, second, is_new })
+        let painted = (kind == 0x63)
+            .then(|| {
+                let frame = entry(program, program.at(PAINTINGS), number.into())?;
+                Ok::<_, DataError>(Painted { frame, timer: 0 })
+            })
+            .transpose()?;
+        Ok(Self {
+            act,
+            at,
+            anchor,
+            order,
+            flipped,
+            palette,
+            look,
+            painted,
+            timer,
+            second,
+            is_new,
+            age: 0,
+            shade: 0,
+        })
     }
 
-    fn list(program: &Program, number: u32) -> Result<Vec<Self>, DataError> {
+    /// What there is in a list, and the colors that change with it.
+    fn list(program: &Program, number: u32) -> Result<(Vec<Self>, Vec<Shimmer>), DataError> {
         let list = long(program, program.at(OBJECTS) + 4 * number)?;
         let count = u32::from(word(program, list)?) + 1;
-        (0..count).map(|i| Self::read(program, list + 2 + OBJECT_BYTES * i)).collect()
+        let (mut actors, mut shimmers) = (Vec::new(), Vec::new());
+        for address in (0..count).map(|i| list + 2 + OBJECT_BYTES * i) {
+            let [place, number, kind] = program.bytes(address).ok_or(DataError { address })?;
+            let shimmer = match (place, kind, number) {
+                (APART, _, TURNING) => shimmer::Kind::Turns,
+                (APART, _, number) => shimmer::Kind::Lists(number),
+                (_, FLASHES, _) if program.is_super() => shimmer::Kind::Flash,
+                _ => {
+                    actors.push(Self::read(program, address)?);
+                    continue;
+                }
+            };
+            shimmers.push(Shimmer::new(program, shimmer)?);
+        }
+        Ok((actors, shimmers))
+    }
+
+    /// How much its palette goes down.
+    fn darken(&self, objects: &mut [Object]) {
+        for object in objects {
+            object.attributes =
+                object.attributes & !0x1F | object.attributes.wrapping_sub(self.shade) & 0x1F;
+        }
     }
 }
 
 /// What is said under a picture, letter by letter (`0x94C9E`).
 struct Texts {
+    /// Frames that each letter takes.
+    letter: u32,
     /// Where the number of the current one is, and that of the first one.
     at: u32,
     first: u32,
     text: Option<u16>,
+    /// Frames of silence before it.
+    silence: u32,
     frames: u32,
     /// Letters of the current one, once they are all there, and since when.
     full: Option<u32>,
@@ -435,12 +375,39 @@ impl Texts {
     fn new(program: &Program, character: u8, page: u32) -> Result<Self, DataError> {
         let list = entry(program, program.at(TEXTS), character.into())?;
         let first = entry(program, list, page)?;
-        let text = Some(word(program, first)?);
-        Ok(Self { at: first, first, text, frames: 0, full: None, has_started: false, ended: false })
+        let mut texts = Self {
+            letter: if program.is_super() { SUPER_LETTER } else { LETTER },
+            at: first,
+            first,
+            text: None,
+            silence: 0,
+            frames: 0,
+            full: None,
+            has_started: false,
+            ended: false,
+        };
+        texts.text = Some(texts.next(program)?);
+        Ok(texts)
+    }
+
+    /// What comes now, after the silences before it.
+    fn next(&mut self, program: &Program) -> Result<u16, DataError> {
+        loop {
+            let next = word(program, self.at)?;
+            if next & 0xFF00 != SILENCE {
+                return Ok(next);
+            }
+            self.silence += u32::from(next & 0xFF) + AFTER_SILENCE;
+            self.at += 2;
+        }
     }
 
     fn step(&mut self, program: &Program) -> Result<(), DataError> {
         let Some(text) = self.text else { return Ok(()) };
+        if self.silence > 0 {
+            self.silence -= 1;
+            return Ok(());
+        }
         if core::mem::replace(&mut self.has_started, true) {
             self.frames += 1;
         }
@@ -448,14 +415,14 @@ impl Texts {
             // Nothing is drawn: it only counts.
             let mut board = Board::new(PLACES);
             // The last letter waits as the others.
-            let written = self.frames / LETTER;
+            let written = self.frames / self.letter;
             if board.ending_letters(program, text.into(), written as usize)? {
                 self.full = Some(self.frames);
             }
         }
         if self.full.is_some_and(|full| !self.ended && self.frames == full + READING + GAP) {
             self.at += 2;
-            let mut next = word(program, self.at)?;
+            let mut next = self.next(program)?;
             if next >= NO_MORE {
                 self.ended = true;
                 if next != NO_MORE {
@@ -471,10 +438,10 @@ impl Texts {
     }
 
     fn write(&self, program: &Program, board: &mut Board) -> Result<(), DataError> {
-        let Some(text) = self.text else { return Ok(()) };
+        let Some(text) = self.text.filter(|_| self.silence == 0) else { return Ok(()) };
         let is_gone = !self.ended && self.full.is_some_and(|full| self.frames >= full + READING);
         if !is_gone {
-            let letters = (self.frames / LETTER) as usize + usize::from(self.has_started);
+            let letters = (self.frames / self.letter) as usize + usize::from(self.has_started);
             board.ending_letters(program, text.into(), letters)?;
         }
         Ok(())
@@ -502,6 +469,8 @@ enum Phase {
     /// The same with each of the characters, and how a page goes away.
     Cast,
     LeavesCast,
+    /// The names and everybody, in *Super Street Fighter II*.
+    Roll,
     Over,
 }
 
@@ -552,6 +521,7 @@ const LOGO_WAIT: u32 = 0x77;
 /// The end of the game.
 pub(crate) struct Ending {
     character: u8,
+    is_super: bool,
     prologue: Option<Prologue>,
     phase: Phase,
     /// Frames of the phase.
@@ -560,6 +530,20 @@ pub(crate) struct Ending {
     near: TileLayer,
     far: TileLayer,
     scene: Scene,
+    /// Which part of the picture comes next.
+    part: usize,
+    /// How the layers move, since when, and where they are, in 65536ths.
+    travel: Option<(Travel, u32)>,
+    exact: [(i32, i32); 2],
+    /// What had to wait moves.
+    is_awake: bool,
+    /// Frames since the second layer has its light.
+    dawn: u32,
+    /// Frames that the player has to answer, and what they have chosen.
+    question: Option<u32>,
+    answer: usize,
+    held: u16,
+    shimmers: Vec<Shimmer>,
     /// Where the positions are counted from, and what the layers show.
     cameras: [(i16, i16); 2],
     shown: [(i16, i16); 2],
@@ -579,6 +563,10 @@ pub(crate) struct Ending {
     staff: Option<Box<Staff>>,
     /// The same for who has not lost.
     cast: Option<Box<Cast>>,
+    roll: Option<Box<Roll>>,
+    /// The number of the pictures, and what they are.
+    number: u32,
+    scenes: &'static [Scene],
     /// The small tiles, where the names are.
     signs: TileLayer,
     sign_colors: Vec<[Rgb; 16]>,
@@ -591,15 +579,21 @@ impl Ending {
         (rng, clock): (Rng, u8),
         has_lost: bool,
     ) -> Result<Self, DataError> {
-        let is_boss = program.is_champion() && character >= masters::FIRST;
-        let character = if is_boss { character } else { character % SCENES.len() as u8 };
-        let number = SCENES.get(usize::from(character)).map_or(masters::PALETTES, |it| it.0);
-        let prologue = Prologue::new(character);
+        let is_boss = program.is_champion() && !program.is_super() && character >= masters::FIRST;
+        let all: &[_] = if program.is_super() { &SUPER_SCENES } else { &SCENES };
+        let character = if is_boss { character } else { character % all.len() as u8 };
+        let (number, scenes) =
+            all.get(usize::from(character)).copied().unwrap_or((masters::PALETTES, &[]));
+        let prologue = Prologue::new(program, character);
         let has_lost = program.is_champion() && has_lost;
         Ok(Self {
             character,
+            is_super: program.is_super(),
             staff: has_lost.then(|| Staff::new(program).map(Box::new)).transpose()?,
             cast: None,
+            roll: None,
+            number,
+            scenes,
             masters: is_boss.then(|| Masters::new(program, character).map(Box::new)).transpose()?,
             phase: if prologue.is_some() { Phase::Prologue } else { Phase::Leaves(None) },
             prologue,
@@ -607,7 +601,16 @@ impl Ending {
             colors: Colors::new(program, number)?,
             near: stage::whole(program, number, 1)?,
             far: stage::whole(program, number, 2)?,
-            scene: PLAIN,
+            scene: Scene::PLAIN,
+            part: 0,
+            travel: None,
+            exact: [(0, 0); 2],
+            is_awake: false,
+            dawn: 0,
+            question: None,
+            answer: 0,
+            held: !0,
+            shimmers: Vec::new(),
             cameras: [(0, 0); 2],
             shown: [(0, 0); 2],
             height: (0, 0),
@@ -624,7 +627,8 @@ impl Ending {
 
     /// What is heard from the start.
     pub fn music(&self) -> u16 {
-        MUSIC.get(usize::from(self.character)).copied().unwrap_or(masters::MUSIC)
+        let all = if self.is_super { &SUPER_MUSIC[..] } else { &MUSIC };
+        all.get(usize::from(self.character)).copied().unwrap_or(masters::MUSIC)
     }
 
     /// The last fight is still there.
@@ -707,6 +711,7 @@ impl Ending {
             Phase::Prologue | Phase::Stays | Phase::Presents => Some(FULL_LIGHT),
             Phase::Fades => out(self.time, LAST_FADE_STEP, LAST_FADE),
             Phase::Staff => self.staff.as_ref().and_then(|staff| staff.light()),
+            Phase::Roll => self.roll.as_ref().and_then(|roll| roll.light()),
             Phase::Dark | Phase::Over => None,
         }
     }
@@ -733,16 +738,19 @@ impl Ending {
         if self.masters.is_some() {
             return Ok(None);
         }
-        self.scene = SCENES[usize::from(self.character)].1[number];
+        self.scene = self.scenes[number];
         self.cameras = [self.scene.near, self.scene.far].map(Option::unwrap_or_default);
         self.shown = self.cameras;
         self.height = (i32::from(self.cameras[1].1) << 16, BOUNCE);
-        self.actors = self
-            .scene
-            .objects
-            .map(|list| Actor::list(program, list))
-            .transpose()?
-            .unwrap_or_default();
+        self.exact = self.cameras.map(|(x, y)| (i32::from(x) << 16, i32::from(y) << 16));
+        (self.actors, self.shimmers) = (Vec::new(), Vec::new());
+        (self.part, self.is_awake, self.dawn, self.question) = (0, false, 0, None);
+        self.travel = self.scene.travel.map(|travel| (travel, 0));
+        if self.is_super && self.character == FEI_LONG {
+            let address = program.at(FEI_LONG_COLORS);
+            self.colors.sprites[FEI_LONG_PLACE] = palette::read(program, address)?;
+        }
+        self.bring(program, self.scene.objects)?;
         let page = |page| Texts::new(program, self.character, page);
         self.texts = self.scene.texts.map(page).transpose()?;
         (self.age, self.after) = (0, 0);
@@ -752,14 +760,90 @@ impl Ending {
         })
     }
 
+    /// More things come to the picture.
+    fn bring(&mut self, program: &Program, list: Option<u32>) -> Result<(), DataError> {
+        if let Some(list) = list {
+            let (actors, shimmers) = Actor::list(program, list)?;
+            self.actors.extend(actors);
+            self.shimmers.extend(shimmers);
+        }
+        Ok(())
+    }
+
+    /// Everything has been said: the next part of the picture comes, if there is one.
+    fn next_part(&mut self, program: &Program) -> Result<bool, DataError> {
+        let Some(&part) = self.scene.parts.get(self.part) else { return Ok(false) };
+        let Part { texts, objects, travel, wakes } = part;
+        self.part += 1;
+        self.is_awake |= wakes;
+        self.travel = travel.map(|travel| (travel, 0));
+        self.texts = Some(Texts::new(program, self.character, texts)?);
+        self.bring(program, objects)?;
+        Ok(true)
+    }
+
+    /// The layers go to their places (`0x1307E`). Returns whether they are there.
+    fn travel(&mut self) -> bool {
+        let Some((travel, time)) = &mut self.travel else { return true };
+        *time += 1;
+        if *time <= travel.wait {
+            return false;
+        }
+        let (layer, end) = travel.end;
+        if travel.wakes == Some(self.cameras[0].0) {
+            self.is_awake = true;
+        }
+        if self.cameras[layer] == end {
+            return true;
+        }
+        for ((exact, speed), camera) in
+            self.exact.iter_mut().zip(travel.speeds).zip(&mut self.cameras)
+        {
+            *exact = (exact.0 + speed.0, exact.1 + speed.1);
+            *camera = ((exact.0 >> 16) as i16, (exact.1 >> 16) as i16);
+        }
+        self.shown = self.cameras;
+        false
+    }
+
+    /// The player chooses one of the two answers (`0x12028`). Returns whether it is over.
+    fn ask(&mut self, program: &Program, pressed: u16) -> Result<bool, DataError> {
+        let Some(left) = &mut self.question else {
+            self.question = Some(ANSWER);
+            self.bring(program, Some(ANSWERS_LIST))?;
+            return Ok(false);
+        };
+        *left -= 1;
+        if self.is_awake {
+            return Ok(*left == 0);
+        }
+        if *left > 0 {
+            if pressed & (input::LEFT | input::RIGHT) != 0 {
+                self.answer ^= 1;
+            }
+            if pressed & !(input::DIRECTIONS | input::START) == 0 {
+                return Ok(false);
+            }
+        }
+        (self.is_awake, self.question) = (true, Some(ANSWERED));
+        Ok(false)
+    }
+
     /// Returns whether it is over.
-    pub fn step(&mut self, program: &Program, sounds: &mut Vec<u16>) -> Result<bool, DataError> {
+    pub fn step(
+        &mut self,
+        program: &Program,
+        inputs: u16,
+        sounds: &mut Vec<u16>,
+    ) -> Result<bool, DataError> {
+        let pressed = inputs & !core::mem::replace(&mut self.held, inputs);
         self.time += 1;
         self.clock = self.clock.wrapping_add(1);
-        let scenes = SCENES.get(usize::from(self.character)).map_or(1, |it| it.1.len());
+        let has_answers = self.scenes.iter().any(|scene| scene.event == Event::Choice);
+        let is_last = |number| number + 1 >= self.scenes.len() || has_answers && number > 0;
         match self.phase {
             Phase::Prologue => {
-                let Some(prologue) = &self.prologue else { return Ok(false) };
+                let Some(prologue) = &mut self.prologue else { return Ok(false) };
                 if prologue.is_closed() && self.texts.is_none() {
                     self.texts = Some(Texts::new(program, self.character, 0)?);
                 }
@@ -770,7 +854,7 @@ impl Ending {
                 }
                 self.after += u32::from(is_over);
                 // What comes after a text waits a little.
-                if prologue.is_over() || self.after > PROLOGUE_WAIT {
+                if prologue.is_over() || is_over && self.after > prologue.is_heard() {
                     (self.texts, self.after) = (None, 0);
                     self.go(Phase::Leaves(None));
                 }
@@ -782,12 +866,15 @@ impl Ending {
                 }
                 let wait = if is_march { MARCH_FADE } else { FADE + u32::from(last.is_some()) };
                 if self.time >= wait {
-                    sounds.extend(self.open(program, last.map_or(0, |last| last + 1))?);
+                    let chosen = if has_answers { self.answer } else { 0 };
+                    let next = last.map_or(0, |last| last + 1 + chosen);
+                    sounds.extend(self.open(program, next)?);
                 }
             }
             Phase::Shows(number) => {
-                if self.play(program, sounds)? {
-                    if number + 1 == scenes {
+                let is_last = is_last(number);
+                if self.play(program, pressed, sounds)? {
+                    if is_last {
                         self.go(Phase::Stays);
                     } else {
                         self.go(Phase::Leaves(Some(number)));
@@ -798,28 +885,34 @@ impl Ending {
                 }
             }
             Phase::Stays => {
-                self.play(program, sounds)?;
-                if self.time >= LAST_WAIT {
+                self.play(program, 0, sounds)?;
+                if self.time >= if self.is_super { SUPER_LAST_WAIT } else { LAST_WAIT } {
                     self.go(Phase::Fades);
                     sounds.push(FADE_MUSIC);
                 }
             }
             Phase::Fades => {
-                self.play(program, sounds)?;
+                self.play(program, 0, sounds)?;
                 if self.time >= LAST_FADE {
                     self.go(Phase::Dark);
                 }
             }
             Phase::Dark => {
-                if self.time >= DARK && self.staff.is_some() {
-                    sounds.push(staff::MUSIC);
+                let dark = if self.is_super { SUPER_DARK } else { DARK };
+                if self.time >= dark && self.staff.is_some() {
+                    sounds.push(if self.is_super { roll::MUSIC } else { staff::MUSIC });
                     // The text of the bosses has left its colors in the place of others.
                     if self.masters.is_some() {
                         let sprites = &mut self.colors.sprites;
                         sprites[masters::FADING_COLORS] = sprites[masters::TEXT_COLORS];
                     }
                     self.go(Phase::Staff);
-                } else if self.time >= DARK && program.is_champion() {
+                } else if self.time >= dark && self.is_super {
+                    sounds.push(roll::MUSIC);
+                    self.roll = Some(Box::new(Roll::new(program)?));
+                    self.colors.front = palette::stage_layer(program, roll::NAMES_COLORS, 0)?;
+                    self.go(Phase::Roll);
+                } else if self.time >= dark && program.is_champion() {
                     sounds.push(staff::MUSIC);
                     self.open_cast(program, 0)?;
                 } else if self.time >= DARK {
@@ -867,7 +960,9 @@ impl Ending {
                 }
             }
             Phase::Staff => match &self.staff {
-                Some(staff) if staff.is_leaving() => sounds.push(FADE_MUSIC),
+                Some(staff) if staff.is_leaving() => {
+                    sounds.push(if self.is_super { LAST_MUSIC } else { FADE_MUSIC });
+                }
                 Some(_) => {}
                 None => self.go(Phase::Over),
             },
@@ -885,6 +980,17 @@ impl Ending {
                     let next = self.cast.as_ref().map_or(0, |cast| cast.page() + 1);
                     self.open_cast(program, next)?;
                 }
+            }
+            Phase::Roll => {
+                let Some(roll) = &mut self.roll else { return Ok(true) };
+                if roll.step(program)? {
+                    self.go(Phase::Over);
+                    return Ok(true);
+                }
+                if roll.starts_last() {
+                    sounds.push(LAST_MUSIC);
+                }
+                roll.colors(program, &mut self.colors.sprites)?;
             }
             Phase::Over => {}
         }
@@ -905,7 +1011,12 @@ impl Ending {
     }
 
     /// A frame of a picture. Returns whether everything has been said.
-    fn play(&mut self, program: &Program, sounds: &mut Vec<u16>) -> Result<bool, DataError> {
+    fn play(
+        &mut self,
+        program: &Program,
+        pressed: u16,
+        sounds: &mut Vec<u16>,
+    ) -> Result<bool, DataError> {
         if let Some(masters) = &mut self.masters {
             masters.step(program)?;
             return Ok(masters.is_over());
@@ -918,7 +1029,15 @@ impl Ending {
         if let Some(texts) = &mut self.texts {
             texts.step(program)?;
         }
-        let is_said = self.texts.as_ref().is_none_or(|texts| texts.ended);
+        self.dawn += u32::from(self.part > 0);
+        for shimmer in &mut self.shimmers {
+            shimmer.step(program, &mut self.colors, self.number, self.is_awake)?;
+        }
+        let is_there = self.travel();
+        let mut is_said = is_there && self.texts.as_ref().is_none_or(|texts| texts.ended);
+        if is_said && self.next_part(program)? {
+            is_said = false;
+        }
         let is_first = matches!(self.phase, Phase::Shows(_));
         Ok(match self.scene.event {
             Event::Rises => {
@@ -937,6 +1056,7 @@ impl Ending {
                 }
                 self.time >= WALK
             }
+            Event::Choice if is_said && is_first => self.ask(program, pressed)?,
             Event::Wedding if is_said && is_first => {
                 self.after += 1;
                 if self.after == 1 {
@@ -953,6 +1073,33 @@ impl Ending {
     fn act(&mut self, program: &Program) -> Result<(), DataError> {
         let is_wedding = self.scene.event == Event::Wedding && self.after > 0;
         for actor in &mut self.actors {
+            if actor.painted.is_some() || !matches!(actor.act, Act::Pose) {
+                actor.age += 1;
+            }
+            if let Some(painted) = &mut actor.painted {
+                let layer =
+                    if actor.anchor == Anchor::Far { &mut self.far } else { &mut self.near };
+                if actor.is_new {
+                    *painted = Painted::new(program, painted.frame, actor.at, layer)?;
+                } else {
+                    painted.step(program, actor.at, layer)?;
+                }
+            }
+            if let Act::Late(first) = actor.act {
+                actor.is_new = actor.age < first.into();
+                continue;
+            }
+            if actor.act == Act::Asks {
+                actor.is_new = false;
+                let Some(look) = &mut actor.look else { continue };
+                if self.is_awake {
+                    look.step(program)?;
+                } else {
+                    let index = ENGLISH + self.answer as u32;
+                    *look = Moving::new(program, entry(program, program.at(ANSWERS), index)?)?;
+                }
+                continue;
+            }
             if core::mem::take(&mut actor.is_new) {
                 if actor.act == Act::Patches {
                     patch(program, &mut self.near, program.at(PATCHES), actor.at)?;
@@ -972,7 +1119,19 @@ impl Ending {
                 _ => {}
             }
             match actor.act {
-                Act::Pose => {}
+                Act::Pose | Act::Paints | Act::Late(_) | Act::Asks => {}
+                Act::Wakes => {
+                    if !self.is_awake {
+                        actor.age = 0;
+                    } else if actor.age > WAKING
+                        && let Some(look) = &mut actor.look
+                    {
+                        look.step(program)?;
+                    }
+                }
+                Act::Dims => {
+                    actor.shade = DIMS_AT.iter().filter(|at| actor.age > **at).count() as u16;
+                }
                 Act::Turns => {
                     actor.timer -= 1;
                     if actor.timer == 0 {
@@ -981,8 +1140,8 @@ impl Ending {
                     }
                 }
                 Act::Runs => {
-                    let is_far = actor.look.is_some_and(|look| look.pose.flags & 0xFF != 0);
-                    self.shown[1].1 = LANDS[usize::from(is_far)];
+                    let land = actor.look.map_or(0, |look| look.pose.flags & 0xFF);
+                    self.shown[1] = LANDS[usize::from(land).min(LANDS.len() - 1)];
                 }
                 Act::Blinks => {
                     if actor.timer == 0 {
@@ -1086,6 +1245,11 @@ impl Ending {
             | Phase::LeavesPresents
             | Phase::Staff
             | Phase::Over => {}
+            Phase::Roll => {
+                if let Some(roll) = &self.roll {
+                    objects = roll.list(program)?;
+                }
+            }
             Phase::Cast | Phase::LeavesCast => {
                 if let Some(cast) = &self.cast {
                     objects = cast.list(program)?;
@@ -1123,7 +1287,9 @@ impl Ending {
                         ..Placement::screen(at, camera)
                     };
                     let sprite = Sprite::read(program, look.pose.sprite)?;
-                    objects.extend(sprite.compose(&look.pose, &placement));
+                    let mut own = sprite.compose(&look.pose, &placement);
+                    actor.darken(&mut own);
+                    objects.extend(own);
                 }
             }
         }
@@ -1181,6 +1347,10 @@ impl Ending {
                     Some(color(&self.colors.back, far))
                 })
             }),
+            Phase::Roll => {
+                let names = self.roll.as_ref()?;
+                names.pixel(graphics, &self.colors.front, x as usize, y as usize).or_else(sprite)
+            }
             Phase::Presents | Phase::LeavesPresents => sign(),
             // The rest goes away before the objects.
             Phase::LeavesCast if self.time >= FADE_END => sprite(),
@@ -1197,14 +1367,23 @@ impl Ending {
                 let mask = self.scene.mask;
                 let is_beside = mask != Mask::Band && !(left..right).contains(&x);
                 if y < top && mask != Mask::Window && !is_beside {
-                    return None;
+                    // The wide band starts under the first lines.
+                    return self.cover().filter(|_| mask != Mask::Band || y < BAND_TOP);
                 }
-                sprite().or_else(|| {
+                let land = || {
                     let is_covered = is_beside || !(top..bottom).contains(&y);
-                    if is_covered { None } else { self.land(graphics, x, line) }
-                })
+                    if is_covered { self.cover() } else { self.land(graphics, x, line) }
+                };
+                sprite().or_else(land)
             }
         }
+    }
+
+    /// What covers the layers: nothing, or a color of its own in *Super Street Fighter II*.
+    fn cover(&self) -> Option<Rgb> {
+        // Without layers, there is nothing to cover.
+        self.scene.near.or(self.scene.far)?;
+        Some(self.colors.front.last()?[COVER_PEN])
     }
 
     /// A pixel of the layers of a picture.
@@ -1217,7 +1396,8 @@ impl Ending {
                 x += HAZE[(line + self.haze() as i32).rem_euclid(4) as usize];
             }
             let (palette, pen) = self.near.get(graphics, x, top + line)?;
-            Some(self.colors.portraits[usize::from(palette)][usize::from(pen)])
+            let color = self.colors.portraits[usize::from(palette)][usize::from(pen)];
+            Some(if self.scene.event == Event::Dawn { self.dawned(color) } else { color })
         };
         let far = || {
             self.scene.far?;
@@ -1226,6 +1406,13 @@ impl Ending {
             Some(self.colors.back[usize::from(palette)][usize::from(pen)])
         };
         if self.scene.is_far_in_front { far().or_else(near) } else { near().or_else(far) }
+    }
+
+    /// A color of what gets its light later than the rest.
+    fn dawned(&self, color: Rgb) -> Rgb {
+        let Some(time) = self.dawn.checked_sub(2) else { return Rgb::default() };
+        let light = (1 + time / DAWN_STEP).min(FULL_LIGHT);
+        color.map(|channel| (u32::from(channel) * (15 + 2 * light) / 45) as u8)
     }
 
     /// The hot air goes up a line every four frames.
@@ -1252,6 +1439,7 @@ pub(super) fn patch(
     let (columns, rows) = (word(program, address)?, word(program, address + 2)?);
     let has_attributes = word(program, address + 4)? != 0;
     address += 6;
+    let first = if program.is_super() { 0 } else { PATCH_CODES };
     let (left, top) = (at.0 as usize / 16, (0x7FF - at.1 as usize) / 16);
     for column in 0..usize::from(columns) {
         for row in 0..usize::from(rows) {
@@ -1263,7 +1451,7 @@ pub(super) fn patch(
             if code & 0x8000 == 0
                 && let Some(tile) = near.tile_mut(left + column, top + row)
             {
-                *tile = Tile { code: PATCH_CODES + code, attributes };
+                *tile = Tile { code: first + code, attributes };
             }
         }
     }
@@ -1272,7 +1460,12 @@ pub(super) fn patch(
 
 /// The layer of the small tiles, with nothing.
 pub(super) fn signs_of(rows: usize) -> TileLayer {
-    let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code: SIGN_EMPTY, attributes: 0 });
+    filled(rows, SIGN_EMPTY)
+}
+
+/// The same with another tile everywhere.
+pub(super) fn filled(rows: usize, code: u16) -> TileLayer {
+    let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code, attributes: 0 });
     match TileLayer::new(8, (SIGN_COLUMNS, rows), 0, empty) {
         Ok(layer) => layer,
         Err(never) => match never {},

@@ -22,12 +22,21 @@ struct Bands {
     open: Range<usize>,
     /// The first frame when something can be said.
     said: u32,
+    /// Lines in each frame.
+    speed: usize,
 }
-const BAND_SPEED: usize = 8;
-const WIDE_BANDS: Bands = Bands { lower: 2, upper: 4, open: 32..176, said: 14 };
-const NARROW_BANDS: Bands = Bands { lower: 4, upper: 4, open: 64..160, said: 16 };
+const WIDE_BANDS: Bands = Bands { lower: 2, upper: 4, open: 32..176, said: 14, speed: 8 };
+const NARROW_BANDS: Bands = Bands { lower: 4, upper: 4, open: 64..160, said: 16, speed: 8 };
+/// Those of *Super Street Fighter II*.
+const SUPER_WIDE_BANDS: Bands = Bands { lower: 5, upper: 5, open: 64..176, said: 30, speed: 2 };
+const SUPER_NARROW_BANDS: Bands = Bands { lower: 5, upper: 5, open: 64..160, said: 38, speed: 2 };
+/// How long before that they do something.
+const AHEAD: u32 = 2;
 
 /// Offsets in the tables of the actions, in bytes, and that of Blanka.
+/// Frames from the last words until the light goes out.
+const WAIT: u32 = 2;
+
 const WALK: u16 = 0;
 const KEN_WAITS: u16 = 0x56;
 const BLANKA_ACTIONS: Table = Table(0x6_C5AA);
@@ -39,6 +48,11 @@ const HELD: Table = Table(0x1_C8B0);
 const HELD_STANDING: Table = Table(0x1_C8E8);
 const HANDSHAKE: Table = Table(0x2_ED38);
 /// The distances where they stop: Blanka, Ken and Guile.
+/// What they do in *Super Street Fighter II*.
+const SUPER_KEN_WAITS: u16 = 0x54;
+const SUPER_BLANKA_MEETS: u16 = 0x54;
+const SUPER_BLANKA_TURNS: u16 = 0x0C;
+const SUPER_GUILE_HOLDS: u16 = 0x58;
 const BLANKA_NEAR: i16 = 0x50;
 const KEN_NEAR: i16 = 0x30;
 const GUILE_NEAR: i16 = 0x20;
@@ -47,8 +61,6 @@ const KEN_SPEED: i16 = 2;
 const GUILE_SPEED: i32 = 0x3_6000;
 
 /// Frames until the visitors come, and until the last ones are seen.
-const KEN_START: u32 = 14;
-const START: u32 = 12;
 const ZANGIEF_START: u32 = 46;
 const ZANGIEF_END: u32 = 304;
 /// The visitors come from out of the screen, or from the other side if the player is there.
@@ -88,9 +100,78 @@ struct Walker {
     side: i16,
     waits: u8,
     in_front: bool,
+    /// Its picture changes as it comes.
+    is_animated: bool,
+    falls: i16,
 }
 
 /// How they hop, in 256ths of a pixel.
+/// Those that come later than the rest, and when.
+const FAMILY_WAIT: u32 = 0x708;
+
+/// The new ones: Cammy takes M. Bison from the floor, and Hawk does it higher.
+#[derive(Debug, Clone, Copy)]
+struct Taker {
+    near: i16,
+    /// The action and its entry.
+    takes: (u16, u8),
+    /// The other one, if they stand.
+    held: Table,
+    /// If they are on the floor.
+    held_down: Table,
+    colors: Option<Table>,
+    /// Does not move any more then.
+    is_still: bool,
+}
+const CAMMY: Taker = Taker {
+    near: 0x30,
+    takes: (0x52, 0),
+    held: Table::only_super(0x4_4914),
+    held_down: Table::only_super(0x4_48F8),
+    colors: None,
+    is_still: false,
+};
+const HAWK: Taker = Taker {
+    near: 0x20,
+    takes: (0x42, 7),
+    held: Table::only_super(0x4_4808),
+    held_down: Table::only_super(0x4_4808),
+    colors: Some(Table::only_super(0x4_47E8)),
+    is_still: true,
+};
+const TAKER_SPEED: i32 = 0x1_9000;
+
+/// Fei Long speaks with somebody, and goes away in two jumps: their actions and entries, how fast each jump starts,
+/// and how much it loses in each frame, in 65536ths of a pixel.
+const FEI_LONG_SPEAKS: u16 = 0x4E;
+const FEI_LONG_JUMPS: (u16, u8) = (8, 1);
+const FEI_LONG_LANDS: u16 = 0xA;
+const JUMPS: [((i32, i32), (i32, i32)); 2] =
+    [((-0x2_0000, 0x3_A000), (-0x200, 0x2800)), ((0x4_0000, 0x7_4000), (0x500, 0x5000))];
+const DIRECTOR: Walker = Walker {
+    pose: Table::only_super(0x4_46A8),
+    height: 0x30,
+    floor: 0x30,
+    speed: 0x100,
+    slows: 0,
+    near: [0x30; 2],
+    is_animated: true,
+    falls: 0x10,
+    ..ELIZA
+};
+const DIRECTOR_WAITS: Table = Table::only_super(0x4_46DC);
+const DIRECTOR_COLORS: Table = Table::only_super(0x4_460A);
+/// Frames until the light goes out after what they say.
+const FEI_LONG_WAIT: u32 = 0x78;
+
+/// The colors of those that come in *Super Street Fighter II*, and where they go.
+const VISITORS_PLACES: [usize; 2] = [29, 30];
+const ELIZA_COLORS: Table = Table::only_super(0x4_2688);
+const MOTHER_COLORS: Table = Table::only_super(0x4_27E2);
+const DAUGHTER_COLORS: Table = Table::only_super(0x4_2954);
+const WIFE_COLORS: Table = Table::only_super(0x4_2AD8);
+const PRESIDENT_COLORS: Table = Table::only_super(0x4_2E5A);
+
 const HOPS: i16 = 0x80;
 const FALLS: i16 = 0xC;
 const ELIZA: Walker = Walker {
@@ -103,6 +184,8 @@ const ELIZA: Walker = Walker {
     side: 0xC0,
     waits: 0,
     in_front: true,
+    is_animated: false,
+    falls: FALLS,
 };
 const MOTHER: Walker = Walker {
     pose: Table(0x1_C5B6),
@@ -122,6 +205,7 @@ const DAUGHTER: Walker = Walker {
     side: 0x90,
     waits: 0,
     in_front: false,
+    ..ELIZA
 };
 const WIFE: Walker =
     Walker { pose: Table(0x1_C810), speed: 0x290, near: [0x58, 0xA0], waits: 0x3C, ..DAUGHTER };
@@ -131,6 +215,8 @@ enum Role {
     Walks(Walker),
     /// They have come, or they are held.
     Stays,
+    /// They have come, but they go on moving.
+    Goes,
     /// The helicopter comes down, and then it shakes for these times.
     Lands,
     Shakes(u8),
@@ -152,6 +238,7 @@ struct Visitor {
     /// Frames since they are there. They are not seen in the first one.
     age: u32,
     in_front: bool,
+    palette: Option<u16>,
 }
 
 impl Visitor {
@@ -171,6 +258,7 @@ impl Visitor {
             timer: 0,
             age: 0,
             in_front: false,
+            palette: None,
         })
     }
 
@@ -182,6 +270,15 @@ impl Visitor {
     ) -> Result<Self, DataError> {
         // The comparison has no sign.
         let faces_right = (player.pixel_x() - camera) as u16 > walker.side as u16;
+        Self::walks(program, walker, camera, faces_right)
+    }
+
+    fn walks(
+        program: &Program,
+        walker: Walker,
+        camera: i16,
+        faces_right: bool,
+    ) -> Result<Self, DataError> {
         let x = camera + if faces_right { FROM_LEFT } else { FROM_RIGHT };
         let mut one = Self::new(
             program,
@@ -228,19 +325,23 @@ impl Visitor {
         }
         match self.role {
             Role::Stays => {}
+            Role::Goes => self.look.step(program)?,
             Role::Walks(_) if self.timer > 0 => self.timer -= 1,
             Role::Walks(walker) => {
                 let is_opposite = self.faces_right != player.faces_right;
                 let near = walker.near[usize::from(is_opposite)];
+                if walker.is_animated {
+                    self.look.step(program)?;
+                }
                 if (self.x() - player.pixel_x()).abs() <= near {
-                    self.role = Role::Stays;
+                    self.role = if walker.is_animated { Role::Goes } else { Role::Stays };
                     self.set_y(walker.height);
                 } else {
                     // Each hop starts as the first one.
                     if self.y() <= walker.floor {
                         self.speed = (self.forward(walker.speed), HOPS);
                     }
-                    self.fly(walker.slows, FALLS);
+                    self.fly(walker.slows, walker.falls);
                 }
             }
             Role::Lands if self.y() > HELICOPTER_LOW => {
@@ -277,13 +378,14 @@ impl Visitor {
 
     fn draw(&self, program: &Program, camera: (i16, i16), wide: bool) -> Result<Drawn, DataError> {
         let mut x = self.x();
-        if wide && let Role::Walks(_) | Role::Stays = self.role {
+        if wide && let Role::Walks(_) | Role::Stays | Role::Goes = self.role {
             // They come from farther, so that they are not seen to appear.
             let margin = (WIDE_SCREEN.0 - SCREEN.0) as i16 / 2;
             x -= self.forward((margin - self.age.min(0x100) as i16).max(0));
         }
         let placement = Placement {
             flip: self.faces_right.into(),
+            palette: self.palette,
             wide,
             ..Placement::screen((x, self.y()), camera)
         };
@@ -297,40 +399,72 @@ enum Act {
     /// Ken ends his pose, and then he walks.
     Waits,
     Walks,
+    /// Fei Long jumps, and lands.
+    Jumps,
+    Lands,
     Done,
 }
 
 /// The end of the last fight.
 pub(crate) struct Prologue {
     character: u8,
+    is_super: bool,
     act: Act,
     time: u32,
     visitors: Vec<Visitor>,
+    /// Frames since Guile has the other one.
+    after: u32,
+    /// Something has been said.
+    is_said: bool,
+    /// Who jumps: which of the jumps, their speed, and the height of the floor.
+    jump: usize,
+    speed: (i32, i32),
+    floor: i32,
+    /// The colors of the other one.
+    palette: Option<u16>,
 }
 
 impl Prologue {
     /// The characters that have one.
-    pub fn new(character: u8) -> Option<Self> {
-        matches!(character, 2 | 3 | 4 | 6).then(|| Self {
+    pub fn new(program: &Program, character: u8) -> Option<Self> {
+        let is_new = program.is_super() && matches!(character, 12..=14);
+        (is_new || matches!(character, 2 | 3 | 4 | 6)).then(|| Self {
             character,
+            is_super: program.is_super(),
             act: Act::Starts,
             time: 0,
             visitors: Vec::new(),
+            after: 0,
+            is_said: false,
+            jump: 0,
+            speed: (0, 0),
+            floor: 0,
+            palette: None,
         })
     }
 
     fn bands(&self) -> Option<Bands> {
+        let (wide, narrow) = if self.is_super {
+            (SUPER_WIDE_BANDS, SUPER_NARROW_BANDS)
+        } else {
+            (WIDE_BANDS, NARROW_BANDS)
+        };
         match self.character {
-            2 | 3 => Some(WIDE_BANDS),
-            4 => Some(NARROW_BANDS),
+            2 | 3 | 12..=14 => Some(wide),
+            4 => Some(narrow),
             _ => None,
         }
+    }
+
+    /// The frame when they start to do something.
+    fn start(&self) -> u32 {
+        self.bands().map_or(0, |bands| bands.said - AHEAD)
     }
 
     /// The lines of the screen without a black band.
     pub fn open(&self) -> Range<usize> {
         let Some(bands) = self.bands() else { return 0..SCREEN.1 };
-        let grown = |first| (self.time + 1).saturating_sub(first) as usize * BAND_SPEED;
+        let grown = |first| (self.time + 1).saturating_sub(first) as usize * bands.speed;
         let bottom = SCREEN.1.saturating_sub(grown(bands.lower)).max(bands.open.end);
         grown(bands.upper).min(bands.open.start)..bottom
     }
@@ -338,6 +472,12 @@ impl Prologue {
     /// The bands are closed, and somebody can speak.
     pub fn is_closed(&self) -> bool {
         self.bands().is_some_and(|bands| self.time >= bands.said)
+    }
+
+    /// What has to be said has been said. Returns the frames until the light goes out.
+    pub fn is_heard(&mut self) -> u32 {
+        self.is_said = true;
+        if self.character == 14 { FEI_LONG_WAIT } else { WAIT }
     }
 
     /// The one that does not speak has this time.
@@ -367,13 +507,22 @@ impl Prologue {
     ) -> Result<(), DataError> {
         self.time += 1;
         let camera = fight.camera.x;
+        if program.is_super() {
+            self.palette = fight.other_palettes(program)[1];
+        }
         let [player, rival] = &mut fight.fighters;
         rival.advance_pose(program)?;
         match self.character {
             2 => self.blanka(program, camera, player)?,
+            12 => self.take(program, CAMMY, player, rival, colors)?,
+            13 => self.take(program, HAWK, player, rival, colors)?,
+            14 => self.fei_long(program, camera, player)?,
             3 => self.guile(program, camera, player, rival)?,
             4 => self.ken(program, camera, player)?,
             _ => self.zangief(program, camera, player, colors)?,
+        }
+        if program.is_super() && !self.visitors.is_empty() {
+            self.dress(program, colors)?;
         }
         let mut hangs = None;
         // It is seen in the next frame that the helicopter has ended.
@@ -399,13 +548,123 @@ impl Prologue {
         Ok(())
     }
 
+    /// Those that come have their own colors.
+    fn dress(&self, program: &Program, colors: &mut [[Rgb; 16]]) -> Result<(), DataError> {
+        let own = match self.character {
+            2 => [None, Some(MOTHER_COLORS)],
+            3 => [Some(WIFE_COLORS), Some(DAUGHTER_COLORS)],
+            4 => [None, Some(ELIZA_COLORS)],
+            6 => [Some(PRESIDENT_COLORS), None],
+            13 => [HAWK.colors, None],
+            14 => [Some(DIRECTOR_COLORS), None],
+            _ => [None; 2],
+        };
+        for (place, table) in VISITORS_PLACES.into_iter().zip(own) {
+            if let Some(table) = table {
+                colors[place] = palette::read(program, program.at(table))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Cammy and T. Hawk go to the other one and take them (`0x7EE5C` in *Super Street Fighter II*).
+    fn take(
+        &mut self,
+        program: &Program,
+        taker: Taker,
+        player: &mut Fighter,
+        rival: &mut Fighter,
+        colors: &mut [[Rgb; 16]],
+    ) -> Result<(), DataError> {
+        match self.act {
+            Act::Starts if self.time == self.start() => {
+                player.faces_right = player.pixel_x() < rival.pixel_x();
+                self.act = Act::Walks;
+                return player.show_entry(program, WALK, 0).map(drop);
+            }
+            Act::Walks => {
+                player.x += if player.faces_right { TAKER_SPEED } else { -TAKER_SPEED };
+                if (player.pixel_x() - rival.pixel_x()).abs() <= taker.near {
+                    self.act = Act::Done;
+                    let held = if rival.health < 0 { taker.held_down } else { taker.held };
+                    let at = (player.pixel_x(), player.pixel_y());
+                    let pose = program.at(held);
+                    let mut one =
+                        Visitor::new(program, Role::Stays, pose, at, !player.faces_right)?;
+                    one.palette = self.palette;
+                    rival.absent = true;
+                    self.visitors.push(one);
+                    self.dress(program, colors)?;
+                    return player.show_entry(program, taker.takes.0, taker.takes.1).map(drop);
+                }
+            }
+            Act::Done if taker.is_still => return Ok(()),
+            _ => {}
+        }
+        player.advance_pose(program)
+    }
+
+    /// Fei Long says no to who comes (`0x810B6` in *Super Street Fighter II*).
+    fn fei_long(
+        &mut self,
+        program: &Program,
+        camera: i16,
+        player: &mut Fighter,
+    ) -> Result<(), DataError> {
+        match self.act {
+            Act::Starts if self.time == self.start() => {
+                player.faces_right = player.pixel_x() <= camera + DIRECTOR.side;
+                let one = Visitor::walks(program, DIRECTOR, camera, !player.faces_right)?;
+                self.visitors.push(one);
+                self.act = Act::Waits;
+                self.floor = player.y;
+                return player.show_entry(program, FEI_LONG_SPEAKS, 0).map(drop);
+            }
+            Act::Waits if self.is_said => {
+                self.act = Act::Jumps;
+                self.speed = JUMPS[0].0;
+                if let Some(one) = self.visitors.first_mut() {
+                    one.role = Role::Stays;
+                    one.look = Moving::new(program, program.at(DIRECTOR_WAITS))?;
+                }
+                let (action, entry) = FEI_LONG_JUMPS;
+                return player.show_entry(program, action, entry).map(drop);
+            }
+            Act::Jumps => {
+                let (slows, falls) = JUMPS[self.jump].1;
+                self.speed = (self.speed.0 - slows, self.speed.1 - falls);
+                player.x += if player.faces_right { self.speed.0 } else { -self.speed.0 };
+                player.y += self.speed.1;
+                if self.speed.1 < 0 && player.y < self.floor {
+                    player.y = self.floor;
+                    self.act = if self.jump == 0 { Act::Lands } else { Act::Done };
+                    return player.show_entry(program, FEI_LONG_LANDS, 0).map(drop);
+                }
+            }
+            Act::Lands => {
+                player.advance_pose(program)?;
+                if player.animation_ended() {
+                    self.act = Act::Jumps;
+                    self.jump = 1;
+                    self.speed = JUMPS[1].0;
+                    player.faces_right = !player.faces_right;
+                    let (action, entry) = FEI_LONG_JUMPS;
+                    player.show_entry(program, action, entry)?;
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        player.advance_pose(program)
+    }
+
     fn blanka(
         &mut self,
         program: &Program,
         camera: i16,
         player: &mut Fighter,
     ) -> Result<(), DataError> {
-        if self.time == START {
+        if self.time == self.start() {
             self.visitors.push(Visitor::walker(program, MOTHER, camera, player)?);
             self.act = Act::Waits;
         } else if self.act == Act::Waits
@@ -414,6 +673,12 @@ impl Prologue {
             && (one.x() - player.pixel_x()).abs() <= BLANKA_NEAR
         {
             self.act = Act::Done;
+            if program.is_super() {
+                let same = player.faces_right == one.faces_right;
+                player.faces_right ^= same;
+                let action = if same { SUPER_BLANKA_TURNS } else { SUPER_BLANKA_MEETS };
+                return player.show_entry(program, action, 0).map(drop);
+            }
             let offset = if player.faces_right == one.faces_right {
                 player.faces_right = !player.faces_right;
                 BLANKA_TURNS
@@ -435,11 +700,12 @@ impl Prologue {
         player: &mut Fighter,
     ) -> Result<(), DataError> {
         match self.act {
-            Act::Starts if self.time == KEN_START => {
+            Act::Starts if self.time == self.start() => {
                 self.visitors.push(Visitor::walker(program, ELIZA, camera, player)?);
                 player.faces_right = player.pixel_x() - camera <= ELIZA.side;
                 self.act = Act::Waits;
-                return player.show_entry(program, KEN_WAITS, 0).map(drop);
+                let waits = if program.is_super() { SUPER_KEN_WAITS } else { KEN_WAITS };
+                return player.show_entry(program, waits, 0).map(drop);
             }
             Act::Waits if player.animation_ended() => {
                 self.act = Act::Walks;
@@ -468,7 +734,7 @@ impl Prologue {
     ) -> Result<(), DataError> {
         let distance = |player: &Fighter| player.pixel_x() - rival.pixel_x();
         match self.act {
-            Act::Starts if self.time == START => {
+            Act::Starts if self.time == self.start() => {
                 player.faces_right = distance(player) < 0;
                 self.act = Act::Walks;
                 player.show_entry(program, WALK, 0)?;
@@ -478,11 +744,22 @@ impl Prologue {
                 if (-GUILE_NEAR..=GUILE_NEAR).contains(&distance(player)) {
                     self.act = Act::Done;
                     self.hold(program, player, rival)?;
+                    player.y -= 6 << 16;
+                    if program.is_super() {
+                        return player.show_entry(program, SUPER_GUILE_HOLDS, 0).map(drop);
+                    }
                     self.visitors.push(Visitor::walker(program, DAUGHTER, camera, player)?);
                     self.visitors.push(Visitor::walker(program, WIFE, camera, player)?);
-                    player.y -= 6 << 16;
                     return player.show_at(program, program.at(GUILE_HOLDS));
                 }
+            }
+            Act::Done if program.is_super() => {
+                self.after += 1;
+                if self.after == FAMILY_WAIT {
+                    self.visitors.push(Visitor::walker(program, DAUGHTER, camera, player)?);
+                    self.visitors.push(Visitor::walker(program, WIFE, camera, player)?);
+                }
+                return Ok(());
             }
             _ => {}
         }
@@ -504,7 +781,8 @@ impl Prologue {
             (program.at(HELD_STANDING), (x, y - 0xC), !player.faces_right)
         };
         rival.absent = true;
-        self.visitors.push(Visitor::new(program, Role::Stays, pose, at, faces_right)?);
+        let one = Visitor::new(program, Role::Stays, pose, at, faces_right)?;
+        self.visitors.push(Visitor { palette: self.palette, ..one });
         Ok(())
     }
 
@@ -566,7 +844,7 @@ mod tests {
         fight.fighters[0].x = i32::from(left) << 16;
         fight.fighters[1].x = i32::from(right) << 16;
         fight.fighters[1].health = -1;
-        (Prologue::new(one.index).unwrap(), fight)
+        (Prologue::new(&Program::new(Vec::new()), one.index).unwrap(), fight)
     }
 
     fn run(prologue: &mut Prologue, fight: &mut Fight, until: u32) {
@@ -643,6 +921,40 @@ mod tests {
         assert_eq!(seen(4), (8..216, false));
         assert_eq!(seen(10), (56..168, false));
         assert_eq!(seen(16), (64..160, true));
-        assert!(Prologue::new(KEN.index + 1).is_none());
+        assert!(Prologue::new(&Program::new(Vec::new()), KEN.index + 1).is_none());
+    }
+
+    #[test]
+    fn three_of_the_new_ones_meet_somebody_and_only_in_their_game() {
+        let of_super = Program::super_game(Vec::new());
+        let new = |program: &Program| {
+            (12..16).map(|one| Prologue::new(program, one).is_some()).collect::<Vec<_>>()
+        };
+        assert_eq!(new(&of_super), [true, true, true, false]);
+        assert_eq!(new(&Program::new(Vec::new())), [false; 4]);
+    }
+
+    #[test]
+    fn cammy_moves_beside_bison_and_hawk_holds_him_still() {
+        let program = Program::super_game(vec![0; 0x20_0000]);
+        for (taker, is_still) in [(CAMMY, false), (HAWK, true)] {
+            let (_, mut fight) = start(GUILE, [100, 180], 0);
+            let mut prologue = Prologue::new(&program, 12).unwrap();
+            let mut colors = [[[0; 3]; 16]; SPRITE_PALETTES];
+            let mut take = |prologue: &mut Prologue, fight: &mut Fight| {
+                let [player, rival] = &mut fight.fighters;
+                prologue.time += 1;
+                prologue.take(&program, taker, player, rival, &mut colors).unwrap();
+            };
+            while prologue.act != Act::Done {
+                take(&mut prologue, &mut fight);
+            }
+            assert!((fight.fighters[0].pixel_x() - 180).abs() <= taker.near);
+            assert!(fight.fighters[1].absent);
+            assert_eq!(prologue.visitors.len(), 1);
+            fight.fighters[0].timer = 9;
+            take(&mut prologue, &mut fight);
+            assert_eq!(fight.fighters[0].timer == 9, is_still);
+        }
     }
 }

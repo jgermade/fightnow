@@ -17,6 +17,8 @@ const STEPS: u8 = 0xF0;
 const BY_TIME: u16 = 3;
 const BY_THROW: u16 = 2;
 const HIGHEST: u16 = 0xFF;
+/// The highest difficulty.
+const BEST: u8 = 31;
 /// For breaking everything in a bonus stage.
 const PRAISE: u16 = 8;
 
@@ -349,7 +351,9 @@ impl Fight {
         for fighter in &mut self.fighters {
             rank.collect(program, fighter)?;
         }
-        let difficulty = rank.difficulty(program)?;
+        // Both play as well as they can behind the names in *Super Street Fighter II* (`0x38A6` there).
+        let is_best = self.is_show && program.is_super();
+        let difficulty = if is_best { BEST } else { rank.difficulty(program)? };
         for fighter in &mut self.fighters {
             fighter.set_difficulty(difficulty);
         }

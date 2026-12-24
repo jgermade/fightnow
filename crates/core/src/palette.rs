@@ -54,10 +54,19 @@ pub fn common_sprite_palette(program: &Program, index: u8) -> Result<[u16; 16], 
 }
 
 pub(crate) fn read(program: &Program, address: u32) -> Result<[Rgb; 16], DataError> {
+    read_with(program, address, 0xF000)
+}
+
+/// The same with some brightness, for what is stored without any.
+pub(crate) fn read_with(
+    program: &Program,
+    address: u32,
+    brightness: u16,
+) -> Result<[Rgb; 16], DataError> {
     let mut colors = [[0; 3]; 16];
     for (color, at) in colors.iter_mut().zip((address..).step_by(2)) {
         let raw = program.u16(at).ok_or(DataError { address: at })?;
-        *color = decode_color(raw | 0xF000);
+        *color = decode_color(raw | brightness);
     }
     Ok(colors)
 }
