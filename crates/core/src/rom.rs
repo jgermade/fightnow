@@ -11,6 +11,7 @@ use alloc::{string::String, sync::Arc, vec, vec::Vec};
 use core::fmt;
 
 mod champion;
+mod cipher;
 mod super_game;
 
 /// The variants of the game. The set tells which one is played.
@@ -184,6 +185,10 @@ const SUPER: [Chip; 27] = [
     voice("ssf.q08", 0x6F5A_088C, 0x38_0000),
 ];
 
+/// The key of its encryption, which the newer sets bring instead of the files of above.
+const SUPER_KEY: Chip =
+    Chip { size: cipher::KEY_BYTES as u32, ..chip("ssf2.key", 0xE469_CCBB, Region::Cipher, 0) };
+
 /// The bytes that the graphics of the second board are ordered in, and what is read from them at once.
 const SHUFFLED: (usize, usize) = (0x20_0000, 8);
 
@@ -331,8 +336,15 @@ impl RomSet {
         read: impl Fn(usize) -> Result<Vec<u8>, RomError>,
     ) -> Result<Self, RomError> {
         let find = |chip: &Chip| candidates.iter().position(|one| one.is(chip));
-        let missing: Vec<_> = chips
-            .iter()
+        // The older sets bring the program also without encrypting, more or less, and the newer ones the key.
+        let is_cipher = |chip: &&Chip| chip.region == Region::Cipher;
+        let has_ciphers = chips.iter().filter(is_cipher).all(|chip| find(chip).is_some());
+        let key = if has_ciphers { None } else { find(&SUPER_KEY) };
+        // Without either of them, the key is what is missing.
+        let needed = chips.iter().filter(|chip| has_ciphers || !is_cipher(chip));
+        let no_key = (!has_ciphers && key.is_none()).then_some(&SUPER_KEY);
+        let missing: Vec<_> = needed
+            .chain(no_key)
             .filter(|chip| find(chip).is_none())
             .map(|chip| MissingChip {
                 name: chip.name,
@@ -366,8 +378,12 @@ impl RomSet {
             Ok(out)
         };
         let data = region(Region::Program)?;
-        let code =
-            region(Region::Cipher)?.iter().zip(&data).map(|(one, other)| one ^ other).collect();
+        let code = match key {
+            Some(i) => cipher::decrypt(&data, &read(i)?.try_into().expect("its size is known")),
+            None => {
+                region(Region::Cipher)?.iter().zip(&data).map(|(one, other)| one ^ other).collect()
+            }
+        };
         let mut graphics = region(Region::Graphics)?;
         if variant == Variant::Super {
             unshuffle(&mut graphics);

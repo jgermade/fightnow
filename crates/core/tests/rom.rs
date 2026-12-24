@@ -9,7 +9,7 @@ use fightnow_core::{
     game::STAGES,
     hud::{Hud, Record},
     rng::Rng,
-    rom::{RomSet, Table, Variant},
+    rom::{RomError, RomSet, Table, Variant},
     scene::Scene,
     sprite::{Placement, Sprite},
     stage::{BLANKA, Depth, Stage},
@@ -153,4 +153,41 @@ fn reads_the_set_of_the_second_board() {
     let encrypted = rom.program.at(Table::encrypted(0));
     let code: Vec<u8> = (0..0x28_0000).map(|a| rom.program.u8(encrypted + a).unwrap()).collect();
     assert_eq!(crc32(&code), 0x60DF_31EC);
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_super, has_super_key)),
+    ignore = "needs the user's ROM set in roms/ssf2.zip and its key in roms/ssf2.key"
+)]
+fn a_key_decrypts_the_second_board() {
+    let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+    let zip = Zip::new(&data).unwrap();
+    // The newer sets have the key instead of the files with an "x".
+    let is_kept = |name: &str| !name.contains("ssfex");
+    let mut files: Vec<_> = zip
+        .entries()
+        .iter()
+        .filter(|entry| is_kept(&entry.name))
+        .map(|entry| (entry.name.clone(), zip.read(entry).unwrap()))
+        .collect();
+    let Err(RomError::Missing(Variant::Super, missing)) = RomSet::from_files(&files) else {
+        panic!("it should need the key");
+    };
+    assert_eq!(missing.iter().map(|chip| chip.name).collect::<Vec<_>>(), ["ssf2.key"]);
+
+    files.push(("ssf2.key".into(), std::fs::read(env!("FIGHTNOW_SUPER_KEY_PATH")).unwrap()));
+    let [new, old] = [RomSet::from_files(&files), RomSet::from_zip(&data)].map(|set| {
+        let program = set.unwrap_or_else(|e| panic!("{e}")).program;
+        let encrypted = program.at(Table::encrypted(0));
+        let words = |from: u32| (0..0x14_0000).map(move |i| from + 2 * i);
+        let read = |from| words(from).map(|at| program.u16(at).unwrap()).collect::<Vec<_>>();
+        [read(0), read(encrypted)]
+    });
+    assert_eq!(new[0], old[0]);
+    // The old files only say something about what is code, or was taken for it.
+    let known = (0..0x14_0000).filter(|&i| old[0][i] != old[1][i]);
+    let (equal, different): (Vec<_>, Vec<_>) = known.partition(|&i| new[1][i] == old[1][i]);
+    assert_eq!(different, []);
+    assert!(equal.len() > 200_000, "{}", equal.len());
 }
