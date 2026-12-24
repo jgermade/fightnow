@@ -19,6 +19,7 @@ use crate::{
     video::Object,
 };
 use alloc::{vec, vec::Vec};
+use core::ops::Range;
 
 /// Places of the object list, and the ones where each thing starts.
 const PLACES: usize = 72;
@@ -215,6 +216,11 @@ impl Board {
             }
             x += width;
         }
+    }
+
+    /// Leaves some places without anything.
+    pub fn clear(&mut self, places: Range<usize>) {
+        self.places[places].fill(NOTHING);
     }
 
     /// Writes a text of the small font (`0x4AF8`).
@@ -720,6 +726,11 @@ impl Record {
         Self { battle: self.battle + 1, round: 0, ..self }
     }
 
+    /// The same at the start of the current fight.
+    pub(crate) fn again(self) -> Self {
+        Self { round: 0, ..self }
+    }
+
     /// The same when another game starts.
     pub fn next_game(self) -> Self {
         Self { battle: 1, round: 0, ..self }
@@ -799,7 +810,10 @@ impl Hud {
             ending: Ending::None,
             bonus: fight.is_bonus().then(Bonus::new),
         };
-        for player in 0..if fight.is_bonus() { 1 } else { 2 } {
+        for player in 0..2 {
+            if fight.is_bonus() && player != fight.lone_player() {
+                continue;
+            }
             // The computer has no score.
             if fight.fighters[player].computer().is_none() {
                 hud.board.medium_text(program, PLAYERS[player])?;
@@ -849,8 +863,8 @@ impl Hud {
     fn update(&mut self, program: &Program, fight: &Fight) -> Result<(), DataError> {
         let mut leads = false;
         for (player, fighter) in fight.fighters.iter().enumerate() {
-            if self.bonus.is_some() && player > 0 {
-                break;
+            if self.bonus.is_some() && player != fight.lone_player() {
+                continue;
             }
             let position = (SCORES_X[player], SCORES_Y);
             let font = (SCORE_DIGITS, 12);
@@ -1157,6 +1171,10 @@ impl Hud {
     /// What has changed in this round.
     pub fn record(&self) -> Record {
         self.record
+    }
+
+    pub(crate) fn board_mut(&mut self) -> &mut Board {
+        &mut self.board
     }
 
     /// The objects with a fixed place. Those with a code of zero are not seen.

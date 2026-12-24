@@ -438,6 +438,11 @@ impl<'a> Canvas<'a> {
         Ok(())
     }
 
+    /// Where the texts are.
+    pub fn board_mut(&mut self) -> &mut Board {
+        &mut self.board
+    }
+
     /// Everything that is drawn with sprites.
     pub fn list(&self) -> Vec<Object> {
         self.board.objects().chain(self.objects.iter().copied()).collect()

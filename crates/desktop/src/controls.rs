@@ -131,6 +131,11 @@ impl Controls {
         }
     }
 
+    /// Who has one of the gamepads, of which there are `pads`.
+    pub fn owner(&self, pad: usize, pads: usize) -> usize {
+        usize::from(self.two && (pads == 1 || pad > 0))
+    }
+
     /// What the players hold. `gamepads` says, for each one, the directions and the buttons.
     pub fn inputs(
         &self,
@@ -258,6 +263,15 @@ mod tests {
     use super::*;
 
     const NO_BUTTON: &dyn Fn(PadButton) -> bool = &|_| false;
+
+    #[test]
+    fn the_only_gamepad_is_for_the_second_of_two_players() {
+        let mut controls = Controls::default();
+        assert_eq!([(0, 1), (1, 2)].map(|(pad, pads)| controls.owner(pad, pads)), [0, 0]);
+        controls.two = true;
+        let owners = [(0, 1), (0, 2), (1, 2)].map(|(pad, pads)| controls.owner(pad, pads));
+        assert_eq!(owners, [1, 0, 1]);
+    }
 
     #[test]
     fn each_player_has_something_to_play_with() {

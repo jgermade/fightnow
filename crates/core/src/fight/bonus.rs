@@ -16,8 +16,11 @@ const CAR_MIDDLE: i16 = 0xB0;
 /// And in the others, when there is nothing near (`0x286FA`).
 const FAR: i16 = 0x200;
 
-/// The room that each character takes with the car and the drums, which is less than usual (`0x341E`).
-const NARROW: [i16; 12] = [0x18, 0x2B, 0x21, 0x1C, 0x18, 0x20, 0x20, 0x1C, 0x20, 0x20, 0x1E, 0x23];
+/// The room that each character takes with the car and the drums, which is less than usual (`0x341E`, and `0x4A64`
+/// in *Super Street Fighter II*, with four more).
+const NARROW: [i16; 16] = [
+    0x18, 0x2B, 0x21, 0x1C, 0x18, 0x20, 0x20, 0x1C, 0x20, 0x20, 0x1E, 0x23, 0x20, 0x20, 0x18, 0x2E,
+];
 
 /// Where the player starts, and the place of the opponent, who is not there (`0x3378`).
 const STARTS: (i16, i16) = (0x68, 0x118);
@@ -77,11 +80,23 @@ impl Fight {
                 fighter.narrow = Some(NARROW[usize::from(fighter.character.index)]);
             }
         }
-        self.fighters[1].absent = true;
+        self.leave_alone(0);
+    }
+
+    /// Only this player is there.
+    fn leave_alone(&mut self, player: usize) {
+        self.fighters[1 - player].absent = true;
+        let one = &mut self.fighters[player];
+        one.absent = false;
         // Nobody counts it (`0x346E`).
-        let one = &mut self.fighters[0];
         (one.health, one.settled_health) = (1, 1);
         self.measure_bonus();
+    }
+
+    /// The number of who plays alone, against the computer or in a bonus stage.
+    pub(crate) fn lone_player(&self) -> usize {
+        let one = &self.fighters[0];
+        usize::from(one.absent || one.computer().is_some())
     }
 
     /// Advances one step what has to be broken.
@@ -136,13 +151,17 @@ impl Fight {
         Ok(())
     }
 
-    /// The start of a bonus stage.
-    pub fn new_bonus(character: Character, number: u32, rng: Rng) -> Self {
-        let one = Fighter::ready(character, STARTS.0, true);
-        // Nobody sees them, but some random numbers are for them.
-        let two = Fighter::ready(RYU, STARTS.1, false);
+    /// The start of a bonus stage for one of both players.
+    pub fn new_bonus(character: Character, player: usize, number: u32, rng: Rng) -> Self {
+        // Nobody sees the other one, but some random numbers are for them.
+        let mut characters = [RYU; 2];
+        characters[player] = character;
+        let one = Fighter::ready(characters[0], STARTS.0, true);
+        let two = Fighter::ready(characters[1], STARTS.1, false);
         let camera = Camera { x: 0, y: 0, x_range: (0, 0), y_range: (0, 16) };
-        Self::resume([one, two], camera, number, rng)
+        let mut fight = Self::resume([one, two], camera, number, rng);
+        fight.leave_alone(player);
+        fight
     }
 
     /// Whether this is a bonus stage.
@@ -229,6 +248,25 @@ impl Fight {
                 core::cmp::Ordering::Less => Outcome::Winner(1),
                 core::cmp::Ordering::Equal => Outcome::Draw,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rom::Variant;
+
+    #[test]
+    fn everybody_can_play_at_both_sides() {
+        for character in Variant::Super.characters() {
+            for player in [0, 1] {
+                let fight = Fight::new_bonus(character, player, stage::CAR, Rng::after(0));
+                assert_eq!(fight.lone_player(), player);
+                let [one, other] = [player, 1 - player].map(|index| &fight.fighters[index]);
+                assert_eq!((one.character, one.absent, other.absent), (character, false, true));
+                assert_eq!(one.narrow, Some(NARROW[usize::from(character.index)]));
+            }
         }
     }
 }

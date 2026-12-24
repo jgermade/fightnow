@@ -21,7 +21,12 @@ const PER_LIST: u32 = 16;
 pub struct Ladder {
     opponents: [u8; Self::LONGEST],
     length: usize,
+    /// The place of the current one.
     beaten: usize,
+    /// How many the players have beaten, with those that were other players.
+    wins: usize,
+    /// The places of those that nobody has to beat any more, as bits.
+    gone: u16,
 }
 
 impl Ladder {
@@ -45,7 +50,7 @@ impl Ladder {
         for (opponent, at) in opponents.iter_mut().take(length).zip((list + 1..).step_by(2)) {
             *opponent = byte(at)?;
         }
-        Ok(Self { opponents, length, beaten: 0 })
+        Ok(Self { opponents, length, beaten: 0, wins: 0, gone: 0 })
     }
 
     /// The number of the current opponent.
@@ -63,15 +68,55 @@ impl Ladder {
         self.length
     }
 
-    /// How many have been beaten.
+    /// How many have been left behind.
     pub fn beaten(&self) -> usize {
         self.beaten
+    }
+
+    /// How many the players have beaten. Another player also counts.
+    pub(crate) fn wins(&self) -> usize {
+        self.wins
+    }
+
+    /// Counts a victory over another player.
+    pub(crate) fn count_win(&mut self) {
+        self.wins += 1;
+    }
+
+    /// Nobody will fight against this one (`0x4002`). The last one always stays.
+    pub(crate) fn remove(&mut self, character: u8) {
+        let last = self.length - 1;
+        if let Some(place) = self.opponents[..last].iter().position(|one| *one == character) {
+            self.gone |= 1 << place;
+        }
+        self.skip();
+    }
+
+    /// Whether this one is still to come.
+    pub(crate) fn is_left(&self, character: u8) -> bool {
+        (self.beaten..self.length)
+            .any(|place| self.opponents[place] == character && !self.is_past(place))
+    }
+
+    /// Whether nobody has to beat the one of this place any more.
+    pub(crate) fn is_past(&self, place: usize) -> bool {
+        place < self.beaten || self.gone >> place & 1 != 0
+    }
+
+    fn skip(&mut self) {
+        while self.is_past(self.beaten) {
+            self.beaten += 1;
+        }
     }
 
     /// The same after beating the current one. Nothing after the last one.
     pub fn next(self) -> Option<Self> {
         let beaten = self.beaten + 1;
-        (beaten < self.length).then_some(Self { beaten, ..self })
+        let mut next = Self { beaten, wins: self.wins + 1, ..self };
+        (beaten < self.length).then(|| {
+            next.skip();
+            next
+        })
     }
 }
 
@@ -87,6 +132,30 @@ mod tests {
         let ladder = Ladder::new(&program, KEN, &mut Rng::after(0)).unwrap();
         assert_eq!(ladder.length(), 12);
         assert_eq!(core::iter::successors(Some(ladder), |ladder| ladder.next()).count(), 12);
+    }
+
+    #[test]
+    fn who_loses_against_another_player_is_not_an_opponent_any_more() {
+        let mut ladder = Ladder {
+            opponents: [3, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0],
+            length: 5,
+            beaten: 0,
+            wins: 0,
+            gone: 0,
+        };
+        ladder.remove(5);
+        ladder.count_win();
+        assert_eq!((ladder.opponent(), ladder.beaten(), ladder.wins()), (3, 0, 1));
+        assert!(ladder.is_left(6) && !ladder.is_left(5));
+        let mut ladder = ladder.next().unwrap();
+        assert_eq!((ladder.opponent(), ladder.beaten(), ladder.wins()), (6, 2, 2));
+        // The current one can be the one that goes away.
+        ladder.remove(6);
+        assert_eq!((ladder.opponent(), ladder.wins()), (7, 2));
+        ladder.remove(7);
+        ladder.remove(8);
+        assert_eq!(ladder.opponent(), 8);
+        assert_eq!(ladder.next(), None);
     }
 
     #[test]

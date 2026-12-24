@@ -114,7 +114,7 @@ pub mod input {
     pub const DIRECTIONS: u16 = 0xF;
     pub(super) const PUNCHES: u16 = 0x70;
     pub(super) const KICKS: u16 = 0x700;
-    pub(super) const ATTACKS: u16 = PUNCHES | KICKS;
+    pub(crate) const ATTACKS: u16 = PUNCHES | KICKS;
 
     /// Strength of an attack, from 0 to 2. Punches, and then the weakest, go first.
     pub(super) const fn strength(buttons: u16) -> u8 {

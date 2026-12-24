@@ -24,6 +24,7 @@ use sdl3::{
     event::Event,
     filesystem::{get_base_path, get_pref_path},
     gamepad::{Axis, Button, Gamepad},
+    joystick::JoystickId,
     keyboard::Scancode,
     messagebox::{MessageBoxFlag, show_simple_message_box},
     pixels::{Color, PixelFormat},
@@ -328,6 +329,15 @@ impl App {
             .map(|ladder| (ladder.beaten() + 1, ladder.length()));
     }
 
+    /// Whether the game waits for the start button of this gamepad.
+    fn is_start_for_game(&self, which: JoystickId) -> bool {
+        let Some(game) = &self.game else { return false };
+        let is_it = |pad: &Gamepad| pad.id().is_ok_and(|id| id == which);
+        let pad = self.gamepads.iter().position(is_it).unwrap_or(0);
+        let player = self.settings.controls.owner(pad, self.gamepads.len());
+        game.waits_for_start() || game.is_invited(player)
+    }
+
     fn pause(&mut self) {
         self.paused = true;
         self.menu.open();
@@ -577,8 +587,9 @@ fn run() -> Result<(), Failure> {
                     app.settings.fullscreen ^= true;
                     None
                 }
-                Event::GamepadButtonDown { button: Button::Start, .. }
-                    if !app.paused && app.game.as_ref().is_some_and(Game::waits_for_start) =>
+                // It is for the game if it waits for that player.
+                Event::GamepadButtonDown { button: Button::Start, which, .. }
+                    if !app.paused && app.is_start_for_game(*which) =>
                 {
                     None
                 }

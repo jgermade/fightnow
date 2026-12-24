@@ -119,10 +119,6 @@ const DETAIL_AHEAD: u8 = 2;
 const DIGITS: Table = Table(0x1_84E0);
 const DIGITS_AT: (i16, i16) = (0x110, 0x50);
 const VOICES: Table = Table(0x1_84C8);
-/// The text, with its own digit.
-const CONTINUE: u32 = 0xC;
-const SMALL_DIGIT: (usize, (u16, u16), u16) = (6, (0x68, 0xF0), 0x8100);
-const SUPER_SMALL_DIGIT: u16 = 0x8080;
 /// Seconds, the frames of each one, and from which one on a button makes them shorter.
 const SECONDS: u8 = 9;
 const SECOND: u8 = 0x50;
@@ -188,6 +184,8 @@ pub(crate) struct Quote {
     frames: usize,
     /// Frames since everything has been said.
     left: u8,
+    /// Nobody speaks any more.
+    is_silent: bool,
 }
 
 impl Quote {
@@ -242,11 +240,22 @@ impl Quote {
             flames: Flames::of(program, players[loser].character, FLAMES_AT[loser])?,
             frames: 0,
             left: READING,
+            is_silent: false,
         })
     }
 
     pub fn music(&self) -> u16 {
         if self.is_super { SUPER_QUOTE_MUSIC } else { QUOTE_MUSIC }
+    }
+
+    /// Everything has been said.
+    pub fn is_complete(&self) -> bool {
+        self.left < READING
+    }
+
+    /// Only the portraits are left.
+    pub fn be_silent(&mut self) {
+        self.is_silent = true;
     }
 
     /// Returns whether it is over.
@@ -280,7 +289,9 @@ impl Quote {
                 canvas.shadows(SHADOW_PLACES[player], at, width, SHADOW_TILE);
             }
         }
-        let is_complete = if self.is_super {
+        let is_complete = if self.is_silent {
+            true
+        } else if self.is_super {
             let letters = self.frames.div_ceil(SUPER_LETTER);
             canvas.board.quote_letters(program, self.text, letters)?
         } else {
@@ -443,9 +454,12 @@ impl Continue {
         if program.is_super() { SUPER_CONTINUE_MUSIC } else { CONTINUE_MUSIC }
     }
 
-    /// The player still has time.
-    pub fn is_counting(&self) -> bool {
-        matches!(self.phase, Phase::Counting(..))
+    /// The seconds and the frames that are left, if the player still has time.
+    pub fn left(&self) -> Option<(u8, u8)> {
+        match self.phase {
+            Phase::Counting(seconds, frames) => Some((seconds, frames)),
+            _ => None,
+        }
     }
 
     pub fn step(
@@ -630,15 +644,9 @@ impl Continue {
             canvas.shadows(SHADOW_PLACES[0], FACE_SHADOW, SHADOWS_WIDTH, SHADOW_TILE);
         }
         match self.phase {
-            Phase::Counting(seconds, _) => {
-                canvas.board.large_text(program, CONTINUE)?;
-                let (place, at, code) = SMALL_DIGIT;
-                let code = if program.is_super() { SUPER_SMALL_DIGIT } else { code };
-                canvas.board.put(place, at, code + u16::from(seconds), 0);
-            }
             Phase::Over(_) => canvas.board.large_text(program, GAME_OVER)?,
             Phase::Ready(left) => self.shine(program, READY_WAIT - left, &mut canvas)?,
-            Phase::Flash(_) => {}
+            Phase::Counting(..) | Phase::Flash(_) => {}
         }
         for &detail in self.details.iter().filter(|_| !program.is_super()) {
             canvas.objects.extend(draw_detail(program, detail)?);

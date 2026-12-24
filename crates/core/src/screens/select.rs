@@ -88,6 +88,10 @@ struct Player {
 }
 
 impl Player {
+    fn new(Shown { character, outfit }: Shown) -> Self {
+        Self { character, outfit, chosen: None, held: !0, holding: None }
+    }
+
     fn shown(self) -> Shown {
         Shown { character: self.character, outfit: self.outfit }
     }
@@ -141,10 +145,9 @@ impl Select {
     /// With who each player has at the beginning, if they play.
     pub fn new(
         program: &Program,
-        players: [Option<u8>; 2],
+        players: [Option<Shown>; 2],
         beaten: Beaten,
     ) -> Result<Self, DataError> {
-        let players = players.map(|one| one.map(|character| Shown { character, outfit: 0 }));
         let time = if program.is_super() { SUPER_TIME } else { TIME };
         let mut screen = Self::with(program, 1, players, beaten, Phase::Choosing(time), None)?;
         screen.can_choose = true;
@@ -154,12 +157,11 @@ impl Select {
     /// The travel from the last fight to the next one.
     pub fn travel(
         program: &Program,
-        player: Shown,
+        players: [Option<Shown>; 2],
         from: u8,
         beaten: Beaten,
         ladder: Option<&Ladder>,
     ) -> Result<Self, DataError> {
-        let players = [Some(player), None];
         let mut screen = Self::with(program, 17, players, beaten, Phase::Traveling, ladder)?;
         screen.from = Some(from);
         screen.players.iter_mut().flatten().for_each(|player| player.chosen = Some(0));
@@ -183,15 +185,7 @@ impl Select {
         let mut screen = Self {
             colors,
             map: Map::new(program, screen, beaten, ladder)?,
-            players: players.map(|one| {
-                one.map(|Shown { character, outfit }| Player {
-                    character,
-                    outfit,
-                    chosen: None,
-                    held: !0,
-                    holding: None,
-                })
-            }),
+            players: players.map(|one| one.map(Player::new)),
             marks: [
                 Moving::of(program, program.at(MARKS), 0)?,
                 Moving::of(program, program.at(MARKS), 1)?,
@@ -208,6 +202,16 @@ impl Select {
 
     pub fn music(&self) -> u16 {
         self.music
+    }
+
+    /// Somebody is still choosing.
+    pub fn can_join(&self) -> bool {
+        matches!(self.phase, Phase::Choosing(_))
+    }
+
+    /// Somebody else comes while the other one is still choosing.
+    pub fn join(&mut self, number: usize, shown: Shown) {
+        self.players[number] = Some(Player::new(shown));
     }
 
     /// Who each player has.

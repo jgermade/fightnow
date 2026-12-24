@@ -250,6 +250,11 @@ impl Rank {
         self.change(program, -(relief as i16))
     }
 
+    /// Another player was beaten, which only counts as an opponent.
+    pub(crate) fn count_win(&mut self) {
+        self.beaten = (self.beaten + 1).min(15);
+    }
+
     /// The player lost, and tries again.
     fn go_on(&mut self, program: &Program) -> Result<(), DataError> {
         // After the last one the original takes away whatever was left in a register.
@@ -263,8 +268,13 @@ impl Fight {
     /// Lets the computer move the second player, as well as the [rank](Rank) says. The first one
     /// starts without points.
     pub fn play_alone(&mut self, rank: Rank, set: u8) {
+        self.play_with_computer(1, rank, set);
+    }
+
+    /// The same, with the number of the player that the computer moves.
+    pub(crate) fn play_with_computer(&mut self, computer: usize, rank: Rank, set: u8) {
         self.fighters.iter_mut().for_each(|fighter| fighter.score = 0);
-        self.fighters[1].give_to_computer(Skill { difficulty: 0, set });
+        self.fighters[computer].give_to_computer(Skill { difficulty: 0, set });
         self.rank = Some(rank);
     }
 
@@ -291,8 +301,8 @@ impl Fight {
         self.rank.as_mut()
     }
 
-    /// The rank after this round, which has to be over. If the whole fight is, `won` tells if the first
-    /// player has won it.
+    /// The rank after this round, which has to be over. If the whole fight is, `won` tells if who plays alone
+    /// has won it.
     pub fn next_rank(
         &mut self,
         program: &Program,

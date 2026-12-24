@@ -14,7 +14,7 @@ use crate::{
 
 /// The counter of the first player.
 const COUNTER: usize = 44;
-const COUNTER_AT: (u16, u16) = (0x30, 0xE0);
+const COUNTERS_AT: [(u16, u16); 2] = [(0x30, 0xE0), (0x100, 0xE0)];
 /// The text for who breaks everything.
 const PERFECT: u32 = 0x1D;
 
@@ -23,7 +23,7 @@ const PERFECT: u32 = 0x1D;
 const PRIZE: Table = Table(0x2_116C);
 const PRIZE_POINTS: u32 = 0x16;
 const PRIZE_AT: (i16, i16) = (0xC0, 0x90);
-const PRIZE_TO: (i16, i16) = (0x4A, 0xE0);
+const PRIZES_TO: [(i16, i16); 2] = [(0x4A, 0xE0), (0x138, 0xE0)];
 /// They end at this height.
 const PRIZE_END: i16 = 0xD0;
 pub(crate) const VELOCITIES: Table = Table(0xC_FE74);
@@ -140,7 +140,9 @@ impl Bonus {
     ) -> Result<(), DataError> {
         // Once it goes to the score it does not change.
         if !self.has_counted() {
-            board.number(COUNTER, COUNTER_AT, fight.bonus_points(0), 5, (LARGE_DIGITS, 16), true);
+            let player = fight.lone_player();
+            let (at, points) = (COUNTERS_AT[player], fight.bonus_points(player));
+            board.number(COUNTER, at, points, 5, (LARGE_DIGITS, 16), true);
         }
         if fight.is_perfect() && !self.perfect {
             self.perfect = true;
@@ -241,13 +243,14 @@ impl Bonus {
             return Ok(());
         }
         let early = counting.place < STAGE_END;
+        let player = fight.lone_player();
         counting.task = match counting.task {
             Task::Prize { steps: 0 } => {
                 if counting.at.1 >= PRIZE_END {
-                    fight.add_bonus_points(0, score::points(program, PRIZE_POINTS)?);
+                    fight.add_bonus_points(player, score::points(program, PRIZE_POINTS)?);
                     Task::Done
                 } else {
-                    let way = (u32::from(direction(counting.at, PRIZE_TO)) + 2) >> 2;
+                    let way = (u32::from(direction(counting.at, PRIZES_TO[player])) + 2) >> 2;
                     let velocity = |axis| {
                         let raw = super::word(program, program.at(VELOCITIES) + 4 * way + axis)?;
                         Ok::<_, DataError>(i32::from(raw as i16) << 8)
@@ -259,7 +262,7 @@ impl Bonus {
             Task::Prize { steps } => Task::Prize { steps: steps - 1 },
             Task::Seconds { steps: 1 } => {
                 if fight.take_second() {
-                    fight.add_bonus_points(0, score::points(program, SECOND_POINTS)?);
+                    fight.add_bonus_points(player, score::points(program, SECOND_POINTS)?);
                     fight.sounds.insert(orders::POINTS, early);
                     Task::Seconds { steps: SECOND }
                 } else {
@@ -270,7 +273,7 @@ impl Bonus {
             Task::Points => {
                 let mut task = Task::Points;
                 for _ in 0..2 {
-                    if !fight.score_bonus_points(0, PART) {
+                    if !fight.score_bonus_points(player, PART) {
                         task = Task::Done;
                         break;
                     }

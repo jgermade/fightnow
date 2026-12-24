@@ -507,10 +507,12 @@ impl Prologue {
     ) -> Result<(), DataError> {
         self.time += 1;
         let camera = fight.camera.x;
+        let alone = fight.lone_player();
         if program.is_super() {
-            self.palette = fight.other_palettes(program)[1];
+            self.palette = fight.other_palettes(program)[1 - alone];
         }
-        let [player, rival] = &mut fight.fighters;
+        let [one, two] = &mut fight.fighters;
+        let (player, rival) = if alone == 1 { (two, one) } else { (one, two) };
         rival.advance_pose(program)?;
         match self.character {
             2 => self.blanka(program, camera, player)?,

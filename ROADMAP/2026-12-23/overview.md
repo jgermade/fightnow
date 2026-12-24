@@ -187,6 +187,7 @@ to close it is open decision 5.)
   says, and going on.
 - [x] The same for the bosses and the bonus stages.
 - [x] The same for the endings.
+- [x] In the arcade of the three games, another player can come at any time and fight for the place.
 - [x] Play it in the desktop and the web, for now without mods that change its colors, data or music.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,

@@ -12,7 +12,6 @@ use crate::{
     video::{Tile, TileLayer},
 };
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 
 /// The objects of each screen (`0x83098`): how many, and 12 bytes for each one.
 const OBJECTS: Table = Table(0x8_3098);
@@ -569,10 +568,10 @@ impl Flag {
 /// The first frame of one of the pictures of the opponents.
 fn opponent(program: &Program, ladder: &Ladder, place: usize) -> Result<u32, DataError> {
     let character = u32::from(ladder.opponents().get(place).copied().unwrap_or_default());
-    let (table, index) = match place.cmp(&ladder.beaten()) {
-        Ordering::Less => (PAST, character),
-        Ordering::Equal => (NEXT, character),
-        Ordering::Greater => (UNKNOWN, 0),
+    let (table, index) = match place {
+        _ if ladder.is_past(place) => (PAST, character),
+        _ if place == ladder.beaten() => (NEXT, character),
+        _ => (UNKNOWN, 0),
     };
     entry(program, program.at(table), index)
 }

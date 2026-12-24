@@ -206,6 +206,14 @@ pub extern "C" fn opponent() -> usize {
     })
 }
 
+/// Whether this player, who does not play, can come with the button to play.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_invited(player: usize) -> u32 {
+    STATE.with_borrow(|state| {
+        state.game.as_ref().is_some_and(|game| player < 2 && game.is_invited(player)).into()
+    })
+}
+
 /// Whether the game waits for somebody to press the button to play.
 #[unsafe(no_mangle)]
 pub extern "C" fn waits_for_start() -> u32 {

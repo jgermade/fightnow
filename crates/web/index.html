@@ -792,7 +792,8 @@ function showValues() {
 }
 const NOTES = {
   game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
-  players: () => alone() ? "Against the computer." : "One against the other.",
+  players: () => alone() ? "Against the computer."
+    : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
   "add-mod": () => variant === 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
 };
@@ -962,8 +963,12 @@ const REPEAT_AFTER = 400, REPEAT_EACH = 120; // milliseconds
 let padHeld = {};
 function watchMenuPads(now) {
   const held = {};
-  for (const { buttons, axes: [x = 0, y = 0] } of gamepads()) {
+  let joins = 0;
+  for (const [pad, { buttons, axes: [x = 0, y = 0] }] of gamepads().entries()) {
     for (const [name, i] of Object.entries(MENU_BUTTONS)) held[name] ||= buttons[i]?.pressed;
+    // Who does not play can come with their button, which does not open the menu then.
+    const player = Number(!alone() && (pad > 0 || gamepads().length === 1));
+    if (buttons[MENU_BUTTONS.start]?.pressed && !("start" in padHeld)) joins = core.is_invited(player);
     held.left ||= x < -.5; held.right ||= x > .5; held.up ||= y < -.5; held.down ||= y > .5;
   }
   for (const [name, on] of Object.entries(held)) {
@@ -971,7 +976,7 @@ function watchMenuPads(now) {
     const again = name in { up: 0, down: 0, left: 0, right: 0 } && now >= padHeld[name];
     if (name in padHeld && !again) continue;
     padHeld[name] = now + (again ? REPEAT_EACH : REPEAT_AFTER);
-    if (!waiting) usePad(name);
+    if (!waiting && !(joins && name === "start" && menu.hidden && welcome.hidden)) usePad(name);
   }
 }
 function usePad(name) {
