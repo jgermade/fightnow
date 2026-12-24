@@ -159,7 +159,7 @@ pub(super) fn test(
     victim: &mut Fighter,
     rng: &mut Rng,
 ) -> Result<Option<Hit>, DataError> {
-    let own = BoxTable::for_character(program, attacker.character.index)?;
+    let own = attacker.boxes(program)?;
     let index = attacker.pose.boxes[BoxKind::Attack as usize];
     let (Some(attack), Some(effect)) =
         (own.get(program, BoxKind::Attack, index)?, own.attack(program, index)?)
@@ -196,7 +196,9 @@ pub(super) fn test(
         victim.hit_to_right = !victim.hit_to_right;
     }
     if effect.reaction == reaction::STOMPED {
-        let clean = !victim.airborne && !victim.blocked && victim.health >= 0;
+        // Only that of a person goes on like that after being blocked.
+        let stopped = victim.blocked && attacker.cpu.plays;
+        let clean = !victim.airborne && !stopped && victim.health >= 0;
         attacker.boss.stomp = if clean { Stomp::Clean } else { Stomp::Other };
     }
     (victim.hit_from_far, victim.bumped) = (false, false);
@@ -332,7 +334,7 @@ pub(super) fn bump(
     victim: &mut Fighter,
     always: Option<u8>,
 ) -> Result<Option<Blow>, DataError> {
-    let boxes = BoxTable::for_character(program, victim.character.index)?;
+    let boxes = victim.boxes(program)?;
     let blow = blow(program, (at, area), (victim.anchor(), boxes, &victim.pose))?;
     if let Some(Blow { part, .. }) = blow {
         victim.hitstop = HITSTOP;
@@ -375,7 +377,7 @@ fn strike(
     victim: &mut Fighter,
     rng: &mut Rng,
 ) -> Result<Option<Strike>, DataError> {
-    let other = BoxTable::for_character(program, victim.character.index)?;
+    let other = victim.boxes(program)?;
     let blow = blow(program, attack, (victim.anchor(), other, &victim.pose))?;
     let Some(Blow { part: place, at, weak }) = blow else { return Ok(None) };
 

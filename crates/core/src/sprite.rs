@@ -157,6 +157,25 @@ impl Sprite {
         Ok(Self { offset: (0, 0), attributes, parts, count })
     }
 
+    /// Changes the palette of a player that has [others](crate::fight::Fight::other_palettes)
+    /// (`0x96D0C` and `0x97084` in *Champion Edition*). M. Bison has several.
+    pub fn recolor(&mut self, palette: u16, is_bison: bool) {
+        const PALETTE: u16 = 0x1F;
+        // Those of the dust, of the blue flames and of what is dark.
+        const SHARED: [u16; 3] = [0x0F, 0x11, 0x09];
+        let own = self.attributes & PALETTE;
+        if own == 0 && self.parts.iter().any(|part| part.attributes & PALETTE != 0) {
+            for part in &mut self.parts {
+                let own = part.attributes & PALETTE;
+                let new = if is_bison { own.wrapping_sub(0x0F) } else { palette };
+                part.attributes = part.attributes & 0xE0 | new;
+            }
+        } else if !SHARED.contains(&own) {
+            let new = if is_bison && own == 0x12 { 3 } else { palette };
+            self.attributes = self.attributes & !PALETTE | new;
+        }
+    }
+
     /// Lists the objects of this sprite when it opens from its center (`0x7F288`): from -16,
     /// with everything together, to 0, which is its normal size.
     pub fn compose_spread(&self, placement: &Placement, spread: i16) -> Vec<Object> {

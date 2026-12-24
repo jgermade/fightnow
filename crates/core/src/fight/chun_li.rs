@@ -15,7 +15,7 @@ use crate::rom::{Program, Table};
 use crate::{DataError, sound::orders};
 
 /// Steps that down has to be held.
-const CHARGE: u8 = 60;
+pub(super) const CHARGE: u8 = 60;
 /// How many steps can pass from there to up, one of 32.
 const RELEASE_WAITS: Table = Table(0x2_F0B0);
 /// Steps from the start of an attack in which a special move can replace it.
@@ -129,6 +129,26 @@ enum ChargePhase {
     Released,
 }
 
+/// A special move that needs to hold a direction, and then the opposite one with a button.
+pub(super) struct ChargedMove {
+    /// Which of the [charges](Fighter::charges) of the player it is.
+    pub slot: usize,
+    /// Steps that the direction has to be held.
+    pub steps: u8,
+    pub buttons: u16,
+    /// How many steps can pass from there to the opposite one, one of 32.
+    pub waits: Table,
+    pub kind: Special,
+}
+
+const SPIN_CHARGE: ChargedMove = ChargedMove {
+    slot: 0,
+    steps: CHARGE,
+    buttons: input::KICKS,
+    waits: RELEASE_WAITS,
+    kind: Special::SpinningKick,
+};
+
 impl Fighter {
     /// Follows the stick and the kicks (`0x2EFCA`), and starts the moves that end.
     pub(super) fn follow_chun_li(&mut self, world: &mut World) -> Result<(), DataError> {
@@ -141,7 +161,7 @@ impl Fighter {
             return Ok(());
         }
         let stick = (world.down(), world.buttons.held & input::UP != 0);
-        self.follow_champion_charge(world, stick, RELEASE_WAITS, Special::SpinningKick)?;
+        self.follow_champion_charge(world, stick, &SPIN_CHARGE)?;
         let (presses, waits, _) = CHAMPION_PRESSES;
         self.start_by_presses(world, pressed, (presses, waits), Special::LightningKick)
     }
@@ -168,7 +188,7 @@ impl Fighter {
 
     /// Starts a special move, or remembers it until the player recovers. Returns whether it starts. Only in
     /// *Champion Edition*.
-    fn start_or_wait(
+    pub(super) fn start_or_wait(
         &mut self,
         world: &World,
         kind: Special,
@@ -178,11 +198,15 @@ impl Fighter {
             Readiness::Free => {
                 if matches!(kind, Special::Rush | Special::Rapid) {
                     self.start_reworked_special(kind, strength);
+                } else if self.character.style.is_boss() {
+                    self.start_boss_special(kind, strength);
                 } else {
                     self.start_kicks(world.program, kind, strength)?;
                 }
                 return Ok(true);
             }
+            // By mistake, the original does not remember this one (`0x44D2C`).
+            Readiness::Hurt if kind == Special::DashPunch => {}
             Readiness::Hurt => {
                 let kick = !matches!(kind, Special::Rush | Special::Rapid);
                 let button = input::attack(kick, strength);
@@ -200,16 +224,14 @@ impl Fighter {
         &mut self,
         world: &mut World,
         (holds, opposite): (bool, bool),
-        waits: Table,
-        kind: Special,
+        &ChargedMove { slot, steps, buttons: attacks, waits, kind }: &ChargedMove,
     ) -> Result<(), DataError> {
         use guile::ChargePhase;
         let buttons = world.buttons;
-        let attacks = if kind == Special::Rush { input::PUNCHES } else { input::KICKS };
-        let mut charge = self.charges[0];
+        let mut charge = self.charges[slot];
         match charge.phase {
             ChargePhase::Idle => {
-                charge = Charge { phase: ChargePhase::Holding, hold: CHARGE, ..Charge::default() };
+                charge = Charge { phase: ChargePhase::Holding, hold: steps, ..Charge::default() };
             }
             ChargePhase::Holding if holds => {
                 charge.hold -= 1;
@@ -217,7 +239,7 @@ impl Fighter {
                     charge.phase = ChargePhase::Charged;
                 }
             }
-            ChargePhase::Holding => charge.hold = CHARGE,
+            ChargePhase::Holding => charge.hold = steps,
             ChargePhase::Charged if holds => {}
             ChargePhase::Charged => {
                 let address = world.program.at(waits) + u32::from(world.rng.next() % 32);
@@ -254,7 +276,7 @@ impl Fighter {
                 }
             }
         }
-        self.charges[0] = charge;
+        self.charges[slot] = charge;
         Ok(())
     }
 
@@ -522,7 +544,10 @@ impl Fighter {
             self.count_attack();
             opponent.hit_by = 0;
             self.variant = u8::from(world.distance as u16 >= CLOSE_PUNCH[0]);
-            self.swing_by_strength(world);
+            let sound = orders::SWING + u16::from(self.strength);
+            // The high byte is what the original had there, and nobody looks at it.
+            let left = if world.program.is_champion() { world.distance as u16 & 0xFF00 } else { 0 };
+            world.sounds.push(left | sound);
             return self.show(world.program, action, self.variant);
         }
         // In *The World Warrior* the weak ones should start again with the same button, but it

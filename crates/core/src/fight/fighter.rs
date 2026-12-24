@@ -3,6 +3,7 @@
 use super::{
     World,
     bosses::Boss,
+    chosen::Chosen,
     chun_li::ChunLi,
     cpu::Cpu,
     dhalsim::Dhalsim,
@@ -10,7 +11,7 @@ use super::{
     hit::Anchor,
     hurt::Toss,
     input, mirror,
-    motion::{self, Followed, Motion, Readiness},
+    motion::{self, Motion, Readiness, SHAPES, Shape},
     numbered::Numbered,
     rank::Tally,
     special::{Special, SpecialPhase},
@@ -484,12 +485,15 @@ pub struct Fighter {
     /// Of the special move of Guile that is going on.
     pub(super) special_strength: u8,
     /// The sonic boom and the flash kick.
-    pub(super) charges: [Charge; 2],
+    pub(super) charges: [Charge; 3],
     pub(super) numbered: Numbered,
     pub(super) chun_li: ChunLi,
     pub(super) zangief: Zangief,
     pub(super) dhalsim: Dhalsim,
     pub(super) boss: Boss,
+    pub(super) chosen: Chosen,
+    /// Whoever plays has asked for the other colors, which only *Champion Edition* has.
+    pub other_colors: bool,
     /// Changes after every hit. It chooses one of two poses for some of them.
     pub(super) odd_hit: bool,
     /// Velocity in special moves and in Ken's rolling throw, with 16 fractional bits.
@@ -544,7 +548,7 @@ pub struct Fighter {
     pub(super) direction: u8,
     /// The direction that the animation shows.
     pub(super) shown_direction: u8,
-    motions: [Motion; 3],
+    motions: [Motion; 4],
     still_timer: u8,
     /// Whether they have stood still for long enough for the computer to notice it.
     pub(super) stands_still: bool,
@@ -621,12 +625,14 @@ impl Fighter {
             variant: 0,
             attack_steps: 0,
             special_strength: 0,
-            charges: [Charge::default(); 2],
+            charges: [Charge::default(); 3],
             numbered: Numbered::new(character.style),
             chun_li: ChunLi::default(),
             zangief: Zangief::default(),
             dhalsim: Dhalsim::default(),
             boss: Boss::default(),
+            chosen: Chosen::default(),
+            other_colors: false,
             odd_hit: false,
             special_velocity: (0, 0),
             special_timer: 0,
@@ -657,7 +663,7 @@ impl Fighter {
             down_timer: 0,
             direction: 2,
             shown_direction: 2,
-            motions: [Motion::default(); 3],
+            motions: [Motion::default(); 4],
             still_timer: 0,
             stands_still: false,
             first_y: 0,
@@ -779,47 +785,30 @@ impl Fighter {
         if world.waiting && self.pose == Pose::default() {
             return self.show_standing(world);
         }
-        let ready = self.readiness(world);
         self.waiting_special = None;
-        let buttons = world.buttons;
         let program = world.program;
-        let fireball = world.projectiles.of(self.player).is_none();
-        let followed = if self.character.style == Style::Guile {
+        if self.character.style == Style::Guile {
             self.follow_charges(world)?;
-            Followed::default()
         } else if self.character.style == Style::ChunLi {
             self.follow_chun_li(world)?;
-            Followed::default()
         } else if self.character.style == Style::Zangief {
             self.follow_zangief(world, opponent)?;
-            Followed::default()
         } else if self.character.style == Style::Dhalsim {
             self.follow_dhalsim(world)?;
-            Followed::default()
         } else if self.character.style.is_numbered() {
             if program.is_champion() {
                 self.follow_reworked(world)?;
             } else {
                 self.follow_numbered(world)?;
             }
-            Followed::default()
-        } else if self.scene_ended {
-            Followed::default()
-        } else {
-            let followed =
-                motion::follow(program, &mut self.motions, buttons, ready, fireball, world.rng)?;
-            self.waiting_special = followed.later;
-            followed
-        };
+        } else if self.character.style.is_boss() {
+            self.follow_boss(world)?;
+        } else if !self.scene_ended {
+            self.follow_motions(world, &SHAPES)?;
+        }
         self.shock_wait = self.shock_wait.saturating_sub(1);
         if world.waiting {
             return self.advance_pose(program);
-        }
-        if let Some(button) = followed.button {
-            self.read_button(button);
-        }
-        if let Some(special) = followed.special {
-            self.start_special(special);
         }
         self.unthrowable = self.unthrowable.saturating_sub(1);
         if self.grip == Grip::Held {
@@ -854,8 +843,37 @@ impl Fighter {
             }
             State::Defeated(_) => {}
         }
+        self.cpu.unhittable = self.cpu.unhittable.saturating_sub(1);
         self.forget_stun();
         self.settle(world, opponent.character.index)
+    }
+
+    /// Follows movements of the stick, and starts the special move of one that ends.
+    pub(super) fn follow_motions(
+        &mut self,
+        world: &mut World,
+        shapes: &[Shape],
+    ) -> Result<(), DataError> {
+        let ready = self.readiness(world);
+        let fireball = world.projectiles.of(self.player).is_none();
+        let motions = (self.motions.as_mut_slice(), shapes);
+        let followed =
+            motion::follow(world.program, motions, world.buttons, ready, fireball, world.rng)?;
+        self.waiting_special = followed.later;
+        if world.waiting {
+            return Ok(());
+        }
+        if let Some(button) = followed.button {
+            self.read_button(button);
+        }
+        match followed.special {
+            Some(special) if self.character.style.is_boss() => {
+                self.start_boss_special(special, self.strength);
+            }
+            Some(special) => self.start_special(special),
+            None => {}
+        }
+        Ok(())
     }
 
     /// Whether a special move can start. In *Champion Edition* (`0x32D6` there) it can also wait until
@@ -897,12 +915,8 @@ impl Fighter {
             return Ok(false);
         }
         let Some((special, button)) = self.waiting_special else { return Ok(false) };
-        let throws = matches!(
-            special,
-            Special::Fireball | Special::SonicBoom | Special::YogaFire | Special::YogaFlame
-        );
-        if self.readiness(world) != Readiness::Free
-            || throws && world.projectiles.of(self.player).is_some()
+        if !self.can_start_waited(world, special)
+            || special.shoots() && world.projectiles.of(self.player).is_some()
         {
             return Ok(false);
         }
@@ -919,6 +933,10 @@ impl Fighter {
             self.start_charged(world, special, input::strength(button));
         } else if self.character.style.is_numbered() {
             self.start_reworked_special(special, input::strength(button));
+        } else if self.character.style.is_boss() {
+            self.start_boss_special(special, input::strength(button));
+            // The original forgets to say it, and the computer does not see it.
+            self.attacking = self.character.style != Style::Sagat;
         } else {
             self.read_button(button);
             self.start_special(special);
@@ -1322,6 +1340,9 @@ impl Fighter {
                             self.hitstop -= 1;
                             return Ok(());
                         }
+                        if self.character.style.is_boss() {
+                            return Ok(());
+                        }
                         self.move_in_air();
                         return self.advance_pose(world.program);
                     }
@@ -1409,7 +1430,12 @@ impl Fighter {
             };
         }
         self.advance_pose(world.program)?;
-        if self.character.style == Style::ChunLi { self.jump_on_wall(world) } else { Ok(()) }
+        let jumps_on_wall = match self.character.style {
+            Style::ChunLi => true,
+            Style::Vega => world.program.is_champion(),
+            _ => false,
+        };
+        if jumps_on_wall { self.jump_on_wall(world) } else { Ok(()) }
     }
 
     pub(super) fn move_in_air(&mut self) {

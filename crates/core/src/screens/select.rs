@@ -2,7 +2,7 @@
 //! the others is the same (`0x7C60`).
 
 use super::{
-    Beaten, Canvas, Colors, Map, Moving, PORTRAITS, SHADOW_PLACES, entry,
+    Beaten, Canvas, Colors, Map, Moving, PORTRAITS, SHADOW_PLACES, Shown,
     map::{Pointer, Travel},
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 use alloc::vec::Vec;
 
 /// The portraits (`0x1552A`), where they are and their shadows.
-const FACES: Table = Table(0x1_552A);
+const FACES: [Table; 2] = [Table(0x1_552A), Table::champion(0x1_DE2A)];
 const FACES_AT: [(i16, i16); 2] = [(-0x10, 0x68), (0x128, 0x68)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0, 0x20), (0x120, 0x20)];
 const SHADOWS_WIDTH: u16 = 0x50;
@@ -42,6 +42,9 @@ const ARRIVED_WAIT: u8 = 60;
 /// Characters in each row.
 const COLUMNS: u8 = 4;
 const CHARACTERS: u8 = 8;
+/// Those of each row of *Champion Edition*, and who is in each place of both (`0x884C` there).
+const CHAMPIONS: u8 = 6;
+const CHAMPION_PLACES: [u8; 12] = [0, 1, 2, 3, 10, 11, 4, 5, 6, 7, 9, 8];
 
 const MUSIC: u16 = 0xE;
 const MOVE_SOUND: u16 = 0x21;
@@ -50,12 +53,17 @@ const CHOOSE_SOUND: u16 = 0x22;
 #[derive(Clone, Copy)]
 struct Player {
     character: u8,
+    other_colors: bool,
     /// Frames until the choice counts.
     chosen: Option<u8>,
     held: u16,
 }
 
 impl Player {
+    fn shown(self) -> Shown {
+        Shown { character: self.character, other_colors: self.other_colors }
+    }
+
     fn pointer(&self) -> Pointer {
         Pointer { character: self.character, chosen: self.chosen == Some(0) }
     }
@@ -128,8 +136,14 @@ impl Select {
         Ok(Self {
             colors,
             map: Map::new(program, screen, beaten)?,
-            players: players
-                .map(|one| one.map(|character| Player { character, chosen: None, held: !0 })),
+            players: players.map(|one| {
+                one.map(|character| Player {
+                    character,
+                    other_colors: false,
+                    chosen: None,
+                    held: !0,
+                })
+            }),
             marks: [
                 Moving::of(program, program.at(MARKS), 0)?,
                 Moving::of(program, program.at(MARKS), 1)?,
@@ -146,8 +160,8 @@ impl Select {
     }
 
     /// Who each player has.
-    pub fn characters(&self) -> [Option<u8>; 2] {
-        self.players.map(|player| player.map(|player| player.character))
+    pub fn chosen(&self) -> [Option<Shown>; 2] {
+        self.players.map(|player| player.map(Player::shown))
     }
 
     /// The stage of the first fight, once the list of the opponents is known.
@@ -168,7 +182,7 @@ impl Select {
                 *left = left.saturating_sub(1);
                 let is_over = *left == 0;
                 for (player, input) in inputs.into_iter().enumerate() {
-                    if self.choose(player, input, is_over, sounds) && self.from.is_none() {
+                    if self.choose(program, player, input, is_over, sounds) && self.from.is_none() {
                         self.from = self.players[player].map(|player| player.character);
                         event = self.from.map(Event::First);
                     }
@@ -211,8 +225,15 @@ impl Select {
     }
 
     /// Moves a player (`0x7992`). Returns whether they have just chosen.
-    fn choose(&mut self, number: usize, input: u16, is_over: bool, sounds: &mut Vec<u16>) -> bool {
-        let other = self.players[1 - number].map(|other| other.character);
+    fn choose(
+        &mut self,
+        program: &Program,
+        number: usize,
+        input: u16,
+        is_over: bool,
+        sounds: &mut Vec<u16>,
+    ) -> bool {
+        let other = self.players[1 - number];
         let Some(player) = &mut self.players[number] else { return false };
         let pressed = input & !core::mem::replace(&mut player.held, input);
         if self.locked > 0 {
@@ -223,12 +244,24 @@ impl Select {
             return false;
         }
         let before = player.character;
-        player.character = moved(before, pressed, other);
+        player.character = if program.is_champion() {
+            moved_champion(before, pressed)
+        } else {
+            moved(before, pressed, other.map(|other| other.character))
+        };
         if player.character != before {
             sounds.push(MOVE_SOUND);
         }
         if !is_over && pressed & !input::DIRECTIONS == 0 {
             return false;
+        }
+        if program.is_champion() {
+            let same = other.filter(|other| other.character == player.character);
+            player.other_colors = if !is_over && pressed & input::START != 0 {
+                same.is_none_or(|other| !other.other_colors)
+            } else {
+                same.is_some_and(|other| other.chosen.is_some() && !other.other_colors)
+            };
         }
         sounds.push(CHOOSE_SOUND);
         player.chosen = Some(CHOICE_WAIT);
@@ -242,7 +275,8 @@ impl Select {
         }
         self.map.draw(program, self.pointers(), &mut canvas)?;
         for (number, player) in self.players.iter().enumerate() {
-            let Some(Player { character, .. }) = *player else { continue };
+            let Some(player) = *player else { continue };
+            let character = player.character;
             let index = u32::from(character);
             if self.can_choose {
                 canvas.board.large_text(program, NUMBERS[number])?;
@@ -253,11 +287,31 @@ impl Select {
             let x = super::word(program, program.at(NAMES_X[number]) + 2 * index)?;
             canvas.name(program, character, NAME_PLACES[number], (x, NAMES_Y))?;
             canvas.shadows(SHADOW_PLACES[number], SHADOWS_AT[number], SHADOWS_WIDTH, SHADOW_TILE);
-            let face = entry(program, program.at(FACES), index)?;
+            let face = player.shown().portrait(program, FACES, index)?;
             canvas.portrait(program, face, FACES_AT[number], number == 0)?;
         }
         Ok(canvas)
     }
+}
+
+/// The same in *Champion Edition*, where both players can be in the same place, and the rows have no ends (`0x8828`
+/// there).
+fn moved_champion(from: u8, pressed: u16) -> u8 {
+    let is = |direction| pressed & direction != 0;
+    let place = (0..).zip(CHAMPION_PLACES).find(|(_, character)| *character == from);
+    let place = place.map_or(0, |(place, _)| place);
+    let (mut row, mut column) = (place / CHAMPIONS, place % CHAMPIONS);
+    if is(input::LEFT) {
+        column = (column + CHAMPIONS - 1) % CHAMPIONS;
+    } else if is(input::RIGHT) {
+        column = (column + 1) % CHAMPIONS;
+    }
+    if row > 0 && is(input::UP) {
+        row = 0;
+    } else if row == 0 && is(input::DOWN) {
+        row = 1;
+    }
+    CHAMPION_PLACES[usize::from(CHAMPIONS * row + column)]
 }
 
 /// Where somebody goes with these directions, over who the other player has (`0x7BBA`).
@@ -307,6 +361,16 @@ mod tests {
         assert_eq!((go(2, input::DOWN), go(6, input::DOWN)), (6, 6));
         assert_eq!((go(6, input::UP), go(2, input::UP)), (2, 2));
         assert_eq!(go(0, input::RIGHT | input::DOWN), 5);
+    }
+
+    #[test]
+    fn the_rows_of_the_other_version_have_no_ends() {
+        let go = moved_champion;
+        assert_eq!((go(0, input::LEFT), go(11, input::RIGHT)), (11, 0));
+        assert_eq!((go(4, input::LEFT), go(8, input::RIGHT)), (8, 4));
+        assert_eq!((go(3, input::DOWN), go(10, input::DOWN)), (7, 9));
+        assert_eq!((go(8, input::UP), go(8, input::DOWN)), (11, 8));
+        assert_eq!(go(3, input::RIGHT | input::DOWN), 9);
     }
 
     #[test]

@@ -263,12 +263,14 @@ impl Menu {
             (_, Item::Players) => settings.change_players(),
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
-                let bosses = if plays { BOSSES.as_slice() } else { &[] };
+                let bosses = if plays || settings.champion { BOSSES.as_slice() } else { &[] };
                 let everyone = plays.then_some(EVERYONE);
                 let one = CHARACTERS.iter().chain(bosses).map(|one| one.index.into());
                 let mut numbers: Vec<_> = everyone.into_iter().chain(one).collect();
                 // The computer leaves player 1 as they are.
-                numbers.retain(|number| !plays || *number != settings.characters[0]);
+                numbers.retain(|number| {
+                    settings.champion || !plays || *number != settings.characters[0]
+                });
                 let chosen = next(&numbers, settings.characters[player], press == Press::Left);
                 settings.set_character(player, chosen);
             }

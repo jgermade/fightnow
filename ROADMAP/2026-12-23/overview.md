@@ -167,7 +167,7 @@ to close it is open decision 5.)
 - [x] Read its set, and tell which variant a set is.
 - [x] Separate what is common to both variants from what is only of one: above all the addresses of the tables,
       which change, and what the program does in another way.
-- [ ] Balrog, Vega, Sagat and M. Bison as characters of the players, and both players with the same character.
+- [x] Balrog, Vega, Sagat and M. Bison as characters of the players, and both players with the same character.
 - [ ] What it changes in the attacks, the computer, the stages, the music and the screens, compared with MAME as in the
       first variant.
 

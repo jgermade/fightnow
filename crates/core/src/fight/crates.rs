@@ -275,7 +275,7 @@ impl Crate {
             BoxKind::Push,
             index(&self.pose),
         )?;
-        let theirs = BoxTable::for_character(program, fighter.character.index)?;
+        let theirs = fighter.boxes(program)?;
         let theirs = theirs.get(program, BoxKind::Push, index(&fighter.pose))?;
         let (Some(own), Some(theirs)) = (own, theirs) else { return Ok(false) };
         let at = Anchor { x, y: self.position.1, faces_right: self.faces_right };

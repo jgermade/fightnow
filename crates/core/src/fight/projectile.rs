@@ -131,6 +131,10 @@ impl Projectile {
         matches!(self.phase, Phase::Flying | Phase::Ending)
     }
 
+    pub(crate) fn is_tiger(&self) -> bool {
+        matches!(self.shot, Shot::Tiger { .. })
+    }
+
     /// It has moved in the last step. The others are not drawn.
     pub fn is_visible(&self) -> bool {
         self.visible

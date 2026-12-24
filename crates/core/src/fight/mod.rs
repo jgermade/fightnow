@@ -12,7 +12,9 @@ mod bonus;
 mod bosses;
 mod car;
 mod casino;
+mod chosen;
 mod chun_li;
+mod colors;
 mod cpu;
 mod crates;
 mod dhalsim;
@@ -171,6 +173,8 @@ struct World<'a> {
     wins: u8,
     /// In a bonus stage, whether everything was broken.
     perfect: Option<bool>,
+    /// See [`Fight::stage`].
+    stage: u32,
 }
 
 /// What M. Bison does with his cape before the fight.
@@ -486,6 +490,7 @@ impl Fight {
         for (index, fighter) in next.fighters.iter_mut().enumerate() {
             let last = &self.fighters[index];
             fighter.score = last.score;
+            fighter.other_colors = last.other_colors;
             fighter.cpu = last.cpu.for_next_round();
             fighter.cpu.remember(next.round, next.wins[index] > 0);
         }
@@ -757,8 +762,14 @@ impl Fight {
             } else {
                 self.fighters[i].faces_right
             };
-            let mirrored = mirror(held, to_right) & input::DIRECTIONS;
-            Buttons { held, pressed: held & !last, released: last & !held, mirrored }
+            let mirrored = |input| mirror(input, to_right) & input::DIRECTIONS;
+            Buttons {
+                held,
+                pressed: held & !last,
+                released: last & !held,
+                mirrored: mirrored(held),
+                mirrored_last: mirrored(last),
+            }
         });
         // The slow motion is expected only from the hit on.
         let asked = [0, 1].map(|i| self.fighters[i].slows_down);
@@ -944,6 +955,7 @@ impl Fight {
             slow_motion: self.slow_motion,
             wins: self.wins[index],
             perfect: self.bonus.as_ref().map(|bonus| bonus.perfect),
+            stage: self.stage,
         };
         if world.perfect.is_some() {
             let fighter = &mut self.fighters[index];

@@ -176,7 +176,7 @@ fn the_computer_beats_who_does_nothing() {
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
     // Against M. Bison, in his stage.
-    let playing = Match::choose([0, 8], 8, Some(HARDEST)).unwrap();
+    let playing = Match::choose(false, [0, 8], 8, Some(HARDEST)).unwrap();
     let mut game = Game::new(rom, playing).unwrap();
     let (mut wins, mut points) = (Vec::new(), Vec::new());
     for _ in 0..12_000 {

@@ -54,7 +54,7 @@ const SCREEN_PAUSE: u32 = FADE_DELAY + FADE_STEP * FULL_LIGHT + 4;
 
 /// The characters that can be chosen, by their numbers in the original.
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
-/// Those that only the computer uses.
+/// Those that only the computer uses in *The World Warrior*. In *Champion Edition* everybody can.
 pub const BOSSES: [Character; 4] = [BISON, SAGAT, BALROG, VEGA];
 /// Instead of the number of an opponent: all of them, one after another, as in the arcade.
 pub const EVERYONE: u32 = 12;
@@ -84,9 +84,12 @@ pub const STAGES: [u32; 12] = [
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match {
-    /// Two of the [`CHARACTERS`]. In this version of the game they cannot be the same one. The second one
-    /// can be one of the [`BOSSES`] if the computer plays.
+    /// Two of the [`CHARACTERS`]. In *The World Warrior* they cannot be the same one, and the second one can be
+    /// one of the [`BOSSES`] if the computer plays. In *Champion Edition* they are any of both lists.
     pub players: [Character; 2],
+    /// Who wears the other colors, which only *Champion Edition* has. If both players have the same character and
+    /// colors, the second one changes them.
+    pub other_colors: [bool; 2],
     /// One of the [`STAGES`]. The colors of a boss are among those of his stage, so he is always in it.
     pub stage: u32,
     /// Its level, up to the [`HARDEST`] one, if the computer moves the second player.
@@ -100,21 +103,31 @@ pub struct Match {
 }
 
 impl Match {
-    /// By the numbers of both characters and of the stage. Nothing if one of them is not in
-    /// [`CHARACTERS`] or [`STAGES`], if both characters are the same, or if a boss is not moved by the
-    /// computer. The computer can also be [`EVERYONE`], and the first player [`ARCADE`].
-    pub fn choose(players: [u32; 2], stage: u32, computer: Option<u8>) -> Option<Self> {
+    /// By the numbers of both characters and of the stage. Nothing if they are not possible in the game, which
+    /// may be `champion`: see [`Match::players`].
+    /// The computer can also be [`EVERYONE`], and the first player [`ARCADE`].
+    pub fn choose(
+        champion: bool,
+        players: [u32; 2],
+        stage: u32,
+        computer: Option<u8>,
+    ) -> Option<Self> {
         if players[0] == ARCADE {
             return computer.filter(|level| *level <= HARDEST).map(Self::arcade);
         }
         let is = |number| move |one: &Character| u32::from(one.index) == number;
-        let find = |number| CHARACTERS.into_iter().find(is(number));
-        let boss = computer.and_then(|_| BOSSES.into_iter().find(is(players[1])));
+        let find = |number| {
+            let bosses = BOSSES.into_iter().filter(|_| champion);
+            CHARACTERS.into_iter().chain(bosses).find(is(number))
+        };
+        let boss =
+            computer.filter(|_| !champion).and_then(|_| BOSSES.into_iter().find(is(players[1])));
         if players[1] == EVERYONE {
             let level = computer.filter(|level| *level <= HARDEST)?;
             let one = find(players[0])?;
             return Some(Self {
                 players: [one; 2],
+                other_colors: [false; 2],
                 stage: 0,
                 computer: Some(level),
                 everyone: true,
@@ -122,12 +135,13 @@ impl Match {
             });
         }
         let characters = [find(players[0])?, boss.or_else(|| find(players[1]))?];
-        let possible = players[0] != players[1]
+        let possible = (champion || players[0] != players[1])
             && STAGES.contains(&stage)
             && computer.is_none_or(|level| level <= HARDEST);
         let stage = boss.map_or(stage, |boss| boss.index.into());
         possible.then_some(Self {
             players: characters,
+            other_colors: [false; 2],
             stage,
             computer,
             everyone: false,
@@ -149,7 +163,12 @@ impl Match {
     fn against(self, ladder: Option<Ladder>) -> Self {
         let Some(number) = ladder.map(|ladder| ladder.opponent()) else { return self };
         let opponent = Self::character(number).unwrap_or(BISON);
-        Self { players: [self.players[0], opponent], stage: opponent.index.into(), ..self }
+        Self {
+            players: [self.players[0], opponent],
+            other_colors: [self.other_colors[0], false],
+            stage: opponent.index.into(),
+            ..self
+        }
     }
 
     fn ladder(self, program: &Program, rng: &mut Rng) -> Result<Option<Ladder>, DataError> {
@@ -167,6 +186,11 @@ impl Match {
         } else {
             Fight::new(self.players, self.stage, rng)
         };
+        let [one, two] = &mut fight.fighters;
+        (one.other_colors, two.other_colors) = self.other_colors.into();
+        if one.character == two.character && one.other_colors == two.other_colors {
+            two.other_colors = !one.other_colors;
+        }
         if let Some(level) = self.computer {
             fight.play_alone(rank.map_or_else(|| Rank::new(program, level), Ok)?, set);
         }
@@ -193,6 +217,7 @@ impl Default for Match {
     fn default() -> Self {
         Self {
             players: [RYU, KEN],
+            other_colors: [false; 2],
             stage: STAGES[0],
             computer: None,
             everyone: false,
@@ -201,13 +226,13 @@ impl Default for Match {
     }
 }
 
-/// The bonus stage that comes after winning a fight, if any (`0x3CEA`): with those that have been played, the opponents
-/// that have been beaten, and the last one of them.
-fn next_bonus(played: usize, beaten: usize, last: u8) -> Option<u32> {
+/// The bonus stage that comes after winning a fight, if any (`0x3CEA`): with those that have been played, and the
+/// opponents that have been beaten.
+fn next_bonus(played: usize, beaten: usize) -> Option<u32> {
     match played {
         0 => (beaten == 3).then_some(stage::CAR),
         1 => (beaten == 6).then_some(stage::BARRELS),
-        2 => (last == VEGA.index).then_some(stage::DRUMS),
+        2 => (beaten == 9).then_some(stage::DRUMS),
         _ => None,
     }
 }
@@ -272,8 +297,9 @@ impl Game {
         let ladder = playing.ladder(&rom.program, &mut rng)?;
         let current = playing.against(ladder);
         let number = current.stage;
-        let palettes = palette::sprites(&rom.program, number)?;
+        let mut palettes = palette::sprites(&rom.program, number)?;
         let fight = current.start(&rom.program, rng, None)?;
+        fight.dress(&rom.program, &mut palettes)?;
         let stage = Stage::new(&rom.program, number, true, fight.camera.x)?;
         let hud = Hud::new(&rom.program, Record::new(&rom.program)?, &fight)?;
         let mut board = Board::new(&rom.sound_program, &rom.samples);
@@ -316,6 +342,7 @@ impl Game {
         fight.clock = self.fight.clock;
         self.hud = Hud::new(program, Record::new(program)?, &fight)?;
         self.palettes = palette::sprites(program, current.stage)?;
+        fight.dress(program, &mut self.palettes)?;
         self.stage = Stage::new(program, current.stage, true, fight.camera.x)?;
         (self.playing, self.ladder, self.bonuses, self.current) = (playing, ladder, 0, current);
         (self.fight, self.frames, self.ended) = (fight, 0, 0);
@@ -331,6 +358,11 @@ impl Game {
     /// What was chosen.
     pub fn playing(&self) -> Match {
         self.playing
+    }
+
+    /// It is *Champion Edition*.
+    pub fn is_champion(&self) -> bool {
+        self.rom.program.is_champion()
     }
 
     /// There is a fight, and not one of the screens around it.
@@ -407,10 +439,9 @@ impl Game {
             if !won {
                 score::add(score, CONTINUED);
             } else if let Some(ladder) = self.ladder.filter(|_| !was_bonus) {
-                let last = ladder.opponent();
                 self.ladder = ladder.next();
                 if let Some(ladder) = self.ladder {
-                    bonus = next_bonus(self.bonuses, ladder.beaten(), last);
+                    bonus = next_bonus(self.bonuses, ladder.beaten());
                 } else {
                     // Another game starts.
                     (*score, rank, self.bonuses) = (0, None, 0);
@@ -442,6 +473,7 @@ impl Game {
         let program = &self.rom.program;
         if record.round == 0 {
             self.palettes = palette::sprites(program, self.current.stage)?;
+            self.fight.dress(program, &mut self.palettes)?;
         }
         self.stage =
             Stage::new(program, self.current.stage, record.round == 0, self.fight.camera.x)?;
@@ -630,12 +662,29 @@ mod tests {
     use crate::fight::Fighter;
 
     #[test]
+    fn in_champion_edition_anybody_can_be_chosen() {
+        let characters = |champion, players, computer| {
+            Match::choose(champion, players, 2, computer)
+                .map(|one| (one.players.map(|one| one.index), one.stage))
+        };
+        assert_eq!(characters(false, [9, 9], None), None);
+        assert_eq!(characters(false, [4, 4], None), None);
+        assert_eq!(characters(true, [9, 9], None), Some(([9, 9], 2)));
+        assert_eq!(characters(true, [4, 4], None), Some(([4, 4], 2)));
+        // A boss of the computer is only in his stage in the first variant.
+        assert_eq!(characters(false, [0, 8], Some(3)), Some(([0, 8], 8)));
+        assert_eq!(characters(true, [0, 8], Some(3)), Some(([0, 8], 2)));
+        assert_eq!(characters(true, [12, 0], None), None);
+        assert!(Match::choose(true, [8, EVERYONE], 0, Some(3)).unwrap().everyone);
+    }
+
+    #[test]
     fn everyone_needs_the_computer() {
-        assert_eq!(Match::choose([4, EVERYONE], 0, None), None);
-        assert_eq!(Match::choose([8, EVERYONE], 0, Some(3)), None);
-        let all = Match::choose([4, EVERYONE], 2, Some(3)).unwrap();
+        assert_eq!(Match::choose(false, [4, EVERYONE], 0, None), None);
+        assert_eq!(Match::choose(false, [8, EVERYONE], 0, Some(3)), None);
+        let all = Match::choose(false, [4, EVERYONE], 2, Some(3)).unwrap();
         assert_eq!((all.players[0], all.computer, all.everyone), (KEN, Some(3), true));
-        assert_eq!(Match::choose([4, 0], 2, Some(3)).map(|one| one.everyone), Some(false));
+        assert_eq!(Match::choose(false, [4, 0], 2, Some(3)).map(|one| one.everyone), Some(false));
     }
 
     /// Lets the time of the current fight end until it is over, always with the same winner.
@@ -663,7 +712,7 @@ mod tests {
     fn a_mod_of_colors_and_music_does_not_change_the_fight() {
         let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
         let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
-        let playing = Match::choose([0, 4], 0, Some(3)).unwrap();
+        let playing = Match::choose(false, [0, 4], 0, Some(3)).unwrap();
         let list = "fightnow-mod 1\ngame sf2\nname One\ncolors ryu - - - - - - - - 0f0\n\
                     music ryu a.wav";
         let sound = crate::sound::track::tests::wav(1, 16, 8000, &[0; 8000]);
@@ -698,7 +747,7 @@ mod tests {
     fn the_opponents_come_one_after_another() {
         let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
         let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
-        let playing = Match::choose([4, EVERYONE], 0, Some(3)).unwrap();
+        let playing = Match::choose(false, [4, EVERYONE], 0, Some(3)).unwrap();
         let mut game = Game::new(rom, playing).unwrap();
         let start = game.ladder.unwrap();
         let mut met = Vec::new();
@@ -706,7 +755,7 @@ mod tests {
         let points = |game: &Game| game.fight.rank().unwrap().points();
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut bonuses = Vec::new();
-        for beaten in 0..Ladder::LENGTH {
+        for beaten in 0..start.length() {
             let ladder = game.ladder.unwrap();
             let opponent = game.fight.fighters[1].character;
             assert_eq!((ladder.beaten(), ladder.opponent()), (beaten, opponent.index));
@@ -733,7 +782,7 @@ mod tests {
                 assert_eq!((score(&game), points(&game)), (before.0, before.1));
                 assert_eq!(game.hud.record().battle, before.2 + 1);
             }
-            if beaten + 1 < Ladder::LENGTH {
+            if beaten + 1 < start.length() {
                 assert!(score(&game) > before);
             }
         }

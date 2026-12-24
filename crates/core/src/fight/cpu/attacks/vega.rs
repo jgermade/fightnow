@@ -188,7 +188,7 @@ impl Fighter {
     }
 
     /// The pose is the last one, for these moves.
-    pub(super) fn has_stopped(&self) -> bool {
+    pub(in crate::fight) fn has_stopped(&self) -> bool {
         self.pose.flags >> 8 != 0
     }
 

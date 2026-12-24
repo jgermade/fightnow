@@ -476,6 +476,16 @@ impl Effect {
         self.palette
     }
 
+    /// The same, when who it comes from may have [other colors](super::Fight::other_palettes).
+    pub(crate) fn palette_with(&self, players: [Option<u16>; 2]) -> Option<u16> {
+        let own = match self.kind {
+            Kind::Debris(debris) => debris.is_of_player(),
+            _ => None,
+        };
+        let first = players.get(self.owner).copied().flatten();
+        first.zip(own).map(|(first, own)| first + own).or(self.palette)
+    }
+
     /// Which things it is drawn over.
     pub fn layer(&self) -> Layer {
         self.layer

@@ -20,8 +20,10 @@ pub struct Settings {
     pub wide: bool,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
-    /// The numbers of the characters of both players. They are never the same, and only the computer
-    /// has the bosses, or is [`EVERYONE`], one after another.
+    /// The last game was *Champion Edition*.
+    pub champion: bool,
+    /// The numbers of the characters of both players. Only the computer is [`EVERYONE`], one after another. In
+    /// *The World Warrior* they are never the same, and only the computer has the bosses.
     pub characters: [u32; 2],
     /// The number of the stage.
     pub stage: u32,
@@ -42,6 +44,7 @@ impl Default for Settings {
             fullscreen: false,
             wide: false,
             arcade: true,
+            champion: false,
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
@@ -62,6 +65,7 @@ impl Settings {
                 }
                 "wide" => settings.wide = value == "1",
                 "arcade" => settings.arcade = value != "0",
+                "champion" => settings.champion = value == "1",
                 "player 1" => settings.choose_character(0, value),
                 "player 2" => settings.choose_character(1, value),
                 "place" => {
@@ -83,7 +87,7 @@ impl Settings {
     }
 
     fn choose_character(&mut self, player: usize, value: &str) {
-        let bosses = if player == 1 { BOSSES.as_slice() } else { &[] };
+        let bosses = if player == 1 || self.champion { BOSSES.as_slice() } else { &[] };
         let mut all = CHARACTERS.iter().chain(bosses);
         let known = |number: &u32| {
             player == 1 && *number == EVERYONE || all.any(|one| u32::from(one.index) == *number)
@@ -93,10 +97,20 @@ impl Settings {
         }
     }
 
-    /// Gives a character to a player. If the other one had it, they take the one that is left.
+    /// Leaves only what can be chosen in the game that is going to be played.
+    pub fn play_edition(&mut self, champion: bool) {
+        self.champion = champion;
+        self.leave_bosses();
+        if !champion && self.characters[0] == self.characters[1] {
+            self.characters[1] = self.free_for(1);
+        }
+    }
+
+    /// Gives a character to a player. If the other one had it and they cannot be the same one, they take the one
+    /// that is left.
     pub fn set_character(&mut self, player: usize, number: u32) {
         let last = core::mem::replace(&mut self.characters[player], number);
-        if self.characters[1 - player] == number {
+        if !self.champion && self.characters[1 - player] == number {
             self.characters[1 - player] = last;
         }
         self.leave_bosses();
@@ -108,24 +122,29 @@ impl Settings {
         self.leave_bosses();
     }
 
-    /// The stage is the one of the opponent: they are one of the bosses, or everyone.
+    /// The stage is the one of the opponent: they are everyone, or a boss who is only in his stage.
     pub fn has_own_stage(&self) -> bool {
         self.characters[1] == EVERYONE
-            || BOSSES.iter().any(|one| u32::from(one.index) == self.characters[1])
+            || !self.champion && BOSSES.iter().any(|one| u32::from(one.index) == self.characters[1])
     }
 
     /// The players who cannot have a boss take somebody else.
     fn leave_bosses(&mut self) {
-        let numbers = CHARACTERS.map(|one| u32::from(one.index));
-        let usual = Match::default().players.map(|one| u32::from(one.index));
+        let bosses = if self.champion { BOSSES.as_slice() } else { &[] };
+        let numbers = CHARACTERS.iter().chain(bosses).map(|one| u32::from(one.index));
         let players = if self.controls.two { 2 } else { 1 };
         for player in 0..players {
-            if !numbers.contains(&self.characters[player]) {
-                let other = self.characters[1 - player];
-                self.characters[player] =
-                    usual.into_iter().chain(numbers).find(|one| *one != other).unwrap_or_default();
+            if !numbers.clone().any(|one| one == self.characters[player]) {
+                self.characters[player] = self.free_for(player);
             }
         }
+    }
+
+    /// Somebody that the other player has not.
+    fn free_for(&self, player: usize) -> u32 {
+        let usual = Match::default().players.into_iter().chain(CHARACTERS);
+        let mut numbers = usual.map(|one| u32::from(one.index));
+        numbers.find(|one| *one != self.characters[1 - player]).unwrap_or_default()
     }
 
     /// The chosen fight.
@@ -134,7 +153,7 @@ impl Settings {
             return Match::arcade(self.level);
         }
         let computer = (!self.controls.two).then_some(self.level);
-        Match::choose(self.characters, self.stage, computer).unwrap_or_default()
+        Match::choose(self.champion, self.characters, self.stage, computer).unwrap_or_default()
     }
 
     /// The text for the file.
@@ -144,6 +163,7 @@ impl Settings {
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
+        lines.push(("champion".into(), u32::from(self.champion).to_string()));
         lines.push(("player 1".into(), self.characters[0].to_string()));
         lines.push(("player 2".into(), self.characters[1].to_string()));
         lines.push(("level".into(), self.level.to_string()));
@@ -200,6 +220,25 @@ mod tests {
         settings.change_players();
         assert_eq!((settings.characters, settings.playing().computer), ([0, 4], None));
         assert_eq!(Settings::read("players=2\nplayer 2=8").characters, [0, 4]);
+    }
+
+    #[test]
+    fn in_champion_edition_anybody_can_be_chosen() {
+        let mut settings =
+            Settings::read("champion=1\nplayers=2\narcade=0\nplayer 1=9\nplayer 2=9");
+        settings.controls.two = true;
+        assert_eq!((settings.characters, settings.has_own_stage()), ([9, 9], false));
+        assert_eq!(Settings::read(&settings.write()), settings);
+        assert_eq!(settings.playing().players.map(|one| one.index), [9, 9]);
+        settings.set_character(0, 8);
+        settings.set_character(1, 8);
+        assert_eq!(settings.characters, [8, 8]);
+        // Not in the other game.
+        settings.play_edition(false);
+        assert_eq!(settings.characters, [0, 4]);
+        settings.characters = [2, 2];
+        settings.play_edition(false);
+        assert_eq!(settings.characters, [2, 0]);
     }
 
     #[test]

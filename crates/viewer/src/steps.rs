@@ -96,7 +96,13 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         }
         Ok(fighter)
     };
-    let fighters = [fighter(1)?, fighter(2)?];
+    let mut fighters = [fighter(1)?, fighter(2)?];
+    // Older dumps do not have it. *Champion Edition* gives them to the second one if both are the same.
+    fighters[0].other_colors = row.number("p1_other").unwrap_or(0) != 0;
+    fighters[1].other_colors = match row.number::<u8>("p2_other") {
+        Ok(other) => other != 0,
+        Err(_) => program.is_champion() && fighters[0].character == fighters[1].character,
+    };
     let camera = Camera {
         x: row.number("camera_x")?,
         y: row.number("camera_y")?,
@@ -212,8 +218,12 @@ fn differences(champion: bool, fight: &Fight, row: &Row) -> Result<Vec<String>, 
             state @ 0x0400..=0x0404 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
             // Knocked out by a flash kick.
             state @ 0x0800..=0x0804 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
-            // Knocked out by a psycho crusher.
-            state @ 0x0C00..=0x0C04 if matches!(fighter.state, State::Defeated(_)) => state & 0xF,
+            // Knocked out by a psycho crusher, and by lightning.
+            state @ (0x0A00..=0x0A04 | 0x0C00..=0x0C04)
+                if matches!(fighter.state, State::Defeated(_)) =>
+            {
+                state & 0xF
+            }
             state => state & mask,
         };
         let mut ours = state_number(fighter.state);

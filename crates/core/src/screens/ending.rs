@@ -1,7 +1,12 @@
 //! What happens to each character after beating everybody: a few pictures with texts under them (`0x98AA`), and
 //! then who made the game (`0xB0CA`).
 
-use super::{Colors, Moving, entry, long, prologue::Prologue, word};
+use super::{
+    Colors, Moving, entry, long,
+    masters::{self, Masters},
+    prologue::Prologue,
+    word,
+};
 use crate::{
     DataError,
     fight::Fight,
@@ -13,7 +18,7 @@ use crate::{
     stage,
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::ops::Range;
 
 /// Levels of the light. The lowest one is not black.
@@ -555,6 +560,8 @@ pub(crate) struct Ending {
     age: u32,
     after: u32,
     rng: Rng,
+    /// The only picture of the bosses.
+    masters: Option<Box<Masters>>,
     /// The small tiles, where the names are.
     signs: TileLayer,
     sign_colors: Vec<[Rgb; 16]>,
@@ -562,10 +569,13 @@ pub(crate) struct Ending {
 
 impl Ending {
     pub fn new(program: &Program, character: u8, rng: Rng) -> Result<Self, DataError> {
-        let number = SCENES[usize::from(character) % SCENES.len()].0;
+        let is_boss = program.is_champion() && character >= masters::FIRST;
+        let character = if is_boss { character } else { character % SCENES.len() as u8 };
+        let number = SCENES.get(usize::from(character)).map_or(masters::PALETTES, |it| it.0);
         let prologue = Prologue::new(character);
         Ok(Self {
-            character: character % SCENES.len() as u8,
+            character,
+            masters: is_boss.then(|| Masters::new(program, character).map(Box::new)).transpose()?,
             phase: if prologue.is_some() { Phase::Prologue } else { Phase::Leaves(None) },
             prologue,
             time: 0,
@@ -588,7 +598,7 @@ impl Ending {
 
     /// What is heard from the start.
     pub fn music(&self) -> u16 {
-        MUSIC[usize::from(self.character)]
+        MUSIC.get(usize::from(self.character)).copied().unwrap_or(masters::MUSIC)
     }
 
     /// The last fight is still there.
@@ -664,6 +674,9 @@ impl Ending {
 
     fn open(&mut self, program: &Program, number: usize) -> Result<Option<u16>, DataError> {
         self.go(Phase::Shows(number));
+        if self.masters.is_some() {
+            return Ok(None);
+        }
         self.scene = SCENES[usize::from(self.character)].1[number];
         self.cameras = [self.scene.near, self.scene.far].map(Option::unwrap_or_default);
         self.shown = self.cameras;
@@ -686,7 +699,7 @@ impl Ending {
     /// Returns whether it is over.
     pub fn step(&mut self, program: &Program, sounds: &mut Vec<u16>) -> Result<bool, DataError> {
         self.time += 1;
-        let scenes = SCENES[usize::from(self.character)].1.len();
+        let scenes = SCENES.get(usize::from(self.character)).map_or(1, |it| it.1.len());
         match self.phase {
             Phase::Prologue => {
                 let Some(prologue) = &self.prologue else { return Ok(false) };
@@ -797,6 +810,10 @@ impl Ending {
 
     /// A frame of a picture. Returns whether everything has been said.
     fn play(&mut self, program: &Program, sounds: &mut Vec<u16>) -> Result<bool, DataError> {
+        if let Some(masters) = &mut self.masters {
+            masters.step(program)?;
+            return Ok(masters.is_over());
+        }
         self.age += 1;
         // What is seen comes after what is done.
         if self.age > LAG {
@@ -977,6 +994,9 @@ impl Ending {
                 objects = page_objects(program, page, time)?;
             }
             _ => {
+                if let Some(masters) = &self.masters {
+                    return masters.list(program);
+                }
                 if let Some(texts) = &self.texts {
                     texts.write(program, &mut board)?;
                 }
@@ -1056,6 +1076,9 @@ impl Ending {
             }),
             Phase::Presents | Phase::LeavesPresents => sign(),
             _ => {
+                if let Some(masters) = &self.masters {
+                    return masters.pixel(graphics, sprites, &self.colors.portraits, (x, y));
+                }
                 let ([left, right], [top, bottom]) = HOLE;
                 let mask = self.scene.mask;
                 let is_beside = mask != Mask::Band && !(left..right).contains(&x);
@@ -1105,7 +1128,7 @@ impl Actor {
 }
 
 /// Writes a piece of the second layer (`0x489E`), from an entry of the list of pieces.
-fn patch(
+pub(super) fn patch(
     program: &Program,
     near: &mut TileLayer,
     entry: u32,

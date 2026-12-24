@@ -18,10 +18,26 @@ struct State {
     about: String,
     game: Option<Game>,
     playing: Match,
+    /// What was asked for, which can wait for a game that has it.
+    choice: Option<Choice>,
     view: View,
     picture: Vec<u8>,
     sound: Vec<i16>,
     error: String,
+}
+
+/// The arguments of [`set_match`].
+#[derive(Debug, Clone, Copy)]
+struct Choice {
+    players: [u32; 2],
+    stage: u32,
+    computer: Option<u8>,
+}
+
+impl Choice {
+    fn playing(self, champion: bool) -> Option<Match> {
+        Match::choose(champion, self.players, self.stage, self.computer)
+    }
 }
 
 thread_local! {
@@ -88,9 +104,12 @@ pub extern "C" fn mod_length() -> usize {
 pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let playing = state.playing;
         let game = RomSet::from_zip(&data).map_err(|e| e.to_string()).and_then(|mut rom| {
             state.mods.iter().for_each(|one| one.apply(&mut rom));
+            let champion = rom.program.is_champion();
+            let playing = state.choice.and_then(|choice| choice.playing(champion));
+            let playing = playing.unwrap_or_default();
+            state.playing = playing;
             Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string())
         });
         let result = game.map(|game| state.game = Some(game));
@@ -117,17 +136,30 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
+/// Whether the game is *Champion Edition*, where everybody can be chosen.
+#[unsafe(no_mangle)]
+pub extern "C" fn is_champion() -> u32 {
+    STATE.with_borrow(|state| state.game.as_ref().is_some_and(Game::is_champion).into())
+}
+
 /// Chooses who fights and where, as [`Match::choose`]. The computer moves the second one with this
 /// level, or nobody does if there is no such level. It can also be [`EVERYONE`](fightnow_core::game::EVERYONE).
 /// With [`ARCADE`](fightnow_core::game::ARCADE) as the first one only the level counts.
-/// If it is something else, the game starts again.
+/// If it is something else, the game starts again. Without a game, it waits for one that has it.
 #[unsafe(no_mangle)]
 pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
-        let Some(playing) = Match::choose([one, two], stage, computer) else {
+        let choice = Choice { players: [one, two], stage, computer };
+        let editions = match &state.game {
+            Some(game) => vec![game.is_champion()],
+            None => vec![false, true],
+        };
+        let Some(playing) = editions.into_iter().find_map(|champion| choice.playing(champion))
+        else {
             return finish(state, Err("no such fight".into()));
         };
+        state.choice = Some(choice);
         state.playing = playing;
         let result = match &mut state.game {
             Some(game) if game.playing() != playing => game.set_match(playing),
@@ -147,7 +179,16 @@ pub extern "C" fn restart() -> u32 {
     })
 }
 
-/// Which opponent of the list is playing, from one to 11, or zero if there is no list.
+/// How many opponents the list has.
+#[unsafe(no_mangle)]
+pub extern "C" fn opponents() -> usize {
+    STATE.with_borrow(|state| {
+        let ladder = state.game.as_ref().and_then(Game::ladder);
+        ladder.map_or(0, |ladder| ladder.length())
+    })
+}
+
+/// Which opponent of the list is playing, from one to the last one, or zero if there is no list.
 #[unsafe(no_mangle)]
 pub extern "C" fn opponent() -> usize {
     STATE.with_borrow(|state| {
@@ -227,11 +268,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bosses_need_the_computer() {
+    fn the_bosses_need_the_computer_or_champion_edition() {
         // In his stage, whatever is asked for.
         assert_eq!(set_match(0, 8, 2, 3), 1);
         assert_eq!(STATE.with_borrow(|s| (s.playing.computer, s.playing.stage)), (Some(3), 8));
-        assert_eq!(set_match(0, 8, 8, u32::MAX), 0);
+        // Only *Champion Edition* has them for a player, and there may still be no game.
+        assert_eq!(set_match(0, 8, 8, u32::MAX), 1);
+        assert_eq!(set_match(0, 12, 8, u32::MAX), 0);
         assert_eq!(set_match(0, 4, 8, u32::MAX), 1);
         assert_eq!(STATE.with_borrow(|s| s.playing.computer), None);
         assert_eq!((set_match(13, 0, 0, 5), waits_for_start()), (1, 0));

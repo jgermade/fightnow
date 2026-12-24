@@ -130,6 +130,15 @@ impl Debris {
             _ => 1,
         }
     }
+
+    /// Which of the palettes of the player that it comes from it has.
+    pub fn is_of_player(self) -> Option<u16> {
+        match self.thing {
+            Thing::Glove { .. } | Thing::Claw(_) => Some(0),
+            Thing::Cape { .. } => Some(1),
+            _ => None,
+        }
+    }
 }
 
 impl Effect {
@@ -149,19 +158,23 @@ impl Effect {
     pub(in crate::fight) fn cape(fighter: &Fighter) -> Self {
         let at = (fighter.pixel_x() + CAPE_PLACE.0, fighter.pixel_y() + CAPE_PLACE.1);
         let thing = Debris::start(Thing::Cape { whole: CAPE_STEPS.1 });
-        Self { layer: Layer::Stage, ..Self::new(thing, 0, at, fighter.faces_right) }
+        Self {
+            layer: Layer::Stage,
+            ..Self::new(thing, fighter.player.into(), at, fighter.faces_right)
+        }
     }
 
     pub(in crate::fight) fn glove(right: bool, fighter: &Fighter) -> Self {
         let (x, turned) = GLOVE_COLUMNS[usize::from(right)];
         let x = fighter.pixel_x() + if fighter.faces_right { turned } else { x };
         let thing = Debris::start(Thing::Glove { right, lies: false });
-        Self::new(thing, 0, (x, GLOVE_HEIGHT), false)
+        Self::new(thing, fighter.player.into(), (x, GLOVE_HEIGHT), false)
     }
 
     pub(in crate::fight) fn claw(fighter: &Fighter) -> Self {
         let at = (fighter.pixel_x(), fighter.pixel_y() + CLAW_HEIGHT);
-        Self::new(Debris::start(Thing::Claw(CLAW_STEPS)), 0, at, fighter.faces_right)
+        let thing = Debris::start(Thing::Claw(CLAW_STEPS));
+        Self::new(thing, fighter.player.into(), at, fighter.faces_right)
     }
 
     fn glass(shape: u8, at: (i16, i16)) -> Self {
@@ -237,6 +250,10 @@ impl Effect {
                 let speed = if self.faces_right { -CLAW_SPEED.0 } else { CLAW_SPEED.0 };
                 debris.velocity = (speed, CLAW_SPEED.1);
                 debris.pull = (0, CLAW_GRAVITY);
+                if program.is_champion() {
+                    // For a check against copies.
+                    rng.next();
+                }
                 self.start(program, program.at(CLAW))?;
             }
             Thing::Claw(steps) => {

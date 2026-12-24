@@ -46,6 +46,47 @@ pub enum Special {
     YogaFire,
     /// Dhalsim's fire that stays at his mouth.
     YogaFlame,
+    /// Sagat's projectile.
+    HighTiger,
+    /// The same one near the floor.
+    LowTiger,
+    /// Sagat's jump with the fist.
+    TigerUppercut,
+    /// Sagat's jump with the knee.
+    TigerKnee,
+    /// M. Bison's flight with fire.
+    PsychoCrusher,
+    /// M. Bison's jump with both legs ahead.
+    ScissorKick,
+    /// M. Bison's jump on the head, and what comes after it.
+    HeadStomp,
+    /// Balrog's punch while he runs.
+    DashPunch,
+    /// The same one, up.
+    DashUppercut,
+    /// Balrog's punch after turning his back.
+    TurnPunch,
+    /// Vega's roll with the claw.
+    RollingClaw,
+    /// Vega's dive from the wall.
+    WallDive,
+    /// Vega's jump back.
+    BackFlip,
+}
+
+impl Special {
+    /// Whether it throws something that has to disappear before throwing another one.
+    pub(super) fn shoots(self) -> bool {
+        matches!(
+            self,
+            Self::Fireball
+                | Self::SonicBoom
+                | Self::YogaFire
+                | Self::YogaFlame
+                | Self::HighTiger
+                | Self::LowTiger
+        )
+    }
 }
 
 /// Parts of a special move. None of them has all.
@@ -88,6 +129,9 @@ impl Fighter {
         if matches!(kind, Special::Rush | Special::Rapid) {
             return self.advance_reworked_special(world, opponent, kind);
         }
+        if self.character.style.is_boss() {
+            return self.advance_boss_special(world, opponent, kind, phase);
+        }
         // Dhalsim does not stop in *The World Warrior*, unless the computer plays with him.
         let stops = self.cpu.plays
             || world.program.is_champion()
@@ -106,10 +150,11 @@ impl Fighter {
             Special::LightningKick => self.advance_lightning_kick(world, opponent),
             Special::Piledriver => self.advance_piledriver(world, opponent),
             Special::Lariat => self.advance_new_lariat(world, opponent),
-            Special::Rush | Special::Rapid => Ok(()),
             Special::YogaFire | Special::YogaFlame => {
                 self.advance_fire(world, opponent, kind, phase)
             }
+            // The others are before.
+            _ => Ok(()),
         }
     }
 

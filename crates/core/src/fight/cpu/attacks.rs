@@ -4,7 +4,7 @@
 mod balrog;
 mod bison;
 mod blanka;
-mod bosses;
+pub(in crate::fight) mod bosses;
 mod chun_li;
 pub(super) mod combination;
 mod dhalsim;
@@ -14,7 +14,7 @@ mod numbered;
 mod reworked;
 mod ryu;
 mod sagat;
-mod tyrants;
+pub(in crate::fight) mod tyrants;
 mod vega;
 mod zangief;
 
@@ -140,7 +140,15 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         self.forget_attack();
-        if matches!(self.state, State::Attack { kind: Attack::Crouching, .. }) {
+        let crouching = matches!(self.state, State::Attack { kind: Attack::Crouching, .. });
+        if !self.cpu.plays {
+            return if crouching {
+                self.stay_down(world, opponent)
+            } else {
+                self.start_standing(world, opponent)
+            };
+        }
+        if crouching {
             self.crouch_again(world, opponent)
         } else {
             self.stand_again(world, opponent)
@@ -150,6 +158,9 @@ impl Fighter {
     /// The same, always standing.
     fn end_special(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
         self.forget_attack();
+        if !self.cpu.plays {
+            return self.start_standing(world, opponent);
+        }
         self.stand_again(world, opponent)
     }
 
@@ -160,6 +171,9 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         self.forget_attack();
+        if !self.cpu.plays {
+            return self.land_on_feet(world, opponent);
+        }
         self.prepare_landing(world, opponent)?;
         self.move_cpu(world, opponent)
     }

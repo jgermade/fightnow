@@ -1,11 +1,7 @@
 //! Keeps the players from overlapping (`0x7E516`).
 
 use super::{Fighter, HurtPhase, State, fighter::Wall, hit};
-use crate::{
-    DataError,
-    boxes::{BoxKind, BoxTable},
-    rom::Program,
-};
+use crate::{DataError, boxes::BoxKind, rom::Program};
 
 /// What the players know about how they touch each other.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -78,11 +74,7 @@ fn separate(
     let mut boxes = [None; 2];
     for (found, fighter) in boxes.iter_mut().zip([&*one, &*two]) {
         let index = fighter.pose.boxes[BoxKind::Push as usize];
-        *found = BoxTable::for_character(program, fighter.character.index)?.get(
-            program,
-            BoxKind::Push,
-            index,
-        )?;
+        *found = fighter.boxes(program)?.get(program, BoxKind::Push, index)?;
     }
     let [Some(first), Some(second)] = boxes else { return Ok(false) };
     // How far the first player has to go to the left, or to the right if negative.

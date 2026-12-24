@@ -10,34 +10,39 @@ use crate::{
 };
 
 /// Directions of a movement, its buttons, and where its waiting times are.
-struct Shape {
-    special: Special,
+pub(super) struct Shape {
+    pub special: Special,
     /// Low bits of the input words, for a fighter that faces left.
-    directions: [u16; 3],
-    buttons: u16,
+    pub directions: &'static [u16],
+    pub buttons: u16,
     /// Address of 32 waiting times.
-    waits: Table,
+    pub waits: Table,
+    /// The button always has the same steps to come. If not, they are one of the waiting times too.
+    pub fixed_end: bool,
 }
 
 /// In the order in which they are checked: hurricane kick, dragon punch and fireball.
-const SHAPES: [Shape; 3] = [
+pub(super) const SHAPES: [Shape; 3] = [
     Shape {
         special: Special::HurricaneKick,
-        directions: [4, 5, 1],
+        directions: &[4, 5, 1],
         buttons: input::KICKS,
         waits: Table(0x3_2C58),
+        fixed_end: true,
     },
     Shape {
         special: Special::DragonPunch,
-        directions: [2, 4, 6],
+        directions: &[2, 4, 6],
         buttons: input::PUNCHES,
         waits: Table(0x3_2C7A),
+        fixed_end: true,
     },
     Shape {
         special: Special::Fireball,
-        directions: [4, 6, 2],
+        directions: &[4, 6, 2],
         buttons: input::PUNCHES,
         waits: Table(0x3_2C38),
+        fixed_end: true,
     },
 ];
 /// Steps in which the button can come after the last direction.
@@ -63,6 +68,8 @@ pub(super) struct Buttons {
     /// The direction, as if the player faced left. It does not change during the step, even if
     /// the player turns.
     pub mirrored: u16,
+    /// The same for the last step, as seen from where the player is now.
+    pub mirrored_last: u16,
 }
 
 /// What the stick movements give in a step.
@@ -86,18 +93,19 @@ pub(super) enum Readiness {
     Busy,
 }
 
-/// Follows the three movements. They end pressing or releasing a button while the player is free.
-/// Without `fireball`, that one does not start.
+/// Follows some movements. They end pressing or releasing a button while the player is free.
+/// Without
+/// `fireball`, those that throw something do not start.
 pub(super) fn follow(
     program: &Program,
-    motions: &mut [Motion; 3],
+    (motions, shapes): (&mut [Motion], &[Shape]),
     buttons: Buttons,
     ready: Readiness,
     fireball: bool,
     rng: &mut Rng,
 ) -> Result<Followed, DataError> {
     let mut followed = Followed::default();
-    for (motion, shape) in motions.iter_mut().zip(&SHAPES) {
+    for (motion, shape) in motions.iter_mut().zip(shapes) {
         if motion.done > 0 {
             motion.wait = motion.wait.wrapping_sub(1);
             if motion.wait == 0 {
@@ -109,10 +117,13 @@ pub(super) fn follow(
         if next.is_some_and(|&next| next != buttons.mirrored) {
             continue;
         }
-        if motion.done < 2 {
-            motion.done += 1;
+        let last = shape.directions.len() as u8;
+        let mut draw = || {
             let address = program.at(shape.waits) + u32::from(rng.next() % 32);
-            motion.wait = program.u8(address).ok_or(DataError { address })?;
+            program.u8(address).ok_or(DataError { address })
+        };
+        if motion.done < last - 1 {
+            *motion = Motion { done: motion.done + 1, wait: draw()? };
             continue;
         }
         let used = match buttons.pressed & shape.buttons {
@@ -121,7 +132,8 @@ pub(super) fn follow(
         };
         if used == 0 {
             if next.is_some() {
-                *motion = Motion { done: 3, wait: BUTTON_WAIT };
+                let wait = if shape.fixed_end { BUTTON_WAIT } else { draw()? };
+                *motion = Motion { done: last, wait };
             }
         } else if ready == Readiness::Free || program.is_champion() {
             // Stronger buttons have to come sooner.
@@ -131,7 +143,7 @@ pub(super) fn follow(
             }
             if late {
                 motion.done = 0;
-            } else if shape.special == Special::Fireball && !fireball {
+            } else if shape.special.shoots() && !fireball {
             } else if ready == Readiness::Hurt {
                 followed.later = followed.later.or(Some((shape.special, used)));
             } else if ready == Readiness::Free {
@@ -157,7 +169,8 @@ mod tests {
         let mut hold = |held, steps| {
             let buttons = Buttons { held, mirrored: held, ..Buttons::default() };
             for _ in 0..steps {
-                follow(&program, &mut motions, buttons, Readiness::Free, true, &mut rng).unwrap();
+                follow(&program, (&mut motions, &SHAPES), buttons, Readiness::Free, true, &mut rng)
+                    .unwrap();
             }
             motions.map(|m| (m.done, m.wait))
         };
@@ -179,7 +192,8 @@ mod tests {
             let buttons = Buttons { held: pressed, pressed, ..Buttons::default() };
             let mut rng = Rng::POWER_ON;
             let free = if free { Readiness::Free } else { Readiness::Busy };
-            let ends = follow(&program, &mut motions, buttons, free, fireball, &mut rng).unwrap();
+            let ends = follow(&program, (&mut motions, &SHAPES), buttons, free, fireball, &mut rng)
+                .unwrap();
             (ends.special, ends.button, motions[2].done)
         };
         let (high, low) = (input::HIGH_PUNCH, input::LOW_PUNCH);

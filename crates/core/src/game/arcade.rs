@@ -4,11 +4,13 @@
 use super::{CONTINUED, Game, Match, ROUNDS_TO_WIN, SCREEN_PAUSE, next_bonus};
 use crate::{
     DataError,
-    fight::{BALROG, Character, KEN, RYU, input, score},
+    fight::{BALROG, BISON, Character, Fight, KEN, RYU, input, score},
     hud::Record,
     ladder::Ladder,
     rom::Program,
-    screens::{Beaten, Canvas, Continue, Decision, Ending, Event, Quote, Select, Title, Versus},
+    screens::{
+        Beaten, Canvas, Continue, Decision, Ending, Event, Quote, Select, Shown, Title, Versus,
+    },
     sound::orders,
 };
 use alloc::vec::Vec;
@@ -46,7 +48,7 @@ pub(super) struct Arcade {
     is_duel: bool,
     beaten: Beaten,
     /// Who the player had, and against who, when they lost.
-    lost: Option<[u8; 2]>,
+    lost: Option<[Shown; 2]>,
     held: u16,
 }
 
@@ -90,6 +92,14 @@ impl Arcade {
             _ => None,
         }
     }
+}
+
+/// Who is seen of a fight.
+fn shown(fight: &Fight) -> [Shown; 2] {
+    fight
+        .fighters
+        .each_ref()
+        .map(|one| Shown { character: one.character.index, other_colors: one.other_colors })
 }
 
 fn character(index: u8) -> Character {
@@ -164,13 +174,16 @@ impl Game {
                     None
                 }
                 Some(Event::Done) => {
-                    let [one, two] = select.characters();
+                    let [one, two] = select.chosen();
+                    let colors = [one, two].map(|one| one.is_some_and(|one| one.other_colors));
+                    let [one, two] = [one, two].map(|one| one.map(|one| one.character));
                     let one = one.unwrap_or(RYU.index);
-                    // Nobody fights against themselves: the opponent takes the last character of the
+                    // Before *Champion Edition* nobody fights against themselves: the opponent takes the last character of the
                     // player, or stays as the one that has just won (`0x3DA6`).
                     let next = arcade.beaten.next;
-                    let rival = two.unwrap_or(match arcade.lost {
-                        _ if one != next => next,
+                    let lost = arcade.lost.map(|both| both.map(|one| one.character));
+                    let rival = two.unwrap_or(match lost {
+                        _ if one != next || program.is_champion() => next,
                         Some([own, other]) => {
                             if own == next {
                                 other
@@ -181,6 +194,7 @@ impl Game {
                         None => next,
                     });
                     self.current.players = [character(one), character(rival)];
+                    self.current.other_colors = colors;
                     self.current.stage = next.into();
                     self.current.computer =
                         if arcade.is_duel { None } else { self.playing.computer };
@@ -190,7 +204,9 @@ impl Game {
                 None => None,
             },
             Some(Screen::Travel(map)) => {
-                (map.step(program, inputs, sounds)? == Some(Event::Done)).then_some(Next::Versus)
+                let is_done = map.step(program, inputs, sounds)? == Some(Event::Done);
+                arcade.beaten.is_last_known |= is_done && arcade.beaten.next == BISON.index;
+                is_done.then_some(Next::Versus)
             }
             Some(Screen::Versus(versus)) => versus.step().then_some(Next::Fight),
             Some(Screen::Quote(quote, winner)) => quote.step(program)?.then_some({
@@ -205,7 +221,7 @@ impl Game {
             }),
             Some(Screen::Continue(screen)) => match screen.step(program, inputs[0], sounds)? {
                 Some(Decision::Continue) => {
-                    arcade.lost.map(|[own, _]| Next::Select([Some(own), None]))
+                    arcade.lost.map(|[own, _]| Next::Select([Some(own.character), None]))
                 }
                 Some(Decision::GameOver) => Some(Next::Title),
                 None => None,
@@ -269,12 +285,13 @@ impl Game {
                 (Some(Screen::Travel(map)), None)
             }
             Next::Versus => {
-                let versus = Versus::new(program, characters)?;
+                let versus = Versus::new(program, shown(fight))?;
                 let music = versus.music();
                 (Some(Screen::Versus(versus)), Some(music))
             }
             Next::Continue => {
-                let screen = Continue::new(program, arcade.lost.map_or(0, |[own, _]| own))?;
+                let own = arcade.lost.map_or(shown(fight)[0], |[own, _]| own);
+                let screen = Continue::new(program, own)?;
                 let music = screen.music();
                 (Some(Screen::Continue(screen)), Some(music))
             }
@@ -298,7 +315,7 @@ impl Game {
         let was_bonus = self.fight.is_bonus();
         let winner = usize::from(!was_bonus && self.fight.wins[0] != ROUNDS_TO_WIN);
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
-        let characters = self.fight.fighters.each_ref().map(|one| one.character.index);
+        let shown = shown(&self.fight);
         self.rank = self.fight.next_rank(program, Some(winner == 0))?;
         let clock = self.fight.clock;
         self.hud.set_record(record.next_fight());
@@ -314,10 +331,10 @@ impl Game {
             if let Some(ladder) = self.ladder {
                 arcade.beaten.next = ladder.opponent();
                 arcade.beaten.bosses |= arcade.beaten.next == BALROG.index;
-                bonus = next_bonus(self.bonuses, ladder.beaten(), last);
+                bonus = next_bonus(self.bonuses, ladder.beaten());
             }
         } else if winner == 1 {
-            arcade.lost = Some(characters);
+            arcade.lost = Some(shown);
         }
         let mut rng = self.fight.rng;
         if winner == 0 && !arcade.is_duel {
@@ -332,7 +349,7 @@ impl Game {
             self.hud.set_record(next);
         }
         let quote = (!was_bonus)
-            .then(|| Quote::new(program, characters, winner, &mut rng, clock))
+            .then(|| Quote::new(program, shown, winner, &mut rng, clock))
             .transpose()?;
         self.fight.rng = rng;
         self.fight = self.current.start_after(program, &self.fight, self.rank)?;

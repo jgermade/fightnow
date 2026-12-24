@@ -4,6 +4,7 @@
 
 mod ending;
 mod map;
+mod masters;
 mod over;
 mod prologue;
 mod select;
@@ -96,6 +97,26 @@ pub(crate) struct Colors {
     sprites: [[Rgb; 16]; SPRITE_PALETTES],
     portraits: Vec<[Rgb; 16]>,
     back: Vec<[Rgb; 16]>,
+}
+
+/// Somebody that a screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub character: u8,
+    /// With the other colors, which only *Champion Edition* has.
+    pub other_colors: bool,
+}
+
+impl Shown {
+    /// Their portrait: the first table has the usual ones, and the second one those with the other colors.
+    fn portrait(self, program: &Program, tables: [Table; 2], index: u32) -> Result<u32, DataError> {
+        entry(program, program.at(tables[self.table(program)]), index)
+    }
+
+    /// Which of those tables has theirs.
+    fn table(self, program: &Program) -> usize {
+        usize::from(self.other_colors && program.is_champion())
+    }
 }
 
 impl Colors {

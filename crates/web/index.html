@@ -222,6 +222,10 @@
   <option value="7">Dhalsim</option>
   <option value="1">E. Honda</option>
   <option value="2">Blanka</option>
+  <option value="10">Balrog</option>
+  <option value="11">Vega</option>
+  <option value="9">Sagat</option>
+  <option value="8">M. Bison</option>
 </select></label>
     <label class="row option fight" data-note=""><span><span id="opponent">Computer</span></span> <select id="player-2">
   <option value="0">Ryu</option>
@@ -352,29 +356,35 @@ for (const choice of choices) {
   choice.value = kept(choice.id,
     value => [...choice.options].some(option => option.value === value), choice.value);
 }
-if (fighters[0].value === fighters[1].value) {
-  for (const choice of fighters) choice.value = [...choice.options].find(o => o.defaultSelected).value;
-}
 const alone = () => players.value === "1";
-// Only the computer has the bosses, or is everyone, one after another. They are not among the options of
-// player 1.
-const isBoss = option => ![...fighters[0].options].some(({ value }) => value === option.value);
+// In The World Warrior only the computer has the bosses, and both players cannot be the same one. In any game only the
+// computer is everyone, one after another.
+let champion = kept("champion", value => value === true, false);
+const EVERYONE = "12", BOSSES = ["8", "9", "10", "11"];
+const isUsual = value => value !== EVERYONE && !BOSSES.includes(value);
+function canBe(player, value) {
+  const computer = player === 1 && alone();
+  return value !== "" && (isUsual(value) || computer || champion && value !== EVERYONE);
+}
 const freeFor = player => [...fighters[0].options].find(
-  option => option.value !== fighters[1 - player].value).value;
+  option => isUsual(option.value) && option.value !== fighters[1 - player].value).value;
 function choosePlayers() {
-  const [, second] = fighters;
-  for (const option of [...second.options].filter(isBoss)) option.hidden = option.disabled = !alone();
-  if (!alone() && isBoss(second.selectedOptions[0] ?? { value: "" })) second.value = freeFor(1);
+  fighters.forEach((choice, player) => {
+    for (const option of choice.options) option.hidden = option.disabled = !canBe(player, option.value);
+    if (!canBe(player, choice.value)) choice.value = freeFor(player);
+  });
+  if (!champion && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
   document.getElementById("level-label").hidden = !alone() && !isArcade();
   document.body.classList.toggle("arcade", isArcade());
 }
-// A boss does not leave his stage, which has his number.
+// The stage of the opponent has their number. In The World Warrior a boss does not leave his.
 const place = choices[2];
 function showPlace() {
-  const boss = isBoss(fighters[1].selectedOptions[0]);
-  place.disabled = boss;
-  place.value = boss ? fighters[1].value : kept("place", isPlace, "2");
+  const { value } = fighters[1];
+  const fixed = value === EVERYONE || !champion && BOSSES.includes(value);
+  place.disabled = fixed;
+  place.value = fixed ? value : kept("place", isPlace, "2");
 }
 const isPlace = value => [...place.options].some(option => option.value === value);
 choosePlayers();
@@ -384,9 +394,9 @@ for (const choice of choices) {
   choice.addEventListener("change", () => {
     // They cannot be the same one: the other player takes the one that is left.
     const player = fighters.indexOf(choice);
-    if (player >= 0 && choice.value === fighters[1 - player].value) {
+    if (!champion && player >= 0 && choice.value === fighters[1 - player].value) {
       fighters[1 - player].value = chosen[player];
-      if (fighters[0].value === "") fighters[0].value = freeFor(0); // it was a boss
+      if (!canBe(0, fighters[0].value)) fighters[0].value = freeFor(0); // it was a boss
     }
     chosen = fighters.map(choice => choice.value);
     keep(choice.id, choice.value);
@@ -791,7 +801,7 @@ function openMenu() {
   byFinger.clear();
   showFingers();
   const opponent = core.opponent();
-  status.textContent = opponent ? `Opponent ${opponent} of 11` : "";
+  status.textContent = opponent ? `Opponent ${opponent} of ${core.opponents()}` : "";
   byId("fullscreen-option").value = document.fullscreenElement ? "on" : "";
   showChanges();
   openPage("main");
@@ -1125,6 +1135,16 @@ function showRom() {
   byId("choose").className = rom ? "quiet" : "big";
   byId("choose").textContent = rom ? "Choose another file" : "Choose the zip file";
 }
+// The characters that can be chosen depend on the game.
+function useEdition() {
+  champion = core.is_champion() === 1;
+  keep("champion", champion);
+  choosePlayers();
+  chosen = fighters.map(choice => choice.value);
+  showPlace();
+  showControls();
+  setMatch();
+}
 function begin() {
   openSpeaker();
   message.textContent = "";
@@ -1143,6 +1163,7 @@ function begin() {
     fail(modsFailed());
     return false;
   }
+  useEdition();
   playing = chosenMatch();
   welcome.hidden = true;
   menu.hidden = true;

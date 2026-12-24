@@ -18,11 +18,14 @@ const HEADBUTT_AREA: Area = [-32, 53, 32, 16];
 /// The most steps that he holds, how hard he tries, and what each headbutt does.
 const HOLD_STEPS: u16 = 300;
 const HOLD_EFFORT: i16 = 0x12;
+const PLAYED_EFFORT: i16 = 0x0C;
 const HOLD_DAMAGE: [u8; 2] = [8, 10];
 const HOLD_SPARK: (i16, i16) = (-0x17, 0x54);
 const HOLD_SOUND: u16 = 0x2C;
 /// Steps with his back turned, one of 32, and the speed of the punch after it.
 const TURN_WAITS: Table = Table::champion(0x4_AF94);
+/// The same when a person plays.
+const PLAYED_WAIT: u8 = 6;
 const TURN_SPEED: (i16, i16) = (0xA00, 0x60);
 /// See `balrog.rs`.
 const RUSH_SPEED: i16 = 0x800;
@@ -36,16 +39,16 @@ const DUST_STEPS: u8 = 4;
 const SAGAT_KICK: u16 = 0x44;
 const SAGAT_LOW_PUNCH: u16 = 0x46;
 const SAGAT_LOW_KICK: u16 = 0x4E;
-const TIGER: u16 = 0x4A;
-const UPPERCUT: u16 = 0x4C;
-const KNEE: u16 = 0x50;
+pub(in crate::fight) const TIGER: u16 = 0x4A;
+pub(in crate::fight) const UPPERCUT: u16 = 0x4C;
+pub(in crate::fight) const KNEE: u16 = 0x50;
 /// The kinds of attack that are the uppercut and the knee. The first two are the projectiles.
 const UPPERCUT_KIND: u8 = 4;
 const KNEE_KIND: u8 = 6;
-const SHOUT: u16 = 0x76;
+pub(in crate::fight) const SHOUT: u16 = 0x76;
 /// Steps after the projectile leaves.
 const TIGER_STEPS: u8 = 0x26;
-const UPPERCUT_SPEEDS: [(i32, i32); 3] =
+pub(in crate::fight) const UPPERCUT_SPEEDS: [(i32, i32); 3] =
     [(0x4_0000, 0x5_0000), (0x6_0000, 0x7_0000), (0x8_0000, 0x9_0000)];
 /// By strength, and how he goes on from the highest part.
 const KNEE_SPEEDS: [(i16, i16); 3] = [(0x480, 0xA00), (0x600, 0xC00), (0x700, 0xD00)];
@@ -54,12 +57,19 @@ const KNEE_FALL: (i16, i16) = (0x100, 0x60);
 
 impl Fighter {
     /// Ends an attack as its last pose is, standing or crouching.
-    pub(super) fn end_as_posed(
+    pub(in crate::fight) fn end_as_posed(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         self.forget_attack();
+        if !self.cpu.plays {
+            return if self.pose.crouched {
+                self.stay_down(world, opponent)
+            } else {
+                self.start_standing(world, opponent)
+            };
+        }
         if self.pose.crouched {
             self.crouch_again(world, opponent)
         } else {
@@ -73,6 +83,9 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         self.forget_attack();
+        if !self.cpu.plays {
+            return self.stay_down(world, opponent);
+        }
         self.crouch_again(world, opponent)
     }
 
@@ -132,7 +145,7 @@ impl Fighter {
     }
 
     /// `0x4A8D4`
-    fn advance_new_tiger(
+    pub(in crate::fight) fn advance_new_tiger(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -155,7 +168,11 @@ impl Fighter {
     }
 
     /// The jump with the knee ahead (`0x4A7D6`).
-    fn advance_knee(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+    pub(in crate::fight) fn advance_knee(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         match self.boss.phase {
             0 => {
                 if self.pose_mark() == 0 {
@@ -252,16 +269,9 @@ impl Fighter {
         self.read_asked(kind);
         let strength = self.strength;
         if asked.is_special && !self.kick {
-            self.boss.timer = super::super::draw(program, world.rng, program.at(TURN_WAITS))?;
-            self.show_entry(program, TURN, 0)?;
-            return self.advance_pose(program);
+            return self.start_new_turn_punch(world);
         } else if asked.is_special {
-            self.velocity = (self.towards(RUSH_SPEED), 0);
-            self.deceleration = (0, 0);
-            self.boss.start = self.pixel_x();
-            self.swing_with(world, RUSHES[usize::from(asked.kind == 4)], strength, 2)?;
-            self.move_in_air();
-            return Ok(());
+            return self.start_new_rush(world, asked.kind == 4);
         } else if kind == Attack::Crouching {
             self.variant = strength + u8::from(self.kick && strength == 2);
             world.sounds.push(orders::SWING + u16::from(strength));
@@ -298,8 +308,43 @@ impl Fighter {
         self.advance_pose(program)
     }
 
+    /// `0x454A0`
+    pub(in crate::fight) fn start_new_turn_punch(
+        &mut self,
+        world: &mut World,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        self.boss.timer = if self.cpu.plays {
+            super::super::draw(program, world.rng, program.at(TURN_WAITS))?
+        } else {
+            // All the numbers of its list are the same one.
+            world.rng.next();
+            self.boss.dust = 0;
+            PLAYED_WAIT
+        };
+        self.show_entry(program, TURN, 0)?;
+        self.advance_pose(program)
+    }
+
+    /// Starts to run, with a punch or with an uppercut (`0x4539A`).
+    pub(in crate::fight) fn start_new_rush(
+        &mut self,
+        world: &mut World,
+        uppercut: bool,
+    ) -> Result<(), DataError> {
+        self.velocity = (self.towards(RUSH_SPEED), 0);
+        self.deceleration = (0, 0);
+        self.boss.start = self.pixel_x();
+        if !self.cpu.plays {
+            self.boss.dust = 0;
+        }
+        self.swing_with(world, RUSHES[usize::from(uppercut)], self.strength, 2)?;
+        self.move_in_air();
+        Ok(())
+    }
+
     /// Holds the opponent and hits with his head (`0x4AC9E`).
-    fn hold_with_headbutts(
+    pub(in crate::fight) fn hold_with_headbutts(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -307,7 +352,8 @@ impl Fighter {
     ) -> Result<(), DataError> {
         if !started {
             self.state = State::Attack { kind: Attack::Throw(ThrowPhase::Hold), started: true };
-            return self.start_hold_for(world, HOLD_EFFORT, HOLD_STEPS);
+            let effort = if self.cpu.plays { HOLD_EFFORT } else { PLAYED_EFFORT };
+            return self.start_hold_for(world, effort, HOLD_STEPS);
         }
         if !self.keeps_holding(world, opponent)? {
             self.opponent_at_right = self.faces_right;
@@ -337,7 +383,7 @@ impl Fighter {
     }
 
     /// Turns his back, waits, and runs ahead with a punch (`0x4AF60`).
-    fn advance_new_turn_punch(
+    pub(in crate::fight) fn advance_new_turn_punch(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -359,15 +405,20 @@ impl Fighter {
             }
             _ if self.animation_ended() => return self.end_special(world, opponent),
             _ => {
+                if !self.cpu.plays {
+                    self.raise_dust(world);
+                }
                 self.move_in_air();
-                self.raise_dust(world);
+                if self.cpu.plays {
+                    self.raise_dust(world);
+                }
             }
         }
         self.advance_pose(world.program)
     }
 
     /// Runs until he is near, and hits (`0x4B018`).
-    fn advance_new_rush(
+    pub(in crate::fight) fn advance_new_rush(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -381,7 +432,9 @@ impl Fighter {
                 self.boss.phase = 2;
                 self.deceleration.0 = self.towards(RUSH_BRAKE);
             }
-            self.raise_dust(world);
+            if goes_on || self.cpu.plays {
+                self.raise_dust(world);
+            }
             self.move_in_air();
             if goes_on {
                 return Ok(());
@@ -389,7 +442,9 @@ impl Fighter {
         } else if self.velocity.0 != 0 && (self.velocity.0 > 0) == self.faces_right
             || self.velocity.0 == 0 && self.faces_right
         {
-            self.raise_dust(world);
+            if self.cpu.plays {
+                self.raise_dust(world);
+            }
             self.move_in_air();
         } else if self.animation_ended() {
             return self.end_special(world, opponent);

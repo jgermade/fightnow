@@ -1,7 +1,7 @@
 //! What comes after a fight: what the winner says (`0x81C6`), the seconds to go on playing (`0x8290`) and the
 //! end of the game (`0x856A`).
 
-use super::{Canvas, Colors, Moving, PORTRAITS, SHADOW_PLACES, entry, long, word};
+use super::{Canvas, Colors, Moving, PORTRAITS, SHADOW_PLACES, Shown, entry, long, word};
 use crate::{
     DataError,
     animation::Pose,
@@ -14,13 +14,16 @@ use crate::{
 use alloc::vec::Vec;
 
 /// The portraits of the winners (`0x151B2`), and those of the losers, five for each one (`0x152D2`).
-const WINNERS: Table = Table(0x1_51B2);
-const LOSERS: Table = Table(0x1_52D2);
+const WINNERS: [Table; 2] = [Table(0x1_51B2), Table::champion(0x1_D824)];
+const LOSERS: [Table; 2] = [Table(0x1_52D2), Table::champion(0x1_DA0A)];
 const LOSER_FACES: u32 = 5;
 const FACES_AT: [(i16, i16); 2] = [(0x10, 0xC0), (0xF0, 0xC0)];
 const SHADOWS_AT: [(u16, u16); 2] = [(0x10, 0x70), (0xF0, 0x70)];
 const SHADOWS_WIDTH: u16 = 0x70;
 const SHADOW_TILE: u16 = 0x7FD5;
+/// Chun-Li is not as wide when she loses, and *Champion Edition* knows it (`0x1D87C` there).
+const NARROW_SHADOWS_AT: [(u16, u16); 2] = [(0x10, 0x70), (0x100, 0x70)];
+const NARROW_SHADOWS_WIDTH: u16 = 0x60;
 /// What each character says when they win: 8 texts to choose from, which are always the same one.
 const PHRASES: Table = Table(0x1_50D0);
 /// Frames that each letter takes, and those that the whole text is seen.
@@ -30,14 +33,35 @@ const QUOTE_MUSIC: u16 = 0x10;
 
 /// The face of who can go on: the pictures that it changes between (`0x158EE`), that of when they do
 /// (`0x158CC`), where it is, and the frames of each picture by the seconds that are left (`0x1587C`).
-const WAITING_FACES: Table = Table(0x1_58EE);
-const READY_FACES: Table = Table(0x1_58CC);
+/// The second tables have those with the other colors.
+const WAITING_FACES: [Table; 2] = [Table(0x1_58EE), Table::champion(0x1_E5C6)];
+const READY_FACES: [Table; 2] = [Table(0x1_58CC), Table::champion(0x1_E56C)];
 const FACE_AT: (i16, i16) = (0x30, 0xB0);
 const FACE_SHADOW: (u16, u16) = (0x30, 0x60);
 const FACE_WAITS: Table = Table(0x1_587C);
 /// Its colors (`0x15686`), and those that the sprites have before them.
-const FACE_COLORS: Table = Table(0x1_5686);
+const FACE_COLORS: [Table; 2] = [Table(0x1_5686), Table::champion(0x1_E11A)];
 const OWN_COLORS: usize = 17;
+/// Which palettes go to the gray in *Champion Edition*, by character (`0x1E236` there): those of the sprites, and
+/// those of the faces.
+const FADING: [(&[usize], &[usize]); 12] = [
+    (&[17], &[0, 16, 13]),
+    (&[18, 25], &[1, 17]),
+    (&[19], &[2, 18]),
+    (&[20], &[3, 19]),
+    (&[5], &[4, 20]),
+    (&[22], &[5, 21]),
+    (&[23], &[6, 22, 15]),
+    (&[24], &[12, 7, 28, 23, 29]),
+    (&[], &[8, 14, 24, 30]),
+    (&[], &[9, 25]),
+    (&[], &[10, 26]),
+    (&[], &[11, 27]),
+];
+/// The other colors of the sprite of E. Honda, by their place after those of [`FACE_COLORS`].
+const HONDA_COLORS: usize = 8;
+/// The bosses have no small sprites.
+const FIRST_BOSS: u8 = 8;
 /// Small sprites over the faces: place in the list, position, count, attributes, layout and codes.
 const DETAILS: Table = Table(0x8_E6D8);
 /// Which one goes with each picture, by character. The last one is for the first picture, but at the start.
@@ -94,6 +118,8 @@ pub(crate) struct Quote {
     colors: Colors,
     /// The portraits, from left to right.
     faces: [u32; 2],
+    /// Where there is a narrow one, if any.
+    narrow: Option<usize>,
     text: u32,
     frames: usize,
     /// Frames since everything has been said.
@@ -101,10 +127,10 @@ pub(crate) struct Quote {
 }
 
 impl Quote {
-    /// `characters` are both players, from left to right, and one of them has won.
+    /// `players` are both of them, from left to right, and one of them has won.
     pub fn new(
         program: &Program,
-        characters: [u8; 2],
+        players: [Shown; 2],
         winner: usize,
         rng: &mut Rng,
         clock: u8,
@@ -112,17 +138,27 @@ impl Quote {
         let mut faces = [0; 2];
         let phrase = u32::from(rng.next() >> 1 & 7);
         for (player, face) in faces.iter_mut().enumerate() {
-            let character = u32::from(characters[player]);
+            let shown = players[player];
+            let character = u32::from(shown.character);
             *face = if player == winner {
-                entry(program, program.at(WINNERS), character)?
+                shown.portrait(program, WINNERS, character)?
             } else {
                 let choice = u32::from((rng.next() & 0xE) + (clock & 6)) / 2 % LOSER_FACES;
-                entry(program, program.at(LOSERS), LOSER_FACES * character + choice)?
+                shown.portrait(program, LOSERS, LOSER_FACES * character + choice)?
             };
         }
-        let address = program.at(PHRASES) + 16 * u32::from(characters[winner]) + 2 * phrase;
+        let address = program.at(PHRASES) + 16 * u32::from(players[winner].character) + 2 * phrase;
         let text = word(program, address)?.into();
-        Ok(Self { colors: Colors::new(program, PORTRAITS)?, faces, text, frames: 0, left: READING })
+        let loser = 1 - winner;
+        let is_narrow = program.is_champion() && players[loser].character == CHUN_LI;
+        Ok(Self {
+            colors: Colors::new(program, PORTRAITS)?,
+            faces,
+            narrow: is_narrow.then_some(loser),
+            text,
+            frames: 0,
+            left: READING,
+        })
     }
 
     pub fn music(&self) -> u16 {
@@ -143,7 +179,12 @@ impl Quote {
         let mut canvas = Canvas::new(&self.colors);
         for (player, face) in self.faces.into_iter().enumerate() {
             canvas.portrait(program, face, FACES_AT[player], player == 0)?;
-            canvas.shadows(SHADOW_PLACES[player], SHADOWS_AT[player], SHADOWS_WIDTH, SHADOW_TILE);
+            let (at, width) = if self.narrow == Some(player) {
+                (NARROW_SHADOWS_AT[player], NARROW_SHADOWS_WIDTH)
+            } else {
+                (SHADOWS_AT[player], SHADOWS_WIDTH)
+            };
+            canvas.shadows(SHADOW_PLACES[player], at, width, SHADOW_TILE);
         }
         let letters = self.frames.div_ceil(LETTER);
         let is_complete = canvas.board.medium_letters(program, self.text, letters)?;
@@ -180,7 +221,7 @@ struct Fading {
 pub(crate) struct Continue {
     colors: Colors,
     fading: Vec<Fading>,
-    character: u8,
+    who: Shown,
     phase: Phase,
     digit: Moving,
     /// Number of the picture of the face, and the frames that are left.
@@ -191,11 +232,23 @@ pub(crate) struct Continue {
 }
 
 impl Continue {
-    pub fn new(program: &Program, character: u8) -> Result<Self, DataError> {
+    pub fn new(program: &Program, who: Shown) -> Result<Self, DataError> {
         let mut colors = Colors::new(program, PORTRAITS)?;
+        let character = who.character;
         let index = usize::from(character);
-        let address = program.at(FACE_COLORS) + 32 * u32::from(character);
-        colors.sprites[OWN_COLORS + index] = palette::read(program, address)?;
+        // Some of the faces also have the colors of this one.
+        const ALSO: usize = 12;
+        let usual = [OWN_COLORS + index];
+        let (sprites, layer): (&[_], &[_]) =
+            if program.is_champion() { FADING[index] } else { (&usual, &[index, ALSO]) };
+        let table = program.at(FACE_COLORS[who.table(program)]);
+        if character < FIRST_BOSS {
+            colors.sprites[OWN_COLORS + index] = palette::read(program, table + 32 * index as u32)?;
+        }
+        if program.is_champion() {
+            let address = program.at(FACE_COLORS[0]) + 32 * HONDA_COLORS as u32;
+            colors.sprites[OWN_COLORS + HONDA_COLORS] = palette::read(program, address)?;
+        }
         let raw = |address: u32| {
             let mut raw = [0; 16];
             for (color, at) in raw.iter_mut().zip((address..).step_by(2)) {
@@ -203,19 +256,23 @@ impl Continue {
             }
             Ok::<_, DataError>(raw)
         };
-        let of_layer = |index: usize| {
+        let mut fading = Vec::new();
+        for &index in sprites {
+            let raw = match index.checked_sub(OWN_COLORS) {
+                Some(HONDA_COLORS) => raw(program.at(FACE_COLORS[0]) + 32 * HONDA_COLORS as u32)?,
+                Some(own) => raw(table + 32 * own as u32)?,
+                None => palette::common_sprite_palette(program, index as u8)?,
+            };
+            fading.push(Fading { layer: false, index, raw });
+        }
+        for &index in layer {
             let address = palette::layer_address(program, PORTRAITS, 1) + 32 * index as u32;
-            Ok::<_, DataError>(Fading { layer: true, index, raw: raw(address)? })
-        };
-        let own = Fading { layer: false, index: OWN_COLORS + index, raw: raw(address)? };
-        let mut fading = Vec::from([own, of_layer(index)?]);
-        // Some of the faces also have the colors of this one.
-        const ALSO: usize = 12;
-        fading.push(of_layer(ALSO)?);
+            fading.push(Fading { layer: true, index, raw: raw(address)? });
+        }
         Ok(Self {
             colors,
             fading,
-            character,
+            who,
             phase: Phase::Counting(SECONDS, SECOND),
             digit: Moving::of(program, program.at(DIGITS), SECONDS)?,
             face: (0, face_wait(program, SECONDS)?),
@@ -248,7 +305,7 @@ impl Continue {
                     sounds.push(word(program, program.at(VOICES) + 2 * u32::from(*seconds))?);
                 }
                 if pressed & input::START != 0 {
-                    let address = program.at(READY_VOICES) + 2 * u32::from(self.character);
+                    let address = program.at(READY_VOICES) + 2 * u32::from(self.who.character);
                     sounds.push(word(program, address)?);
                     self.phase = Phase::Ready(READY_WAIT);
                     return Ok(None);
@@ -259,7 +316,7 @@ impl Continue {
                 *left -= 1;
                 if *left == 0 {
                     if *seconds == 0 {
-                        sounds.push(SHOUTS[usize::from(self.character != CHUN_LI)]);
+                        sounds.push(SHOUTS[usize::from(self.who.character != CHUN_LI)]);
                         self.phase = Phase::Flash(FLASH);
                         return Ok(None);
                     }
@@ -303,8 +360,10 @@ impl Continue {
         let Some(step) = time.checked_sub(FLASH).map(|time| time / SHINE_STEP) else {
             return Ok(());
         };
-        let character = u32::from(self.character);
-        canvas.objects.extend(draw_detail(program, character)?);
+        let character = u32::from(self.who.character);
+        if self.who.character < FIRST_BOSS {
+            canvas.objects.extend(draw_detail(program, character)?);
+        }
         if let Some(step) = (SHINE_STEPS - 1).checked_sub(step) {
             let at = |table| word(program, table + 2 * character);
             let tile = word(program, program.at(SHINES) + 2 * u32::from(step))?;
@@ -322,12 +381,16 @@ impl Continue {
         let (picture, left) = &mut self.face;
         *left -= 1;
         if *left == DETAIL_AHEAD {
-            self.detail = detail(self.character, *picture + 1).or(self.detail);
+            self.detail = detail(self.who.character, *picture + 1).or(self.detail);
         }
         if *left == 0 {
             *picture += 1;
             *left = face_wait(program, seconds)?;
-            let list = entry(program, program.at(WAITING_FACES), self.character.into())?;
+            let list = entry(
+                program,
+                program.at(WAITING_FACES[self.who.table(program)]),
+                self.who.character.into(),
+            )?;
             if long(program, list + 4 * *picture)? == 0 {
                 *picture = 0;
             }
@@ -376,10 +439,13 @@ impl Continue {
         if let Some(detail) = self.detail {
             canvas.objects.extend(draw_detail(program, detail)?);
         }
-        let list = |table| entry(program, table, self.character.into());
+        let list = |table| entry(program, table, self.who.character.into());
         let face = match self.phase {
-            Phase::Ready(_) => list(program.at(READY_FACES))?,
-            _ => long(program, list(program.at(WAITING_FACES))? + 4 * self.face.0)?,
+            Phase::Ready(_) => list(program.at(READY_FACES[self.who.table(program)]))?,
+            _ => long(
+                program,
+                list(program.at(WAITING_FACES[self.who.table(program)]))? + 4 * self.face.0,
+            )?,
         };
         canvas.portrait(program, face, FACE_AT, false)?;
         canvas.sprite(program, &self.digit, DIGITS_AT)?;

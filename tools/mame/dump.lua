@@ -232,6 +232,11 @@ if os.getenv("FN_STEPS") == "1" then
   end
   header[#header + 1] = "rank"
   header[#header + 1] = "bonus"
+  -- Only *Champion Edition* has other colors for the players.
+  if champion then
+    header[#header + 1] = "p1_other"
+    header[#header + 1] = "p2_other"
+  end
   steps:write(table.concat(header, ","), "\n")
   local pc = machine.devices[":maincpu"].state["CURPC"]
   local step = 0
@@ -342,6 +347,10 @@ if os.getenv("FN_STEPS") == "1" then
       bonus = table.concat(list, " ")
     end
     row[#row + 1] = bonus
+    if champion then
+      row[#row + 1] = mem:read_u8(ram(0xFF8672 + 8))
+      row[#row + 1] = mem:read_u8(ram(0xFF8972 + 8))
+    end
     steps:write(table.concat(row, ","), "\n")
   end))
 end

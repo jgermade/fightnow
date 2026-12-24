@@ -33,6 +33,12 @@ const REVEAL_SOUND: u16 = 0x23;
 const LAST_REVEAL: u8 = 0xB4;
 /// Steps until the plane can leave.
 const FIRST_WAIT: u8 = 60;
+/// The small faces of *Champion Edition*, by character: where they are in the third layer, and their palettes, of who has
+/// been beaten and of the others (`0x23EBA` there).
+const FACES: Table = Table::champion(0x2_3F1C);
+const GRAY_FACES: Table = Table::champion(0x2_3F4C);
+const USUAL_FACES: Table = Table::champion(0x2_3F64);
+const FACES_TOP: u16 = 0x7E0;
 
 /// The countries in the map (`0x13C08`), and how each one is called (`0x13C38`).
 const COUNTRIES: Table = Table(0x1_3C08);
@@ -57,6 +63,8 @@ pub(crate) struct Beaten {
     pub next: u8,
     /// The bosses are known.
     pub bosses: bool,
+    /// M. Bison has already appeared.
+    pub is_last_known: bool,
 }
 
 /// A player in the map.
@@ -147,11 +155,12 @@ impl Map {
                     kind,
                     at,
                     phase: Phase::New,
-                    wait: (character == 0 && starts == 0).then_some(FIRST_WAIT),
+                    wait: (character == 0 && (starts == 0 || program.is_champion()))
+                        .then_some(FIRST_WAIT),
                     look: None,
                 }),
                 // It moves with the third layer, which starts at this height.
-                FACE => marks.push((
+                FACE if !program.is_champion() => marks.push((
                     character,
                     (at.0, at.1 - 0x700),
                     Moving::of(program, program.at(MARKS), character)?,
@@ -206,6 +215,9 @@ impl Map {
         players: [Option<Pointer>; 2],
         sounds: &mut Vec<u16>,
     ) -> Result<(), DataError> {
+        if program.is_champion() {
+            self.color_faces(program, players)?;
+        }
         for flag in &mut self.flags {
             flag.step(program, &self.beaten, players, &mut self.travel, sounds)?;
         }
@@ -214,6 +226,27 @@ impl Map {
         if plane.step(program, sounds)? {
             let country = plane.country;
             self.reach(country);
+        }
+        Ok(())
+    }
+
+    /// Those that have been beaten lose their colors, unless somebody is on them.
+    fn color_faces(
+        &mut self,
+        program: &Program,
+        players: [Option<Pointer>; 2],
+    ) -> Result<(), DataError> {
+        for (character, is_beaten) in (0..).zip(self.beaten.who) {
+            let is_there = players.iter().flatten().any(|one| one.character == character);
+            let palettes = if is_beaten && !is_there { GRAY_FACES } else { USUAL_FACES };
+            let index = u32::from(character);
+            let palette = word(program, program.at(palettes) + 2 * index)?;
+            let x = word(program, program.at(FACES) + 4 * index)?;
+            let y = word(program, program.at(FACES) + 4 * index + 2)?;
+            let (column, row) = (x / 32, (FACES_TOP | 0x1F).saturating_sub(y) / 32);
+            if let Some(tile) = self.land.tile_mut(column.into(), row.into()) {
+                tile.attributes = palette;
+            }
         }
         Ok(())
     }
@@ -254,7 +287,11 @@ impl Flag {
         sounds: &mut Vec<u16>,
     ) -> Result<(), DataError> {
         if self.phase == Phase::New {
-            self.phase = self.first_phase(beaten);
+            self.phase = if program.is_champion() {
+                self.first_champion_phase(beaten)
+            } else {
+                self.first_phase(beaten)
+            };
             self.look = match self.phase {
                 Phase::Usual => Some(Moving::of(program, program.at(FLAGS), self.character)?),
                 _ => None,
@@ -262,7 +299,9 @@ impl Flag {
             return Ok(());
         }
         // Before the first boss it is the bosses that let the plane leave.
-        if let Some(wait) = self.wait.as_mut().filter(|_| beaten.next != BALROG) {
+        if let Some(wait) =
+            self.wait.as_mut().filter(|_| program.is_champion() || beaten.next != BALROG)
+        {
             *wait -= 1;
             if *wait == 0 {
                 self.wait = None;
@@ -287,7 +326,10 @@ impl Flag {
                 *left -= 1;
                 if *left == 0 {
                     self.phase = Phase::Still;
-                    *travel = Travel::Arrived;
+                    // In *Champion Edition* the plane also flies to him.
+                    if !program.is_champion() {
+                        *travel = Travel::Arrived;
+                    }
                 }
             }
             Phase::Reveal => {
@@ -316,6 +358,15 @@ impl Flag {
             Phase::New | Phase::Still | Phase::Gone => {}
         }
         Ok(())
+    }
+
+    /// In *Champion Edition* all of them are seen, but M. Bison only when he comes (`0x23CF2` there).
+    fn first_champion_phase(&self, beaten: &Beaten) -> Phase {
+        match (self.character, self.kind) {
+            (BISON, _) if beaten.next != BISON => Phase::Gone,
+            (BISON, 1) if !beaten.is_last_known => Phase::LastReveal,
+            _ => Phase::Usual,
+        }
     }
 
     fn first_phase(&self, beaten: &Beaten) -> Phase {

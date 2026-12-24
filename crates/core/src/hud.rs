@@ -86,6 +86,8 @@ const TALLIES: [u32; 3] = [14, 15, 16];
 /// (`0x96BE`).
 const SECOND_NAME_X: Table = Table(0x9742);
 const NAME_TEXTS: Table = Table(0x975A);
+/// Those of who has the other colors, by their usual numbers.
+const OTHER_NAME_TEXTS: Table = Table::champion(0x9B4E);
 /// The best score and who made it, before anybody plays.
 const RECORDS: Table = Table(0xDC8);
 
@@ -106,8 +108,12 @@ const START: Table = Table(0x1_B052);
 const APART: i16 = 0x40;
 /// Poses of the winners, by character, and of what is said to who plays alone (`0x227D8`).
 const WINNERS: Table = Table(0x2_28AE);
-const YOU_WIN: u32 = 8;
-const YOU_LOSE: u32 = 9;
+const CHAMPION_WINNERS: Table = Table::champion(0x2_D932);
+/// The text that blinks with other colors, `YOU LOSE` in the first variant.
+const LOSE_TEXT: u32 = 9;
+/// After the names.
+const YOU_WIN: u32 = 0;
+const YOU_LOSE: u32 = 1;
 const WINNER_AT: (i16, i16) = (0xC0, 0xA0);
 /// What the tallies are made of (`0x204DC`).
 const TALLY_X: i16 = 0xD8;
@@ -298,7 +304,13 @@ impl Board {
         }
     }
 
-    fn name(&mut self, program: &Program, player: usize, character: u8) -> Result<(), DataError> {
+    fn name(
+        &mut self,
+        program: &Program,
+        player: usize,
+        fighter: &Fighter,
+    ) -> Result<(), DataError> {
+        let character = fighter.character.index;
         // Outside of Japan, three of the bosses have the names of each other.
         let character = match character {
             8 => 10,
@@ -307,7 +319,11 @@ impl Board {
             other => other.into(),
         };
         let x = [0x20, word(program, program.at(SECOND_NAME_X) + 2 * character)?][player];
-        let at = entry(program, program.at(NAME_TEXTS), character)?;
+        let at = if fighter.other_colors && program.is_champion() {
+            entry(program, program.at(OTHER_NAME_TEXTS), fighter.character.index.into())?
+        } else {
+            entry(program, program.at(NAME_TEXTS), character)?
+        };
         let mut place = NAMES[player];
         self.codes(program, &mut place, at + 2, (x, CLOCK_Y), word(program, at)?).map(|_| ())
     }
@@ -577,6 +593,8 @@ struct Winner {
     pose: Pose,
     /// The computer won.
     lost: bool,
+    /// It has the other colors when it blinks.
+    other_colors: bool,
     blink: bool,
     timer: u8,
     /// It is not drawn in its first step.
@@ -712,7 +730,7 @@ impl Hud {
             if fight.fighters[player].computer().is_none() {
                 hud.board.medium_text(program, PLAYERS[player])?;
             }
-            hud.board.name(program, player, fight.fighters[player].character.index)?;
+            hud.board.name(program, player, &fight.fighters[player])?;
             if fight.is_bonus() {
                 continue;
             }
@@ -809,21 +827,30 @@ impl Hud {
             Ending::Result => match outcome {
                 Some(Outcome::Winner(winner)) => {
                     let lost = fight.fighters[usize::from(winner)].computer().is_some();
+                    // In *Champion Edition* there are more names before those texts.
+                    let (names, list) =
+                        if program.is_champion() { (12, CHAMPION_WINNERS) } else { (8, WINNERS) };
                     let text = if lost {
-                        YOU_LOSE
+                        names + YOU_LOSE
                     } else if fight.fighters.iter().any(|fighter| fighter.computer().is_some()) {
-                        YOU_WIN
+                        names + YOU_WIN
                     } else {
                         fight.fighters[usize::from(winner)].character.index.into()
                     };
-                    // In *Champion Edition* there are more names before those texts.
-                    let more = if text >= YOU_WIN && program.is_champion() { 4 } else { 0 };
-                    let pose =
-                        Pose::read(program, entry(program, program.at(WINNERS), text + more)?)?;
+                    let pose = Pose::read(program, entry(program, program.at(list), text)?)?;
                     let place = fight.take_place().unwrap_or_default();
                     fight.sounds.push(orders::FADE);
-                    self.winner =
-                        Some(Winner { place, pose, lost, blink: false, timer: 4, steps: 0 });
+                    self.winner = Some(Winner {
+                        place,
+                        pose,
+                        lost,
+                        // In *Champion Edition* the original does not take the new names
+                        // into account.
+                        other_colors: text == LOSE_TEXT,
+                        blink: false,
+                        timer: 4,
+                        steps: 0,
+                    });
                     Ending::Announced(60)
                 }
                 _ => {
@@ -1026,11 +1053,7 @@ impl Hud {
         let Some(winner) = self.winner.as_ref().filter(|winner| winner.steps > 1) else {
             return Ok(None);
         };
-        let palette = winner.blink.then_some(if winner.lost && !program.is_champion() {
-            LOSE_BLINK
-        } else {
-            BLINK
-        });
+        let palette = winner.blink.then_some(if winner.other_colors { LOSE_BLINK } else { BLINK });
         let placement = Placement { palette, ..Placement::screen(WINNER_AT, (0, 0)) };
         let sprite = Sprite::read(program, winner.pose.sprite)?;
         Ok(Some((winner.place, sprite.draw(&winner.pose, &placement))))

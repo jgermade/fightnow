@@ -4,7 +4,7 @@
 //! wait and one to attack, and drops them to follow a third one when it sees an attack coming.
 //! It has its own version of what a player can do from each state.
 
-mod attacks;
+pub(super) mod attacks;
 mod champion;
 mod moves;
 mod script;

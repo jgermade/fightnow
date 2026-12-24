@@ -69,6 +69,8 @@ impl Fighter {
                 return self.reworked_standing(world, opponent);
             }
             return self.numbered_standing(world, opponent);
+        } else if self.character.style.is_boss() {
+            return self.boss_standing(world, opponent);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -102,6 +104,8 @@ impl Fighter {
                 return Ok(self.reworked_crouching(world));
             }
             return self.numbered_crouching(world);
+        } else if self.character.style.is_boss() {
+            return Ok(self.boss_crouching(world));
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -130,6 +134,8 @@ impl Fighter {
                 return self.reworked_in_air(world);
             }
             return self.numbered_in_air(world);
+        } else if self.character.style.is_boss() {
+            return self.boss_in_air(world, opponent);
         }
         if !self.read_attack(world.buttons) {
             return Ok(false);
@@ -200,6 +206,8 @@ impl Fighter {
                 return self.advance_reworked_attack(world, opponent, kind, started);
             }
             return self.advance_numbered_attack(world, opponent, kind, started);
+        } else if self.character.style.is_boss() {
+            return self.advance_boss_attack(world, opponent, kind, started);
         }
         if let Attack::Throw(phase) = kind {
             return self.advance_throw(world, opponent, phase, started);

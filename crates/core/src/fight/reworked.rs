@@ -4,6 +4,7 @@
 use super::{
     Attack, Fighter, Special, State, ThrowPhase, Wall, World,
     attack::Area,
+    chun_li::{CHARGE, ChargedMove},
     fighter::{Action, Style},
     honda::{HUG_SPARK, KNEE_SPARK, OICHO_STEP, SLAP_SOUND},
     hurt::Toss,
@@ -24,6 +25,13 @@ const PRESS_WAITS: [u8; 3] = [15, 12, 9];
 /// strength makes it start again.
 const RAPID_STEPS: u8 = 15;
 const RAPID_LEFT: [u8; 3] = [0, 3, 6];
+const RUSH_CHARGE: ChargedMove = ChargedMove {
+    slot: 0,
+    steps: CHARGE,
+    buttons: input::PUNCHES,
+    waits: RELEASE_WAITS,
+    kind: Special::Rush,
+};
 pub(super) const RUSH_SPEEDS: [i16; 3] = [0x600, 0x800, 0xA00];
 /// By strength.
 pub(super) const ROLL_STEPS: [u8; 3] = [25, 25, 60];
@@ -78,7 +86,7 @@ impl Fighter {
     pub(super) fn follow_reworked(&mut self, world: &mut World) -> Result<(), DataError> {
         let (pressed, stick) = (world.buttons.pressed, world.buttons.mirrored);
         let stick = (stick & input::RIGHT != 0, stick & input::LEFT != 0);
-        self.follow_champion_charge(world, stick, RELEASE_WAITS, Special::Rush)?;
+        self.follow_champion_charge(world, stick, &RUSH_CHARGE)?;
         let presses = PRESSES + u8::from(self.is_blanka());
         self.start_by_presses(world, pressed, (presses, PRESS_WAITS), Special::Rapid)
     }

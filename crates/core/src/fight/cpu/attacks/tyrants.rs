@@ -14,7 +14,7 @@ use crate::{
         hurt::Toss,
         word,
     },
-    rom::Table,
+    rom::{Program, Table},
     sound::orders,
 };
 
@@ -22,40 +22,42 @@ use crate::{
 /// after it by the strength, which are those of Sagat and Balrog (`0x4BFA6`).
 const BISON_AREAS: [Area; 2] = [[-24, 53, 24, 16], [-32, 53, 32, 16]];
 const BISON_THROW: u8 = 3;
-const CRUSHERS: [u16; 3] = [0x50, 0x52, 0x54];
-const STOMP: u16 = 0x56;
-const SCISSORS: u16 = 0x58;
-const CRUSHER_SHOUT: u16 = 0x3D;
+pub(in crate::fight) const CRUSHERS: [u16; 3] = [0x50, 0x52, 0x54];
+pub(in crate::fight) const STOMP: u16 = 0x56;
+pub(in crate::fight) const SCISSORS: u16 = 0x58;
+pub(in crate::fight) const CRUSHER_SHOUT: u16 = 0x3D;
 /// Speeds of the psycho crushers, and in how many steps they end at most. The original reads two of the numbers of the
 /// steps from the wrong place, and the last one is not even in its list.
 const CRUSHER_SPEEDS: [(i16, u8); 3] = [(0x500, 0x20), (0x700, 0x24), (0x900, 0x3E)];
 const CRUSHER_FALL: i16 = 0xC0;
 const SLIDE: (i16, i16) = (0xE00, 0x80);
 const SCISSOR_SPEEDS: ((i16, i16), (i16, i16)) = ((0x800, 0x200), (-0x10, 0x30));
+/// By strength, when a person plays.
+const PLAYED_SCISSORS: [i16; 3] = [0x600, 0x800, 0xA00];
 /// See `bison.rs`.
 const HEADS: [Table; 3] = [Table(0x3_6BC2), Table(0x3_6BD2), Table(0x3_6BE2)];
 const HIGHEST_HEAD: u16 = 0x90;
 const STOMP_POSES: [u8; 3] = [0, 5, 6];
 const LOWEST_LEAP: u16 = 0x40;
 const EDGES: (i16, i16) = (0x60, 0x120);
-const TO_RIGHT: u16 = 0x5555;
+pub(in crate::fight) const TO_RIGHT: u16 = 0x5555;
 
 /// Actions of Vega.
 const PUNCH: u16 = 0x44;
 const LOW_PUNCH: u16 = 0x46;
 const LOW_KICK: u16 = 0x48;
 const JUMP: u16 = 0x4A;
-const THROW: u16 = 0x50;
-const ROLL: u16 = 0x52;
-const DIVE: u16 = 0x54;
-const FLIP: u16 = 0x42;
+pub(in crate::fight) const THROW: u16 = 0x50;
+pub(in crate::fight) const ROLL: u16 = 0x52;
+pub(in crate::fight) const DIVE: u16 = 0x54;
+pub(in crate::fight) const FLIP: u16 = 0x42;
 /// Kinds of his special moves. The others go to the wall.
 const ROLL_KIND: u8 = 0;
 const CLAW_KIND: u8 = 2;
 const FLIP_KIND: u8 = 6;
 const VEGA_AREA: Area = [-24, 53, 24, 16];
-const AIR_AREAS: [Area; 2] = [[-30, 91, 32, 16], [0, 49, 53, 48]];
-const THROW_HEIGHT: u16 = 0x30;
+pub(in crate::fight) const AIR_AREAS: [Area; 2] = [[-30, 91, 32, 16], [0, 49, 53, 48]];
+pub(in crate::fight) const THROW_HEIGHT: u16 = 0x30;
 const THROW_DAMAGE: u8 = 0x0E;
 const SLAM_PLACE: (i16, i16) = (-0x40, 0);
 const SLAM_SHOUT: u16 = 0x46;
@@ -70,8 +72,10 @@ const CLAW_POSES: [u8; 3] = [3, 7, 8];
 /// How far the claw reaches in the dive, and the size of a pose, to go to the next one.
 const CLAW_REACH: (u16, u16) = (0x40, 0x80);
 const POSE_SIZE: u32 = 0x18;
+/// How long the dive with the claw should take.
+pub(in crate::fight) const CLAW_STEPS: i32 = 0x28;
 /// Nobody can hit him.
-const UNHITTABLE: u8 = 2;
+pub(in crate::fight) const UNHITTABLE: u8 = 2;
 
 impl Fighter {
     fn start_move_as_boss(&mut self, kind: Attack) {
@@ -195,7 +199,7 @@ impl Fighter {
     }
 
     /// The sliding kick (`0x49EEA`).
-    fn advance_new_slide(
+    pub(in crate::fight) fn advance_new_slide(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -226,7 +230,7 @@ impl Fighter {
     }
 
     /// The psycho crusher (`0x49FD4`).
-    fn advance_new_crusher(
+    pub(in crate::fight) fn advance_new_crusher(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -249,6 +253,9 @@ impl Fighter {
                     self.boss.phase = 4;
                     (self.velocity.1, self.deceleration.1) = (0, 0);
                     self.show_entry(program, action, 2)?;
+                    if !self.cpu.plays {
+                        return Ok(());
+                    }
                 }
             }
             4 => {
@@ -276,7 +283,7 @@ impl Fighter {
     }
 
     /// The kick with both legs, in the air (`0x4A43E`).
-    fn advance_scissors(
+    pub(in crate::fight) fn advance_scissors(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -285,9 +292,18 @@ impl Fighter {
             0 => {
                 if self.pose_mark() == 0 {
                     self.boss.phase = 2;
-                    let ((ahead, up), (brake, gravity)) = SCISSOR_SPEEDS;
+                    let ((mut ahead, up), (brake, gravity)) = SCISSOR_SPEEDS;
+                    if !self.cpu.plays {
+                        ahead = PLAYED_SCISSORS[usize::from(self.strength)];
+                    }
                     self.velocity = (self.towards(ahead), up);
                     self.deceleration = (self.towards(brake), gravity);
+                    if !self.cpu.plays && self.faces_right {
+                        // The original goes to the next part at once, only to this side.
+                        self.advance_pose(world.program)?;
+                        self.move_in_air();
+                        return Ok(());
+                    }
                 }
                 self.airborne = true;
                 self.advance_pose(world.program)?;
@@ -312,7 +328,11 @@ impl Fighter {
     }
 
     /// Jumps on the head of the opponent (`0x4A110`).
-    fn aim_new_stomp(&mut self, world: &World, opponent: &Fighter) -> Result<(), DataError> {
+    pub(in crate::fight) fn aim_new_stomp(
+        &mut self,
+        world: &World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
         let program = world.program;
         let heads = if opponent.airborne {
             HEADS[2]
@@ -331,7 +351,7 @@ impl Fighter {
         Ok(())
     }
 
-    fn advance_new_stomp(
+    pub(in crate::fight) fn advance_new_stomp(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -390,13 +410,20 @@ impl Fighter {
         };
         let high = self.pixel_y() as u16;
         if self.boss.stomp == Stomp::Other || high < LOWEST_LEAP || opponent.stunned {
-            self.faces_right = edge.map_or(self.faces_right, |edge| !edge);
             self.boss.leap = Leap::Away;
-            self.velocity = (self.towards(0x380), 0x500);
+            self.faces_right = if self.cpu.plays {
+                edge.map_or(self.faces_right, |edge| !edge)
+            } else {
+                self.aim_leap(world, edge, Leap::Away)
+            };
+            // A person goes to the other side.
+            let ahead = if self.cpu.plays { 0x380 } else { -0x380 };
+            self.velocity = (self.towards(ahead), 0x500);
             self.deceleration = (5, 0x48);
             return self.show_entry(world.program, STOMP, 12).map(drop);
         }
         self.faces_right = match edge {
+            _ if !self.cpu.plays => self.aim_leap(world, edge, Leap::Back),
             Some(edge) => edge,
             None => TO_RIGHT >> (world.rng.next() % 16) & 1 != 0,
         };
@@ -405,7 +432,8 @@ impl Fighter {
             if self.boss.stomped_right == self.faces_right { (0x900, 0x50) } else { (0x680, 0x4E) };
         self.velocity = (-self.towards(speed), 0x800);
         self.deceleration = (-self.towards(brake), 0x80);
-        self.show_entry(world.program, STOMP, 9 + self.strength).map(drop)
+        let first = if self.cpu.plays { 9 } else { 3 };
+        self.show_entry(world.program, STOMP, first + self.strength).map(drop)
     }
 
     /// `0x4A37A`
@@ -419,10 +447,13 @@ impl Fighter {
             self.hitstop -= 1;
             return Ok(());
         } else if !away && self.boss.step == 0 {
-            if self.pose_mark() != 0 {
+            // For a person it is the other way round.
+            if (self.pose_mark() != 0) == self.cpu.plays {
                 self.boss.step = 2;
             }
             return self.advance_pose(world.program);
+        } else if !away && !self.cpu.plays {
+            return self.control_leap(world, opponent);
         }
         self.move_in_air();
         self.stop_at_wall();
@@ -536,7 +567,7 @@ impl Fighter {
     }
 
     /// `0x4B3B4`
-    fn new_slam_vega(
+    pub(in crate::fight) fn new_slam_vega(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -565,7 +596,7 @@ impl Fighter {
     }
 
     /// In the air (`0x4B4A4`).
-    fn new_throw_vega(
+    pub(in crate::fight) fn new_throw_vega(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -629,7 +660,7 @@ impl Fighter {
     }
 
     /// Rolls with the claw, and hits once more (`0x4B580`).
-    fn new_roll_vega(
+    pub(in crate::fight) fn new_roll_vega(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
@@ -660,7 +691,11 @@ impl Fighter {
     }
 
     /// Flips backwards (`0x4BBBC`).
-    fn flip_attack(&mut self, world: &mut World, opponent: &mut Fighter) -> Result<(), DataError> {
+    pub(in crate::fight) fn flip_attack(
+        &mut self,
+        world: &mut World,
+        opponent: &mut Fighter,
+    ) -> Result<(), DataError> {
         let program = world.program;
         if self.boss.phase == 0 {
             self.advance_pose(program)?;
@@ -710,7 +745,13 @@ impl Fighter {
                 }
             }
             // The original does not forget that it wanted to attack.
-            _ if self.animation_ended() => return self.stand_again(world, opponent),
+            _ if self.animation_ended() => {
+                return if self.cpu.plays {
+                    self.stand_again(world, opponent)
+                } else {
+                    self.start_standing(world, opponent)
+                };
+            }
             _ => self.advance_pose(program)?,
         }
         Ok(())
@@ -727,7 +768,7 @@ impl Fighter {
     }
 
     /// `0x4B630`
-    fn go_to_wall(&mut self, world: &mut World) -> Result<(), DataError> {
+    pub(in crate::fight) fn go_to_wall(&mut self, world: &mut World) -> Result<(), DataError> {
         match self.boss.step {
             0 => {
                 if self.pose_mark() != 0 {
@@ -820,18 +861,17 @@ impl Fighter {
     }
 
     /// `0x4B860`
-    fn new_claw_dive(
+    pub(in crate::fight) fn new_claw_dive(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
-        const STEPS: i32 = 0x28;
         let program = world.program;
         match self.boss.step {
             0 => {
                 self.boss.step = 2;
                 self.attacking = true;
-                let speed = |to: i16, from: i16| ((i32::from(to - from) << 8) / STEPS) as i16;
+                let speed = |to: i16, from: i16| ((i32::from(to - from) << 8) / CLAW_STEPS) as i16;
                 self.velocity = (
                     speed(opponent.pixel_x(), self.pixel_x()),
                     speed(opponent.pixel_y(), self.pixel_y()).wrapping_add(0x8C0),
@@ -892,7 +932,11 @@ impl Fighter {
     }
 
     /// He jumps back at once (`0x4B996`).
-    fn land_from_claw(&mut self, world: &World, opponent: &Fighter) -> Result<(), DataError> {
+    pub(in crate::fight) fn land_from_claw(
+        &mut self,
+        world: &World,
+        opponent: &Fighter,
+    ) -> Result<(), DataError> {
         (self.boss.step, self.boss.timer) = (6, 1);
         self.faces_right = opponent.pixel_x() >= self.pixel_x();
         self.velocity = (-self.towards(0x300), 0x800);
@@ -900,14 +944,29 @@ impl Fighter {
         self.show(world.program, Action::Land, 0)
     }
 
+    /// Near the ground he goes up a bit before.
+    fn fall_with_held(&mut self, program: &Program) -> Result<(), DataError> {
+        if self.pixel_y() < 0x40 {
+            self.set_pixel_y(Self::GROUND);
+            self.boss.step = 4;
+            (self.velocity, self.deceleration) = ((-0x10, 0x600), (0, 0x80));
+            self.boss.timer = 8;
+        }
+        self.show_entry(program, DIVE, 5).map(drop)
+    }
+
     /// Holds the opponent and falls on his back with them (`0x4BA1E`).
-    fn new_dive_vega(
+    pub(in crate::fight) fn new_dive_vega(
         &mut self,
         world: &mut World,
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        if self.boss.step == 0 {
+        if self.boss.step == 0 && !self.cpu.plays {
+            self.boss.step = 8;
+            self.aim_dive_throw(world);
+            return self.fall_with_held(program);
+        } else if self.boss.step == 0 {
             self.boss.step = 2;
             let attack = &mut self.cpu.plan.attack;
             (attack.near, attack.strength) = (true, 2);
@@ -941,13 +1000,7 @@ impl Fighter {
                     self.boss.step = 8;
                     self.faces_right = !self.cpu.plan.attack.to_right;
                     self.opponent_at_right = self.faces_right;
-                    if self.pixel_y() < 0x40 {
-                        self.set_pixel_y(Self::GROUND);
-                        self.boss.step = 4;
-                        (self.velocity, self.deceleration) = ((-0x10, 0x600), (0, 0x80));
-                        self.boss.timer = 8;
-                    }
-                    return self.show_entry(program, DIVE, 5).map(drop);
+                    return self.fall_with_held(program);
                 }
             }
             6 => {
@@ -958,6 +1011,9 @@ impl Fighter {
             }
             8 => {
                 (self.velocity, self.deceleration.0) = ((0, 0), 0);
+                if !self.cpu.plays {
+                    self.deceleration.1 = 0x80;
+                }
                 if self.pose_mark() != 0 {
                     self.boss.step = 10;
                     return Ok(());

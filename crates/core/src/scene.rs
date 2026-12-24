@@ -16,6 +16,8 @@ use core::ops::Range;
 const OBJECTS: usize = 256;
 /// Palette of the fireballs that come out red.
 const RED_FIREBALL: u16 = 15;
+/// That of Sagat's fire after his own one.
+const TIGER_PALETTE: u16 = 2;
 
 /// What there is around the players.
 enum Around<'a> {
@@ -121,7 +123,9 @@ impl Scene {
                     return Ok(());
                 }
                 let shake = if effect.is_steady() { fight.shake_height() } else { 0 };
-                draw_effect(program, effect, (x, effect.pixel_y() + shake), (camera, wide), list)
+                let palette = effect.palette_with(fight.other_palettes());
+                let at = (x, effect.pixel_y() + shake);
+                draw_effect(program, (effect, palette), at, (camera, wide), list)
             })
         };
         let mut winner = hud.map(|hud| hud.winner(program)).transpose()?.flatten();
@@ -162,13 +166,17 @@ impl Scene {
                 Ok(())
             })
         };
+        let colors = fight.other_palettes();
         let mut back = others_in_front;
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
             let at = (projectile.pixel_x(), projectile.pixel_y());
             let placement = Placement {
                 flip: projectile.faces_right.into(),
-                palette: projectile.red.then_some(RED_FIREBALL),
+                palette: match colors[usize::from(projectile.owner)] {
+                    Some(first) if projectile.is_tiger() => Some(first + TIGER_PALETTE),
+                    _ => projectile.red.then_some(RED_FIREBALL),
+                },
                 wide,
                 ..Placement::screen(at, (camera.x, camera.y))
             };
@@ -186,8 +194,10 @@ impl Scene {
             let (x, y) =
                 if fighter.is_on_wall() { stage.camera_of(0) } else { (camera.x, camera.y) };
             let from = |airborne| (x, y - shake(airborne));
-            draw_claw(program, fighter, (from(fighter.has_claw_in_air()), wide), &mut back)?;
-            draw_fighter(program, fighter, (from(fighter.airborne), wide), &mut back)?;
+            let palette = colors[player];
+            let claw = (from(fighter.has_claw_in_air()), wide);
+            draw_claw(program, (fighter, palette), claw, &mut back)?;
+            draw_fighter(program, (fighter, palette), (from(fighter.airborne), wide), &mut back)?;
         }
         barrels(&mut back, true)?;
         for fighter in fight.fighters.iter().filter(|one| !one.absent && !one.shadow_hidden) {
@@ -263,18 +273,21 @@ fn placement(fighter: &Fighter, (camera, wide): View) -> Placement {
 
 fn draw_fighter(
     program: &Program,
-    fighter: &Fighter,
+    (fighter, palette): (&Fighter, Option<u16>),
     view: View,
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
-    let sprite = Sprite::read(program, fighter.pose.sprite)?;
+    let mut sprite = Sprite::read(program, fighter.pose.sprite)?;
+    if let Some(palette) = palette {
+        sprite.recolor(palette, fighter.is_bison());
+    }
     list.push(sprite.draw(&fighter.pose, &placement(fighter, view)));
     Ok(())
 }
 
 fn draw_claw(
     program: &Program,
-    fighter: &Fighter,
+    (fighter, palette): (&Fighter, Option<u16>),
     view: View,
     list: &mut Vec<Drawn>,
 ) -> Result<(), DataError> {
@@ -290,6 +303,7 @@ fn draw_claw(
         let place = Placement {
             flip: fighter.faces_right.into(),
             shift: fighter.shaking(),
+            palette,
             wide: view.1,
             ..Placement::screen(at, view.0)
         };
@@ -317,7 +331,7 @@ fn draw_shadow(
 
 fn draw_effect(
     program: &Program,
-    effect: &Effect,
+    (effect, palette): (&Effect, Option<u16>),
     at: (i16, i16),
     (camera, wide): ((i16, i16), bool),
     list: &mut Vec<Drawn>,
@@ -326,7 +340,7 @@ fn draw_effect(
     let sprite = Sprite::read(program, pose.sprite)?;
     let placement = Placement {
         flip: effect.faces_right().into(),
-        palette: effect.palette(),
+        palette,
         wide,
         ..Placement::screen(at, camera)
     };

@@ -1,9 +1,11 @@
-//! What the four bosses keep during their moves, and how they celebrate. Only the computer plays
-//! with them, so their attacks are with the [other ones of the computer](super::cpu).
+//! What the four bosses keep during their moves, and how they celebrate. Their attacks are
+//! with the [other ones of the computer](super::cpu), and those of a person who plays with them, in
+//! [`chosen`](super::chosen).
 
 use super::{Entrance, Fighter, World, effects::Effect, fighter::Style, score, word};
 use crate::{
     DataError,
+    boxes::BoxTable,
     rom::{Program, Table},
     sound::orders,
 };
@@ -27,6 +29,8 @@ const WIDE: i16 = 0x32;
 const CAPE: u16 = 0x42;
 /// What Vega has in the hand in each pose, and which random numbers do not break it after some hits.
 const CLAWS: Table = Table(0x3_C890);
+/// The table of boxes of Vega without his claw.
+const BOXES_WITHOUT_CLAW: u32 = 0xA_AB44;
 const CLAW_HITS: u8 = 8;
 const CLAW_STAYS: u16 = 0xDFDF;
 const CLAW_POINTS: u32 = 0x12;
@@ -92,7 +96,7 @@ pub(super) enum Leap {
 }
 
 impl Style {
-    /// Those that only the computer uses.
+    /// Those that only the computer uses in *The World Warrior*.
     pub(super) fn is_boss(self) -> bool {
         matches!(self, Self::Balrog | Self::Bison | Self::Sagat | Self::Vega)
     }
@@ -131,6 +135,10 @@ impl Fighter {
         self.advance_pose(world.program)
     }
 
+    pub(crate) fn is_bison(&self) -> bool {
+        self.character.style == Style::Bison
+    }
+
     /// In his first pose, Balrog throws his gloves (`0x377F0`).
     pub(super) fn throw_gloves(&mut self, world: &mut World) {
         if self.boss.special && self.pose_mark() != 0 {
@@ -155,6 +163,15 @@ impl Fighter {
             }
         }
         Ok(())
+    }
+
+    /// The boxes of the character. In *Champion Edition*, Vega reaches less without his claw
+    /// (`0x27C6A` there).
+    pub(super) fn boxes(&self, program: &Program) -> Result<BoxTable, DataError> {
+        if self.boss.claw_lost && program.is_champion() {
+            return Ok(BoxTable::at(BOXES_WITHOUT_CLAW));
+        }
+        BoxTable::for_character(program, self.character.index)
     }
 
     /// What Vega has in the hand, or on the face, in this pose: a sprite and its place.
@@ -276,6 +293,7 @@ mod tests {
             slow_motion: fight.slow_motion,
             wins: 0,
             perfect: None,
+            stage: fight.stage,
         };
         fight.fighters.iter_mut().for_each(|fighter| fighter.risk_claw(&mut world).unwrap());
     }
@@ -301,6 +319,24 @@ mod tests {
         assert_eq!(fight.effects.iter().count(), 1);
         assert!(!fight.fighters[0].boss.claw_lost);
         assert_eq!(fight.fighters[1].claw(&program), Ok(None));
+    }
+
+    #[test]
+    fn without_his_claw_vega_reaches_less() {
+        let mut data = vec![0; 0xB_0000];
+        let table = BOXES_WITHOUT_CLAW as usize;
+        // The boxes of the head start here.
+        data[table + 1] = 12;
+        data[table + 16..table + 20].copy_from_slice(&[1, 2, 3, 4]);
+        let mut fight = fight();
+        let width = |fight: &Fight, program: &Program| {
+            let boxes = fight.fighters[1].boxes(program).unwrap();
+            boxes.get(program, crate::boxes::BoxKind::Head, 1).unwrap().unwrap().half_width
+        };
+        let (first, champion) = (Program::new(data.clone()), Program::champion(data));
+        assert_eq!((width(&fight, &first), width(&fight, &champion)), (0, 0));
+        fight.fighters[1].boss.claw_lost = true;
+        assert_eq!((width(&fight, &first), width(&fight, &champion)), (0, 3));
     }
 
     /// Where the effects are in each step, while they are seen.

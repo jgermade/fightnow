@@ -702,7 +702,7 @@ impl Drum {
     ) -> Result<(), DataError> {
         let program = around.program;
         for (player, fighter) in fighters.iter_mut().enumerate().filter(|(_, one)| !one.absent) {
-            let boxes = BoxTable::for_character(program, fighter.character.index)?;
+            let boxes = fighter.boxes(program)?;
             let attack = (fighter.anchor(), hit::attack_of(program, boxes, &fighter.pose)?);
             let target = (self.anchor(), BoxTable::at(program.at(BOXES)), &self.pose);
             let last = &mut self.hit_by[player];

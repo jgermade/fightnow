@@ -339,7 +339,7 @@ impl Car {
             self.hit_by[player][0] = 0;
             return Ok(());
         }
-        let boxes = BoxTable::for_character(around.program, fighter.character.index)?;
+        let boxes = fighter.boxes(around.program)?;
         let attack = hit::attack_of(around.program, boxes, &fighter.pose)?;
         let blow = self.touch(around.program, (fighter.anchor(), attack), (player, 0))?;
         let Some((blow, effect)) = blow else { return Ok(()) };

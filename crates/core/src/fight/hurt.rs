@@ -597,7 +597,8 @@ impl Fighter {
     pub(super) fn tumble(&mut self, world: &mut World, fall: Fall) -> Result<bool, DataError> {
         let program = world.program;
         let thrown = fall == Fall::Throw;
-        let drawn = fall == Fall::Launch && self.impact.reaction == reaction::DRAWN;
+        let drawn = self.impact.reaction == reaction::DRAWN
+            && (fall == Fall::Launch || fall == Fall::LastHit && program.is_champion());
         let to_right = self.hit_to_right != drawn;
         // The flames, and the palette of the dust.
         let burns = match self.impact.reaction {
@@ -613,7 +614,7 @@ impl Fighter {
                 Action::Slammed
             }
             Fall::Throw => Action::Thrown,
-            Fall::Launch if drawn => Action::Drawn,
+            _ if drawn => Action::Drawn,
             _ if self.impact.reaction == reaction::LAUNCHED => Action::Launched,
             _ => Action::Tumble,
         };

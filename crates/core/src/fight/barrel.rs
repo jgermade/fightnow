@@ -473,7 +473,7 @@ impl Barrel {
         let program = around.program;
         let mut broken_by = None;
         for (player, fighter) in fighters.iter_mut().enumerate().filter(|(_, one)| !one.absent) {
-            let boxes = BoxTable::for_character(program, fighter.character.index)?;
+            let boxes = fighter.boxes(program)?;
             let attack = hit::attack_of(program, boxes, &fighter.pose)?;
             let (at, pose) = (self.anchor(), self.pose);
             let target = (at, BoxTable::at(program.at(BOXES)), &pose);

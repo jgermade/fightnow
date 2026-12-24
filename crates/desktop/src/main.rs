@@ -57,8 +57,6 @@ const FAINT: Color = Color::RGB(160, 184, 245);
 const BAR: Color = Color::RGB(36, 86, 208);
 const SHADE: Color = Color::RGBA(8, 12, 40, 200);
 
-/// The opponents of the arcade, one after another.
-const OPPONENTS: usize = 11;
 const MODS_OFF: &str = "Some mod is wrong, and they are now off";
 /// Behind the menu, the picture has a point for each square of this many, and is darker.
 const BLUR: usize = 8;
@@ -80,7 +78,7 @@ fn main() -> ExitCode {
 /// `mods` changes the ROM set before the game starts.
 fn load_game(
     (path, data): (&Path, &[u8]),
-    playing: Match,
+    playing: impl Fn(&RomSet) -> Match,
     mods: impl Fn(&mut RomSet) -> Result<(), String>,
 ) -> Result<Game, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
@@ -89,7 +87,11 @@ fn load_game(
     // Not the same order of the opponents each time.
     let luck =
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u16);
-    guarded(|| Game::with_luck(rom, playing, luck)).map_err(|e| context(&e))
+    guarded(|| {
+        let playing = playing(&rom);
+        Game::with_luck(rom, playing, luck)
+    })
+    .map_err(|e| context(&e))
 }
 
 /// Does something of the game. The data of a mod can break its rules in ways that nobody expects.
@@ -101,7 +103,7 @@ fn guarded<T>(what: impl FnOnce() -> Result<T, DataError>) -> Result<T, String> 
 /// Where the ROM set can be when nobody says it.
 fn usual_places(last: Option<PathBuf>) -> Vec<PathBuf> {
     let folders = [get_base_path().ok().map(Path::to_path_buf), Some(PathBuf::new())];
-    let names = ["sf2.zip", "roms/sf2.zip"];
+    let names = ["sf2.zip", "roms/sf2.zip", "sf2ce.zip", "roms/sf2ce.zip"];
     let usual = folders.iter().flatten().flat_map(|folder| names.map(|name| folder.join(name)));
     last.into_iter().chain(usual).filter(|path| path.is_file()).collect()
 }
@@ -246,7 +248,12 @@ impl App {
             Some(folder) => mods::apply(folder, &self.settings.mods, rom),
             None => Ok(()),
         };
-        load_game((path, data), self.settings.playing(), change)
+        let playing = |rom: &RomSet| {
+            let mut settings = self.settings.clone();
+            settings.play_edition(rom.program.is_champion());
+            settings.playing()
+        };
+        load_game((path, data), playing, change)
     }
 
     fn open_rom(&mut self, path: &Path, data: &[u8]) {
@@ -267,6 +274,7 @@ impl App {
         }
         match game {
             Ok(game) => {
+                self.settings.play_edition(game.is_champion());
                 self.game = Some(game);
                 self.started = self.chosen();
                 self.paused = false;
@@ -315,7 +323,7 @@ impl App {
             .game
             .as_ref()
             .and_then(Game::ladder)
-            .map(|ladder| (ladder.beaten() + 1, OPPONENTS));
+            .map(|ladder| (ladder.beaten() + 1, ladder.length()));
     }
 
     fn pause(&mut self) {
