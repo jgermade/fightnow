@@ -50,6 +50,8 @@ pub(super) struct Arcade {
     /// Who the player had, and against who, when they lost.
     lost: Option<[Shown; 2]>,
     held: u16,
+    /// The computer has won some round of the game.
+    pub has_lost: bool,
 }
 
 impl Arcade {
@@ -61,6 +63,7 @@ impl Arcade {
             beaten: Beaten::default(),
             lost: None,
             held: !0,
+            has_lost: false,
         })
     }
 
@@ -156,6 +159,7 @@ impl Game {
                     let second = (starts[1] != 0).then_some(KEN.index);
                     arcade.is_duel = second.is_some();
                     (arcade.beaten, arcade.lost) = (Beaten::default(), None);
+                    arcade.has_lost = false;
                     (*ladder, *bonuses) = (None, 0);
                     Next::Select([Some(RYU.index), second])
                 })
@@ -228,9 +232,7 @@ impl Game {
             },
             Some(Screen::Ending(ending)) => {
                 if ending.shows_fight() {
-                    ending.step_fight(program, fight, palettes)?;
-                    let camera = (fight.camera.x, fight.camera.y);
-                    stage.step(program, camera, false, true, fight.shown())?;
+                    ending.step_fight(program, fight, stage, palettes)?;
                 }
                 ending.step(program, sounds)?.then_some(Next::Title)
             }
@@ -246,10 +248,27 @@ impl Game {
             && self.ladder.is_some_and(|ladder| ladder.next().is_none())
     }
 
+    /// Goes straight to the end of the game of a character, to look at it. The names of the makers can depend on having
+    /// lost a round.
+    #[doc(hidden)]
+    pub fn see_ending(&mut self, index: u8, has_lost: bool) -> Result<(), DataError> {
+        self.current.players[0] = character(index);
+        self.fight = self.current.start_after(&self.rom.program, &self.fight, self.rank)?;
+        if let Some(arcade) = &mut self.arcade {
+            arcade.has_lost = has_lost;
+        }
+        self.start_ending()
+    }
+
     pub(super) fn start_ending(&mut self) -> Result<(), DataError> {
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
         let character = self.fight.fighters[0].character.index;
-        let ending = Ending::new(&self.rom.program, character, self.fight.rng)?;
+        let ending = Ending::new(
+            &self.rom.program,
+            character,
+            (self.fight.rng, self.fight.clock),
+            arcade.has_lost,
+        )?;
         self.orders.push(ending.music());
         arcade.screen = Some(Screen::Ending(ending));
         self.ladder = None;

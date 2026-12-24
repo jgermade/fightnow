@@ -12,6 +12,7 @@ mod bonus;
 mod bosses;
 mod car;
 mod casino;
+mod cast;
 mod chosen;
 mod chun_li;
 mod colors;
@@ -45,6 +46,7 @@ use bonus::Bonus;
 pub use bonus::is_bonus;
 pub use car::Car;
 pub use casino::Walker;
+pub(crate) use cast::{Act, TARGET_PALETTE};
 pub use cpu::Skill;
 pub use crates::Crate;
 pub(crate) use effects::Seen;
@@ -67,7 +69,14 @@ use projectile::Projectiles;
 use push::Contact;
 pub use rank::Rank;
 
-use crate::{DataError, rng::Rng, rom::Program, sound::orders::Asked, stage};
+use crate::{
+    DataError,
+    palette::{self, Rgb, SPRITE_PALETTES},
+    rng::Rng,
+    rom::Program,
+    sound::orders::Asked,
+    stage,
+};
 use alloc::vec::Vec;
 
 /// Input words of a player, as the original keeps them.
@@ -163,6 +172,8 @@ struct World<'a> {
     time_over: bool,
     /// See [`Fight::time_left`].
     time_left: u8,
+    /// See [`Fight::is_show`].
+    is_show: bool,
     /// Left edge of the screen.
     camera_x: i16,
     /// See [`Fight::clock`].
@@ -210,7 +221,9 @@ impl World<'_> {
 
     /// Somebody falls with all their weight (`0x1DB30`).
     fn shake_ground(&mut self) {
-        start_quake(self.quake, self.effects);
+        if !self.is_show {
+            start_quake(self.quake, self.effects);
+        }
     }
 
     fn sideways(&self) -> bool {
@@ -370,6 +383,8 @@ pub struct Fight {
     blue_flames: bool,
     /// See [`rank`](Self::rank).
     rank: Option<Rank>,
+    /// See [`is_show`](Self::is_show).
+    is_show: bool,
     time: Clock,
     outcome: Option<Outcome>,
     /// See [`has_ended`](Self::has_ended).
@@ -437,6 +452,7 @@ impl Fight {
             entrance: Entrance::Waiting,
             blue_flames: false,
             rank: None,
+            is_show: false,
             time: match stage {
                 // There it counts them.
                 stage::BARRELS => Clock { seconds: barrel::ALL, ..Clock::BONUS },
@@ -583,8 +599,62 @@ impl Fight {
         (self.outcome, self.ended) = (Some(outcome), true);
     }
 
+    /// The computer plays with both, only to be seen: nobody loses, and it goes on for as long as it is asked to. How well
+    /// they play comes from a rank, which [`rank`](Self::rank) returns later. The first step only shows them. It
+    /// comes after another fight, which leaves some things as they were.
+    pub fn show(characters: [Character; 2], stage: u32, rank: Rank, last: &Self) -> Self {
+        let clock = last.clock;
+        Self { clock, ..Self::new(characters, stage, last.rng) }.into_show(rank, Some(last))
+    }
+
+    /// The same from any fight that has not started.
+    #[doc(hidden)]
+    pub fn into_show(mut self, rank: Rank, last: Option<&Self>) -> Self {
+        (self.is_show, self.waiting, self.entrance) = (true, true, Entrance::None);
+        // The stage is only a picture, and the camera does not move.
+        self.camera.x = MIDDLE;
+        self.effects = Effects::new(0, false);
+        self.effects.leave_place(effects::STAGE_END + 1);
+        (self.crates, self.scenery) = (Some(Vec::new()), Some(Scenery::Nothing));
+        if let Some(last) = last {
+            (self.hold, self.contact) = (last.hold, last.contact);
+        }
+        // While a throw of the last one keeps them from being measured, they seem to be together.
+        self.distance = [0; 2];
+        let sets = [1, 0].map(|i: usize| self.fighters[i].character.index % 8);
+        for (fighter, set) in self.fighters.iter_mut().zip(sets) {
+            fighter.give_to_computer(Skill { difficulty: 0, set });
+            (fighter.health, fighter.settled_health) = (1, 1);
+        }
+        self.rank = Some(rank);
+        self
+    }
+
+    /// Goes on, and gives the players the colors that they need.
+    pub(crate) fn advance(
+        &mut self,
+        program: &Program,
+        inputs: [u16; 2],
+        colors: &mut [[Rgb; 16]; SPRITE_PALETTES],
+    ) -> Result<(), DataError> {
+        let had_flames = self.has_blue_flames();
+        self.step(program, inputs)?;
+        if self.has_blue_flames() && !had_flames {
+            colors[palette::BLUE_FLAMES] = palette::blue_flames(program)?;
+        }
+        Ok(())
+    }
+
+    /// See [`show`](Self::show).
+    pub fn is_show(&self) -> bool {
+        self.is_show
+    }
+
     /// Starts a frame, and returns true if it has a step. [`frame`](Self::frame) does it.
     pub fn starts_step(&mut self, program: &Program) -> bool {
+        if self.is_show {
+            return true;
+        }
         if self.outcome.is_none() {
             if !self.waiting {
                 if self.bonus.is_some() {
@@ -745,6 +815,7 @@ impl Fight {
     /// Advances one step with the input words of both players. The computer does not read its own.
     pub fn step(&mut self, program: &Program, inputs: [u16; 2]) -> Result<(), DataError> {
         self.prepare(program);
+        let is_first = self.is_show && self.waiting;
         let inputs = [0, 1].map(|i| if self.fighters[i].cpu.plays { 0 } else { inputs[i] });
         let before = [self.fighters[0].x, self.fighters[1].x];
         self.update_rank(program)?;
@@ -842,7 +913,7 @@ impl Fight {
         }
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
-        } else if self.stage != stage::CAR {
+        } else if self.stage != stage::CAR && !self.is_show {
             self.camera.follow(&self.fighters, throwing || self.shaken);
         }
         self.health = [0, 1].map(|i| self.fighters[i].health);
@@ -871,6 +942,7 @@ impl Fight {
         for (fighter, input) in self.fighters.iter_mut().zip(inputs) {
             fighter.last_input = input;
         }
+        self.waiting &= !is_first;
         self.update_rank(program)
     }
 
@@ -950,6 +1022,7 @@ impl Fight {
             outcome: self.outcome,
             time_over: self.time.ended,
             time_left: self.time.seconds,
+            is_show: self.is_show,
             camera_x: self.camera.x,
             clock: self.clock,
             slow_motion: self.slow_motion,
@@ -957,7 +1030,7 @@ impl Fight {
             perfect: self.bonus.as_ref().map(|bonus| bonus.perfect),
             stage: self.stage,
         };
-        if world.perfect.is_some() {
+        if world.perfect.is_some() || self.is_show {
             let fighter = &mut self.fighters[index];
             fighter.shelter = fighter.shelter.saturating_sub(1);
             if fighter.health != fighter.settled_health {

@@ -2,12 +2,14 @@
 //! before and after each fight. They are made of the same things: texts and sprites, a layer with the
 //! portraits, and another one behind it.
 
+mod cast;
 mod ending;
 mod map;
 mod masters;
 mod over;
 mod prologue;
 mod select;
+mod staff;
 mod title;
 mod versus;
 
@@ -129,6 +131,49 @@ impl Colors {
     }
 }
 
+/// The layer of the portraits, without them.
+fn no_portraits() -> TileLayer {
+    let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code: EMPTY, attributes: 0 });
+    match TileLayer::new(SIDE, (TILES, TILES), 0, empty) {
+        Ok(layer) => layer,
+        Err(never) => match never {},
+    }
+}
+
+/// See [`Canvas::portrait`].
+fn put_portrait(
+    program: &Program,
+    layer: &mut TileLayer,
+    address: u32,
+    (x, y): (i16, i16),
+    flipped: bool,
+) -> Result<(), DataError> {
+    let (columns, rows) = (word(program, address)?, word(program, address + 2)?);
+    let (left, top) = (x.div_euclid(SIDE as i16), (!y & 0x3FF) / SIDE as i16);
+    let mut at = address + 6;
+    for column in 0..columns {
+        for row in 0..rows {
+            let (code, attributes) = (word(program, at)?, word(program, at + 2)?);
+            at += 4;
+            // Nothing goes there.
+            if code & 0x8000 != 0 {
+                continue;
+            }
+            let (column, attributes) = if flipped {
+                (columns - 1 - column, attributes ^ FLIP_X)
+            } else {
+                (column, attributes)
+            };
+            let column = (left + column as i16).rem_euclid(TILES as i16) as usize;
+            let row = usize::from(top as u16 + row) % TILES;
+            if let Some(tile) = layer.tile_mut(column, row) {
+                *tile = Tile { code: EMPTY + code, attributes };
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A picture that is made again in each frame.
 pub(crate) struct Canvas<'a> {
     colors: &'a Colors,
@@ -167,38 +212,8 @@ impl<'a> Canvas<'a> {
         (x, y): (i16, i16),
         flipped: bool,
     ) -> Result<(), DataError> {
-        let layer = self.portraits.get_or_insert_with(|| {
-            let empty =
-                |_, _| Ok::<_, core::convert::Infallible>(Tile { code: EMPTY, attributes: 0 });
-            match TileLayer::new(SIDE, (TILES, TILES), 0, empty) {
-                Ok(layer) => layer,
-                Err(never) => match never {},
-            }
-        });
-        let (columns, rows) = (word(program, address)?, word(program, address + 2)?);
-        let (left, top) = (x.div_euclid(SIDE as i16), (!y & 0x3FF) / SIDE as i16);
-        let mut at = address + 6;
-        for column in 0..columns {
-            for row in 0..rows {
-                let (code, attributes) = (word(program, at)?, word(program, at + 2)?);
-                at += 4;
-                // Nothing goes there.
-                if code & 0x8000 != 0 {
-                    continue;
-                }
-                let (column, attributes) = if flipped {
-                    (columns - 1 - column, attributes ^ FLIP_X)
-                } else {
-                    (column, attributes)
-                };
-                let column = (left + column as i16).rem_euclid(TILES as i16) as usize;
-                let row = usize::from(top as u16 + row) % TILES;
-                if let Some(tile) = layer.tile_mut(column, row) {
-                    *tile = Tile { code: EMPTY + code, attributes };
-                }
-            }
-        }
-        Ok(())
+        let layer = self.portraits.get_or_insert_with(no_portraits);
+        put_portrait(program, layer, address, (x, y), flipped)
     }
 
     /// The shadows at both ends of a portrait (`0x1534A` and `0x15392`).

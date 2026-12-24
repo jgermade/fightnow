@@ -151,6 +151,12 @@ impl Rank {
         self.presses = presses;
     }
 
+    /// Continues after having beaten some opponents, which allows more points, for the comparison with the original.
+    #[doc(hidden)]
+    pub fn with_beaten(self, beaten: u8, points: u16) -> Self {
+        Self { beaten, points, ..self }
+    }
+
     /// From 0 to 255.
     pub fn points(&self) -> u16 {
         self.points
@@ -303,6 +309,7 @@ impl Fight {
         if let Some(rank) = &mut self.rank
             && !self.ended
             && !self.waiting
+            && !self.is_show
             && self.bonus.is_none()
         {
             rank.advance(program)?;
@@ -383,6 +390,20 @@ mod tests {
         assert_eq!((rank.points(), rank.steps()), (59, 0));
         (0..20 * u32::from(STEPS)).for_each(|_| rank.advance(&program).unwrap());
         assert_eq!(rank.points(), 80);
+    }
+
+    #[test]
+    fn it_does_not_grow_while_the_computer_plays_with_both() {
+        let program = program();
+        let last = fight(60);
+        let mut show = Fight::show([RYU, CHUN_LI], 0, last.rank().unwrap(), &last);
+        assert!(show.fighters.iter().all(|fighter| fighter.cpu.plays && fighter.health == 1));
+        show.waiting = false;
+        for _ in 0..2 * u32::from(STEPS) {
+            assert!(show.starts_step(&program));
+            show.advance_rank(&program).unwrap();
+        }
+        assert_eq!(show.rank(), last.rank());
     }
 
     #[test]

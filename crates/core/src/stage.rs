@@ -357,6 +357,25 @@ const NO_ENDS: (i32, i32) = (0, 1024 + 256);
 /// The bonus stages are only as wide as the screen of the original.
 const BONUS_ENDS: (i32, i32) = (0, SCREEN.0 as i32);
 
+/// A stage that is only a picture, and where it is seen from.
+const STILL_LAYOUT: Layout = Layout {
+    places: 0,
+    far: 0,
+    sky: Sky::Still,
+    rise: 0,
+    far_rise: None,
+    lines: &[wall(0)],
+    below: 0,
+    edge: 0,
+    ends: NO_ENDS,
+    ending: (Ending::Wall, Ending::Wall),
+    order: [2, 2, 1],
+    covers: false,
+    shines: false,
+    shakes: (false, false),
+};
+const STILL_AT: (i16, i16) = (0x1C0, 0);
+
 const RYU_LAYOUT: Layout = Layout {
     places: 3,
     far: 56,
@@ -1139,6 +1158,20 @@ impl Stage {
                 stage.people[i].animation.timer += 1;
             }
         }
+        Ok(stage)
+    }
+
+    /// Only its drawings, which do not move.
+    pub(crate) fn still(program: &Program, number: u32) -> Result<Self, DataError> {
+        let mut stage = Self::new(program, number, false, STILL_AT.0)?;
+        stage.layout = &STILL_LAYOUT;
+        for (layer, empty) in stage.layers[1..].iter_mut().zip(&stage.empty) {
+            layer.clone_from(empty);
+        }
+        stage.props.clear();
+        stage.people.clear();
+        stage.cycles.clear();
+        (stage.camera, stage.line_camera, stage.far) = (STILL_AT, STILL_AT.0, STILL_AT);
         Ok(stage)
     }
 

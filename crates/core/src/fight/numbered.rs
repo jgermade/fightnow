@@ -580,7 +580,7 @@ impl Fighter {
         world.effects.push(Effect::spark(spark, self.player.into(), at, opponent.faces_right));
         world.sounds.push(sound);
         let again = core::mem::replace(&mut self.numbered.has_hurt, true);
-        if world.outcome.is_none() {
+        if world.outcome.is_none() && !world.is_show {
             let entry = damage[usize::from(again)];
             let (damage, points) = self.throw_damage(world.program, opponent, entry)?;
             // With little health left, *The World Warrior* reduces it twice.

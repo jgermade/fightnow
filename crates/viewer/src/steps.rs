@@ -23,6 +23,10 @@ const FIGHT: &str = "02040a";
 const ROUNDS_TO_WIN: u8 = 2;
 /// Mode after that, while the winner celebrates.
 const VICTORY: &str = "02040c";
+/// Mode in which the computer plays with both, while the names of who made the game go by.
+const SHOW: &str = "020606";
+/// The opponents that have been beaten by then.
+const EVERYBODY: u8 = 12;
 
 /// While the time and the health are being scored and somebody holds a button, the original does
 /// not add the points at once. The scores take the first places of the board.
@@ -111,7 +115,15 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
     };
     let rng = Rng::from_state(row.hex("rng")? as u16);
     // Older dumps do not have it.
-    let stage = row.number("stage").unwrap_or(stage::BLANKA);
+    let mut stage = row.number("stage").unwrap_or(stage::BLANKA);
+    if row.text("mode")? == SHOW {
+        // There it is still that of the last opponent.
+        stage = match fighters[0].character {
+            BLANKA => stage::CHUN_LI,
+            RYU => stage::KEN,
+            one => one.index.into(),
+        };
+    }
     let mut fight = Fight::resume(fighters, camera, stage, rng);
     fight.clock = row.number("clock")?;
     Ok(fight)
@@ -175,7 +187,10 @@ fn differences(champion: bool, fight: &Fight, row: &Row) -> Result<Vec<String>, 
     };
     check("rng".into(), fight.rng.state().into(), row.hex("rng")?.into());
     check("clock".into(), fight.clock.into(), row.number("clock")?);
-    check("slow motion".into(), fight.slow_frames().into(), row.number("slowmo")?);
+    // The original leaves it as the last one had it.
+    if !fight.is_show() {
+        check("slow motion".into(), fight.slow_frames().into(), row.number("slowmo")?);
+    }
     let outcome = match fight.outcome() {
         None => 0,
         Some(Outcome::Winner(player)) => i64::from(player) + 1,
@@ -332,15 +347,18 @@ fn hud_differences(
         }
     }
     let waiting = row.text("mode")? == WAIT;
-    let free: Vec<_> = fight.free_places().iter().rev().map(u8::to_string).collect();
-    let (free, expected) = (free.join(" "), row.text("free")?);
-    if free != expected {
-        found.push(format!("free places are {free}, expected {expected}"));
-    }
+    found.extend(places_difference(fight, row)?);
     if hud.is_waiting() != waiting {
         found.push(format!("waiting is {}, expected {waiting}", hud.is_waiting()));
     }
     Ok(found)
+}
+
+/// Compares which places in memory are free.
+fn places_difference(fight: &Fight, row: &Row) -> Result<Option<String>, String> {
+    let free: Vec<_> = fight.free_places().iter().rev().map(u8::to_string).collect();
+    let (free, expected) = (free.join(" "), row.text("free")?);
+    Ok((free != expected).then(|| format!("free places are {free}, expected {expected}")))
 }
 
 fn ended_by_time(fight: &Fight) -> bool {
@@ -482,6 +500,7 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
     let columns: HashMap<_, _> =
         lines.next().unwrap_or_default().split(',').enumerate().map(|(i, c)| (c, i)).collect();
     let mut fight: Option<Fight> = None;
+    let mut last: Option<Fight> = None;
     let mut stage: Option<Stage> = None;
     let mut hud: Option<Hud> = None;
     // What the last step drew.
@@ -501,7 +520,12 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
         if !changed.is_empty() {
             board = changed.into();
         }
-        if ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
+        let is_show = row.text("mode").map_err(at)? == SHOW;
+        // Each one starts when both are nobody.
+        if is_show && row.hex("p1_pose").map_err(at)? == 0 {
+            (last, rank) = (fight.take(), None);
+        }
+        if !is_show && ![WAIT, FIGHT, VICTORY].contains(&row.text("mode").map_err(at)?) {
             // Between rounds.
             if let Some(mut fight) = fight.take() {
                 wins = fight.wins;
@@ -541,8 +565,11 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 if sounds.join(" ") != expected {
                     found.push(format!("sounds are {sounds:?}, expected {expected}"));
                 }
-                if let Some(stage) = &stage {
+                if let Some(stage) = stage.as_ref().filter(|_| !is_show) {
                     found.extend(stage_differences(stage, &row).map_err(at)?);
+                }
+                if is_show {
+                    found.extend(places_difference(ours, &row).map_err(at)?);
                 }
                 if let (Some(hud), Some(scene)) = (&hud, &scene) {
                     let drawn = (hud, scene);
@@ -559,17 +586,24 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 scene = None;
                 let fight = fight.insert(start(program, &row).map_err(at)?);
                 fight.wins = wins;
+                if is_show && let Some((points, steps, _)) = read_rank(&row).map_err(at)? {
+                    let rank = Rank::resume(program, Rank::USUAL, points, steps);
+                    let rank = rank.map_err(|e| at(e.to_string()))?.with_beaten(EVERYBODY, points);
+                    *fight = fight.clone().into_show(rank, last.as_ref());
+                }
                 if let (Some(skill), Some((points, steps, _))) =
                     (fight.fighters[1].computer(), read_rank(&row).map_err(at)?)
                 {
                     let new = Rank::resume(program, Rank::USUAL, points, steps);
                     let new = rank.map_or(new, Ok).map_err(|e| at(e.to_string()))?;
-                    fight.play_alone(new, skill.set);
+                    if !is_show {
+                        fight.play_alone(new, skill.set);
+                    }
                 }
                 if let Some(found) = rank_difference(fight.rank(), &row).map_err(at)? {
                     return Err(at(found));
                 }
-                if rounds > 1 {
+                if rounds > 1 && !is_show {
                     fight.rest_camera();
                 }
                 if rounds == 1 && fight.fighters[1].computer().is_some() {
@@ -578,15 +612,17 @@ pub fn check(program: &Program, dump: &str) -> Result<String, String> {
                 (fight.fighters[0].score, fight.fighters[1].score) = scores.into();
                 let record = record.map_or_else(|| Record::new(program), Ok);
                 let new = record.and_then(|record| Hud::new(program, record, fight));
-                hud = Some(new.map_err(|e| at(e.to_string()))?);
+                hud = if is_show { None } else { Some(new.map_err(|e| at(e.to_string()))?) };
                 stage = Some(
-                    Stage::new(program, fight.stage, rounds == 1, fight.camera.x)
+                    Stage::new(program, fight.stage, rounds == 1 || is_show, fight.camera.x)
                         .map_err(|e| at(e.to_string()))?,
                 );
                 fight
             }
         };
-        fight.waiting = row.text("mode").map_err(at)? == WAIT;
+        if !is_show {
+            fight.waiting = row.text("mode").map_err(at)? == WAIT;
+        }
         for fighter in &fight.fighters {
             times[doing(fighter.state)] += 1;
         }

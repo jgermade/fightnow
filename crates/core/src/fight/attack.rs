@@ -451,12 +451,13 @@ impl Fighter {
         toss: Toss,
     ) -> Result<(), DataError> {
         opponent.hit_to_right = to_right;
-        (opponent.throw_damage, opponent.throw_points) = if world.outcome.is_some() {
+        (opponent.throw_damage, opponent.throw_points) = if world.outcome.is_some() || world.is_show
+        {
             (0, 0)
         } else {
             self.throw_damage(world.program, opponent, damage)?
         };
-        if opponent.health < opponent.throw_damage {
+        if !world.is_show && opponent.health < opponent.throw_damage {
             (opponent.health, opponent.throw_damage) = (-1, 0);
             opponent.given_points += core::mem::take(&mut opponent.throw_points);
             opponent.lose_by_throw(world);

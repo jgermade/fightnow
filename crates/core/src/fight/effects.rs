@@ -311,6 +311,15 @@ impl Effect {
         }
     }
 
+    /// The same, in front of everybody.
+    pub(super) fn in_front(self) -> Self {
+        Self { layer: Layer::Front, ..self }
+    }
+
+    pub(super) fn with_palette(self, palette: u16) -> Self {
+        Self { palette: Some(palette), ..self }
+    }
+
     pub(super) fn hidden(kind: Kind, owner: usize) -> Self {
         Self::new(kind, owner, (0, 0), false)
     }
@@ -928,10 +937,18 @@ impl Effects {
     /// The free places when a fight starts. The stage and the health bars have the others, and `ROUND`
     /// the one of [`STAGE_END`]. Without health bars there is another one.
     pub fn new(stage: u8, has_bars: bool) -> Self {
-        let end = STAGE_END + u8::from(!has_bars);
+        Self::with_places(STAGE_END + u8::from(!has_bars) - stage)
+    }
+
+    /// Without anything else.
+    pub fn empty() -> Self {
+        Self::with_places(EVERY_PLACE as u8)
+    }
+
+    fn with_places(count: u8) -> Self {
         Self {
             placed: Vec::new(),
-            free: (0..end - stage).collect(),
+            free: (0..count).collect(),
             fractions: [(0, 0); EVERY_PLACE],
             blinks: [0; EVERY_PLACE],
             push: (0, 0),

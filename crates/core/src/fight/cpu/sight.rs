@@ -115,7 +115,11 @@ impl Fighter {
             faces_right: opponent.faces_right,
             room: opponent.character.half_width,
         };
-        let jumps = matches!(opponent.state, State::Jump(phase) if phase.is_in_air());
+        let jumps = if opponent.cpu.plays {
+            opponent.airborne && opponent.cpu.jump_threatens
+        } else {
+            matches!(opponent.state, State::Jump(phase) if phase.is_in_air())
+        };
         if !(jumps || opponent.attacking)
             || danger.kind > 0x7F
             || !self.is_reached(world, &danger)?

@@ -192,12 +192,13 @@ impl Sprite {
         self.parts.iter().map(object).collect()
     }
 
-    /// Lists the objects of this sprite when it turns around its position (`0x7F288`), by its angle.
+    /// Lists the objects of this sprite when it turns around its position (`0x7F288`), by its angle. It can also
+    /// [open](Self::compose_spread).
     pub fn compose_turned(
         &self,
         program: &Program,
         placement: &Placement,
-        angle: u8,
+        (angle, spread): (u8, i16),
     ) -> Result<Vec<Object>, DataError> {
         let mut turn = [0; 4];
         for (value, address) in
@@ -206,7 +207,10 @@ impl Sprite {
             *value = program.i16(address).ok_or(DataError { address })?.into();
         }
         let axis = |origin: u16, part: &Part, across: i32, down: i32| {
-            let share = |offset: i16, share: i32| (((i32::from(offset) + 8) * share) >> 8) as i16;
+            let share = |offset: i16, share: i32| {
+                let middle = i32::from(offset) + 8;
+                (((middle + ((middle * i32::from(spread)) >> 4)) * share) >> 8) as i16
+            };
             let moved = share(part.offset.0, across) + share(part.offset.1, down);
             origin.wrapping_add_signed(moved - 8)
         };
@@ -391,7 +395,7 @@ mod tests {
         let parts = vec![part(-40, 5), part(24, 6)];
         let sprite = Sprite { offset: (0, 0), attributes: 0xD, parts, count: 2 };
         let at = Placement { x: 100, y: 100, ..Placement::default() };
-        let turned = sprite.compose_turned(&Program::new(data), &at, 8).unwrap();
+        let turned = sprite.compose_turned(&Program::new(data), &at, (8, 0)).unwrap();
         assert_eq!(turned, [object(92, 60, 5, 0x2D), object(92, 124, 6, 0x2D)]);
     }
 

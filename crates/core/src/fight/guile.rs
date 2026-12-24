@@ -613,7 +613,7 @@ impl Fighter {
         let owner = self.player.into();
         world.effects.push(Effect::spark(spark, owner, at, opponent.faces_right));
         world.sounds.push(orders::FALL);
-        if world.outcome.is_none() {
+        if world.outcome.is_none() && !world.is_show {
             let entry = damage & !SCORES_MORE;
             let (taken, mut points) = self.throw_damage(world.program, opponent, entry)?;
             if damage & SCORES_MORE != 0 && opponent.health < taken {

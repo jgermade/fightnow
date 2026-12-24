@@ -426,6 +426,9 @@ impl Game {
         let program = &self.rom.program;
         let mut record = self.hud.record().next_round();
         let was_bonus = self.fight.is_bonus();
+        if let Some(arcade) = &mut self.arcade {
+            arcade.has_lost |= !was_bonus && self.fight.wins[1] > 0;
+        }
         let is_over = was_bonus || self.fight.wins.contains(&ROUNDS_TO_WIN);
         if is_over && self.arcade.is_some() {
             return self.finish_fight(record);
@@ -492,11 +495,7 @@ impl Game {
         let has_step = fight.starts_step(program);
         hud.frame(program, fight)?;
         if has_step {
-            let had_flames = fight.has_blue_flames();
-            fight.step(program, inputs)?;
-            if fight.has_blue_flames() && !had_flames {
-                palettes[palette::BLUE_FLAMES] = palette::blue_flames(program)?;
-            }
+            fight.advance(program, inputs, palettes)?;
             let camera = (fight.camera.x, fight.camera.y);
             stage.step(
                 program,
@@ -533,7 +532,10 @@ impl Game {
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
         let Some(light) = self.light() else {
-            picture.chunks_exact_mut(4).for_each(|pixel| pixel.copy_from_slice(&[0, 0, 0, 255]));
+            for (i, pixel) in picture.chunks_exact_mut(4).enumerate() {
+                let [red, green, blue] = self.lit_pixel(view, i).unwrap_or_default();
+                pixel.copy_from_slice(&[red, green, blue, 255]);
+            }
             return Ok(());
         };
         let faded = |channel: u8| (u32::from(channel) * (15 + 2 * light) / 45) as u8;
@@ -599,6 +601,10 @@ impl Game {
                 let x = x.checked_sub(margin).filter(|x| *x < SCREEN.0)?;
                 words.get(x + SCREEN_ORIGIN.0, y + SCREEN_ORIGIN.1).map(sprite)
             };
+            if let Some([red, green, blue]) = self.lit_pixel(view, i) {
+                pixel.copy_from_slice(&[red, green, blue, 255]);
+                continue;
+            }
             let color = stage
                 .pixel_in_front(&rom.graphics, column, y)
                 .or_else(|| layer.get(x + origin, y + SCREEN_ORIGIN.1).map(sprite))
@@ -609,6 +615,14 @@ impl Game {
             pixel.copy_from_slice(&[red, green, blue, 255]);
         }
         Ok(())
+    }
+
+    /// What is over everything, even if there is no light.
+    fn lit_pixel(&self, view: View, place: usize) -> Option<Rgb> {
+        let ending = self.arcade.as_ref().and_then(Arcade::ending)?;
+        let width = view.size().0;
+        let x = (place % width).checked_sub((width - SCREEN.0) / 2)?;
+        ending.lit_pixel(&self.rom.graphics, x, place / width)
     }
 
     /// The sound since the last call: one channel, with
@@ -862,6 +876,35 @@ mod tests {
             let games = [0, 1, 2, 3, 4, 5, 6, 7].map(|one| scope.spawn(move || play(one)));
             let frames = games.map(|game| game.join().unwrap());
             assert_eq!(frames, [5573, 6927, 6015, 9455, 4139, 4687, 6449, 4293]);
+        });
+    }
+
+    #[test]
+    #[cfg_attr(not(has_champion), ignore = "needs the user's ROM set in roms/sf2ce.zip")]
+    fn who_made_champion_edition_depends_on_having_lost() {
+        let data = std::fs::read(env!("FIGHTNOW_CHAMPION_ROM_PATH")).unwrap();
+        let play = |has_lost: bool| {
+            let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+            let mut game = Game::with_luck(rom, Match::arcade(3), 0).unwrap();
+            game.see_ending(BISON.index, has_lost).unwrap();
+            let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+            let mut wide = vec![0; WIDE_SCREEN.0 * WIDE_SCREEN.1 * 4];
+            let mut frames = 0;
+            while game.arcade.as_ref().unwrap().ending().is_some() {
+                game.step(0).unwrap();
+                frames += 1;
+                if frames % 97 == 0 {
+                    game.draw(View::Original, &mut picture).unwrap();
+                    game.draw(View::Wide, &mut wide).unwrap();
+                }
+                assert!(frames < 20_000);
+            }
+            assert!(game.waits_for_start());
+            frames
+        };
+        std::thread::scope(|scope| {
+            let games = [true, false].map(|has_lost| scope.spawn(move || play(has_lost)));
+            assert_eq!(games.map(|game| game.join().unwrap()), [7342, 8390]);
         });
     }
 }

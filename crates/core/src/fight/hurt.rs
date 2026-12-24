@@ -173,7 +173,7 @@ impl Fighter {
             return Ok(());
         }
         self.settled_health = self.health;
-        self.attacking = false;
+        (self.attacking, self.cpu.jump_threatens) = (false, false);
         self.impact = self.next_impact;
         // Those that are blocked do not count.
         self.odd_hit ^= !self.blocked;

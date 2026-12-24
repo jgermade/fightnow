@@ -45,8 +45,8 @@ const LINE_START: u32 = 4 * 0x30;
 const LINE_NEXT: u32 = 4 * 0x54;
 const LINE_END: u32 = 4 * 0xE0;
 /// The palettes of the text, and of a line that goes away.
-const TEXT_COLORS: usize = 13;
-const FADING_COLORS: usize = 14;
+pub(super) const TEXT_COLORS: usize = 13;
+pub(super) const FADING_COLORS: usize = 14;
 /// Frames that a line takes to go away.
 const FADE: u16 = 15;
 /// Frames since the last line comes.

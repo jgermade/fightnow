@@ -288,6 +288,7 @@ mod tests {
             outcome: None,
             time_over: false,
             time_left: 99,
+            is_show: false,
             camera_x: 448,
             clock: 0,
             slow_motion: fight.slow_motion,

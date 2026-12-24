@@ -45,6 +45,11 @@ impl Fighter {
         }
     }
 
+    /// What it does is not dangerous now.
+    fn stop_attack(&mut self) {
+        (self.attacking, self.cpu.jump_threatens) = (false, false);
+    }
+
     /// Stops what it was doing and stands, without moving yet (`0x2A03E`).
     pub(super) fn prepare_standing(
         &mut self,
@@ -54,7 +59,7 @@ impl Fighter {
         world.contact.face(self, opponent);
         self.direction |= 2;
         self.shown_direction = self.direction;
-        self.attacking = false;
+        self.stop_attack();
         self.state = State::Ready;
         world.contact.separate_from(world.program, self, opponent)
     }
@@ -66,7 +71,7 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         world.contact.face(self, opponent);
-        self.attacking = false;
+        self.stop_attack();
         self.state = State::Crouch { rising: false };
         self.show(world.program, Action::Crouch, 2)?;
         world.contact.separate_from(world.program, self, opponent)
@@ -79,7 +84,7 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         world.contact.face(self, opponent);
-        self.attacking = false;
+        self.stop_attack();
         self.airborne = false;
         self.state = State::Jump(JumpPhase::Landing(LANDING));
         world.sounds.push(orders::LAND);
@@ -221,7 +226,7 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         world.contact.face(self, opponent);
-        self.attacking = false;
+        self.stop_attack();
         self.state = State::Crouch { rising: true };
         self.show(world.program, Action::Rise, 0)?;
         world.contact.separate_from(world.program, self, opponent)?;
@@ -373,6 +378,7 @@ impl Fighter {
     ) -> Result<(), DataError> {
         match phase {
             JumpPhase::Start => {
+                self.cpu.jump_threatens = false;
                 self.advance_pose(world.program)?;
                 if self.pose_mark() == 0 {
                     self.state = State::Jump(JumpPhase::Air);
@@ -383,7 +389,7 @@ impl Fighter {
             JumpPhase::Air => {
                 if self.attacks_in_air(opponent, world) {
                     self.start_in_air(world, opponent)?;
-                    self.attacking = true;
+                    (self.attacking, self.cpu.jump_threatens) = (true, true);
                     if self.state == State::Jump(JumpPhase::Air) {
                         self.state = State::Jump(JumpPhase::Attack);
                     }
@@ -440,7 +446,7 @@ impl Fighter {
         if falls && self.touches_ground() {
             self.state = State::Jump(JumpPhase::Landing(LANDING));
             self.airborne = false;
-            self.attacking = false;
+            self.stop_attack();
             self.cpu.plan.jumps = false;
             world.sounds.push(orders::LAND);
             return self.show(world.program, Action::Land, 0);

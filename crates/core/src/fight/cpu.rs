@@ -25,6 +25,8 @@ use sight::Sight;
 /// The least health of each tier, and the most time.
 const HEALTH_TIERS: Table = Table(0x9_5B4C);
 const TIME_TIERS: [u8; 7] = [10, 30, 40, 50, 60, 70, 80];
+/// The one with the most of both, which is always that of who only shows how it plays.
+const LAST_TIER: u8 = 7;
 /// Steps of the waits, by character: 8 rows of one byte per level, and 8 rows of random changes.
 const WAITS: Table = Table(0x9_5BDE);
 /// From how near, by height, the computer attacks in the air: by character.
@@ -66,6 +68,8 @@ pub(super) struct Cpu {
     has_reacted: bool,
     /// Nothing hits it nor holds it while it follows an order.
     pub untouchable: bool,
+    /// It has attacked in this jump, which makes the rest of it dangerous for another computer.
+    pub jump_threatens: bool,
     /// Steps left in which nothing hits it.
     pub unhittable: u8,
 }
@@ -230,7 +234,7 @@ impl Fighter {
             }
             _ => 0,
         };
-        self.cpu.tier = time.min(health);
+        self.cpu.tier = if world.is_show { LAST_TIER } else { time.min(health) };
         let table = follow(program, program.at(WAITS), self.character.index.into())?;
         for (wait, row) in self.cpu.waits.iter_mut().zip(0..) {
             *wait = byte(program, table + 32 * row + u32::from(self.level))?;
@@ -323,6 +327,7 @@ impl Fighter {
         self.drop_order(world, opponent)?;
         self.state = State::Guard { crouching: self.pose.crouched, ending: false };
         if world.program.is_champion() {
+            world.contact.face(self, opponent);
             self.cpu.thinks_again = true;
             return self.takes_last_chance(world).map(drop);
         }

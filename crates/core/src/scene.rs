@@ -271,7 +271,7 @@ fn placement(fighter: &Fighter, (camera, wide): View) -> Placement {
     Placement { flip: fighter.faces_right.into(), wide, ..Placement::screen(at, camera) }
 }
 
-fn draw_fighter(
+pub(crate) fn draw_fighter(
     program: &Program,
     (fighter, palette): (&Fighter, Option<u16>),
     view: View,
@@ -285,7 +285,7 @@ fn draw_fighter(
     Ok(())
 }
 
-fn draw_claw(
+pub(crate) fn draw_claw(
     program: &Program,
     (fighter, palette): (&Fighter, Option<u16>),
     view: View,
@@ -329,7 +329,7 @@ fn draw_shadow(
     Ok(())
 }
 
-fn draw_effect(
+pub(crate) fn draw_effect(
     program: &Program,
     (effect, palette): (&Effect, Option<u16>),
     at: (i16, i16),

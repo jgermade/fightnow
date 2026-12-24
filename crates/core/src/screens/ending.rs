@@ -2,20 +2,23 @@
 //! then who made the game (`0xB0CA`).
 
 use super::{
-    Colors, Moving, entry, long,
+    Colors, Moving,
+    cast::{self, Cast},
+    entry, long,
     masters::{self, Masters},
     prologue::Prologue,
+    staff::{self, Staff},
     word,
 };
 use crate::{
     DataError,
-    fight::Fight,
+    fight::{Fight, TARGET_PALETTE},
     hud::{Board, SMALL_TEXTS},
-    palette::{self, Rgb},
+    palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, Table},
     sprite::{Drawn, Placement, Sprite},
-    stage,
+    stage::{self, Stage},
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, Tile, TileLayer},
 };
 use alloc::{boxed::Box, vec::Vec};
@@ -28,6 +31,8 @@ const FULL_LIGHT: u32 = 15;
 const FADE_STEP: u32 = 3;
 const FADE_END: u32 = 48;
 const FADE: u32 = 60;
+/// Frames until the next one of the pages with the characters, since it is all black.
+const FADE_STAYS: u32 = 10;
 /// In the last picture of each character everything takes longer: the light, and what is seen before.
 const LAST_FADE_STEP: u32 = 4;
 const LAST_FADE: u32 = 65;
@@ -492,6 +497,11 @@ enum Phase {
     LeavesCredits(u32),
     Presents,
     LeavesPresents,
+    /// The names of the makers in front of some fights.
+    Staff,
+    /// The same with each of the characters, and how a page goes away.
+    Cast,
+    LeavesCast,
     Over,
 }
 
@@ -523,9 +533,10 @@ const POSE_BYTES: u32 = 0x18;
 const PAGE_WIDTH: i32 = 192;
 const PAGE_LEFT: i32 = 0x180;
 /// These texts are made of small tiles, which have these palettes. The first codes are the letters.
-const SIGN_STAGE: u32 = 0x13;
-const SIGN_TILES: (usize, usize) = (64, 32);
-const SIGN_CODES: u16 = 0x4000;
+pub(super) const SIGN_STAGE: u32 = 0x13;
+const SIGN_COLUMNS: usize = 64;
+const SIGN_ROWS: usize = 32;
+pub(super) const SIGN_CODES: u16 = 0x4000;
 const SIGN_EMPTY: u16 = 0x4020;
 /// `PRESENTED BY`, whose letters take these frames, and the name of who does it (`0xB224`).
 const PRESENTED: u32 = 0x19;
@@ -533,7 +544,7 @@ const PRESENTED_LETTER: u32 = 2;
 const PRESENTED_START: u32 = 53;
 const PRESENTED_SOUND: u32 = 52;
 const LOGO: Table = Table(0xB224);
-const LOGO_COLUMNS: usize = 16;
+pub(super) const LOGO_COLUMNS: usize = 16;
 const LOGO_AT: (usize, usize) = (16, 14);
 const LOGO_START: u32 = 4;
 const LOGO_WAIT: u32 = 0x77;
@@ -560,21 +571,35 @@ pub(crate) struct Ending {
     age: u32,
     after: u32,
     rng: Rng,
+    /// What some things look at to blink.
+    clock: u8,
     /// The only picture of the bosses.
     masters: Option<Box<Masters>>,
+    /// Who made the game, for who does not see the ones above, and if they go up now.
+    staff: Option<Box<Staff>>,
+    /// The same for who has not lost.
+    cast: Option<Box<Cast>>,
     /// The small tiles, where the names are.
     signs: TileLayer,
     sign_colors: Vec<[Rgb; 16]>,
 }
 
 impl Ending {
-    pub fn new(program: &Program, character: u8, rng: Rng) -> Result<Self, DataError> {
+    pub fn new(
+        program: &Program,
+        character: u8,
+        (rng, clock): (Rng, u8),
+        has_lost: bool,
+    ) -> Result<Self, DataError> {
         let is_boss = program.is_champion() && character >= masters::FIRST;
         let character = if is_boss { character } else { character % SCENES.len() as u8 };
         let number = SCENES.get(usize::from(character)).map_or(masters::PALETTES, |it| it.0);
         let prologue = Prologue::new(character);
+        let has_lost = program.is_champion() && has_lost;
         Ok(Self {
             character,
+            staff: has_lost.then(|| Staff::new(program).map(Box::new)).transpose()?,
+            cast: None,
             masters: is_boss.then(|| Masters::new(program, character).map(Box::new)).transpose()?,
             phase: if prologue.is_some() { Phase::Prologue } else { Phase::Leaves(None) },
             prologue,
@@ -591,7 +616,8 @@ impl Ending {
             age: 0,
             after: 0,
             rng,
-            signs: no_signs(),
+            clock,
+            signs: signs_of(SIGN_ROWS),
             sign_colors: palette::stage_layer(program, SIGN_STAGE, 0)?,
         })
     }
@@ -603,7 +629,7 @@ impl Ending {
 
     /// The last fight is still there.
     pub fn shows_fight(&self) -> bool {
-        matches!(self.phase, Phase::Prologue | Phase::Leaves(None))
+        matches!(self.phase, Phase::Prologue | Phase::Leaves(None) | Phase::Staff)
     }
 
     /// Those that come to the last fight, in front of the players and behind them.
@@ -631,19 +657,35 @@ impl Ending {
         Ok(board.objects().collect())
     }
 
+    /// What is seen in front of the fights, which does not change with the light.
+    pub fn lit_pixel(&self, graphics: &[u8], x: usize, y: usize) -> Option<Rgb> {
+        let staff = self.staff.as_ref().filter(|_| self.phase == Phase::Staff)?;
+        staff.pixel(graphics, x, y)
+    }
+
     /// What goes on in the last fight, before the [step](Self::step) of the frame.
     pub fn step_fight(
         &mut self,
         program: &Program,
         fight: &mut Fight,
-        colors: &mut [[Rgb; 16]],
+        stage: &mut Stage,
+        colors: &mut [[Rgb; 16]; SPRITE_PALETTES],
     ) -> Result<(), DataError> {
-        match &mut self.prologue {
-            Some(prologue) if self.phase == Phase::Prologue => {
-                prologue.step(program, fight, colors)
+        if self.phase == Phase::Staff {
+            if let Some(staff) = &mut self.staff
+                && staff.step(program, fight, stage, colors, &self.colors.sprites)?
+            {
+                self.staff = None;
             }
-            _ => Ok(()),
+            return Ok(());
         }
+        if self.phase == Phase::Prologue
+            && let Some(prologue) = &mut self.prologue
+        {
+            prologue.step(program, fight, colors)?;
+        }
+        let camera = (fight.camera.x, fight.camera.y);
+        stage.step(program, camera, false, true, fight.shown())
     }
 
     /// Level of the light, or nothing if it is all black.
@@ -658,13 +700,27 @@ impl Ending {
             }
             Phase::Leaves(_) => out(self.time, FADE_STEP, FADE_END),
             // The last level lasts longer here.
-            Phase::LeavesCredits(_) | Phase::LeavesPresents => {
+            Phase::LeavesCredits(_) | Phase::LeavesPresents | Phase::LeavesCast => {
                 out(self.time, FADE_STEP, FADE_END + 2)
             }
-            Phase::Shows(_) | Phase::Credits(_) => new(self.time),
+            Phase::Shows(_) | Phase::Credits(_) | Phase::Cast => new(self.time),
             Phase::Prologue | Phase::Stays | Phase::Presents => Some(FULL_LIGHT),
             Phase::Fades => out(self.time, LAST_FADE_STEP, LAST_FADE),
+            Phase::Staff => self.staff.as_ref().and_then(|staff| staff.light()),
             Phase::Dark | Phase::Over => None,
+        }
+    }
+
+    /// A color whose light is a level behind while a page comes. It undoes part of what all of the picture has.
+    fn behind(&self, color: Rgb) -> Rgb {
+        let last = 2 + FADE_STEP * FULL_LIGHT;
+        match (self.phase, self.light()) {
+            (Phase::Cast, Some(1)) => Rgb::default(),
+            (Phase::Cast, Some(light)) if self.time < last => {
+                let shown = 15 + 2 * light;
+                color.map(|channel| (u32::from(channel) * (shown - 2)).div_ceil(shown) as u8)
+            }
+            _ => color,
         }
     }
 
@@ -699,6 +755,7 @@ impl Ending {
     /// Returns whether it is over.
     pub fn step(&mut self, program: &Program, sounds: &mut Vec<u16>) -> Result<bool, DataError> {
         self.time += 1;
+        self.clock = self.clock.wrapping_add(1);
         let scenes = SCENES.get(usize::from(self.character)).map_or(1, |it| it.1.len());
         match self.phase {
             Phase::Prologue => {
@@ -754,7 +811,18 @@ impl Ending {
                 }
             }
             Phase::Dark => {
-                if self.time >= DARK {
+                if self.time >= DARK && self.staff.is_some() {
+                    sounds.push(staff::MUSIC);
+                    // The text of the bosses has left its colors in the place of others.
+                    if self.masters.is_some() {
+                        let sprites = &mut self.colors.sprites;
+                        sprites[masters::FADING_COLORS] = sprites[masters::TEXT_COLORS];
+                    }
+                    self.go(Phase::Staff);
+                } else if self.time >= DARK && program.is_champion() {
+                    sounds.push(staff::MUSIC);
+                    self.open_cast(program, 0)?;
+                } else if self.time >= DARK {
                     sounds.push(CREDITS_MUSIC);
                     self.open_credits(program, 0)?;
                 }
@@ -769,7 +837,7 @@ impl Ending {
             }
             Phase::LeavesCredits(page) => {
                 if self.time >= FADE {
-                    self.signs = no_signs();
+                    self.signs = signs_of(SIGN_ROWS);
                     if page + 1 == PAGES {
                         self.go(Phase::Presents);
                     } else {
@@ -798,9 +866,37 @@ impl Ending {
                     self.go(Phase::Over);
                 }
             }
+            Phase::Staff => match &self.staff {
+                Some(staff) if staff.is_leaving() => sounds.push(FADE_MUSIC),
+                Some(_) => {}
+                None => self.go(Phase::Over),
+            },
+            Phase::Cast => {
+                let Some(cast) = &mut self.cast else { return Ok(true) };
+                if cast.step(program, self.clock, &mut self.rng, sounds)? {
+                    self.go(Phase::LeavesCast);
+                } else if let Some(text) = cast.text() {
+                    write_sign(program, &mut self.signs, text, usize::MAX)?;
+                }
+            }
+            Phase::LeavesCast => {
+                if self.time >= FADE_END + FADE_STAYS {
+                    self.signs = signs_of(SIGN_ROWS);
+                    let next = self.cast.as_ref().map_or(0, |cast| cast.page() + 1);
+                    self.open_cast(program, next)?;
+                }
+            }
             Phase::Over => {}
         }
         Ok(self.phase == Phase::Over)
+    }
+
+    /// Opens one of the pages with the characters, or what comes after them.
+    fn open_cast(&mut self, program: &Program, page: usize) -> Result<(), DataError> {
+        self.cast = Cast::new(program, page, &mut self.colors)?.map(Box::new);
+        self.after = 0;
+        self.go(if self.cast.is_some() { Phase::Cast } else { Phase::Presents });
+        Ok(())
     }
 
     fn walk(&mut self) {
@@ -988,7 +1084,13 @@ impl Ending {
             | Phase::Dark
             | Phase::Presents
             | Phase::LeavesPresents
+            | Phase::Staff
             | Phase::Over => {}
+            Phase::Cast | Phase::LeavesCast => {
+                if let Some(cast) = &self.cast {
+                    objects = cast.list(program)?;
+                }
+            }
             Phase::Credits(page) | Phase::LeavesCredits(page) => {
                 let time = if self.phase == Phase::Credits(page) { self.time } else { PAGE };
                 objects = page_objects(program, page, time)?;
@@ -1057,13 +1159,18 @@ impl Ending {
         };
         let sprite = || {
             let at = (x as usize + SCREEN_ORIGIN.0, y as usize + SCREEN_ORIGIN.1);
-            sprites.get(at.0, at.1).map(|pixel| color(&self.colors.sprites, pixel))
+            sprites.get(at.0, at.1).map(|pixel| {
+                let color = color(&self.colors.sprites, pixel);
+                if usize::from(pixel.0) == TARGET_PALETTE { self.behind(color) } else { color }
+            })
         };
         let line = y + SCREEN_ORIGIN.1 as i32;
         let sign =
             || self.signs.get(graphics, x, line).map(|pixel| color(&self.sign_colors, pixel));
         match self.phase {
-            Phase::Prologue | Phase::Leaves(None) | Phase::Dark | Phase::Over => None,
+            Phase::Prologue | Phase::Leaves(None) | Phase::Dark | Phase::Staff | Phase::Over => {
+                None
+            }
             Phase::Credits(_) | Phase::LeavesCredits(_) => sprite().or_else(|| {
                 if x >= PAGE_WIDTH {
                     return sign();
@@ -1075,6 +1182,13 @@ impl Ending {
                 })
             }),
             Phase::Presents | Phase::LeavesPresents => sign(),
+            // The rest goes away before the objects.
+            Phase::LeavesCast if self.time >= FADE_END => sprite(),
+            Phase::Cast | Phase::LeavesCast => sign().or_else(sprite).or_else(|| {
+                let layer = &self.cast.as_ref()?.portrait;
+                let pixel = layer.get(graphics, x, cast::PORTRAIT_LINE + line)?;
+                Some(color(&self.colors.portraits, pixel))
+            }),
             _ => {
                 if let Some(masters) = &self.masters {
                     return masters.pixel(graphics, sprites, &self.colors.portraits, (x, y));
@@ -1156,9 +1270,10 @@ pub(super) fn patch(
     Ok(())
 }
 
-fn no_signs() -> TileLayer {
+/// The layer of the small tiles, with nothing.
+pub(super) fn signs_of(rows: usize) -> TileLayer {
     let empty = |_, _| Ok::<_, core::convert::Infallible>(Tile { code: SIGN_EMPTY, attributes: 0 });
-    match TileLayer::new(8, SIGN_TILES, 0, empty) {
+    match TileLayer::new(8, (SIGN_COLUMNS, rows), 0, empty) {
         Ok(layer) => layer,
         Err(never) => match never {},
     }
@@ -1207,7 +1322,7 @@ fn page_objects(program: &Program, page: u32, time: u32) -> Result<Vec<Object>, 
         objects.extend(if page.is_multiple_of(2) {
             sprite.compose_spread(&placement, -i16::from(left))
         } else {
-            sprite.compose_turned(program, &placement, left)?
+            sprite.compose_turned(program, &placement, (left, 0))?
         });
     }
     let mut fighters = Vec::new();

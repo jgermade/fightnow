@@ -135,6 +135,12 @@ pub(super) fn overlap(
     Some((depth(dx, width), depth(dy, height)))
 }
 
+/// The point between the centers of two boxes.
+pub(super) fn between(one: (Anchor, CollisionBox), two: (Anchor, CollisionBox)) -> (i16, i16) {
+    let (one, two) = (center(one), center(two));
+    (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1))
+}
+
 /// Some attacks push away from who does them, wherever they look (`0x7D3E0`). In *Champion
 /// Edition* (`0x9506E`), only one part of the hurricane kick of Ryu does.
 fn pushes_away(program: &Program, attacker: &Fighter, reaction: u8) -> bool {
@@ -292,10 +298,7 @@ pub(super) fn blow(
     };
     let Some(part) = place(places.map(touch)) else { return Ok(None) };
     let one = center(attack);
-    let middle = |own: CollisionBox| {
-        let two = center((at, own));
-        (two.0 + ((one.0 - two.0) >> 1), two.1 + ((one.1 - two.1) >> 1))
-    };
+    let middle = |own: CollisionBox| between(attack, (at, own));
     let mut point = places[usize::from(part)].map_or(one, middle);
     // Looking for the weak box changes the point, even if the attack does not touch it.
     let weak_box = own(BoxKind::Weak)?;
