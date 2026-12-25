@@ -78,6 +78,9 @@ pub(super) enum Reach {
     Anywhere,
     /// On the floor, whatever they do, unless their frame can guard.
     Unguarded,
+    /// In the air, whatever they do. The second one, also when nothing could hit them.
+    SurelyInAir,
+    EverInAir,
 }
 
 impl Player {
@@ -148,29 +151,29 @@ impl Player {
         let is_flying = other.is_in_air || other.harm.is_thrown;
         let is_there = match reach {
             Reach::Floor | Reach::NotInAir => !is_flying,
-            Reach::Air => other.is_in_air,
+            Reach::Air | Reach::SurelyInAir | Reach::EverInAir => other.is_in_air,
             Reach::NotLow => !other.is_low,
             Reach::Anywhere => true,
             Reach::Unguarded => !other.is_in_air && other.animation.frame.guard == 0,
         };
         let is_usual = reach == Reach::Floor;
+        let is_sure = matches!(reach, Reach::Unguarded | Reach::SurelyInAir | Reach::EverInAir);
         if !is_there
-            || other.harm.safe_from_holds != 0 && reach != Reach::Unguarded
+            || other.harm.safe_from_holds != 0 && !is_sure
             || other.harm.safe != 0
             || other.hold.link != Link::None
-            || other.boxes(program)?.weak == [None; 3]
+            || other.boxes(program)?.weak == [None; 3] && reach != Reach::EverInAir
+            || other.stun.is_dizzy && matches!(reach, Reach::SurelyInAir | Reach::EverInAir)
         {
             return Ok(false);
         }
         let can = match other.action {
-            _ if reach == Reach::Unguarded => true,
+            _ if is_sure => true,
             Action::Hurt(Hurt::Roll(_)) => false,
             Action::Hurt(_) => !is_usual || other.guard.broken != 0 || other.harm.end == End::Dizzy,
             _ => true,
         };
-        if !can
-            || !is_usual && reach != Reach::Unguarded && (other.harm.is_out || other.stun.is_dizzy)
-        {
+        if !can || !is_usual && !is_sure && (other.harm.is_out || other.stun.is_dizzy) {
             return Ok(false);
         }
         let Some(mut body) = other.boxes(program)?.push else {

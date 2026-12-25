@@ -1,11 +1,11 @@
 //! What each kind of projectile has of its own.
 
-use super::{Flight, Shot, byte, long, word};
+use super::{Class, Flight, Shot, byte, long, word};
 use crate::{
     DataError,
     alpha::{
         character::{Style, Way},
-        fight::{FLOOR, Player},
+        fight::{Action, FLOOR, Player},
     },
     rom::Memory,
 };
@@ -21,6 +21,9 @@ const CHARLIE: u8 = 3;
 /// Those of *Chun-Li*. The usual one does not go far, and the other one is around her.
 const CHUN_LI: u8 = 4;
 const AROUND: u8 = 0x15;
+/// That of *Rose*, which she carries for a while, and what she stops others with.
+pub(crate) const SPARK: u8 = 9;
+pub(crate) const REFLECT: u8 = 0x16;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 
@@ -42,6 +45,8 @@ pub(super) fn frames(kind: u8) -> u32 {
         CHARLIE => 0x7_4E7C,
         CHUN_LI => 0x7_5208,
         AROUND => 0x7_91A2,
+        SPARK => 0x7_60B2,
+        REFLECT => 0x7_9350,
         _ => 0x7_2DC6,
     }
 }
@@ -101,6 +106,18 @@ impl Shot {
                 self.number = 0;
                 self.boxes = 0x7_91AA;
                 self.show(program, 0)
+            }
+            SPARK => {
+                const STRONG: u8 = 3;
+                let speeds = if self.is_strong() { STRONG } else { self.number / 2 };
+                self.motion.x = self.ahead(speed(program, 0x7_5B36, speeds)?);
+                self.set_spark_boxes(program)?;
+                self.carry(owner);
+                self.show(program, 2)
+            }
+            REFLECT => {
+                self.boxes = 0x7_9360;
+                self.show(program, 8 + self.number / 2)
             }
             _ => Ok(()),
         }
@@ -180,7 +197,166 @@ impl Shot {
     }
 
     pub(super) fn is_gone(&self) -> bool {
-        self.flight == Flight::Gone || self.kind[0] == AROUND && self.flight == Flight::End(false)
+        self.flight == Flight::Gone
+            || matches!(self.kind[0], AROUND | REFLECT) && self.flight == Flight::End(false)
+    }
+
+    /// It does nothing else in the step in which it starts.
+    pub(super) fn waits_to_go(&self) -> bool {
+        self.flight == Flight::Start && self.kind[0] == SPARK
+    }
+
+    /// The spark of *Rose*, while she has it.
+    pub(super) fn is_carried(&self) -> bool {
+        self.kind[0] == SPARK && self.flight == Flight::Fly && self.part == 0
+    }
+
+    fn is_strong(&self) -> bool {
+        self.class == Class::Strong
+    }
+
+    /// The boxes of the spark of *Rose* depend on how strong it is, or on how many more times it can hit.
+    fn set_spark_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        const USUAL: u32 = 0x7_5E1A;
+        const STRONG: u32 = 0x7_5E4A;
+        let (list, index) = if self.is_strong() {
+            (STRONG, 2 * u32::from(self.number) + self.hits as u32)
+        } else {
+            (USUAL, self.charge.into())
+        };
+        self.boxes = list + u32::from(word(program, Memory::encrypted(list) + 2 * index)?);
+        Ok(())
+    }
+
+    fn show_spark(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.show(program, if self.is_strong() { 5 + self.number / 2 } else { 0 })
+    }
+
+    /// While she carries it, it goes with her a bit more ahead each time.
+    fn carry(&mut self, owner: &Player) {
+        const ROWS: i16 = 0x42;
+        const AHEAD: [i16; 19] = [
+            0, 0xA, 0x15, 0x1E, 0x27, 0x32, 0x3C, 0x46, 0x51, 0x5B, 0x65, 0x70, 0x7A, 0x84, 0x8F,
+            0x99, 0xA3, 0xAE, 0xB8,
+        ];
+        let ahead = AHEAD[usize::from(self.wait).min(AHEAD.len() - 1)];
+        let column = owner.column() + if self.looks_right { ahead } else { -ahead };
+        self.x = i32::from(column) << 16 | self.x & 0xFFFF;
+        self.y = i32::from(owner.row() + ROWS) << 16 | self.y & 0xFFFF;
+    }
+
+    /// What the spark of *Rose* does in another way. Says whether that was all.
+    pub(super) fn go_as_spark(
+        &mut self,
+        program: &Memory,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        const MOST: u8 = 7;
+        const HIT: u8 = 2;
+        /// For how many steps she carries it, for each strength, and those of the super combo.
+        const CARRIED: [[u8; 3]; 2] = [[0xA, 0xE, 0x12], [0xA, 0x12, 0xE]];
+        const RISES: [i32; 4] = [0x1_8000, 0x2_0000, 0x2_8000, 0x2_8000];
+        if self.kind[0] != SPARK {
+            return Ok(false);
+        }
+        let index = usize::from(self.number / 2);
+        match self.flight {
+            Flight::Fly if self.part == 0 => {
+                self.carry(owner);
+                self.wait += 1;
+                if self.wait >= CARRIED[usize::from(self.is_strong())][index] {
+                    self.part = 1;
+                    self.show_spark(program)?;
+                    self.set_spark_boxes(program)?;
+                    return Ok(true);
+                }
+                if matches!(owner.action, Action::Hurt(_) | Action::Held { .. }) {
+                    self.flight = Flight::Gone;
+                }
+            }
+            Flight::Fly => {
+                self.set_spark_boxes(program)?;
+                return Ok(false);
+            }
+            Flight::Hit(false) => {
+                self.flight = Flight::Hit(true);
+                self.wait = HIT;
+                self.show_spark(program)?;
+                return Ok(true);
+            }
+            Flight::Hit(true) => {
+                self.wait -= 1;
+                if self.wait == 0 {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                    self.set_spark_boxes(program)?;
+                }
+            }
+            Flight::Returned(how @ (6 | 8), false) => {
+                self.flight = Flight::Returned(how, true);
+                self.looks_right ^= true;
+                self.wait = HIT;
+                if how == 6 {
+                    self.turns += 1;
+                    self.show_spark(program)?;
+                } else {
+                    self.show(program, if self.is_strong() { 1 } else { 3 })?;
+                }
+                return Ok(true);
+            }
+            Flight::Returned(how @ (6 | 8), true) => {
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait == if how == 8 { 0xFF } else { 0 } {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                    self.motion.x = -self.motion.x;
+                    if how == 8 {
+                        self.motion.y = RISES[if self.is_strong() { 3 } else { index }];
+                    } else if self.turns.is_multiple_of(2) {
+                        // Faster and stronger each time that it comes back.
+                        self.motion.x += self.motion.x >> 1;
+                        if !self.is_strong() {
+                            self.charge = (self.charge + 1).min(MOST);
+                            self.set_spark_boxes(program)?;
+                        }
+                    }
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.animation.step_as_shot(program)?;
+        Ok(true)
+    }
+
+    /// What *Rose* stops others with is with her while her frame has the top bit of its mark. Says whether it is it.
+    pub(super) fn sends_back(&mut self, owner: &mut Player) -> bool {
+        const TOP: u8 = 0x80;
+        const MOST: u8 = 7;
+        const TAKES: u8 = 0x12;
+        const SENDS: u8 = 5;
+        if self.kind[0] != REFLECT {
+            return false;
+        }
+        let is_super = self.class == Class::ReturnsStrong;
+        let is_there =
+            matches!(owner.action, Action::Special { special, .. } if special.is_super == is_super);
+        if is_there {
+            self.x = i32::from(owner.column()) << 16 | self.x & 0xFFFF;
+            self.y = i32::from(owner.row()) << 16 | self.y & 0xFFFF;
+            self.looks_right = owner.looks_right;
+        }
+        match self.flight {
+            _ if !is_there => {}
+            Flight::Fly if owner.animation.frame.mark & TOP != 0 => return true,
+            Flight::Returned(4, _) => {
+                owner.charge = (owner.charge + 1).min(MOST);
+                owner.gain(TAKES);
+            }
+            Flight::Returned(..) | Flight::Hit(_) => owner.gain(SENDS),
+            _ => {}
+        }
+        self.flight = Flight::End(false);
+        true
     }
 
     /// What it changes of its owner, while it flies and when it is gone.
@@ -225,6 +401,7 @@ impl Shot {
             AKUMA if matches!(self.kind[1], 2 | 8) => self.show(program, 0x10),
             AKUMA => self.show(program, 0xF),
             CHARLIE => self.show(program, 6),
+            SPARK => self.show(program, 0xB),
             _ => self.show(program, 6),
         }
     }

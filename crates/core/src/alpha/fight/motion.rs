@@ -516,6 +516,13 @@ impl Progress {
         Ok(strength <= self.0[COUNT])
     }
 
+    /// How strong a blow is after keeping the buttons until now. It is more than for others (`0x2DF62`).
+    pub(super) fn kept(&self) -> u8 {
+        const LEAST: [u16; 4] = [0x79, 0xF1, 0x1E1, 0x3C1];
+        let count = u16::from_be_bytes([self.0[COUNT], self.0[COUNT + 1]]);
+        2 * LEAST.iter().filter(|least| count >= **least).count() as u8
+    }
+
     /// `0x2DCFE`.
     fn keep(&mut self, list: u32, eye: &Eye<'_>) -> Result<bool, DataError> {
         const SHORTEST: u8 = 0x20;

@@ -203,6 +203,9 @@ const METER: u8 = 0x90;
 const GUY: u8 = 7;
 const CODY: u8 = 27;
 const MIKA: u8 = 26;
+/// He has a number for each of his two ways to fight.
+const GEN: [u8; 2] = [17, 19];
+const ROSE: u8 = 9;
 /// *M. Bison*, who floats.
 const BISON: u8 = 10;
 /// Who can jump from the edges: *Chun-Li*, *Guy* and *Vega* (`0x2B6AC`).
@@ -279,6 +282,8 @@ pub(super) struct Doing {
     pub(super) to_right: bool,
     /// It is not the first one of two ways to do it, such as with kicks (`$81`).
     pub(super) is_other_way: bool,
+    /// It started without a punch.
+    pub(super) is_kick: bool,
     /// Cannot hit now, and for how many steps in some of the moves (`$A8`).
     pub(super) misses: u8,
     /// Numbers that only one of the moves knows (from `$1F0`).
@@ -295,6 +300,7 @@ pub struct Waits {
     pub safe: u8,
     pub safe_from_holds: u8,
     pub jabs: u8,
+    pub charge: u8,
     pub taunts: u8,
     pub stops_for: [u8; 2],
 }
@@ -358,6 +364,8 @@ pub struct Player {
     pub(super) links: u8,
     /// Weak punches of *Cody* that have followed each other (`$2AC`).
     pub(super) jabs: u8,
+    /// How many projectiles *Rose* has taken for her next one (`$1E0`).
+    pub(super) charge: u8,
     /// What was not pressed before the last step (`$378`).
     pub(super) pressed: u16,
     /// The stick as it is: right, left, down and up.
@@ -454,6 +462,7 @@ impl Default for Player {
             was_guarded: false,
             links: 0,
             jabs: 0,
+            charge: 0,
             pressed: 0,
             last_strength: 0,
             hold: Hold::default(),
@@ -568,6 +577,7 @@ impl Player {
         self.harm.safe = waits.safe;
         self.harm.safe_from_holds = waits.safe_from_holds;
         self.jabs = waits.jabs;
+        self.charge = waits.charge;
         self.taunts = waits.taunts;
         self.stops_for = waits.stops_for;
     }
@@ -1112,6 +1122,13 @@ impl Player {
             // The game does it twice for these.
             self.gain(blow.strength);
         }
+        if self.character.index == ROSE && own.is_some() {
+            self.gain(1);
+        }
+        if self.character.index == GEN[1] && blow.strength == 2 && blow.is_low && !blow.is_kick {
+            // It hurts twice as much who was attacking.
+            self.doing.weakness = 1;
+        }
         if self.character.index == CODY && blow.number() == 0 && !blow.is_low {
             // One of each five of these that follow each other is another one.
             const EVERY: u8 = 5;
@@ -1237,7 +1254,6 @@ impl Player {
 
     /// Follows a blow that has just hit with another one.
     fn link(&mut self, program: &Memory, asked: Asked<'_>, blow: Blow) -> Result<(), DataError> {
-        const GEN: [u8; 2] = [17, 19];
         const GUY_STEP: i16 = 0x18;
         let is_gen = GEN.contains(&self.character.index) && self.character.style == Style::X;
         if is_gen || !self.has_hit || self.links == 0 {

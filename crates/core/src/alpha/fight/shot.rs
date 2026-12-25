@@ -2,6 +2,8 @@
 
 mod kinds;
 
+pub(super) use kinds::{REFLECT, SPARK};
+
 use super::{
     Player, View,
     hits::{Source, Strike},
@@ -140,6 +142,11 @@ pub struct Shot {
     wait: u8,
     /// For how many steps it goes, if it has a limit.
     goes: u8,
+    /// The second one of the two parts of its flight, for those that have them.
+    part: u8,
+    /// How strong it is, for those that can be more or less, and how many times it has been sent back.
+    charge: u8,
+    turns: u8,
     /// The address of its boxes.
     boxes: u32,
 }
@@ -149,7 +156,7 @@ impl Shot {
     pub fn numbers(&self) -> [u8; 3] {
         match self.flight {
             Flight::Start => [0, 0, 0],
-            Flight::Fly => [2, 0, 0],
+            Flight::Fly => [2, 0, 2 * self.part],
             Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
             Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
             Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
@@ -180,14 +187,56 @@ impl Shot {
         self.y = self.y.wrapping_add(self.motion.y);
     }
 
+    /// One of its lists of boxes. Some share those that are before them.
+    fn list(&self, program: &Memory, kind: u32) -> Result<u32, DataError> {
+        let start = word(program, self.boxes + kind)? as i16;
+        Ok(self.boxes.wrapping_add_signed(start.into()))
+    }
+
     /// One of its boxes, for others to touch it.
     fn weak(&self, program: &Memory) -> Result<Option<Area>, DataError> {
         let index = byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()))?;
         if index == 0 {
             return Ok(None);
         }
-        let start = self.boxes + u32::from(word(program, self.boxes)?);
+        let start = self.list(program, 0)?;
         Area::read(program, start + 8 * u32::from(index)).map(Some)
+    }
+
+    /// Those that are still carried push the other player (`0x25078`), or who carries them if the other one is at an
+    /// edge.
+    fn push(&mut self, program: &Memory, players: &mut [Player; 2]) -> Result<(), DataError> {
+        const ROWS: u32 = 6;
+        let [first, second] = players;
+        let (owner, other) = if self.owner == 0 { (first, second) } else { (second, first) };
+        if !self.is_carried() || !self.is_ready || other.is_in_air {
+            return Ok(());
+        }
+        let index =
+            byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()) + 3)?;
+        let Some(theirs) = other.boxes(program)?.push else { return Ok(()) };
+        if index == 0 {
+            return Ok(());
+        }
+        let start = self.list(program, ROWS)?;
+        let area = Area::read(program, start + 8 * u32::from(index))?;
+        let [[x, y], [other_x, other_y]] = [self.center(&area), other.center(&theirs)];
+        if other_y.wrapping_sub(y).unsigned_abs() >= area.height + theirs.height {
+            return Ok(());
+        }
+        let away = other_x.wrapping_sub(x);
+        let over = (area.width + theirs.width) as i16 - away.wrapping_abs();
+        if over <= 0 {
+            return Ok(());
+        }
+        let over = i32::from(if away < 0 { -over } else { over }) << 16;
+        if other.edge.is_none() {
+            other.x += over;
+        } else {
+            owner.x -= over;
+            self.x -= over;
+        }
+        Ok(())
     }
 
     fn boxes_index(&self) -> u8 {
@@ -200,7 +249,7 @@ impl Shot {
         if index == 0 {
             return Ok(None);
         }
-        let start = self.boxes + u32::from(word(program, self.boxes + 8)?);
+        let start = self.list(program, 8)?;
         Strike::read(program, start + Strike::BYTES * index).map(Some)
     }
 
@@ -224,11 +273,14 @@ impl Shot {
     }
 
     /// Goes on for a step.
-    fn step(&mut self, program: &Memory, view: &View, owner: &Player) -> Result<(), DataError> {
+    fn step(&mut self, program: &Memory, view: &View, owner: &mut Player) -> Result<(), DataError> {
         /// For how many steps it waits after it hits.
         const HIT: u8 = 2;
         const RETURNED: u8 = 0x18;
-        if self.stays_around(program, owner)? {
+        if self.stays_around(program, owner)?
+            || self.sends_back(owner)
+            || self.go_as_spark(program, owner)?
+        {
             return Ok(());
         }
         match self.flight {
@@ -427,6 +479,9 @@ impl Shots {
             class: cast.class,
             wait: 0,
             goes: 0,
+            part: 0,
+            charge: by.charge,
+            turns: 0,
             boxes: 0,
         };
         by.shots += 1;
@@ -456,10 +511,12 @@ impl Shots {
         });
         for shot in &mut self.all {
             let owner = &mut players[usize::from(shot.owner)];
+            let waits = shot.waits_to_go();
             shot.prepare(program, owner)?;
             shot.tell(owner);
-            if !is_frozen {
+            if !is_frozen && !waits {
                 shot.step(program, view, owner)?;
+                shot.push(program, players)?;
             }
         }
         Ok(())

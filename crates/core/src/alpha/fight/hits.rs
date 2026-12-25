@@ -432,7 +432,7 @@ impl Fight {
             _ => (true, true),
         };
         let is_free = [by_second.is_none(), by_first.is_none()];
-        let Self { players: [first, second], random, view, shots } = self;
+        let Self { players: [first, second], random, view, shots, .. } = self;
         if let Some(contact) = by_first.filter(|_| goes_first) {
             contact.apply(program, first, second, random, view.x)?;
         }

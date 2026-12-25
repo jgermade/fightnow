@@ -10,12 +10,10 @@ use super::{
         },
         special::Special,
     },
-    END, RECOVER, is_down,
+    ACROSS, END, RECOVER, is_down,
 };
 use crate::DataError;
 
-/// They go to the side, slower or faster each time.
-const ACROSS: Do = Also(HasSlowed, &[]);
 /// The mark of the frames that stay until he is on the floor.
 const STAYS: u8 = 2;
 

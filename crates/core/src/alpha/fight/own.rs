@@ -499,7 +499,7 @@ pub(super) fn choose_in_air(
         // Guy
         (7, false, 1) if is_down => InAir { is_slower: true, ..other(0x21) },
         // Birdie
-        (8, false, 2) if is_down => other(0x1E),
+        (8, false, 2) if is_down => InAir { gain: Some(2), ..other(0x1E) },
         // Rolento
         (14, true, 1) if is_down && is_x => InAir { is_slower: true, ..third(0x39) },
         (dhalsim::INDEX, ..) => return dhalsim::blow_in_air(program, player, blow, side, is_up),

@@ -63,6 +63,9 @@ pub struct Fight {
     pub random: Random,
     /// What they have thrown.
     pub shots: Shots,
+    /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
+    /// stage that are not done here. It is for comparisons.
+    pub others_take: u8,
 }
 
 impl Fight {
@@ -77,6 +80,7 @@ impl Fight {
             view: View::default(),
             random: Random::default(),
             shots: Shots::default(),
+            others_take: 0,
         })
     }
 
@@ -115,6 +119,7 @@ impl Fight {
         self.shots.step(program, &mut self.players, &self.view, is_frozen)?;
         self.push(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
+        self.random.skip(core::mem::take(&mut self.others_take));
         if is_frozen { Ok(()) } else { self.hit(program) }
     }
 

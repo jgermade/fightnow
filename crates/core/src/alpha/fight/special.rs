@@ -3,7 +3,7 @@
 use super::{
     FLOOR, GUARDED, Hurt, Jump, Random,
     looks::{Answer, Else, Look, Place, Shots, Strength, looks},
-    motion::{Eye, Input, Progress},
+    motion::{Eye, Input, Motion, Progress},
     moves,
     player::{Action, Doing, Player},
     script::Scene,
@@ -70,6 +70,9 @@ const WHOLE: u8 = 0x90;
 /// How many motions can be in progress.
 pub(super) const SLOTS: usize = 15;
 
+/// Which buttons *Birdie* kept, in [`super::player::Doing::more`].
+pub(super) const KEPT: usize = 0;
+
 impl Special {
     /// Whether we have all of it, for a character. It is for comparisons.
     pub fn is_done(self, who: u8) -> bool {
@@ -133,6 +136,7 @@ impl Player {
             if one.is_by_look {
                 progress.by_look();
             }
+            let kept = progress.kept();
             let is_done = if one.motion.has_progress() {
                 let is_done = progress.look(one.motion, &mut eye)?;
                 self.motions[usize::from(one.slot)] = progress;
@@ -160,6 +164,13 @@ impl Player {
                 self.start_special(id, part, one.is_super);
                 self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
                 self.doing.is_other_way = input.moved() >> 8 & 7 != 7;
+                self.doing.is_kick = input.moved() >> 8 & 7 == 0;
+                if matches!(one.motion, Motion::Keep(_)) {
+                    /// The first ones are with punches, and then the same with kicks.
+                    const FIRST: u8 = 1;
+                    self.last_strength = kept;
+                    self.doing.more[KEPT] = ((one.slot - FIRST) % 4).into();
+                }
                 return Ok(());
             }
             match one.or_else {
@@ -339,7 +350,8 @@ impl Player {
         let buttons = input.moved() >> 8;
         let buttons = match one.strength {
             Strength::Same => return,
-            Strength::Punch => buttons & 7,
+            Strength::Punch if buttons & 7 != 0 => buttons & 7,
+            Strength::Punch => buttons >> 4 & 7,
             Strength::Kick => buttons >> 4 & 7,
         };
         self.last_strength = if one.is_super {

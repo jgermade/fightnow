@@ -10,12 +10,10 @@ use super::{
             Scene, Script,
         },
     },
-    END, FINISH, is_down,
+    ACROSS, END, FINISH, is_down, rises,
 };
 use crate::DataError;
 
-/// They go to the side, slower or faster each time.
-const ACROSS: Do = Also(HasSlowed, &[]);
 /// Thrown, he jumps back from there.
 const JUMP_BACK: &[Do] = &[Next, Speed([-0x2_0000, 0x4_4000, 0, -0x4800]), Fly, Show(0xD)];
 
@@ -204,9 +202,6 @@ fn has_to_freeze(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 fn has_stopped(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[HAS_CHANGED] != 0
-}
-fn rises(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.motion.y >= 0
 }
 fn stop_in_air(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[HAS_CHANGED] = 1;

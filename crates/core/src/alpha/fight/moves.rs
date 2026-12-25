@@ -2,9 +2,12 @@
 
 mod adon;
 mod akuma;
+mod birdie;
 mod charlie;
 mod chun_li;
+mod guy;
 mod ken;
+mod rose;
 mod ryu;
 mod sodom;
 
@@ -42,6 +45,14 @@ pub(super) fn go_on_after_hit(player: &mut Player, program: &Memory) -> Result<(
     }
 }
 
+/// They go to the side, slower or faster each time.
+const ACROSS: Do = Also(HasSlowed, &[]);
+
+/// They go up, or do not move.
+fn rises(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.motion.y >= 0
+}
+
 /// They are on the floor, or under it.
 fn is_down(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.row() <= (FLOOR >> 16) as i16
@@ -57,6 +68,9 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         4 => chun_li::script(special.id),
         5 => adon::script(special.id),
         6 => sodom::script(special.id),
+        7 => guy::script(special.id),
+        8 => birdie::script(special.id),
+        9 => rose::script(special.id),
         _ => None,
     }
 }

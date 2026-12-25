@@ -347,6 +347,7 @@ fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
             safe: seen.byte(at + 0x25D),
             safe_from_holds: seen.byte(at + 0x23F),
             jabs: seen.byte(at + 0x2AC),
+            charge: seen.byte(at + 0x1E0),
             taunts: seen.byte(at + 0xBC),
             stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
         });
@@ -374,11 +375,16 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     }
     let mut steps = 0;
     let mut missed = [0; 2];
+    let mut taken = 0;
     for (record, after) in records.enumerate() {
         let what = |after: Seen| PLAYERS.iter().find_map(|at| after.missing(*at));
         let Some(now) = &mut fight else {
             if what(after) == Some(LOST) {
-                return Ok(format!("OK: {steps} steps, until {LOST}{}", specials(missed)));
+                return Ok(format!(
+                    "OK: {steps} steps, until {LOST}{}{}",
+                    specials(missed),
+                    others(taken)
+                ));
             }
             if PLAYERS.iter().all(|at| after.is_still(*at)) && after.are_places_free() {
                 fight = Some(resume(program, after).map_err(error)?);
@@ -390,12 +396,30 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         now.view.pictures = before.byte(PICTURES);
         now.view.all_pictures = before.byte(ALL_PICTURES);
         now.view.steps = before.byte(STEPS);
-        now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
-        steps += 1;
+        let start = now.clone();
         // The script lends some while they do a special move.
-        for (player, at) in now.players.iter_mut().zip(PLAYERS) {
-            if after.special(at).is_some() && after.byte(at + 0x11F) == 0x90 {
-                player.meter = 0x90;
+        let lend = |fight: &mut Fight| {
+            for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+                if after.special(at).is_some() && after.byte(at + 0x11F) == 0x90 {
+                    player.meter = 0x90;
+                }
+            }
+        };
+        now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+        lend(now);
+        steps += 1;
+        if what(after).is_none() && !differences(now, after).is_empty() {
+            // Things of the stage, which are not done, may have taken some numbers before a blow.
+            let left = numbers(now.random.0, after.word(RANDOM)).unwrap_or(0);
+            for others_take in 1..=left {
+                let mut again = Fight { others_take, ..start.clone() };
+                again.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+                lend(&mut again);
+                if differences(&again, after).is_empty() {
+                    *now = again;
+                    taken += 1;
+                    break;
+                }
             }
         }
         let picture = after.picture();
@@ -409,7 +433,11 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                 ));
             }
             if what == LOST {
-                return Ok(format!("OK: {steps} steps, until {what}{}", specials(missed)));
+                return Ok(format!(
+                    "OK: {steps} steps, until {what}{}{}",
+                    specials(missed),
+                    others(taken)
+                ));
             }
             missed[0] += 1;
             fight = None;
@@ -429,7 +457,23 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         }
         before = after;
     }
-    Ok(format!("OK: {steps} steps{}", specials(missed)))
+    Ok(format!("OK: {steps} steps{}{}", specials(missed), others(taken)))
+}
+
+/// In how many steps something else took random numbers before a blow.
+fn others(taken: usize) -> String {
+    if taken == 0 { String::new() } else { format!(" ({taken} after the numbers of others)") }
+}
+
+/// How many random numbers there are from one to another, if they are near.
+fn numbers(from: u16, to: u16) -> Option<u8> {
+    const MOST: u8 = 32;
+    let mut random = Random(from);
+    (0..MOST).find(|_| {
+        let is_it = random.0 == to;
+        random.roll();
+        is_it
+    })
 }
 
 /// How many special moves have been skipped.
