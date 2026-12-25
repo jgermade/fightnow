@@ -279,6 +279,10 @@ pub(super) struct Doing {
     pub(super) to_right: bool,
     /// It is not the first one of two ways to do it, such as with kicks (`$81`).
     pub(super) is_other_way: bool,
+    /// Cannot hit now, and for how many steps in some of the moves (`$A8`).
+    pub(super) misses: u8,
+    /// Numbers that only one of the moves knows (from `$1F0`).
+    pub(super) more: [i16; 6],
 }
 
 /// Steps left for some things that are not seen.
@@ -348,6 +352,8 @@ pub struct Player {
     pub harm: Harm,
     /// The blow that they are doing has touched the other one (`$5B`).
     pub(super) has_hit: bool,
+    /// It was guarded.
+    pub(super) was_guarded: bool,
     /// Steps left to follow it with another one (`$28E`).
     pub(super) links: u8,
     /// Weak punches of *Cody* that have followed each other (`$2AC`).
@@ -445,6 +451,7 @@ impl Default for Player {
             guard: Guard::new(0x40),
             harm: Harm::default(),
             has_hit: false,
+            was_guarded: false,
             links: 0,
             jabs: 0,
             pressed: 0,
@@ -606,7 +613,7 @@ impl Player {
             Action::Throw { .. } => {
                 // The other one is going to change.
                 let before = other.clone();
-                self.go_on_holding_other(program, ask(&before), other, random, shots)?;
+                self.go_on_holding_other(program, ask(&before), other, random, shots, *view)?;
                 if self.hold.link == Link::None {
                     self.stay_inside(view);
                 }
@@ -622,6 +629,7 @@ impl Player {
         if self.stop != 0 && !matches!(self.action, Action::Hurt(_)) {
             self.stop -= 1;
             self.move_while_still(program)?;
+            super::moves::go_on_after_hit(self, program)?;
             self.stay_inside(view);
             return Ok(());
         }
@@ -629,7 +637,7 @@ impl Player {
             let before = other.clone();
             let asked = ask(&before);
             self.do_special(
-                Scene { program, asked, other, random, shots, place: Place::Held },
+                Scene { program, asked, other, random, shots, place: Place::Held, view: *view },
                 special,
                 part,
             )?;
@@ -871,7 +879,8 @@ impl Player {
             };
         }
         if self.has_to_turn() {
-            return self.start_turn(program, false);
+            // They can still be low since they guarded.
+            return self.start_turn(program, self.is_low);
         }
         // The other side was asked for.
         if (self.way == Way::Forward && asked.back) || (self.way == Way::Back && asked.forward) {

@@ -37,11 +37,11 @@ pub(super) enum Place {
 pub(super) enum Else {
     /// Nothing.
     GoOn,
-    /// Some of the next ones are not looked for in this step.
+    /// Some of the next ones are not looked for in this step, if it is not for this style.
     Skip(usize),
     /// The same, but only in the air.
     SkipInAir(usize),
-    /// The motion has to start again.
+    /// With style V the motion has to start again.
     Forget,
 }
 
@@ -706,7 +706,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
     };
     let strength = match (who, id, is_super) {
         (0..=2, 0x16, true) | (7 | 21 | 22, 0x14, true) | (24, 0x12, true) => Some(4),
-        (6, 2, true) | (12 | 28 | 30 | 31, 0x1C, true) | (27, 0x1E, true) => Some(4),
+        (12 | 28 | 30 | 31, 0x1C, true) | (27, 0x1E, true) => Some(4),
         (6, 0xC, false) | (27, 0xA, false) => Some(2),
         (12, 0x18, true) => Some(0),
         _ => None,
@@ -719,6 +719,8 @@ pub(super) fn forgets(who: u8, id: u8, is_super: bool) -> &'static [u8] {
     match (who, is_super) {
         (3, false) if id == 0 => &[1, 2, 4],
         (3, true) if id == 6 => &[1, 2, 4],
+        (4, false) if id == 0xA => &[6],
+        (4, true) if id == 0xE => &[6],
         (10, _) => &[0, 1, 2, 5, 6, 7, 8],
         (29, _) if matches!(id, 2 | 0x14) => &[0, 1, 3, 4, 5, 7],
         _ => &[],

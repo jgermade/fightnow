@@ -490,7 +490,7 @@ impl Player {
         let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
             return Ok(None);
         };
-        if strike.number == other.last_hit {
+        if strike.number == other.last_hit || self.doing.misses != 0 {
             return Ok(None);
         }
         let center = self.center(&strike.area);
@@ -658,6 +658,7 @@ impl Contact {
         };
         to.stop = stop;
         if !self.source.is_shot {
+            by.was_guarded = is_guarded;
             by.stop = stop;
         }
         to.effects += SPARK;

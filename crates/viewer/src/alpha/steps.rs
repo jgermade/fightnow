@@ -26,6 +26,7 @@ const RANDOM: usize = 0xAE;
 const LOST: &str = "somebody loses";
 const PICTURES: usize = 0xB4;
 /// How many steps there have been.
+const ALL_PICTURES: usize = 0x80;
 const STEPS: usize = 0x81;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
@@ -387,6 +388,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         };
         now.random = Random(before.word(RANDOM));
         now.view.pictures = before.byte(PICTURES);
+        now.view.all_pictures = before.byte(ALL_PICTURES);
         now.view.steps = before.byte(STEPS);
         now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
         steps += 1;

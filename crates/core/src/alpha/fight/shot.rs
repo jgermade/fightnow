@@ -138,6 +138,8 @@ pub struct Shot {
     class: Class,
     /// Steps left of something.
     wait: u8,
+    /// For how many steps it goes, if it has a limit.
+    goes: u8,
     /// The address of its boxes.
     boxes: u32,
 }
@@ -222,10 +224,13 @@ impl Shot {
     }
 
     /// Goes on for a step.
-    fn step(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
+    fn step(&mut self, program: &Memory, view: &View, owner: &Player) -> Result<(), DataError> {
         /// For how many steps it waits after it hits.
         const HIT: u8 = 2;
         const RETURNED: u8 = 0x18;
+        if self.stays_around(program, owner)? {
+            return Ok(());
+        }
         match self.flight {
             Flight::Start | Flight::Gone => {}
             Flight::Fly => {
@@ -263,6 +268,7 @@ impl Shot {
             }
             Flight::Returned(how, false) => {
                 self.flight = Flight::Returned(how, true);
+                self.go_some_steps(owner);
                 self.looks_right ^= true;
                 self.wait = HIT;
                 if let Some(next) = self.returned(how) {
@@ -420,6 +426,7 @@ impl Shots {
             fades: cast.fades,
             class: cast.class,
             wait: 0,
+            goes: 0,
             boxes: 0,
         };
         by.shots += 1;
@@ -436,7 +443,7 @@ impl Shots {
         is_frozen: bool,
     ) -> Result<(), DataError> {
         self.all.retain(|shot| {
-            let is_gone = shot.flight == Flight::Gone;
+            let is_gone = shot.is_gone();
             if is_gone {
                 let [side, place] = shot.place;
                 self.places[usize::from(side)].push(place);
@@ -452,7 +459,7 @@ impl Shots {
             shot.prepare(program, owner)?;
             shot.tell(owner);
             if !is_frozen {
-                shot.step(program, view)?;
+                shot.step(program, view, owner)?;
             }
         }
         Ok(())

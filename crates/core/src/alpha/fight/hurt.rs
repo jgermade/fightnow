@@ -221,6 +221,7 @@ impl Player {
             is_lying: self.harm.is_lying,
             safe: self.harm.safe,
             safe_from_holds: self.harm.safe_from_holds,
+            just_up: self.harm.just_up,
             rolls_back: self.harm.rolls_back,
             ..Harm::default()
         };

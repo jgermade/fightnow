@@ -1,6 +1,6 @@
 //! What each kind of projectile has of its own.
 
-use super::{Flight, Shot, long, word};
+use super::{Flight, Shot, byte, long, word};
 use crate::{
     DataError,
     alpha::{
@@ -18,6 +18,11 @@ const KEN: u8 = 1;
 const AKUMA: u8 = 2;
 /// That of *Charlie*. While the usual one flies, who presses back guards.
 const CHARLIE: u8 = 3;
+/// Those of *Chun-Li*. The usual one does not go far, and the other one is around her.
+const CHUN_LI: u8 = 4;
+const AROUND: u8 = 0x15;
+/// For how many steps the usual one goes.
+const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 
 /// One of the speeds of a table, which is in the middle of the program.
 fn speed(program: &Memory, table: u32, index: u8) -> Result<i32, DataError> {
@@ -35,6 +40,8 @@ pub(super) fn frames(kind: u8) -> u32 {
         KEN => 0x7_3614,
         AKUMA => 0x7_3BA4,
         CHARLIE => 0x7_4E7C,
+        CHUN_LI => 0x7_5208,
+        AROUND => 0x7_91A2,
         _ => 0x7_2DC6,
     }
 }
@@ -85,8 +92,27 @@ impl Shot {
                 }
                 self.show(program, self.number / 2 + if is_super { 3 } else { 0 })
             }
+            CHUN_LI => {
+                self.appear([0x7_5210, 0x7_5136], [0x58, 0x38], program)?;
+                self.go_some_steps(owner);
+                self.show(program, self.number / 2)
+            }
+            AROUND => {
+                self.number = 0;
+                self.boxes = 0x7_91AA;
+                self.show(program, 0)
+            }
             _ => Ok(()),
         }
+    }
+
+    /// With style X it goes until it finds something.
+    pub(super) fn go_some_steps(&mut self, owner: &Player) {
+        self.goes = if owner.character.style == Style::X {
+            0xFF
+        } else {
+            GOES[usize::from(self.number / 2).min(2)]
+        };
     }
 
     /// Its boxes and speed, and how far from its owner it appears.
@@ -115,8 +141,46 @@ impl Shot {
             self.show(program, 0x10)?;
             return Ok(false);
         }
+        if self.kind[0] == CHUN_LI {
+            self.goes = self.goes.wrapping_sub(1);
+            if self.goes == 0 {
+                self.flight = Flight::End(true);
+                self.end(program)?;
+                return Ok(true);
+            }
+        }
         self.go();
         Ok(false)
+    }
+
+    /// The big one of *Chun-Li* is there while her frame has some light around. Says whether it is one of them.
+    pub(super) fn stays_around(
+        &mut self,
+        program: &Memory,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        const LIGHT: u32 = 0x12;
+        if self.kind[0] != AROUND {
+            return Ok(false);
+        }
+        match self.flight {
+            Flight::Fly => {
+                if byte(program, owner.animation.frame.address + LIGHT)? == 0 {
+                    self.flight = Flight::End(false);
+                }
+            }
+            Flight::Hit(_) | Flight::Returned(..) => {
+                self.flight = Flight::Fly;
+                self.is_ready = true;
+                self.hits = 0xFF;
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn is_gone(&self) -> bool {
+        self.flight == Flight::Gone || self.kind[0] == AROUND && self.flight == Flight::End(false)
     }
 
     /// What it changes of its owner, while it flies and when it is gone.
@@ -127,6 +191,9 @@ impl Shot {
                 Flight::Gone if self.kind[1] == 0 => owner.doing.is_threat = false,
                 _ => {}
             }
+        }
+        if self.kind[0] == CHUN_LI && matches!(self.flight, Flight::End(true) | Flight::Gone) {
+            owner.doing.is_threat = false;
         }
     }
 
@@ -154,7 +221,7 @@ impl Shot {
     /// Starts the animation of its end.
     pub(super) fn end(&mut self, program: &Memory) -> Result<(), DataError> {
         match self.kind[0] {
-            KEN => self.show(program, 3),
+            KEN | CHUN_LI => self.show(program, 3),
             AKUMA if matches!(self.kind[1], 2 | 8) => self.show(program, 0x10),
             AKUMA => self.show(program, 0xF),
             CHARLIE => self.show(program, 6),

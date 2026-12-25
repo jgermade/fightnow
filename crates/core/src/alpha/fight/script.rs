@@ -1,14 +1,14 @@
 //! What somebody does step by step, as lists of [things to do](Do): how they hold others, and their special moves.
 
 use super::{
-    Action, FLOOR, Player, Random,
+    Action, Animation, FLOOR, Player, Random, View,
     hold::{Hold, Reach},
     player::{Asked, SAFE_FROM_HOLDS},
     shot::{Cast, Shots},
 };
 use crate::{
     DataError,
-    alpha::character::{List, Motion, Style, Way, long},
+    alpha::character::{Frame, List, Motion, Style, Way, long},
     rom::Memory,
 };
 
@@ -175,9 +175,17 @@ pub(super) enum Do {
     /// The strength is added to these.
     GainBy(u8),
     ShowBy(u8),
+    /// The same, with two or three for each strength.
+    ShowByLevel(u8),
+    ShowByThree(u8),
+    GrabWith(Reach, u8, &'static [Do]),
+    HurtWith(u8),
+    ThrowWith(u8),
     /// Speeds from a table of the program, for each strength: forward and up, or only forward.
     LaunchBy(u32),
     GoBy(u32),
+    /// Forward, and how much it changes.
+    SlideBy(u32),
     /// The same with four numbers: forward, up, and how much each one changes. Or both of each way together.
     LaunchAllBy(u32),
     LaunchPairsBy(u32),
@@ -319,6 +327,7 @@ pub(super) enum If {
     IsFreezing,
     /// How they are going, without moving them.
     Falling,
+    HasFallenDown,
     GoesBack,
     IsUp,
     IsStyle(Style),
@@ -341,6 +350,7 @@ pub(super) struct Scene<'a> {
     pub(super) other: &'a mut Player,
     pub(super) random: &'a mut Random,
     pub(super) place: Place,
+    pub(super) view: View,
 }
 
 impl Player {
@@ -372,6 +382,12 @@ impl Player {
                     Do::GrabAs(if in_air { Reach::Air } else { Reach::Floor }, index, then),
                 );
             }
+            Do::GrabWith(reach, index, then) => {
+                return self
+                    .follow_one(scene, Do::GrabAs(reach, index + self.last_strength / 2, then));
+            }
+            Do::HurtWith(index) => self.hurt_held(scene, index + self.last_strength / 2)?,
+            Do::ThrowWith(index) => self.throw(scene, index + self.last_strength / 2)?,
             Do::GrabAs(reach, index, then) => {
                 if self.grab(scene, index, reach)? {
                     self.follow(scene, then)?;
@@ -531,10 +547,21 @@ impl Player {
             Do::ShowBy(index) => {
                 self.show_from(program, List::Third, index + self.last_strength / 2)?;
             }
+            Do::ShowByLevel(index) => {
+                self.show_from(program, List::Third, index + self.last_strength)?;
+            }
+            Do::ShowByThree(index) => {
+                self.show_from(program, List::Third, index + self.last_strength / 2 * 3)?;
+            }
             Do::LaunchBy(table) => {
                 let at = Memory::encrypted(table) + 4 * u32::from(self.last_strength);
                 self.motion.x = self.ahead(long(program, at)? as i32);
                 self.motion.y = long(program, at + 4)? as i32;
+            }
+            Do::SlideBy(table) => {
+                let at = Memory::encrypted(table) + 4 * u32::from(self.last_strength);
+                self.motion.x = self.ahead(long(program, at)? as i32);
+                self.motion.more_x = self.ahead(long(program, at + 4)? as i32);
             }
             Do::GoBy(table) => {
                 let at = Memory::encrypted(table) + 2 * u32::from(self.last_strength);
@@ -737,6 +764,7 @@ impl Player {
             }
             If::Is(is) => is(self, scene),
             If::Falling => self.motion.y < 0,
+            If::HasFallenDown => self.motion.y < 0 && self.row() <= FLOOR_ROW,
             If::GoesBack => self.motion.x != 0 && (self.motion.x > 0) != self.looks_right,
             If::IsUp => self.row() > FLOOR_ROW,
             If::IsFreezing => self.doing.is_freezing,
@@ -760,6 +788,12 @@ impl Player {
     }
 
     /// The frames do not matter here.
+    /// Changes to another frame of the same animation, this far in the program.
+    pub(super) fn show_frame_at(&mut self, program: &Memory, more: u32) -> Result<bool, DataError> {
+        self.animation = Animation::new(Frame::read(program, self.animation.frame.address + more)?);
+        Ok(true)
+    }
+
     pub(super) fn move_freely(&mut self) {
         self.x = self.x.wrapping_add(self.motion.x);
         self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);

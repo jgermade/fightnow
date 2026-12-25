@@ -25,13 +25,15 @@ pub struct View {
     /// How many pictures have been shown, which whoever shows them has to count.
     /// There are more steps than pictures.
     pub pictures: u8,
+    /// The same, also when nothing moves.
+    pub all_pictures: u8,
     /// And how many steps, which the fight counts.
     pub steps: u8,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { x: 0x1C0, y: 0, pictures: 0, steps: 0 }
+        Self { x: 0x1C0, y: 0, pictures: 0, all_pictures: 0, steps: 0 }
     }
 }
 

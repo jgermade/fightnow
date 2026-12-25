@@ -1,18 +1,24 @@
 //! What each special move does, as a list of things for each part of it.
 
+mod adon;
 mod akuma;
 mod charlie;
+mod chun_li;
 mod ken;
 mod ryu;
+mod sodom;
 
 use super::{
+    FLOOR, Player,
     script::{
         Do::{self, *},
         If::*,
-        Part, Script,
+        Part, Scene, Script,
     },
     special::Special,
 };
+
+use crate::{DataError, rom::Memory};
 
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;
@@ -28,6 +34,19 @@ const CROUCH: Part = &[When(Playing, &[Step]), Crouch];
 /// Slides, slower and slower, until they stop.
 const SLIDE: &[Do] = &[Also(HasSlowed, &[StopAcross])];
 
+/// Some of them change when they hit, while both are stopped.
+pub(super) fn go_on_after_hit(player: &mut Player, program: &Memory) -> Result<(), DataError> {
+    match player.character.index {
+        4 => chun_li::go_on_after_hit(player, program),
+        _ => Ok(()),
+    }
+}
+
+/// They are on the floor, or under it.
+fn is_down(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.row() <= (FLOOR >> 16) as i16
+}
+
 /// What a character does, if we have it.
 pub(super) fn script(who: u8, special: Special) -> Option<Script> {
     match who {
@@ -35,6 +54,9 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         1 => ken::script(special.id),
         2 => akuma::script(special.id),
         3 => charlie::script(special.id),
+        4 => chun_li::script(special.id),
+        5 => adon::script(special.id),
+        6 => sodom::script(special.id),
         _ => None,
     }
 }

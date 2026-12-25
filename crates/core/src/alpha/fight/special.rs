@@ -163,10 +163,10 @@ impl Player {
                 return Ok(());
             }
             match one.or_else {
-                Else::Skip(next) => left = next,
+                Else::Skip(next) if !one.has(style) => left = next,
                 Else::SkipInAir(next) if self.is_in_air => left = next,
-                Else::Forget => self.motions[usize::from(one.slot)].forget(),
-                Else::GoOn | Else::SkipInAir(_) => {}
+                Else::Forget if style == Style::V => self.motions[usize::from(one.slot)].forget(),
+                Else::GoOn | Else::Skip(_) | Else::Forget | Else::SkipInAir(_) => {}
             }
         }
         if let Some(answer) = self.answers_guard(input) {
@@ -295,7 +295,7 @@ impl Player {
         }
         if one.when == When::Falling {
             return (self.action == Action::Hurt(Hurt::End(self.harm.end, 2))
-                && !self.harm.was_held
+                && !self.harm.cannot_roll
                 && self.is_in_air
                 && !self.stun.is_dizzy
                 && !self.is_beaten())
