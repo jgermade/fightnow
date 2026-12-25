@@ -3,7 +3,9 @@
 use super::{
     FLOOR, Player, Random,
     hits::{GUARDED, Stun},
+    motion::{Eye, P632},
     player::{Action, Asked, Jump, SAFE_FROM_HOLDS},
+    special::weakest,
 };
 use crate::{
     DataError,
@@ -150,8 +152,12 @@ pub struct Harm {
     pub(super) is_lying: bool,
     /// They cannot recover in the air yet (`$26A`), and they have asked for it (`$27A`).
     pub(super) cannot_recover: bool,
+    /// Steps left for the moves that can only be done when they get up (`$256`).
+    pub(super) just_up: u8,
     /// They cannot roll when they fall (`$258`).
     pub(super) cannot_roll: bool,
+    /// They go away from the other one (`$253`).
+    pub(super) rolls_back: bool,
     pub(super) asks_recovery: bool,
     /// They have touched the edge while they flew (`$270`), and recovered there (`$32D`).
     pub(super) wall: u8,
@@ -194,6 +200,7 @@ impl Player {
     pub(super) fn reset(&mut self) {
         self.has_reset = true;
         self.jabs = 0;
+        self.stops_for[0] = 0;
         self.dodges = 0;
         self.combo = 0;
         self.guard.blows = 0;
@@ -211,6 +218,7 @@ impl Player {
             is_lying: self.harm.is_lying,
             safe: self.harm.safe,
             safe_from_holds: self.harm.safe_from_holds,
+            rolls_back: self.harm.rolls_back,
             ..Harm::default()
         };
     }
@@ -537,6 +545,7 @@ impl Player {
         if harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
             // The place of the dust.
             random.skip(2);
+            self.effects += 1;
         }
         let place = byte(program, SLIDES + 2 * u32::from(harm.push) + u32::from(is_guard))?;
         let lists = SLIDE_LISTS[usize::from(harm.is_counter)];
@@ -765,6 +774,8 @@ impl Player {
         const GUARD_WAIT: u8 = 0x18;
         const LESS_STUN_WAIT: u8 = 0x32;
         const EFFECTS: u8 = 8;
+        /// And these when they start to be seen.
+        const MORE_EFFECTS: u8 = 4;
         match part {
             0 | 2 => {
                 if part == 0 {
@@ -792,6 +803,7 @@ impl Player {
                     self.stun.wait = self.stun.wait.saturating_sub(LESS_STUN_WAIT);
                 }
                 random.skip(EFFECTS);
+                self.effects += MORE_EFFECTS;
                 self.show_own(program, animations::LAND)
             }
             4 => {
@@ -811,6 +823,7 @@ impl Player {
                 }
                 self.end(8);
                 random.skip(EFFECTS);
+                self.effects += MORE_EFFECTS;
                 self.land();
                 self.harm.bounces = self.harm.bounces.wrapping_add(MORE_LYING);
                 self.show_own(program, animations::LIE)
@@ -1007,17 +1020,37 @@ impl Player {
     }
 
     /// Whether they press two kicks to roll when they are about to fall (`0x29884`).
-    pub(super) fn asks_to_roll(&self) -> bool {
+    pub(super) fn asks_to_roll(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+    ) -> Result<bool, DataError> {
         const HIGH: i16 = 0x50;
         let height = self.row() - (FLOOR >> 16) as i16;
-        self.character.style != Style::X
-            && matches!(self.action, Action::Hurt(Hurt::End(_, 2)))
+        let falls = matches!(self.action, Action::Hurt(Hurt::End(_, 2)))
             && self.is_in_air
+            && !self.stun.is_dizzy
+            && !self.is_beaten();
+        if self.character.style != Style::X
+            && !self.harm.cannot_roll
             && (0..HIGH).contains(&height)
             && self.changed_buttons(4) >= 2
-            && !self.stun.is_dizzy
-            && !self.is_beaten()
-            && !self.harm.cannot_roll
+        {
+            self.harm.rolls_back = false;
+            return Ok(falls);
+        }
+        if self.character.index != SODOM {
+            return Ok(false);
+        }
+        // Another one, backwards.
+        let input = self.input();
+        let mut eye = Eye { program, random, input, style: self.character.style };
+        if !self.roll_motion.look(P632, &mut eye)? || !falls {
+            return Ok(false);
+        }
+        self.harm.rolls_back = true;
+        self.last_strength = weakest(input.moved() >> 8);
+        Ok(true)
     }
 
     /// How many of the three punches, or of the three kicks, have been pressed or released in this step.
@@ -1048,8 +1081,9 @@ impl Player {
                     BALROG => 3,
                     _ => 6,
                 } << 16;
-                self.motion.x = if self.looks_right { speed } else { -speed };
-                self.start(program, go(Roll::Start), animations::ROLL)
+                let back = self.harm.rolls_back;
+                self.motion.x = if self.looks_right != back { speed } else { -speed };
+                self.start(program, go(Roll::Start), animations::ROLL + u8::from(back))
             }
             Roll::Start => {
                 self.harm.timer -= 1;
@@ -1089,6 +1123,7 @@ impl Player {
         self.harm.was_held = false;
         self.harm.safe_from_holds = if self.harm.was_counter { 2 } else { SAFE_FROM_HOLDS };
         self.harm.was_counter = false;
+        self.harm.just_up = 2;
         self.looks_right = self.wants_right;
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)

@@ -479,7 +479,7 @@ impl Player {
         if points == 0 {
             return;
         }
-        let half = if self.character.style == Style::X { points + points / 2 } else { points } / 2;
+        let half = if self.character.style == Style::A { points } else { points + points / 2 } / 2;
         self.meter = (self.meter + (half + half / 2).max(1)).min(LARGEST);
     }
 
@@ -518,6 +518,8 @@ impl Contact {
         view: i16,
     ) -> Result<(), DataError> {
         const LINK_WAIT: u8 = 0x5A;
+        /// How many random numbers it takes.
+        const SPARK: u8 = 2;
         const GUARDED_WAITS: [u8; 2] = [0x78, 0x1E];
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
@@ -576,6 +578,7 @@ impl Contact {
             stop => stop,
         };
         [by.stop, to.stop] = [stop; 2];
+        to.effects += SPARK;
         Ok(())
     }
 

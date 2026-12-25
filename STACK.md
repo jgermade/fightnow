@@ -72,7 +72,8 @@ With `SET=sf2ceea` in the environment, those two compare *Champion Edition*, wit
 `roms/sfa3.zip`, `roms/sfa3.key` and `roms/dl-1425.bin`. See `RECORD/2026-12-25.alpha-3-characters`.
 With `steps` first, the players only move, and our own fight has to be the same after every step. With `blows`, they
 punch and kick too, until something that we do not have yet happens. With `holds`, one of them tries to hold the
-other one again and again. See `RECORD/2026-12-25.alpha-3-engine`.
+other one again and again. With `moves`, they do the motions of the special moves, with the meter full.
+See `RECORD/2026-12-25.alpha-3-engine`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 

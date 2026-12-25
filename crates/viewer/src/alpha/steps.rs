@@ -1,10 +1,14 @@
 //! Compares the fights of *Street Fighter Alpha 3* with a dump of every step.
 
 use fightnow_core::{
+    DataError,
     alpha::{
         AlphaSet,
         character::{Character, Frame, Style},
-        fight::{Buttons, Controls, Edge, Fight, Player, Random, Stick, View},
+        fight::{
+            Action, Buttons, Controls, Edge, Fight, Player, Progress, Random, Special, Stick, View,
+            Waits,
+        },
     },
     rom::Memory,
 };
@@ -13,7 +17,8 @@ use fightnow_core::{
 const RECORD: usize = 4 + 0x1400;
 const RANDOM: usize = 0xAE;
 /// How many of them can be taken before a hit in a step.
-const MOST_RANDOM: usize = 24;
+/// Why the comparison ends.
+const LOST: &str = "somebody loses";
 const PICTURES: usize = 0xB4;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
@@ -31,6 +36,16 @@ impl Seen<'_> {
 
     fn long_at(self, at: usize) -> usize {
         self.0[at..at + 4].iter().fold(0, |sum, byte| sum << 8 | usize::from(*byte))
+    }
+
+    /// How far a motion is.
+    fn motion(self, at: usize, slot: u8) -> [u8; 8] {
+        let from = match slot {
+            14 => 0x388,
+            15 => 0x320,
+            _ => 0x180 + 8 * usize::from(slot),
+        };
+        std::array::from_fn(|byte| self.byte(at + from + byte))
     }
 
     fn byte(self, at: usize) -> u8 {
@@ -61,12 +76,24 @@ impl Seen<'_> {
         Character { index: self.byte(player + 0x102), style }
     }
 
+    /// Whether a player stands, or is about to, and nothing is left of what they did before.
+    fn is_still(self, player: usize) -> bool {
+        self.word(player + 4) == 0x200
+            && self.byte(player + 6) == 0
+            && self.byte(player + 7) <= 2
+            && self.long(player + 0x10) != 0
+            && [0x5F, 0x256, 0x24E, 0x2CE, 0xB9, 0x238, 0x23C]
+                .iter()
+                .all(|at| self.byte(player + at) == 0)
+            && self.word(player + 0x50) as i16 >= 0
+    }
+
     /// What a player is doing, if we do not have it yet.
     fn missing(self, player: usize) -> Option<&'static str> {
         let [_, state, action, part] = [4, 5, 6, 7].map(|at| self.byte(player + at));
         match (state, action, part) {
             (0, 0xE | 0x10, _) => Some("a special move"),
-            _ if (self.word(player + 0x50) as i16) < 0 => Some("somebody loses"),
+            _ if (self.word(player + 0x50) as i16) < 0 => Some(LOST),
             _ => None,
         }
     }
@@ -148,6 +175,24 @@ fn values(player: &Player) -> [i32; 22] {
     ]
 }
 
+/// The special moves that start in the game, and are not the same here.
+fn starts(fight: &Fight, seen: Seen) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+        let [_, state, action, _] = [4, 5, 6, 7].map(|one| seen.byte(at + one));
+        let theirs = (state == 0 && matches!(action, 0xE | 0x10))
+            .then(|| Special { id: seen.byte(at + 0xAA), is_super: action == 0x10 });
+        let ours = match player.action {
+            Action::Special { special, .. } => Some(special),
+            _ => None,
+        };
+        if ours != theirs {
+            found.push(format!("player {} starts {ours:?}, and {theirs:?} in MAME", index + 1));
+        }
+    }
+    found
+}
+
 fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     let mut found = Vec::new();
     for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
@@ -155,6 +200,15 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
             if ours != theirs {
                 found
                     .push(format!("player {} {name}: {ours:x}, and {theirs:x} in MAME", index + 1));
+            }
+        }
+        for (slot, Progress(ours)) in player.motions() {
+            let theirs = seen.motion(at, slot);
+            if ours != theirs {
+                found.push(format!(
+                    "player {} motion {slot}: {ours:x?}, and {theirs:x?} in MAME",
+                    index + 1
+                ));
             }
         }
     }
@@ -166,7 +220,45 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     found
 }
 
-/// Plays the fight of a dump, from its first step until its end.
+/// A fight as it is when both players stand still.
+fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
+    let mut fight = Fight::new(program, PLAYERS.map(|at| seen.character(at)))?;
+    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+        let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
+        player.x = seen.long(at + 0x10);
+        player.looks_right = seen.byte(at + 0xB) & 1 != 0;
+        player.wants_right = seen.byte(at + 0x2C9) != 0;
+        player.distance = seen.word(at + 0x21C) as i16;
+        player.resume_inputs([0, 2, 4, 6].map(|back| seen.word(at + 0x370 + back)));
+        player.health = seen.word(at + 0x50) as i16;
+        player.harm.reaction = seen.byte(at + 0x55);
+        player.meter = seen.byte(at + 0x11F);
+        player.guard.size = seen.byte(at + 0x24C);
+        player.guard.used = seen.byte(at + 0x24D);
+        player.guard.speed = seen.byte(at + 0x26D);
+        player.stun.amount = seen.byte(at + 0x2CC);
+        player.stun.limit = seen.byte(at + 0x2CD);
+        for slot in 0..16 {
+            player.resume_motion(slot, Progress(seen.motion(at, slot)));
+        }
+        player.resume(seen.byte(at + 7) != 0, frame, seen.byte(at + 0x32));
+        player.resume_waits(Waits {
+            guard: seen.byte(at + 0x24B),
+            longest_guard: seen.byte(at + 0x278),
+            stun: seen.byte(at + 0x2CB),
+            safe: seen.byte(at + 0x25D),
+            safe_from_holds: seen.byte(at + 0x23F),
+            jabs: seen.byte(at + 0x2AC),
+            taunts: seen.byte(at + 0xBC),
+            stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
+        });
+    }
+    fight.view = View { x: seen.word(VIEW) as i16, y: seen.word(VIEW + 4) as i16, pictures: 0 };
+    Ok(fight)
+}
+
+/// Plays the fight of a dump, from its first step until its end. After what we do not have yet, it goes on from where
+/// both players stand still again.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
         return Err("not a dump of steps made with tools/mame/alpha_steps.lua".into());
@@ -175,76 +267,66 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut records = dump.chunks_exact(RECORD).map(Seen);
     let error = |e: fightnow_core::DataError| e.to_string();
     let Some(mut before) = records.next() else { return Err("it is empty".into()) };
-    let mut fight = Fight::new(program, PLAYERS.map(|at| before.character(at))).map_err(error)?;
-    // They were already waiting.
-    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
-        if before.word(at + 4) != 0x200 || before.byte(at + 6) != 0 {
-            return Err(format!("they are not still in picture {}", before.picture()));
-        }
-        if before.long(at + 0x10) == 0 {
-            return Ok("OK: 0 steps, as somebody is not in their place yet".into());
-        }
-        let frame = Frame::read(program, before.long(at + 0x1C) as u32).map_err(error)?;
-        player.x = before.long(at + 0x10);
-        player.distance = before.word(at + 0x21C) as i16;
-        player.keep_buttons(Buttons(before.byte(at + 0x370)));
-        player.health = before.word(at + 0x50) as i16;
-        player.harm.reaction = before.byte(at + 0x55);
-        player.meter = before.byte(at + 0x11F);
-        player.guard.used = before.byte(at + 0x24D);
-        player.stun.amount = before.byte(at + 0x2CC);
-        player.resume(before.byte(at + 7) != 0, frame, before.byte(at + 0x32));
+    let mut fight = Some(resume(program, before).map_err(error)?);
+    if !PLAYERS.iter().all(|at| before.is_still(*at)) {
+        return Ok("OK: 0 steps, as they are not in their places yet".into());
     }
-    fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16, pictures: 0 };
     let mut steps = 0;
-    let mut lucky = 0;
-    for after in records {
-        fight.random = Random(before.word(RANDOM));
-        fight.view.pictures = before.byte(PICTURES);
-        let start = fight.clone();
-        fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
-        steps += 1;
-        // Gen has two styles, each one with a number of its own.
-        let changes = PLAYERS.iter().any(|at| before.byte(at + 0x102) != after.byte(at + 0x102));
-        let missing = PLAYERS.iter().find_map(|at| after.missing(*at));
-        if let Some(what) = missing.or(changes.then_some("a change of style")) {
-            return Ok(format!("OK: {steps} steps, until {what}{}", others(lucky)));
-        }
-        // The game also takes random numbers when it looks for a special move, which we do not do yet.
-        if !differences(&fight, after).is_empty() {
-            let mut other = start;
-            for _ in 0..MOST_RANDOM {
-                other.random.roll();
-                let mut other = other.clone();
-                other.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
-                if differences(&other, after).is_empty() {
-                    fight = other;
-                    lucky += 1;
-                    break;
-                }
+    let mut missed = [0; 2];
+    for (record, after) in records.enumerate() {
+        let what = |after: Seen| PLAYERS.iter().find_map(|at| after.missing(*at));
+        let Some(now) = &mut fight else {
+            if what(after) == Some(LOST) {
+                return Ok(format!("OK: {steps} steps, until {LOST}{}", specials(missed)));
             }
-        }
-        let found = differences(&fight, after);
-        if PLAYERS.iter().enumerate().any(|(index, at)| after.is_stopped_move(*at, index, &found)) {
-            return Ok(format!(
-                "OK: {steps} steps, until a special move that a hit stops{}",
-                others(lucky)
-            ));
-        }
-        if !found.is_empty() {
-            let [a, b] = PLAYERS.map(|at| before.byte(at + CONTROLS));
-            return Err(format!(
-                "step {steps}, in picture {} (sticks {a:x} and {b:x}):\n  {}",
-                before.picture(),
-                found.join("\n  ")
-            ));
+            if PLAYERS.iter().all(|at| after.is_still(*at)) {
+                fight = Some(resume(program, after).map_err(error)?);
+            }
+            before = after;
+            continue;
+        };
+        now.random = Random(before.word(RANDOM));
+        now.view.pictures = before.byte(PICTURES);
+        now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+        steps += 1;
+        let picture = after.picture();
+        if let Some(what) = what(after) {
+            let wrong = starts(now, after);
+            if !wrong.is_empty() {
+                return Err(format!(
+                    "step {}, in picture {picture}: {}",
+                    record + 1,
+                    wrong.join("; ")
+                ));
+            }
+            if what == LOST {
+                return Ok(format!("OK: {steps} steps, until {what}{}", specials(missed)));
+            }
+            missed[0] += 1;
+            fight = None;
+        } else {
+            let found = differences(now, after);
+            if PLAYERS.iter().enumerate().any(|(one, at)| after.is_stopped_move(*at, one, &found)) {
+                missed[1] += 1;
+                fight = None;
+            } else if !found.is_empty() {
+                let [a, b] = PLAYERS.map(|at| before.byte(at + CONTROLS));
+                return Err(format!(
+                    "step {}, in picture {picture} (sticks {a:x} and {b:x}):\n  {}",
+                    record + 1,
+                    found.join("\n  ")
+                ));
+            }
         }
         before = after;
     }
-    Ok(format!("OK: {steps} steps{}", others(lucky)))
+    Ok(format!("OK: {steps} steps{}", specials(missed)))
 }
 
-/// In how many steps the random numbers had to be others.
-fn others(steps: usize) -> String {
-    if steps == 0 { String::new() } else { format!(" ({steps} with other random numbers)") }
+/// How many special moves have been skipped.
+fn specials([started, stopped]: [usize; 2]) -> String {
+    match started + stopped {
+        0 => String::new(),
+        _ => format!(" ({started} special moves, and {stopped} that a hit stopped)"),
+    }
 }

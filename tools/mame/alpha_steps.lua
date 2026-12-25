@@ -22,6 +22,8 @@ local WAYS = { "Left", "Right", "Up", "Down" }
 
 -- With FN_BLOWS, they punch and kick too. With FN_HOLDS, one of them tries to hold the other one again and again.
 local holds = (os.getenv("FN_HOLDS") or "") ~= ""
+-- With FN_MOVES, they do the motions of the special moves, with the meter full.
+local moves = (os.getenv("FN_MOVES") or "") ~= ""
 local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
@@ -35,6 +37,59 @@ end
 local frame = 0
 local function press(name, from)
   if frame == from then fields[name]:set_value(1) elseif frame == from + 6 then fields[name]:set_value(0) end
+end
+
+-- The motions, as in a keypad for who looks to the right. 0 is no button, P a punch, K a kick, A all of the punches, L all
+-- of the kicks, B a punch and a kick, S the start button, and ! a longer time.
+local MOTIONS = {
+  "236P", "236K", "214P", "214K", "623P", "623K", "421P", "421K", "632P", "412P", "412K", "1236P", "1239P", "2369P",
+  "2369K", "41236P", "41236K", "63214P", "63214K", "623A", "421A", "623L", "421L", "23623P", "23623K", "23623P",
+  "23623K", "21421P", "21421K", "236236P", "214214P", "632143214P", "632143214K", "412361236P", "236S", "214S",
+  "236236S", "214214S", "8624P", "8624K", "86248624P", "4268P", "4268K", "2!8P", "2!8K", "4!6P", "4!6K", "4!3P",
+  "4!3K", "1!6K", "1!646P", "1!646K", "1!319K", "656P", "5A", "5L", "PPPPPP", "KKKKKK", "5S", "5B", "4!4A5", "4!4L5",
+  "28", "6B",
+}
+local STICKS = {
+  ["1"] = { -1, -1 }, ["2"] = { 0, -1 }, ["3"] = { 1, -1 }, ["4"] = { -1, 0 }, ["5"] = { 0, 0 }, ["6"] = { 1, 0 },
+  ["7"] = { -1, 1 }, ["8"] = { 0, 1 }, ["9"] = { 1, 1 },
+}
+local doing = { {}, {} }
+local function move(player)
+  local now = doing[player]
+  local address = PLAYERS[player]
+  if not now.motion or now.at > #now.motion then
+    -- Sometimes in the air, sometimes after a usual blow, and more often one that has been chosen for the whole fight.
+    local motion = MOTIONS[math.random(#MOTIONS)]
+    local before = ({ "", "", "", "", "9555", "9!", "8!", "7!", "K", "2P", "5!", "6!" })[math.random(12)]
+    now.motion, now.at, now.left, now.stick, now.held = before .. motion, 0, 0, { 0, 0 }, {}
+  end
+  now.left = now.left - 1
+  if now.left <= 0 then
+    now.at = now.at + 1
+    local what = now.motion:sub(now.at, now.at)
+    now.left, now.held = math.random(1, 4), {}
+    if STICKS[what] then
+      now.stick = STICKS[what]
+    elseif what == "!" then
+      now.left = 66
+    elseif what ~= "" then
+      now.left = 3
+      local one = math.random(3)
+      local all = {
+        P = { one }, K = { 3 + one }, A = { 1, 2, 3 }, L = { 4, 5, 6 }, B = { one, 3 + one }, S = { 7 },
+      }
+      for _, button in ipairs(all[what]) do now.held[button] = true end
+    end
+  end
+  local x, y = table.unpack(now.stick)
+  if memory:read_u8(address + 0x2C9) == 0 then x = -x end
+  local side = "P" .. player .. " "
+  fields[side .. "Left"]:set_value(x < 0 and 1 or 0)
+  fields[side .. "Right"]:set_value(x > 0 and 1 or 0)
+  fields[side .. "Up"]:set_value(y > 0 and 1 or 0)
+  fields[side .. "Down"]:set_value(y < 0 and 1 or 0)
+  for button = 1, 6 do fields[side .. "Button " .. button]:set_value(now.held[button] and 1 or 0) end
+  fields[player == 1 and "1 Player Start" or "2 Players Start"]:set_value(now.held[7] and 1 or 0)
 end
 
 -- What the one who holds is going to try, and how the other one answers.
@@ -98,6 +153,16 @@ subscription = emu.add_machine_frame_notifier(function()
   for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
   press("1 Player Start", 1400)
   press("2 Players Start", 1400)
+  if moves and frame > FIGHTING then
+    -- The other one only moves in some of the fights.
+    move(1)
+    for _, address in ipairs(PLAYERS) do
+      -- While they do one, which is not compared, as this changes the memory.
+      if memory:read_u32(address + 4) & 0x00FFFF00 == 0x000E00 then memory:write_u16(address + 0x11E, 0x90) end
+    end
+    if tonumber(os.getenv("FN_SEED")) % 2 == 0 then move(2) end
+    return
+  end
   if holds and frame > FIGHTING then
     for player, pressed in ipairs(hold()) do
       for _, name in ipairs({ "Left", "Right", "Up", "Down" }) do
@@ -114,6 +179,7 @@ subscription = emu.add_machine_frame_notifier(function()
     if frame > CHOOSING and frame < FIGHTING then
       memory:write_u8(address + CHARACTER, who[player])
       memory:write_u8(address + STYLE, styles[player])
+      if moves then memory:write_u16(address + 0x11E, 0x90) end
     end
     if frame > CHOOSING and frame <= CHOSEN then
       fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)

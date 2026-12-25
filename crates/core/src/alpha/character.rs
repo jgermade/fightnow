@@ -345,6 +345,20 @@ impl Character {
         Strike::read(program, start + Strike::BYTES * u32::from(index))
     }
 
+    /// For how many steps one of the usual blows can be stopped by a special move, and by one that needs the meter
+    /// (`0x2A718`).
+    pub(super) fn stops_for(self, program: &Memory, index: u8) -> Result<[u8; 2], DataError> {
+        const LISTS: u32 = 0xD_CB12;
+        let lists = self.entry(program, LISTS)?;
+        let row = match self.style {
+            Style::X => 0,
+            Style::A => 1,
+            Style::V => 2,
+        };
+        let at = lists + u32::from(word(program, lists + 2 * row)?) + 2 * u32::from(index);
+        Ok([byte(program, at)?, byte(program, at + 1)?])
+    }
+
     /// Where one of the lists of animations is.
     pub(super) fn list(self, program: &Memory, list: List) -> Result<u32, DataError> {
         let lists = self.entry(program, ANIMATIONS)? + 16 * self.style as u32;

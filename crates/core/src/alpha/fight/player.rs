@@ -6,7 +6,9 @@ use super::{
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
     hurt::{Harm, Hurt, Roll},
+    motion::Progress,
     own::{self, InAir, Own},
+    special::{SLOTS, Special},
 };
 use crate::{
     DataError,
@@ -72,6 +74,13 @@ pub enum Action {
         is_kick: bool,
         /// How they were.
         from: From,
+        /// How much they have done.
+        part: u8,
+    },
+    /// A move that needs a motion or some buttons at once.
+    Special {
+        /// Which one.
+        special: Special,
         /// How much they have done.
         part: u8,
     },
@@ -150,6 +159,7 @@ impl Action {
                 [0xC, if is_low { 4 } else { 0 } + if is_over { 2 } else { 0 }]
             }
             Self::Throw { part, .. } => [0, part],
+            Self::Special { special, part } => [if special.is_super { 0x10 } else { 0xE }, part],
             Self::Held { is_ready } => [0, if is_ready { 2 } else { 0 }],
             Self::Dodge { is_going, .. } => [0xC, if is_going { 0xC } else { 0xA }],
         }
@@ -190,6 +200,7 @@ mod animations {
 const METER: u8 = 0x90;
 const GUY: u8 = 7;
 const CODY: u8 = 27;
+const MIKA: u8 = 26;
 /// *M. Bison*, who floats.
 const BISON: u8 = 10;
 /// Who can jump from the edges: *Chun-Li*, *Guy* and *Vega* (`0x2B6AC`).
@@ -231,6 +242,20 @@ impl Animation {
         }
         Ok(())
     }
+}
+
+/// Steps left for some things that are not seen.
+#[derive(Debug, Clone, Copy)]
+#[expect(missing_docs, reason = "they are the fields of a player, where they are explained")]
+pub struct Waits {
+    pub guard: u8,
+    pub longest_guard: u8,
+    pub stun: u8,
+    pub safe: u8,
+    pub safe_from_holds: u8,
+    pub jabs: u8,
+    pub taunts: u8,
+    pub stops_for: [u8; 2],
 }
 
 /// A player.
@@ -290,6 +315,26 @@ pub struct Player {
     pub(super) jabs: u8,
     /// What was not pressed before the last step (`$378`).
     pub(super) pressed: u16,
+    /// The stick as it is: right, left, down and up.
+    pub(super) raw: u16,
+    /// The controls, where back is away from the other one (`$37C`).
+    pub(super) held: u16,
+    /// How far the motion of the roll of *Sodom* is (`$320`).
+    pub(super) roll_motion: Progress,
+    /// How far the motions of the special moves are (`$180`).
+    pub(super) motions: [Progress; SLOTS],
+    /// For how many steps the blow that has just started can be stopped by a special move, and by one that needs the
+    /// meter (`$23E` and `$293`).
+    pub(super) stops_for: [u8; 2],
+    /// How many projectiles of theirs there are (`$238`).
+    pub(super) shots: u8,
+    /// How many times they can still provoke the other one in this round (`$BC`).
+    pub(super) taunts: u8,
+    /// How many random numbers the things that have just started around them take, once both players have done
+    /// their step.
+    pub(super) effects: u8,
+    /// How many times *Gen* has to change to his other character, when he can (`$283`).
+    pub(super) stances: u8,
     /// The strength of the last blow that they started (`$82`).
     pub(super) last_strength: u8,
     /// What they are doing with the other one.
@@ -364,6 +409,15 @@ impl Default for Player {
             has_come_near: false,
             goes_through: false,
             is_upside_down: false,
+            raw: 0,
+            held: 0,
+            roll_motion: Progress::default(),
+            motions: [Progress::default(); SLOTS],
+            stops_for: [0; 2],
+            shots: 0,
+            taunts: 0,
+            stances: 0,
+            effects: 0,
             dodges: 0,
             last_hit: 0,
             inputs: [0; 4],
@@ -397,6 +451,7 @@ impl Player {
                 wait: 0,
             },
             guard: Guard::new(character.guard_size(program)?),
+            taunts: u8::from(character.style != Style::X),
             ..Self::default()
         })
     }
@@ -438,16 +493,29 @@ impl Player {
     pub(super) fn read(&mut self, controls: Controls) {
         let stick = controls.stick;
         self.inputs.rotate_right(1);
-        self.inputs[0] = u16::from(controls.buttons.0) << 8
-            | u16::from(stick.right)
+        self.raw = u16::from(stick.right)
             | u16::from(stick.left) << 1
             | u16::from(stick.down) << 2
             | u16::from(stick.up) << 3;
+        self.held = u16::from(controls.buttons.0) << 8 | self.raw;
+        self.inputs[0] = self.held;
     }
 
-    /// They already had these buttons.
-    pub fn keep_buttons(&mut self, buttons: Buttons) {
-        self.inputs[0] = u16::from(buttons.0) << 8;
+    /// Puts the controls of the last steps, the newest first. It is for comparisons, as the next ones.
+    pub fn resume_inputs(&mut self, inputs: [u16; 4]) {
+        self.inputs = inputs;
+    }
+
+    /// Puts what is left of some things.
+    pub fn resume_waits(&mut self, waits: Waits) {
+        self.guard.wait = waits.guard;
+        self.guard.longest_wait = waits.longest_guard;
+        self.stun.wait = waits.stun;
+        self.harm.safe = waits.safe;
+        self.harm.safe_from_holds = waits.safe_from_holds;
+        self.jabs = waits.jabs;
+        self.taunts = waits.taunts;
+        self.stops_for = waits.stops_for;
     }
 
     /// Goes on for a step (`0x27B3E`).
@@ -459,10 +527,13 @@ impl Player {
         view: &View,
         random: &mut Random,
     ) -> Result<(), DataError> {
+        // The game does it again if there is another step with the same controls.
+        let swap = |word: u16| word & !3 | word >> 1 & 1 | (word & 1) << 1;
         if self.looks_right || self.is_upside_down {
-            // The game does it again if there is another step with the same controls.
-            let sides = self.inputs[0] & 3;
-            self.inputs[0] = self.inputs[0] & !3 | sides >> 1 | (sides & 1) << 1;
+            self.inputs[0] = swap(self.inputs[0]);
+        }
+        if self.wants_right {
+            self.held = swap(self.held);
         }
         let [now, before, ..] = self.inputs;
         self.pressed = now & !before;
@@ -477,7 +548,8 @@ impl Player {
         self.edge_before = self.edge;
         self.was_in_air = self.is_in_air;
         [self.has_reset, self.has_landed] = [false; 2];
-        if self.asks_to_roll() {
+        self.look_for_specials(program, random)?;
+        if self.asks_to_roll(program, random)? {
             self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
         }
         self.pass_time(program)?;
@@ -535,7 +607,7 @@ impl Player {
             }
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
-            Action::Throw { .. } | Action::Held { .. } => {}
+            Action::Special { .. } | Action::Throw { .. } | Action::Held { .. } => {}
         }
         self.stay_inside(view);
         Ok(())
@@ -545,6 +617,7 @@ impl Player {
     fn pass_time(&mut self, program: &Memory) -> Result<(), DataError> {
         self.harm.safe = self.harm.safe.saturating_sub(1);
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);
+        self.harm.just_up = self.harm.just_up.saturating_sub(1);
         if self.stop == 0 && self.guard.broken != 0 {
             self.guard.broken = (self.guard.broken - 1).saturating_sub(self.mashes());
         }
@@ -568,6 +641,9 @@ impl Player {
         index: u8,
     ) -> Result<(), DataError> {
         let frame = self.character.first_frame(program, list, index)?;
+        if list == List::Fourth {
+            self.stops_for = self.character.stops_for(program, index)?;
+        }
         self.animation = Animation::new(frame);
         Ok(())
     }
@@ -589,6 +665,7 @@ impl Player {
     }
 
     pub(super) fn start_standing(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.change_stance();
         self.reset();
         self.is_low = false;
         self.looks_right = self.wants_right;
@@ -599,6 +676,7 @@ impl Player {
     }
 
     pub(super) fn start_crouch(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.change_stance();
         self.reset();
         self.is_low = true;
         self.looks_right = self.wants_right;
@@ -862,6 +940,7 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
+        self.change_stance();
         self.land();
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
@@ -946,6 +1025,10 @@ impl Player {
         }
         self.links = self.links.saturating_sub(1);
         self.gain(blow.strength);
+        if self.character.index == MIKA && blow.is_low && blow.is_kick {
+            // The game does it twice for these.
+            self.gain(blow.strength);
+        }
         if self.character.index == CODY && blow.number() == 0 && !blow.is_low {
             // One of each five of these that follow each other is another one.
             const EVERY: u8 = 5;
@@ -1019,6 +1102,7 @@ impl Player {
             return self.start_attack(program, asked, blow);
         }
         self.links = self.links.saturating_sub(1);
+        self.stops_for = self.stops_for.map(|steps| steps.saturating_sub(1));
         self.is_low = own.map_or(blow.is_low, |own| own.is_low(blow, part));
         match own {
             None => self.go_on_as_usual(program, asked, blow),

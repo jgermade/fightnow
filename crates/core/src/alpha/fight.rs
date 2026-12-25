@@ -7,16 +7,21 @@ mod blows;
 mod hits;
 mod hold;
 mod hurt;
+mod looks;
+mod motion;
 mod own;
 mod player;
+mod special;
 mod view;
 
 pub use blows::{Blow, Buttons};
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
 pub use hold::From;
 pub use hurt::{End, Harm, Hurt, Roll};
+pub use motion::Progress;
 pub use own::Own;
-pub use player::{Action, Animation, Controls, Jump, Player};
+pub use player::{Action, Animation, Controls, Jump, Player, Waits};
+pub use special::Special;
 pub use view::View;
 
 use super::character::Character;
@@ -87,6 +92,9 @@ impl Fight {
                 }
                 self.step_one(program, controls, 1 - index)?;
             }
+        }
+        for player in &mut self.players {
+            self.random.skip(core::mem::take(&mut player.effects));
         }
         self.measure(program)?;
         self.forget_hits();
@@ -676,6 +684,30 @@ mod tests {
         let [first, second] = &fight.players;
         assert!(first.health < HEALTH && second.health < HEALTH);
         assert!(first.harm.is_counter && second.harm.is_counter);
+    }
+
+    #[test]
+    fn a_motion_starts_a_special_move() {
+        /// Down, down and forward, forward with a punch.
+        const LIST: usize = 0x2_E104;
+        let memory = program_with_blows();
+        let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
+        for (at, word) in [4_u16, 6, 0x12, 0x700].into_iter().enumerate() {
+            data[LIST + 2 * at..][..2].copy_from_slice(&word.to_be_bytes());
+        }
+        data[0x2_DE9C..0x2_DEFC].fill(10);
+        let program = Memory::plain(data);
+        let mut fight = start(&program);
+        let down = Stick { down: true, ..NONE };
+        let punch = Controls { stick: RIGHT, buttons: Buttons(Buttons::WEAK_PUNCH) };
+        for stick in [down, Stick { right: true, ..down }, RIGHT] {
+            let controls = Controls { stick, ..Controls::default() };
+            fight.step(&program, [controls, Controls::default()]).unwrap();
+        }
+        fight.step(&program, [punch, Controls::default()]).unwrap();
+        let special = Special { id: 2, is_super: false };
+        assert_eq!(fight.players[0].action, Action::Special { special, part: 0 });
+        assert_eq!(fight.players[0].last_strength, 0);
     }
 
     #[test]

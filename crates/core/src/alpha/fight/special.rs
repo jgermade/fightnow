@@ -1,0 +1,338 @@
+//! When the special moves start (`0x2B148`), and what they need for that.
+
+use super::{
+    FLOOR, GUARDED, Hurt, Jump, Random,
+    looks::{Else, Look, Place, Shots, Strength, looks},
+    motion::{Eye, Input, Progress},
+    player::{Action, Player},
+};
+use crate::{
+    DataError,
+    alpha::character::{Style, Way},
+    rom::Memory,
+};
+
+/// What else a special move needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum When {
+    /// Nothing.
+    Always,
+    /// It needs something that is not done yet, such as somebody else at their side.
+    Never,
+    /// In the air, these rows from the floor at least.
+    AirHigh(i16),
+    /// In the air, not with style X.
+    AirNotX,
+    /// In the air, only once until they land, and not with style X.
+    OnceInAir,
+    /// Coming down, and at most these rows from the floor.
+    FallsLow(i16),
+    /// In the air, if they are not coming down yet.
+    Rises,
+    /// In the air, in a jump forward, and high enough.
+    JumpsForward,
+    /// Without the stick back.
+    NotBack,
+    /// Thrown up by a blow.
+    Falling,
+    /// When they have just been able to do things again, after a blow.
+    GettingUp,
+    /// The same, but only with style X.
+    GettingUpIfX,
+    /// It can stop any blow, and does not mind the level of the meter that the others need.
+    Demon,
+    /// It is another one with a kick.
+    OrKick(u8),
+    /// *Gen* changes from this character to the other one. If it cannot be now, it is after what they are doing.
+    OtherStance(u8),
+    /// With style V it needs all of the meter, and starts later.
+    WholeIfV,
+}
+
+/// The number of what starts, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Special {
+    /// Its number, which is another thing for each character (`$AA`).
+    pub id: u8,
+    /// Whether it is one of those that need the meter.
+    pub is_super: bool,
+}
+
+/// What the moves of each style need from the meter. The style A has three levels.
+const LEVEL: u8 = 0x30;
+/// With style V, half of it.
+const HALF: u8 = 0x48;
+/// With style X, all of it.
+const WHOLE: u8 = 0x90;
+
+/// How many motions can be in progress.
+pub(super) const SLOTS: usize = 15;
+
+impl Player {
+    /// What they do with the controls, for the motions.
+    pub(super) fn input(&self) -> Input {
+        let [now, before, ..] = self.inputs;
+        Input {
+            held: self.held,
+            held_by_look: now,
+            pressed: self.pressed,
+            released: before & !now,
+            raw: self.raw,
+        }
+    }
+
+    /// The progress of the motions that they look for, with the place of each one. It is for comparisons.
+    pub fn motions(&self) -> impl Iterator<Item = (u8, Progress)> {
+        let roll = (SLOTS as u8, self.roll_motion);
+        let all = looks(self.character.index).iter().filter(|one| one.motion.has_progress());
+        all.map(|one| (one.slot, self.motions[usize::from(one.slot)])).chain([roll])
+    }
+
+    /// Puts the progress of a motion. The last one is that of the roll of *Sodom*. It is for comparisons.
+    pub fn resume_motion(&mut self, slot: u8, progress: Progress) {
+        if usize::from(slot) == SLOTS {
+            self.roll_motion = progress;
+            return;
+        }
+        self.motions[usize::from(slot)] = progress;
+    }
+
+    /// Goes on with the motions, and starts the first special move that is complete.
+    pub(super) fn look_for_specials(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        let input = self.input();
+        let style = self.character.style;
+        if style == Style::V && self.asks_for_shadows(input) && self.can_start_shadows() {
+            self.start_special(super::looks::shadows(self.character.index), 0, true);
+            return Ok(());
+        }
+        let mut eye = Eye { program, random, input, style };
+        let mut left = 0;
+        for one in looks(self.character.index) {
+            if left > 0 {
+                left -= 1;
+                continue;
+            }
+            if !one.is_looked_for(style) {
+                continue;
+            }
+            let mut progress = self.motions[usize::from(one.slot)];
+            if one.is_by_look {
+                progress.by_look();
+            }
+            let is_done = if one.motion.has_progress() {
+                let is_done = progress.look(one.motion, &mut eye)?;
+                self.motions[usize::from(one.slot)] = progress;
+                is_done
+            } else {
+                Progress::default().look(one.motion, &mut eye)?
+            };
+            if !is_done {
+                continue;
+            }
+            if let When::OtherStance(who) = one.when {
+                // With a change that waits, the other buttons ask for another one.
+                if (self.character.index == who) != (self.stances & 1 == 0) {
+                    continue;
+                }
+                if self.can_do(one, input).is_none() {
+                    self.stances = self.stances.wrapping_add(1);
+                    continue;
+                }
+            }
+            if let Some(id) = self.can_do(one, input) {
+                let part =
+                    if one.when == When::WholeIfV && style == Style::V { 4 } else { one.part };
+                self.strength(one, input);
+                self.start_special(id, part, one.is_super);
+                return Ok(());
+            }
+            match one.or_else {
+                Else::Skip(next) => left = next,
+                Else::SkipInAir(next) if self.is_in_air => left = next,
+                Else::Forget => self.motions[usize::from(one.slot)].forget(),
+                Else::GoOn | Else::SkipInAir(_) => {}
+            }
+        }
+        if let Some((id, part)) = self.answers_guard(input) {
+            self.start_special(id, part, false);
+        } else if self.taunts != 0 && input.pressed & TAUNT != 0 && self.can_start(false, false) {
+            self.start_special(super::looks::taunt(self.character.index), 0, false);
+        }
+        Ok(())
+    }
+
+    fn start_special(&mut self, id: u8, part: u8, is_super: bool) {
+        self.looks_right = self.wants_right;
+        self.action = Action::Special { special: Special { id, is_super }, part };
+    }
+
+    /// The change of *Gen* that was waiting (`0x2B828`).
+    pub(super) fn change_stance(&mut self) {
+        if self.stances & 1 != 0 {
+            self.character.index ^= STANCES;
+        }
+        self.stances = 0;
+    }
+
+    /// A punch and a kick of the same strength (`0x2E096`).
+    fn asks_for_shadows(&self, input: Input) -> bool {
+        self.meter >= HALF && matches!(input.moved() >> 8 & 0x77, 0x11 | 0x22 | 0x44)
+    }
+
+    fn can_start_shadows(&self) -> bool {
+        // They cannot stop a blow.
+        !matches!(self.action, Action::Attack { .. })
+            && (self.is_in_air && self.can_start_in_air() || self.can_start(true, false))
+    }
+
+    /// Whether a special move can start on the floor (`0x2ED00` and `0x2ECD8`).
+    fn can_start(&self, is_super: bool, is_demon: bool) -> bool {
+        if is_super && !is_demon {
+            let level = match self.character.style {
+                Style::A => LEVEL,
+                Style::X => WHOLE,
+                Style::V => HALF,
+            };
+            if self.meter < level {
+                return false;
+            }
+        }
+        if self.action == Action::Hurt(Hurt::Recover) {
+            return true;
+        }
+        if self.is_in_air || self.stun.is_dizzy || self.is_beaten() {
+            return false;
+        }
+        match self.action {
+            Action::Attack { .. } => {
+                is_demon || self.stops_for[0] != 0 || is_super && self.stops_for[1] != 0
+            }
+            Action::Special { .. }
+            | Action::Hurt(_)
+            | Action::Throw { .. }
+            | Action::Held { .. } => false,
+            _ => true,
+        }
+    }
+
+    /// The same, in the air (`0x2ED28`).
+    fn can_start_in_air(&self) -> bool {
+        !self.stun.is_dizzy && matches!(self.action, Action::Jump(jump) if jump != Jump::Attack)
+    }
+
+    /// The number of a special move, if it can start.
+    fn can_do(&self, one: &Look, input: Input) -> Option<u8> {
+        let style = self.character.style;
+        if !one.has(style) || one.who.is_some_and(|who| who != self.character.index) {
+            return None;
+        }
+        let other = one.other.filter(|(with, _)| *with == style).map(|(_, id)| id);
+        let mut id = other.unwrap_or(one.id);
+        if one.is_whole && self.meter < WHOLE
+            || one.is_alone && self.stops_for[0] != 0
+            || one.shots != Shots::Any && self.shots != 0 && other.is_none()
+        {
+            return None;
+        }
+        if one.when == When::Falling {
+            return (self.action == Action::Hurt(Hurt::End(self.harm.end, 2))
+                && !self.harm.was_held
+                && self.is_in_air
+                && !self.stun.is_dizzy
+                && !self.is_beaten())
+            .then_some(id);
+        }
+        let up = self.row().wrapping_sub((FLOOR >> 16) as i16);
+        let falls = self.motion.y < 0;
+        let is_x = style == Style::X;
+        let can = match one.when {
+            When::Always | When::Demon | When::OrKick(_) => true,
+            When::Never | When::Falling => false,
+            When::AirHigh(rows) => !self.is_in_air || up >= rows,
+            When::AirNotX | When::OnceInAir => !self.is_in_air || !is_x,
+            When::FallsLow(rows) => falls && up <= rows,
+            When::Rises => !self.is_in_air || !falls,
+            When::JumpsForward => {
+                let high = if falls { 0x58 } else { 0x40 };
+                !self.is_in_air || self.way == Way::Forward && up > high
+            }
+            When::OtherStance(_) => !matches!(self.action, Action::Attack { .. }),
+            When::NotBack => input.held_by_look & BACK == 0,
+            When::GettingUp => self.harm.just_up != 0,
+            When::GettingUpIfX => !is_x || self.harm.just_up != 0,
+            When::WholeIfV => style != Style::V || self.meter >= WHOLE,
+        };
+        if !can {
+            return None;
+        }
+        if let (When::OrKick(kick), true) = (one.when, input.moved() & 0x700 == 0) {
+            id = kick;
+        }
+        match one.place {
+            Place::Both(in_air) if self.is_in_air => self.can_start_in_air().then_some(in_air),
+            Place::Air => (self.is_in_air && self.can_start_in_air()).then_some(id),
+            _ => self.can_start(one.is_super, one.when == When::Demon).then_some(id),
+        }
+    }
+
+    /// Which strength it has, from the buttons (`0x2F728`, `0x2F74C`, `0x2F4BC` and `0x2F4DC`).
+    fn strength(&mut self, one: &Look, input: Input) {
+        let buttons = input.moved() >> 8;
+        let buttons = match one.strength {
+            Strength::Same => return,
+            Strength::Punch => buttons & 7,
+            Strength::Kick => buttons >> 4 & 7,
+        };
+        self.last_strength = if one.is_super {
+            match buttons {
+                _ if self.character.style == Style::X => 4,
+                buttons if buttons & 4 != 0 && self.meter == WHOLE => 4,
+                buttons if buttons & 6 != 0 && self.meter >= 2 * LEVEL => 2,
+                _ => 0,
+            }
+        } else {
+            weakest(buttons)
+        };
+    }
+
+    /// A blow right after guarding, with a level of the meter (`0x2EDF8`).
+    fn answers_guard(&self, input: Input) -> Option<(u8, u8)> {
+        const FORWARD: u16 = 2;
+        /// How many can be done.
+        const MOST: u8 = 8;
+        let level = match self.character.style {
+            Style::A => LEVEL,
+            Style::V => HALF,
+            Style::X => return None,
+        };
+        let moved = input.moved();
+        let is_asked = moved >> 12 & moved >> 8 & 7 != 0 && input.held & FORWARD != 0;
+        (is_asked
+            && self.meter >= level
+            && self.guard.broken == 0
+            && matches!(self.action, Action::Hurt(_))
+            && self.harm.reaction == GUARDED
+            && !self.is_in_air
+            && self.guard.blows < MOST)
+            .then(|| super::looks::answer(self.character.index, self.character.style))
+    }
+}
+
+/// The strength of some punches or kicks, which is that of the weakest one.
+pub(super) fn weakest(buttons: u16) -> u8 {
+    match buttons {
+        buttons if buttons & 1 != 0 => 0,
+        buttons if buttons & 2 != 0 => 2,
+        _ => 4,
+    }
+}
+
+/// What changes in the number of *Gen*, who is 17 or 19.
+const STANCES: u8 = 2;
+const BACK: u16 = 1;
+/// The button that only provokes the other one.
+const TAUNT: u16 = 0x8000;

@@ -201,6 +201,7 @@ although the file is called `ssf2.zip`.
   - [x] Hits, damage, guarding and falls.
   - [x] The blows that only some characters have.
   - [x] Throws.
+  - [x] The motions of the special moves, and when each one can start.
   - [ ] Meters, special moves and what is particular of each style.
 - [ ] Its characters, stages and screens.
 
