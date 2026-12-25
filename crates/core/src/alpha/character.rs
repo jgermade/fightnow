@@ -1,5 +1,6 @@
 //! What the ROM says of each character: animations, boxes and colors.
 
+use super::fight::Strike;
 use crate::{
     DataError,
     palette::{Rgb, decode_color},
@@ -26,6 +27,13 @@ const COLORS_BYTES: u32 = 5 * 32;
 const HALF_WIDTHS: u32 = 0xD_CAD2;
 const WALKS: u32 = 0xD_D492;
 const JUMPS_START: u32 = 0xD_D792;
+/// See [`Character::stun_limit`] and [`Character::guard_size`].
+const STUN_LIMITS: u32 = 0xD_F912;
+const GUARD_SIZES: u32 = 0xD_F932;
+
+pub(super) fn byte(program: &Memory, address: u32) -> Result<u8, DataError> {
+    program.u8(address).ok_or(DataError { address })
+}
 
 pub(super) fn word(program: &Memory, address: u32) -> Result<u16, DataError> {
     program.u16(address).ok_or(DataError { address })
@@ -129,6 +137,8 @@ pub struct Frame {
     pub action: u8,
     /// How far over its feet it touches the floor, when it comes down.
     pub rise: u8,
+    /// Whether somebody can guard with it, and how: see [`Strike`].
+    pub guard: u8,
 }
 
 /// Bytes of a [`Frame`].
@@ -139,8 +149,8 @@ const ENDS: u8 = 0x40;
 impl Frame {
     /// Reads the one that is at an address.
     pub fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
-        let bytes: [u8; 12] = program.bytes(address).ok_or(DataError { address })?;
-        let [steps, flags, stride, mark, a, b, c, d, boxes, attack, action, rise] = bytes;
+        let bytes: [u8; 14] = program.bytes(address).ok_or(DataError { address })?;
+        let [steps, flags, stride, mark, a, b, c, d, boxes, attack, action, rise, _, guard] = bytes;
         let sprite = u32::from_be_bytes([a, b, c, d]);
         Ok(Self {
             address,
@@ -153,6 +163,7 @@ impl Frame {
             attack,
             action,
             rise,
+            guard,
         })
     }
 
@@ -182,7 +193,7 @@ pub struct Area {
 }
 
 impl Area {
-    fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
+    pub(super) fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
         let [x, y] = [address, address + 2].map(|at| word(program, at));
         let [width, height] = [address + 4, address + 6].map(|at| word(program, at));
         Ok(Self { x: x? as i16, y: y? as i16, width: width?, height: height? })
@@ -294,7 +305,7 @@ impl Character {
 
     /// The boxes of a frame.
     pub fn boxes(self, program: &Memory, frame: &Frame) -> Result<Boxes, DataError> {
-        let lists = long(program, self.entry(program, BOXES)? + 4 * self.style as u32)?;
+        let lists = self.box_lists(program)?;
         // Zero means that there is none.
         let area = |list: u32, index: u8, bytes: u32| {
             let start = lists + u32::from(word(program, lists + 2 * list)?);
@@ -306,8 +317,38 @@ impl Character {
         Ok(Boxes {
             weak: [area(0, head, 8)?, area(1, body, 8)?, area(2, legs, 8)?],
             push: area(3, push, 8)?,
-            attack: area(4, frame.attack, 0x20)?,
+            attack: area(4, frame.attack, Strike::BYTES)?,
         })
+    }
+
+    fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
+        long(program, self.entry(program, BOXES)? + 4 * self.style as u32)
+    }
+
+    /// The attack of a frame.
+    pub fn strike(self, program: &Memory, frame: &Frame) -> Result<Option<Strike>, DataError> {
+        if frame.attack == 0 {
+            return Ok(None);
+        }
+        let lists = self.box_lists(program)?;
+        let start = lists + u32::from(word(program, lists + 8)?);
+        Strike::read(program, start + Strike::BYTES * u32::from(frame.attack)).map(Some)
+    }
+
+    /// How much they can take before they are dizzy (`0x24596`).
+    pub fn stun_limit(self, program: &Memory) -> Result<u8, DataError> {
+        byte(program, STUN_LIMITS + u32::from(self.index))
+    }
+
+    /// How much their guard can stop at first.
+    pub fn guard_size(self, program: &Memory) -> Result<u8, DataError> {
+        const CODY: u8 = 27;
+        let more = match self.style {
+            Style::X => 8,
+            Style::V if self.index == CODY => -0x18,
+            Style::A | Style::V => -8,
+        };
+        Ok(byte(program, GUARD_SIZES + u32::from(self.index))?.wrapping_add_signed(more))
     }
 
     /// What a frame does besides being seen: four bytes, of which the third one is the number of a sound.

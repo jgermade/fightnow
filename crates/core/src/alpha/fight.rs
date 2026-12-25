@@ -4,10 +4,14 @@
 //! push each other.
 
 mod blows;
+mod hits;
+mod hurt;
 mod player;
 mod view;
 
 pub use blows::{Blow, Buttons};
+pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
+pub use hurt::{End, Harm, Hurt, Roll};
 pub use player::{Action, Animation, Controls, Jump, Player};
 pub use view::View;
 
@@ -65,11 +69,33 @@ impl Fight {
         for index in self.random.order(program)? {
             let [first, second] = &mut self.players;
             let (player, other) = if index == 0 { (first, second) } else { (second, first) };
-            player.step(program, controls[index], other, &self.view)?;
+            player.step(program, controls[index], other, &self.view, &mut self.random)?;
+            if player.has_reset {
+                other.escape();
+            }
+            if player.has_reset || player.has_landed {
+                other.harm.cannot_recover = false;
+            }
+            let back = core::mem::take(&mut player.sent_back);
+            if !other.is_in_air {
+                other.x += i32::from(back) << 16;
+            }
         }
         self.measure(program)?;
+        self.forget_hits();
         self.view.follow(&self.players);
-        self.push(program)
+        self.push(program)?;
+        self.hit(program)
+    }
+
+    /// An attack that has ended can hit again (`0x27884`).
+    fn forget_hits(&mut self) {
+        let is_hitting = self.players.each_ref().map(|one| one.animation.frame.attack != 0);
+        for (player, is_hit) in self.players.iter_mut().zip(is_hitting.into_iter().rev()) {
+            if !is_hit {
+                player.last_hit = 0;
+            }
+        }
     }
 
     /// Each one wants to look at the other, unless they are too near (`0x279CA`).
@@ -93,11 +119,11 @@ impl Fight {
             let boxes = self.players[1 - index].boxes(program)?;
             let other = self.players[1 - index].column();
             let player = &mut self.players[index];
-            player.distance = boxes.push.map_or(0, |area| {
-                let start = area.x.wrapping_sub(area.width as i16);
-                let start = if player.wants_right { start } else { start.wrapping_neg() };
-                player.column().wrapping_sub(start.wrapping_add(other)).wrapping_abs()
-            });
+            // Without one, it is to their middle.
+            let start = boxes.push.map_or(0, |area| area.x.wrapping_sub(area.width as i16));
+            let start = if player.wants_right { start } else { start.wrapping_neg() };
+            player.distance =
+                player.column().wrapping_sub(start.wrapping_add(other)).wrapping_abs();
         }
         Ok(())
     }
@@ -176,6 +202,13 @@ impl Random {
         sum
     }
 
+    /// Those that decide something that is not done here, such as the place of some dust.
+    fn skip(&mut self, times: u8) {
+        for _ in 0..times {
+            self.roll();
+        }
+    }
+
     /// In which order the players go (`0x277EE`).
     fn order(&mut self, program: &Memory) -> Result<[usize; 2], DataError> {
         // Each entry has an order for the four players that a fight can have in other modes.
@@ -190,7 +223,7 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alpha::character::Style;
+    use crate::alpha::character::{List, Style};
     use alloc::{vec, vec::Vec};
 
     /// A program with one character, whose animations are all a picture of three steps, with a box to push.
@@ -321,6 +354,140 @@ mod tests {
             fight.step(&program, [punch, away]).unwrap();
         }
         assert_eq!(fight.players.map(|one| one.action), [Action::Stand, Action::Walk]);
+    }
+
+    /// The same, and all their blows hit from the first step.
+    fn program_with_blows() -> Memory {
+        const LIST: usize = 0x700;
+        const FRAME: usize = 0x800;
+        const BOXES: usize = 0x510;
+        let mut data = program().bytes::<0xE_0000>(0).unwrap().to_vec();
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0x100 + 4 * List::Fourth as usize, &(LIST as u32).to_be_bytes());
+        for i in 0..0x40 {
+            put(LIST + 2 * i, &((FRAME - LIST) as u16).to_be_bytes());
+        }
+        put(FRAME, &[3, 0x40, 0, 0, 0, 0, 0, 0, 1, 1]);
+        // They can be hit in the body.
+        put(0x300 + 8, &[1]);
+        put(0x400 + 4, &[0, 1, 0, 1]);
+        put(BOXES + 2, &[0, 8]);
+        put(BOXES + 8, &[1, 0]);
+        put(
+            BOXES + 0x100 + 0x20,
+            // The area, 10 points, how far, how they fall, the side, the stun, the reaction, the number, ...
+            &[0, 0, 0, 0x28, 0, 0x60, 0, 0x28, 10, 0, 0, 0, 5, 0, 1, 0, 2],
+        );
+        for points in 0..0x80 {
+            put(0xC_3B3A + 0x20 * points + 0x10, &[points as u8]);
+            put(0xC_605A + points, &[points as u8]);
+            put(0xC_7CDA + points, &[points as u8]);
+        }
+        put(0xD_F912, &[0x30]);
+        put(0xD_F932, &[0x40]);
+        // They slide four columns and then two.
+        put(0x2_D102, &[0, 0x10]);
+        put(0x2_D112, &[4, 2, 0xFF]);
+        for (i, speed) in [0x1_0000, 0, 0x2_0000, -0x8000_i32].into_iter().enumerate() {
+            put(0x2_C57C + 4 * i, &speed.to_be_bytes());
+        }
+        Memory::plain(data)
+    }
+
+    const PUNCH: Controls = Controls { stick: NONE, buttons: Buttons(1) };
+
+    fn start_near(program: &Memory) -> Fight {
+        let mut fight = start(program);
+        fight.players[1].x = fight.players[0].x + (0x40 << 16);
+        fight.step(program, sticks([NONE; 2])).unwrap();
+        fight
+    }
+
+    #[test]
+    fn a_blow_hurts_and_sends_back() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        let before = columns(&fight);
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        let [first, second] = &fight.players;
+        assert_eq!((first.health, second.health), (HEALTH, HEALTH - 10));
+        assert_eq!((first.stop, second.stop), (2, 2));
+        assert_eq!(second.action, Action::Hurt(Hurt::Start));
+        assert_eq!((second.stun.amount, second.combo), (5, 1));
+        for _ in 0..12 {
+            fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        }
+        let [first, second] = &fight.players;
+        assert_eq!(second.health, HEALTH - 10, "the same blow does not hit again");
+        assert_eq!((first.action, second.action), (Action::Stand, Action::Stand));
+        assert_eq!(second.combo, 0);
+        assert_eq!(columns(&fight), [before[0], before[1] + 6]);
+    }
+
+    #[test]
+    fn who_guards_is_not_hurt() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.players[1].animation.frame.guard = 1;
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        let [_, second] = &fight.players;
+        assert_eq!((second.health, second.harm.reaction), (HEALTH, GUARDED));
+        assert_eq!(second.guard.used, 10);
+        assert_eq!(second.guard.size, 0x38, "the style A has less of it");
+        // It breaks when it cannot take more.
+        let mut fight = start_near(&program);
+        fight.players[1].animation.frame.guard = 1;
+        fight.players[1].guard.used = 0x30;
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        fight.step(&program, [Controls::default(); 2]).unwrap();
+        let [_, second] = &fight.players;
+        assert!(second.guard.broken > 0);
+        assert_eq!((second.guard.used, second.guard.breaks), (0, 1));
+        assert!(second.guard.size < 0x38);
+    }
+
+    #[test]
+    fn an_edge_sends_back_who_hits() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        for _ in 0..200 {
+            fight.step(&program, sticks([RIGHT, RIGHT])).unwrap();
+        }
+        fight.players[0].x = fight.players[1].x - (0x40 << 16);
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        let before = columns(&fight);
+        for _ in 0..10 {
+            fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        }
+        assert_eq!(columns(&fight), [before[0] - 6, before[1]]);
+    }
+
+    #[test]
+    fn who_loses_falls_and_does_not_get_up() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.players[1].health = 5;
+        let mut highest = 0;
+        for _ in 0..80 {
+            fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+            highest = highest.max(fight.players[1].row());
+        }
+        let [first, second] = &fight.players;
+        assert!(second.is_beaten() && !first.is_beaten());
+        assert_eq!(second.action, Action::Hurt(Hurt::Dead));
+        assert!(highest > (FLOOR >> 16) as i16);
+        assert_eq!(second.y, FLOOR);
+    }
+
+    #[test]
+    fn two_blows_at_the_same_time_hit_both() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.step(&program, [PUNCH; 2]).unwrap();
+        // Each one was stopped while hitting, so it hurts more, but the second one is already hurt when their blow lands.
+        let [first, second] = &fight.players;
+        assert!(first.health < HEALTH && second.health < HEALTH);
+        assert!(first.harm.is_counter && second.harm.is_counter);
     }
 
     #[test]

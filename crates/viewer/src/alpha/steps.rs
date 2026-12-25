@@ -84,9 +84,9 @@ impl Seen<'_> {
         match (state, action, part) {
             (0, 0xE | 0x10, _) => Some("a special move"),
             (0, 0xA, _) | (0, 6, 6) if self.is_own_blow(player) => Some("a blow of their own"),
-            (0, ..) if self.byte(player + 0x5F) == 0 => None,
             (4, ..) => Some("a throw"),
-            _ => Some("somebody is hit"),
+            _ if (self.word(player + 0x50) as i16) < 0 => Some("somebody loses"),
+            _ => None,
         }
     }
 
@@ -96,7 +96,7 @@ impl Seen<'_> {
         vec![
             ("x", self.long(at + 0x10)),
             ("y", self.long(at + 0x14)),
-            ("action", self.word(at + 6).into()),
+            ("action", self.long(at + 4) & 0xFF_FFFF),
             ("frame", self.long(at + 0x1C)),
             ("steps", self.byte(at + 0x32).into()),
             ("looks right", self.byte(at + 0xB).into()),
@@ -105,11 +105,22 @@ impl Seen<'_> {
             ("edge", edge),
             ("attacking", self.byte(at + 0xA9).into()),
             ("distance", (self.word(at + 0x21C) as i16).into()),
+            ("health", (self.word(at + 0x50) as i16).into()),
+            ("stop", self.byte(at + 0x5F).into()),
+            ("guard", self.byte(at + 0x24D).into()),
+            ("size of the guard", self.byte(at + 0x24C).into()),
+            ("speed of the guard", self.byte(at + 0x26D).into()),
+            ("stun", self.byte(at + 0x2CC).into()),
+            ("limit of the stun", self.byte(at + 0x2CD).into()),
+            ("combo", self.byte(at + 0x5E).into()),
+            ("low", self.byte(at + 0x2C8).into()),
+            ("reaction", self.byte(at + 0x55).into()),
+            ("meter", self.word(at + 0x11E).into()),
         ]
     }
 }
 
-fn values(player: &Player) -> [i32; 11] {
+fn values(player: &Player) -> [i32; 22] {
     let edge = match player.edge {
         None => 0,
         Some(Edge::Left) => 1,
@@ -118,15 +129,27 @@ fn values(player: &Player) -> [i32; 11] {
     [
         player.x,
         player.y,
-        u16::from_be_bytes(player.action.numbers()).into(),
+        i32::from(player.action.state()) << 16
+            | i32::from(u16::from_be_bytes(player.action.numbers())),
         player.animation.frame.address as i32,
         player.animation.steps.into(),
         player.looks_right.into(),
         player.wants_right.into(),
-        player.is_in_air.into(),
+        if player.harm.is_thrown { 0xFF } else { player.is_in_air.into() },
         edge,
         player.is_attacking.into(),
         player.distance.into(),
+        player.health.into(),
+        player.stop.into(),
+        player.guard.used.into(),
+        player.guard.size.into(),
+        player.guard.speed.into(),
+        player.stun.amount.into(),
+        player.stun.limit.into(),
+        player.combo.into(),
+        player.is_low.into(),
+        player.harm.reaction.into(),
+        player.meter.into(),
     ]
 }
 
@@ -170,6 +193,11 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         player.x = before.long(at + 0x10);
         player.distance = before.word(at + 0x21C) as i16;
         player.held = Buttons(before.byte(at + 0x370));
+        player.health = before.word(at + 0x50) as i16;
+        player.harm.reaction = before.byte(at + 0x55);
+        player.meter = before.byte(at + 0x11F);
+        player.guard.used = before.byte(at + 0x24D);
+        player.stun.amount = before.byte(at + 0x2CC);
         player.resume(before.byte(at + 7) != 0, frame, before.byte(at + 0x32));
     }
     fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16 };

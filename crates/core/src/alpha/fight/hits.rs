@@ -1,0 +1,674 @@
+//! Who hits whom, and what it does to them.
+
+use super::{Fight, Player, Random, hurt::Hurt, player::Action};
+use crate::{
+    DataError,
+    alpha::character::{Area, Style, byte, word},
+    rom::Memory,
+};
+
+/// The health that everybody starts with.
+pub const HEALTH: i16 = 0x90;
+/// With it, somebody who is hit has guarded.
+pub const GUARDED: u8 = 0xFF;
+
+/// Damage for each strength, and how much is added to it at random (`0x240EA`).
+const DAMAGE: u32 = 0xC_3B3A;
+const DAMAGE_LUCK: u32 = 0xC_4B3A;
+/// The place in those tables, and in that of the defense, when nobody has changed how hard the game is.
+const USUAL: u32 = 0x10;
+/// Defense of each character (`0x2424A`): the usual one, two more that depend on the luck, and the health below which each
+/// of these counts.
+const DEFENSE: u32 = 0xC_4F3A;
+const DEFENSE_LUCK: [u32; 2] = [0xC_573A, 0xC_5B3A];
+const DEFENSE_HEALTH: [u32; 2] = [0xC_5F3A, 0xC_5F5A];
+/// What is left of each damage with each defense. With a negative one, it is what is added.
+const LESS: u32 = 0xC_605A;
+const MORE: u32 = 0xC_70DA;
+/// How much better the defense is after each blow of a combo.
+const COMBO: u32 = 0x2_53B8;
+/// What a blow takes from the guard (`0x239A8`).
+const GUARD_IN_AIR_OR_LOW: u32 = 0xC_7BDA;
+const GUARD_STANDING: u32 = 0xC_7CDA;
+const GUARD_SPECIAL: u32 = 0xC_77DA;
+const GUARD_ATTACK: u32 = 0xC_5F9A;
+const GUARD_LUCK_GROUP: u32 = 0xC_5FBA;
+const GUARD_LUCK: u32 = 0xC_5FDA;
+const GUARD_DEFENSE: u32 = 0xC_5F7A;
+const GUARD_HEIGHT: u32 = Memory::encrypted(0x2_3B02);
+/// For the style that adds or takes some damage (`0x241B8`).
+const STYLE_DAMAGE: u32 = Memory::encrypted(0x2_41B8);
+/// Which of two blows wins when both touch.
+const PRIORITY: u32 = 0x2_53A8;
+
+fn signed(program: &Memory, address: u32) -> Result<i8, DataError> {
+    Ok(byte(program, address)? as i8)
+}
+
+/// What an attack does when it hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Strike {
+    /// Where it hits.
+    pub area: Area,
+    /// With the top bit, it cannot be the last one.
+    damage: u8,
+    push: u8,
+    /// How it throws who falls.
+    throw: u8,
+    /// To which side.
+    side: u8,
+    stun: u8,
+    reaction: u8,
+    /// To tell it from the others of the same move.
+    number: u8,
+    /// How long both of them stop.
+    stop: u8,
+    meter: u8,
+    /// It also hurts who guards.
+    hurts_guard: bool,
+    strength: u8,
+    /// One bit is for those that cannot be guarded standing, the next one crouched, and the next one in the air.
+    height: u8,
+    luck: u8,
+    priority: u8,
+    guard_damage: u8,
+    /// How many times who falls can bounce.
+    bounces: u8,
+    combo: u8,
+}
+
+impl Strike {
+    /// Bytes of one of them.
+    pub const BYTES: u32 = 0x20;
+
+    /// Reads the one that is at an address.
+    pub(in crate::alpha) fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
+        let bytes: [u8; Self::BYTES as usize] =
+            program.bytes(address).ok_or(DataError { address })?;
+        Ok(Self {
+            area: Area::read(program, address)?,
+            damage: bytes[8],
+            push: bytes[9],
+            throw: bytes[0xA],
+            side: bytes[0xB],
+            stun: bytes[0xC],
+            reaction: bytes[0xD],
+            number: bytes[0xE],
+            stop: bytes[0x10],
+            meter: bytes[0x11],
+            hurts_guard: bytes[0x12] != 0,
+            strength: bytes[0x13],
+            height: bytes[0x15],
+            luck: bytes[0x18],
+            priority: bytes[0x19],
+            guard_damage: bytes[0x1A],
+            bounces: bytes[0x1C],
+            combo: bytes[0x1D],
+        })
+    }
+
+    /// Whether somebody whose frame guards in this way can stop it (`0x23E26`).
+    fn is_stopped_by(&self, guard: u8) -> bool {
+        match guard {
+            1..=3 => self.height >> (guard - 1) & 1 == 0,
+            5 => self.height & 1 == 0,
+            6 => self.height & 2 == 0,
+            4 | 7..=9 => false,
+            _ => (guard as i8) > 0,
+        }
+    }
+}
+
+/// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
+#[derive(Clone, Copy)]
+struct Contact {
+    strike: Strike,
+    distances: [u16; 3],
+}
+
+/// The guard of a player, which breaks when it stops too much.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guard {
+    /// How much it can take (`$24C`). It is less after breaking.
+    pub size: u8,
+    /// How much it has taken (`$24D`).
+    pub used: u8,
+    /// How much in a row (`$24F`), and with how many blows (`$297`).
+    pub recent: u8,
+    pub(super) blows: u8,
+    /// The last one (`$29A`).
+    pub(super) last: u8,
+    /// How fast it comes back (`$26D`), and what is left for it (`$24B`).
+    pub speed: u8,
+    pub(super) wait: u8,
+    /// The longest that it waits (`$278`).
+    pub(super) longest_wait: u8,
+    /// While it is broken they cannot do anything (`$24E`).
+    pub broken: u8,
+    /// How many times it has broken (`$299`).
+    pub(super) breaks: u8,
+}
+
+impl Guard {
+    /// Before the fight.
+    pub(super) fn new(size: u8) -> Self {
+        const SPEED: u8 = 8;
+        const WAIT: u8 = 0x1E;
+        Self {
+            size,
+            used: 0,
+            recent: 0,
+            blows: 0,
+            last: 0,
+            speed: SPEED,
+            wait: 0,
+            longest_wait: WAIT,
+            broken: 0,
+            breaks: 0,
+        }
+    }
+
+    /// Comes back with the time (`0x27E10`).
+    pub(super) fn recover(&mut self, program: &Memory) -> Result<(), DataError> {
+        const WAITS: u32 = 0xC_815A;
+        const LARGEST: u8 = 0x20;
+        if self.wait == 0 {
+            return Ok(());
+        }
+        self.wait -= 1;
+        if self.wait != 0 || self.used == 0 {
+            return Ok(());
+        }
+        self.used -= 1;
+        let left = self.size.wrapping_sub(self.used);
+        self.wait = self.longest_wait;
+        if left < LARGEST {
+            let wait = byte(program, WAITS + 0x20 * u32::from(self.speed) + u32::from(left))?;
+            self.wait = self.wait.min(wait);
+        }
+        Ok(())
+    }
+}
+
+/// How dizzy a player is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stun {
+    /// `$2CC`.
+    pub amount: u8,
+    /// With this much they cannot stand (`$2CD`).
+    pub limit: u8,
+    /// They are, or will be when they stand up (`$2CE`).
+    pub is_dizzy: bool,
+    /// What is left for it to go away (`$2CB`).
+    pub(super) wait: u8,
+}
+
+impl Stun {
+    pub(super) const WAIT: u8 = 0xB4;
+    pub(super) const MORE: u8 = 5;
+}
+
+impl Fight {
+    /// Looks for the attacks that touch the other one, and applies them (`0x22DAE`).
+    pub(super) fn hit(&mut self, program: &Memory) -> Result<(), DataError> {
+        let [first, second] = &self.players;
+        let by_first = first.touches(program, second)?;
+        let by_second = second.touches(program, first)?;
+        let (goes_first, goes_second) = match (by_first, by_second) {
+            (Some(a), Some(b)) => match self.random.winner(program, a.strike, b.strike)? {
+                None => (true, true),
+                Some(is_first) => (is_first, !is_first),
+            },
+            _ => (true, true),
+        };
+        let Self { players: [first, second], random, view } = self;
+        if let Some(contact) = by_first.filter(|_| goes_first) {
+            contact.apply(program, first, second, random, view.x)?;
+        }
+        if let Some(contact) = by_second.filter(|_| goes_second) {
+            contact.apply(program, second, first, random, view.x)?;
+        }
+        Ok(())
+    }
+}
+
+impl Random {
+    /// Which of two blows that touch at the same time wins, or none (`0x23130`).
+    fn winner(
+        &mut self,
+        program: &Memory,
+        first: Strike,
+        second: Strike,
+    ) -> Result<Option<bool>, DataError> {
+        let [a, b] = [first.priority, second.priority];
+        if a == b || a >> 4 != b >> 4 {
+            return Ok(None);
+        }
+        let both = word(program, PRIORITY + 2 * u32::from(a.abs_diff(b)))?;
+        let is_draw = both >> (self.roll() & 0xF) & 1 != 0;
+        Ok((!is_draw).then_some(a & 0xF > b & 0xF))
+    }
+
+    /// One of the 32 bytes of a table.
+    pub(super) fn pick(&mut self, program: &Memory, table: u32) -> Result<i8, DataError> {
+        signed(program, table + u32::from(self.roll() & 0x1F))
+    }
+}
+
+impl Player {
+    /// Whether their attack touches the other one (`0x22F54`).
+    fn touches(&self, program: &Memory, other: &Self) -> Result<Option<Contact>, DataError> {
+        /// A frame that nothing can hit.
+        const NEVER: u8 = 0xFF;
+        let frame = &other.animation.frame;
+        if other.harm.safe != 0
+            || other.harm.is_out
+            || other.stun.is_dizzy
+            || frame.boxes == 0
+            || frame.guard == NEVER
+        {
+            return Ok(None);
+        }
+        let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
+            return Ok(None);
+        };
+        if strike.number == other.last_hit {
+            return Ok(None);
+        }
+        let [x, y] = self.center(&strike.area);
+        let mut distances = [u16::MAX; 3];
+        for (distance, area) in distances.iter_mut().zip(other.boxes(program)?.weak) {
+            let Some(area) = area else { continue };
+            let [other_x, other_y] = other.center(&area);
+            let across = other_x.wrapping_sub(x).unsigned_abs();
+            let up = other_y.wrapping_sub(y).unsigned_abs();
+            if across <= strike.area.width.wrapping_add(area.width)
+                && up <= strike.area.height.wrapping_add(area.height)
+            {
+                *distance = across.wrapping_add(up);
+            }
+        }
+        let is_far = distances == [u16::MAX; 3];
+        Ok((!is_far).then_some(Contact { strike, distances }))
+    }
+
+    /// Adds to the meter of who hits or is hit (`0x2EF6C`).
+    pub(super) fn gain(&mut self, points: u8) {
+        const LARGEST: u8 = 0x90;
+        if points == 0 {
+            return;
+        }
+        let half = if self.character.style == Style::X { points + points / 2 } else { points } / 2;
+        self.meter = (self.meter + (half + half / 2).max(1)).min(LARGEST);
+    }
+
+    /// Whether they have just pressed something, or how many steps ago if it was one or two.
+    fn mashed(&self) -> Option<u8> {
+        self.inputs.windows(2).position(|pair| pair[0] & !pair[1] != 0).map(|at| at as u8)
+    }
+}
+
+impl Contact {
+    /// `0x23254`.
+    fn apply(
+        self,
+        program: &Memory,
+        by: &mut Player,
+        to: &mut Player,
+        random: &mut Random,
+        view: i16,
+    ) -> Result<(), DataError> {
+        const LINK_WAIT: u8 = 0x5A;
+        const GUARDED_WAITS: [u8; 2] = [0x78, 0x1E];
+        /// Of what the frame does: it cannot hit any more.
+        const IS_DONE: u8 = 0x80;
+        const SIDE_NEAR: i16 = 0xC0;
+        const METER_OF_WHO_IS_HIT: u8 = 3;
+        let strike = self.strike;
+        to.last_hit = strike.number & 0x7F;
+        by.has_hit = true;
+        to.stun.wait = Stun::WAIT;
+        to.stun.is_dizzy = false;
+        to.guard.wait = LINK_WAIT;
+        let is_done = to.character.action(program, &to.animation.frame)?[3] & IS_DONE != 0;
+        let harm = &mut to.harm;
+        harm.bounces = strike.bounces;
+        harm.throw = strike.throw;
+        harm.push = strike.push;
+        harm.is_counter = !harm.is_thrown && to.is_attacking && !is_done;
+        harm.case = if harm.is_thrown { 2 } else { harm.is_counter.into() };
+        to.action = Action::Hurt(Hurt::Start);
+
+        let guard = to.animation.frame.guard;
+        let is_guarded = to.guard.broken == 0 && strike.is_stopped_by(guard);
+        let mut is_strong_counter = false;
+        let mut breaks = false;
+        if is_guarded {
+            to.harm.reaction = GUARDED;
+            [to.guard.wait, to.guard.longest_wait] = GUARDED_WAITS;
+            breaks = self.wear(program, by, to, random)?;
+        } else {
+            is_strong_counter = self.react(by, to);
+        }
+        to.harm.to_right = match strike.side {
+            side if side & 0x80 != 0 => by.column() < to.column(),
+            2 => to.column().wrapping_sub(view) <= SIDE_NEAR,
+            side => by.looks_right != (side != 0),
+        };
+        by.gain(strike.meter >> u8::from(is_guarded));
+        if !is_guarded {
+            to.gain(METER_OF_WHO_IS_HIT);
+        }
+
+        let damage = self.damage(program, by, to, random, is_guarded)?;
+        to.health -= if to.harm.is_counter { damage + damage / 8 } else { damage };
+        if strike.damage & 0x80 != 0 {
+            to.health = to.health.max(0);
+        }
+        if to.health < 0 {
+            to.health = -1;
+            breaks = false;
+            self.finish(to, is_guarded);
+        }
+        let stop = match strike.stop {
+            stop if stop & 0x80 != 0 => 0,
+            stop if breaks => stop.max(0x10),
+            stop if is_strong_counter => (stop + 0x10).min(0x1E),
+            stop => stop,
+        };
+        [by.stop, to.stop] = [stop; 2];
+        Ok(())
+    }
+
+    /// How who does not guard takes it (`0x23588`). Says whether it stopped another blow so hard that they fall.
+    fn react(self, by: &Player, to: &mut Player) -> bool {
+        const LONGEST: u8 = 99;
+        let strike = self.strike;
+        to.combo = (to.combo + 1).min(LONGEST);
+        to.harm.cannot_recover = true;
+        let stun = &mut to.stun;
+        stun.amount = stun.amount.wrapping_add(if to.harm.is_counter {
+            strike.stun + strike.stun / 4
+        } else {
+            strike.stun
+        });
+        if stun.amount >= stun.limit {
+            *stun = Stun { amount: 0, limit: stun.limit + Stun::MORE, is_dizzy: true, wait: 0 };
+        }
+        if to.harm.wall == 2 {
+            to.harm.wall = 3;
+        }
+        let is_in_air = to.is_in_air || to.stun.is_dizzy;
+        let kind = strike.reaction;
+        let is_soft_from_air = by.is_in_air && to.harm.is_counter;
+        let harm = &mut to.harm;
+        let mut is_strong_counter = false;
+        // The strength, from 0 to 2, and whether it goes to the body.
+        let mut take = |strength: u8, is_body: bool| {
+            let strength = match strength {
+                2 if is_soft_from_air => 1,
+                2 if harm.is_counter => {
+                    is_strong_counter = true;
+                    harm.has_fallen = true;
+                    harm.reaction = 0xD;
+                    return;
+                }
+                strength => strength,
+            };
+            harm.reaction = strength
+                + if to.is_low {
+                    9
+                } else if is_body {
+                    6
+                } else {
+                    3
+                };
+            if by.is_in_air && harm.push < 3 {
+                harm.push = 0;
+            }
+        };
+        match kind {
+            0..=2 if !is_in_air => take(kind, self.distances[0] >= self.distances[1]),
+            3..=5 if !is_in_air => take(kind - 3, false),
+            6..=8 if !is_in_air => take(kind - 6, true),
+            0x1F if !is_in_air => take(2, false),
+            9..=0xB if !is_in_air => harm.reaction = kind,
+            0..=0xC if is_in_air => {
+                let is_light = !harm.has_fallen
+                    && !to.stun.is_dizzy
+                    && strike.strength == 0
+                    && !harm.is_counter;
+                harm.reaction = if is_light { 0xC } else { 0xD };
+                harm.has_fallen |= !is_light;
+            }
+            0x10 | 0x11 if !is_in_air => {
+                to.is_low = false;
+                harm.reaction = if kind == 0x10 { 5 } else { 8 } - u8::from(harm.is_counter);
+            }
+            0x13 | 0x14 | 0x16 | 0x17 if !is_in_air => harm.reaction = kind,
+            0xD..=0x11 => harm.fall(if is_in_air || kind == 0xD { 0xD } else { kind }),
+            0xC | 0x1D if is_in_air || kind == 0xC => harm.fall(0xD),
+            0x13..=0x15 => harm.fall(0x15),
+            0x16..=0x18 => harm.fall(0x18),
+            0x1E | 0x20 => to.fall_on_floor(kind),
+            _ => harm.fall(kind),
+        }
+        is_strong_counter
+    }
+
+    /// How they take the last one (`0x236D0`).
+    fn finish(self, to: &mut Player, is_guarded: bool) {
+        let harm = &mut to.harm;
+        to.action = Action::Hurt(Hurt::Start);
+        if is_guarded && !to.is_in_air {
+            harm.is_counter = false;
+            harm.reaction = if to.is_low { 0xB } else { 5 };
+            return;
+        }
+        match self.strike.reaction {
+            0..=0x11 => harm.fall(0xD),
+            0x13..=0x15 => harm.fall(0x15),
+            0x16..=0x18 => harm.fall(0x18),
+            kind @ (0x1E | 0x20) => to.fall_on_floor(kind),
+            kind => harm.fall(kind),
+        }
+    }
+
+    /// `0x240EA`.
+    fn damage(
+        self,
+        program: &Memory,
+        by: &Player,
+        to: &Player,
+        random: &mut Random,
+        is_guarded: bool,
+    ) -> Result<i16, DataError> {
+        const LARGEST: u8 = 0x7F;
+        let strike = self.strike;
+        let mut damage = strike.damage;
+        if damage == 0 {
+            return Ok(0);
+        }
+        if damage & 0x80 == 0 {
+            let change = byte(program, STYLE_DAMAGE + u32::from(damage))?;
+            damage = match by.character.style {
+                Style::A => damage,
+                Style::V => damage.saturating_sub(change).max(1),
+                Style::X if strike.strength == 2 => damage,
+                Style::X => (damage + change).min(LARGEST),
+            };
+        }
+        damage &= LARGEST;
+        if damage != 0 {
+            damage = byte(program, DAMAGE + 0x20 * u32::from(damage) + USUAL)?;
+            if strike.strength == 2 {
+                damage = damage / 2 + damage / 4;
+            }
+            let luck = random.pick(program, DAMAGE_LUCK + 0x20 * u32::from(strike.luck))?;
+            damage = damage.wrapping_add_signed(luck);
+            damage = if (damage as i8) < 0 { 1 } else { damage.max(1) };
+        }
+        if is_guarded {
+            if !strike.hurts_guard {
+                return Ok(0);
+            }
+            // Less if both are of the styles that hit more.
+            let style = |one: &Player| match one.character.style {
+                Style::A => 0,
+                Style::V => 1,
+                Style::X => -1,
+            };
+            damage = match style(by) + style(to) {
+                ..0 => damage / 4,
+                0 => damage.div_ceil(8),
+                _ => damage.wrapping_add(0xF) / 16,
+            }
+            .max(1);
+        }
+        if damage == 0 {
+            return Ok(0);
+        }
+        self.after_defense(program, by, to, random, damage)
+    }
+
+    /// `0x2424A`.
+    fn after_defense(
+        self,
+        program: &Memory,
+        by: &Player,
+        to: &Player,
+        random: &mut Random,
+        damage: u8,
+    ) -> Result<i16, DataError> {
+        const MUCH: i16 = 0x11;
+        const LONGEST: u8 = 0x1F;
+        const LARGEST: u8 = 0x7F;
+        const STYLE_X: i8 = 4;
+        let index = u32::from(to.character.index);
+        let mut defense = signed(program, DEFENSE + 0x20 * index + USUAL)?;
+        if to.character.style == Style::X {
+            defense = defense.wrapping_sub(STYLE_X);
+        }
+        // It is worse for who has much more health than the other.
+        let ahead = to.health - by.health;
+        if ahead >= MUCH {
+            defense = defense.wrapping_sub((ahead >> 4 & 0x1F) as i8);
+        }
+        let combo = COMBO + 0x20 * u32::from(self.strike.combo);
+        defense = defense.wrapping_add(signed(program, combo + u32::from(to.combo.min(LONGEST)))?);
+        for (table, limit) in DEFENSE_LUCK.into_iter().zip(DEFENSE_HEALTH) {
+            if i16::from(byte(program, limit + index)?) < to.health {
+                break;
+            }
+            defense = defense.wrapping_add(random.pick(program, table + 0x20 * index)?);
+        }
+        let mut damage = less(program, damage, defense)?;
+        // Who presses something in this very step takes less, unless the other one does it too.
+        if !to.harm.is_counter && to.mashed() == Some(0) && by.mashed() != Some(0) {
+            damage = take_part(
+                damage,
+                match to.combo {
+                    0..=3 => 1,
+                    4..=7 => 2,
+                    8..=0xF => 3,
+                    _ => 4,
+                },
+            );
+        }
+        Ok(damage.min(LARGEST).into())
+    }
+
+    /// What the guard loses. Says whether it breaks (`0x239A8`).
+    fn wear(
+        self,
+        program: &Memory,
+        by: &Player,
+        to: &mut Player,
+        random: &mut Random,
+    ) -> Result<bool, DataError> {
+        const SAFE: u8 = 1;
+        let strike = self.strike;
+        let mut worn = match strike.guard_damage {
+            0 => strike.damage,
+            other => other,
+        } & 0x7F;
+        let from = |table: u32, worn: u8| byte(program, table + u32::from(worn));
+        worn = match strike.strength {
+            0 if by.is_in_air => worn / 2,
+            0 if by.is_low => from(GUARD_IN_AIR_OR_LOW, worn)?,
+            0 => from(GUARD_STANDING, worn)?,
+            2 => from(GUARD_SPECIAL, worn - worn / 4)?,
+            _ => from(GUARD_SPECIAL, worn)?,
+        };
+        // Some characters are stronger, and there is some luck.
+        let attack = u32::from(by.character.index);
+        let strong = signed(program, GUARD_ATTACK + attack)?;
+        let change =
+            byte(program, MORE + 0x80 * u32::from(strong.unsigned_abs()) + u32::from(worn))?;
+        worn = if strong < 0 { worn.wrapping_sub(change) } else { worn.wrapping_add(change) };
+        let group = u32::from(byte(program, GUARD_LUCK_GROUP + attack)?);
+        worn = worn.wrapping_add_signed(random.pick(program, GUARD_LUCK + 0x20 * group)?);
+        if worn as i8 <= 0 {
+            worn = 1;
+        }
+        let height = 4 * u32::from(strike.height) + u32::from(to.animation.frame.guard);
+        worn = worn.wrapping_add(match byte(program, GUARD_HEIGHT + height)? {
+            0 => 0,
+            2 => worn / 4,
+            _ => worn / 2,
+        });
+        // The more they guard, the better they do it.
+        let mut defense = signed(program, GUARD_DEFENSE + u32::from(to.character.index))?;
+        const CODY: u8 = 27;
+        if to.character.index == CODY && to.character.style == Style::V {
+            defense = defense.wrapping_sub(0x10);
+        }
+        defense = defense.wrapping_add((to.guard.blows << 2) as i8);
+        let change = byte(
+            program,
+            MORE + 0x80 * u32::from(defense.unsigned_abs().min(0x20)) + u32::from(worn),
+        )?;
+        worn = if defense < 0 { worn.wrapping_add(change) } else { worn.wrapping_sub(change) };
+        if by.mashed() != Some(0)
+            && let Some(ago) = to.mashed()
+        {
+            let last = to.guard.blows.saturating_add(ago);
+            worn = take_part(
+                worn,
+                match last {
+                    _ if to.guard.blows >= 0x10 => 5,
+                    0..=3 => 1,
+                    4..=7 => 2,
+                    8..=0xF => 3,
+                    _ => 4,
+                },
+            );
+        }
+        let worn = worn.max(1);
+        let guard = &mut to.guard;
+        guard.last = worn;
+        guard.used = guard.used.wrapping_add(worn);
+        guard.recent = guard.recent.wrapping_add(worn);
+        let breaks = guard.size < guard.used;
+        if breaks {
+            to.harm.safe = SAFE;
+        }
+        Ok(breaks)
+    }
+}
+
+/// Takes a half of something, or less: `0x24424`.
+fn take_part(from: u8, shift: u8) -> u8 {
+    from - (from >> shift)
+}
+
+/// What is left of a damage with a defense, or what is with a negative one.
+fn less(program: &Memory, damage: u8, defense: i8) -> Result<u8, DataError> {
+    let at = |table: u32, row: u8| table + 0x80 * u32::from(row) + u32::from(damage);
+    if defense < 0 {
+        let more = byte(program, at(MORE, defense.unsigned_abs() & 0x7F))?;
+        Ok(more.wrapping_add(damage))
+    } else {
+        byte(program, at(LESS, (defense as u8).min(0x20)))
+    }
+}

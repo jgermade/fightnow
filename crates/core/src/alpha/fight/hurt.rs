@@ -1,0 +1,1089 @@
+//! What happens to somebody who has been hit: they stop, slide, fall, and get up.
+
+use super::{
+    FLOOR, Player, Random,
+    hits::{GUARDED, Stun},
+    player::{Action, Asked, Jump},
+};
+use crate::{
+    DataError,
+    alpha::character::{List, Motion, Style, Way, byte, word},
+    rom::Memory,
+};
+
+/// How far they slide in each step, for each strength and kind of blow (`0x2B5AE`). The second list is for who was stopped
+/// while they were hitting.
+const SLIDES: u32 = 0x2_D0CC;
+const SLIDE_LISTS: [u32; 2] = [0x2_D102, 0x2_D402];
+/// How they are thrown (`0x2AECA`): two tables of places for the speeds.
+const THROWS: u32 = 0x2_C39C;
+const THROW_PLACES: u32 = 0x2_C4DC;
+const THROW_SPEEDS: u32 = 0x2_C57C;
+/// The animation of each reaction, in the second list.
+const REACTIONS: u32 = 0x2_D5B2;
+const FALLS: u32 = Memory::encrypted(0x2_8D2A);
+/// For how long somebody can be dizzy.
+const DIZZY: u32 = Memory::encrypted(0x2_9864);
+/// How fast the guard of each character comes back (`0x29092`).
+const GUARD_KIND: u32 = 0xD_F972;
+const GUARD_SPEED: u32 = Memory::encrypted(0x2_906E);
+const GUARD_SPEED_RECENT: u32 = Memory::encrypted(0x2_9072);
+const GUARD_SPEED_LUCK: u32 = Memory::encrypted(0x2_90D6);
+/// What happens to it when it breaks (`0x28F78`).
+const BREAK_KIND: u32 = 0xD_F952;
+const BREAK_TIME: u32 = Memory::encrypted(0x2_8F62);
+const BREAK_TIME_LAST: u32 = Memory::encrypted(0x2_8F68);
+const BREAK_TIME_LUCK: u32 = Memory::encrypted(0x2_904E);
+
+/// Those who do not roll as fast as the others.
+const SODOM: u8 = 6;
+const BIRDIE: u8 = 8;
+const ZANGIEF: u8 = 16;
+const BALROG: u8 = 21;
+
+/// The animations of the second list that are used here.
+mod animations {
+    /// This one is of the first list.
+    pub const ROLL: u8 = 0x1E;
+    /// With 1 more for who was hitting when they were hit, in some of the reactions.
+    pub const DIE_IN_AIR: u8 = 6;
+    pub const GUARD: u8 = 0xC;
+    pub const GUARD_LOW: u8 = 0xF;
+    pub const GUARD_IN_AIR: u8 = 0x12;
+    pub const LAND: u8 = 0x14;
+    pub const BOUNCE: u8 = 0x15;
+    pub const LIE: u8 = 0x16;
+    pub const RECOVER_IN_AIR: u8 = 0x18;
+    pub const GET_UP: u8 = 0x19;
+    pub const DIZZY: u8 = 0x1A;
+    pub const DEAD: u8 = 0x1B;
+    pub const AFTER_WALL: u8 = 0x1F;
+    pub const BROKEN: u8 = 0x2B;
+    pub const BROKEN_LOW: u8 = 0x2C;
+    pub const BROKEN_IN_AIR: u8 = 0x2D;
+}
+
+/// The parts of being hit (`$6` and `$7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hurt {
+    /// It starts in the next step.
+    Start,
+    /// Still, as the one who hits.
+    Stop,
+    /// Still, after guarding.
+    StopGuarding,
+    /// What comes then, and its part.
+    End(End, u8),
+    /// They can do things again in the next step.
+    Recover,
+    /// They have lost.
+    Dead,
+    /// Falling to roll on the floor, and its other parts.
+    Roll(Roll),
+}
+
+/// The parts of rolling on the floor to get up in another place (`0x2A518`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Roll {
+    /// Still in the air.
+    Falling = 0,
+    /// On the floor.
+    Start = 4,
+    /// Going forward.
+    Going = 2,
+}
+
+/// How it ends (`$54`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum End {
+    /// Sliding back.
+    #[default]
+    Slide = 0,
+    /// The same, after guarding.
+    Guarding = 2,
+    /// Down to the floor, after guarding in the air.
+    GuardingInAir = 4,
+    /// Thrown up, and standing when they come down.
+    Thrown = 6,
+    /// Thrown up, and lying then.
+    Down = 8,
+    /// Against the edge.
+    Wall = 0xA,
+    /// They cannot do anything for a while.
+    Dizzy = 0xC,
+    /// Hit while they are lying.
+    OnFloor = 0xE,
+}
+
+/// The last blow, for the one who took it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Harm {
+    /// Which part of the body, and how strongly (`$55`), or [`GUARDED`].
+    pub reaction: u8,
+    /// How far they slide (`$57`), and for how many steps they have (`$268`).
+    pub(super) push: u8,
+    pub(super) slid: u16,
+    /// How they are thrown (`$29F`), which also depends on how they were (`$25F`).
+    pub(super) throw: u8,
+    pub(super) case: u8,
+    /// `$66`.
+    pub(super) to_right: bool,
+    /// It stopped a blow of theirs (`$26C`).
+    pub is_counter: bool,
+    /// What they do when they stop being still.
+    pub(super) end: End,
+    /// Steps left of something (`$3A`), and on the floor (`$DF`).
+    pub(super) timer: u16,
+    /// The other one, while they roll (`$3A`, which is then not the same as the timer).
+    pub(super) more_roll: u8,
+    pub(super) bounces: u8,
+    /// They fly without control: `$31` is `0xFF`.
+    pub is_thrown: bool,
+    /// They will come to the floor lying, or have done it (`$2CA`).
+    pub(super) has_fallen: bool,
+    /// They are lying (`$279`).
+    pub(super) is_lying: bool,
+    /// They cannot recover in the air yet (`$26A`), and they have asked for it (`$27A`).
+    pub(super) cannot_recover: bool,
+    /// They cannot roll when they fall (`$258`).
+    pub(super) cannot_roll: bool,
+    pub(super) asks_recovery: bool,
+    /// They have touched the edge while they flew (`$270`), and recovered there (`$32D`).
+    pub(super) wall: u8,
+    pub(super) is_from_wall: bool,
+    /// They slide in this step (`$23D`), or after an edge (`$AD`).
+    pub(super) is_sliding: bool,
+    pub(super) is_after_wall: bool,
+    /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
+    pub(super) is_out: bool,
+    pub(super) safe: u8,
+}
+
+impl Harm {
+    /// They fall with this reaction.
+    pub(super) fn fall(&mut self, reaction: u8) {
+        self.has_fallen = true;
+        self.reaction = reaction;
+    }
+}
+
+impl Player {
+    /// Whether they have lost.
+    pub fn is_beaten(&self) -> bool {
+        self.health < 0
+    }
+
+    /// Hit while lying, or as somebody who is standing if they were not.
+    pub(super) fn fall_on_floor(&mut self, reaction: u8) {
+        const LYING: u8 = 0x1E;
+        if reaction == LYING && !self.harm.is_lying {
+            return self.harm.fall(0xD);
+        }
+        self.harm.fall(reaction);
+        self.is_in_air = false;
+        self.harm.is_thrown = false;
+        self.y = FLOOR;
+    }
+
+    /// Nothing of what happened to them counts any more (`0x2BB5A`).
+    pub(super) fn reset(&mut self) {
+        self.has_reset = true;
+        self.combo = 0;
+        self.guard.blows = 0;
+        self.guard.recent = 0;
+        self.harm = Harm {
+            reaction: self.harm.reaction,
+            push: self.harm.push,
+            slid: self.harm.slid,
+            throw: self.harm.throw,
+            to_right: self.harm.to_right,
+            end: self.harm.end,
+            timer: self.harm.timer,
+            more_roll: self.harm.more_roll,
+            bounces: self.harm.bounces,
+            is_lying: self.harm.is_lying,
+            safe: self.harm.safe,
+            ..Harm::default()
+        };
+    }
+
+    /// The other one has started again to do what they want, so nothing else can hit this one until they come down after the
+    /// edge.
+    pub(super) fn escape(&mut self) {
+        let harm = &mut self.harm;
+        if harm.wall == 0 {
+            return;
+        }
+        if harm.is_from_wall || harm.wall == 3 {
+            harm.is_out = true;
+            if !harm.is_from_wall {
+                harm.wall = 0;
+            }
+        }
+        if harm.wall == 1 {
+            harm.wall = 2;
+        }
+    }
+
+    fn show_own(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
+        self.show_from(program, List::Own, index)
+    }
+
+    fn end(&mut self, part: u8) {
+        self.action = Action::Hurt(Hurt::End(self.harm.end, part));
+    }
+
+    /// Goes on for a step (`0x28AFE`).
+    pub(super) fn suffer(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        hurt: Hurt,
+    ) -> Result<(), DataError> {
+        match hurt {
+            Hurt::Start => self.start_hurt(program, asked, random),
+            Hurt::Stop | Hurt::StopGuarding => {
+                self.stop = self.stop.wrapping_sub(1);
+                if (self.stop as i8) >= 0 {
+                    return self.move_while_still(program);
+                }
+                self.stop = 0;
+                self.end(0);
+                if hurt == Hurt::Stop && self.harm.reaction == 0x21 {
+                    return self.show_reaction(program, 0);
+                }
+                self.finish_hurt(program, asked, random)
+            }
+            Hurt::End(..) if self.stop != 0 => {
+                self.stop -= 1;
+                self.move_while_still(program)
+            }
+            Hurt::End(..) => self.finish_hurt(program, asked, random),
+            Hurt::Recover => self.recover(program, asked),
+            Hurt::Dead => self.animation.step(program),
+            Hurt::Roll(part) => self.roll(program, asked, part),
+        }
+    }
+
+    /// Some frames go on also then (`0x2A7E2`).
+    pub(super) fn move_while_still(&mut self, program: &Memory) -> Result<(), DataError> {
+        if self.character.action(program, &self.animation.frame)?[1] == 0 {
+            return Ok(());
+        }
+        self.animation.step(program)
+    }
+
+    fn show_reaction(&mut self, program: &Memory, more: u8) -> Result<(), DataError> {
+        let index = byte(program, REACTIONS + u32::from(self.harm.reaction))?;
+        self.show_own(program, index + more)
+    }
+
+    /// `0x28B24`.
+    fn start_hurt(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.is_attacking = false;
+        self.harm.is_sliding = false;
+        self.harm.slid = 0;
+        self.harm.is_out = false;
+        self.harm.safe = 0;
+        self.guard.broken = 0;
+        let is_still = match self.harm.reaction {
+            GUARDED => return self.start_guarded(program, asked, random),
+            0xC => {
+                self.harm.end = End::Thrown;
+                self.start_flight();
+                self.show_reaction(program, 0)?;
+                false
+            }
+            0xF | 0x1C | 0x1D if !self.is_beaten() && !self.harm.has_fallen => {
+                self.harm.throw = 0x16;
+                self.harm.reaction = 0xC;
+                self.harm.end = End::Thrown;
+                self.start_flight();
+                self.show_reaction(program, 0)?;
+                false
+            }
+            0xD if self.harm.throw < 0x10 => {
+                self.harm.end = End::Down;
+                self.start_flight();
+                let index = byte(program, FALLS + u32::from(self.harm.throw))?;
+                self.show_own(program, index)?;
+                false
+            }
+            0x21 => {
+                self.harm.end = End::Down;
+                self.start_flight();
+                self.show_own(program, animations::DIE_IN_AIR)?;
+                false
+            }
+            reaction @ (0xD..=0x12 | 0x15 | 0x18..=0x1D | 0x1F) => {
+                self.harm.end = if reaction == 0x19 { End::Wall } else { End::Down };
+                match reaction {
+                    0x1B => {
+                        self.harm.is_out = true;
+                        self.stop = 0x30;
+                    }
+                    0xE => {
+                        self.harm.is_out = true;
+                        self.harm.cannot_recover = true;
+                        self.harm.cannot_roll = true;
+                    }
+                    0x1A | 0x1F => self.harm.is_out = true,
+                    _ => {}
+                }
+                self.start_flight();
+                self.show_reaction(program, 0)?;
+                false
+            }
+            0x1E | 0x20 => {
+                self.harm.end = End::OnFloor;
+                self.is_in_air = false;
+                self.harm.is_thrown = false;
+                self.harm.is_lying = true;
+                self.show_reaction(program, 0)?;
+                false
+            }
+            0x13 | 0x14 | 0x16 | 0x17 => {
+                self.harm.end = End::Slide;
+                self.cry(random);
+                self.show_reaction(program, 0)?;
+                true
+            }
+            _ => {
+                self.harm.end = End::Slide;
+                self.looks_right = self.wants_right;
+                self.cry(random);
+                self.show_reaction(program, self.harm.is_counter.into())?;
+                if self.harm.reaction == 5 {
+                    // Which one of two things jumps from them, and from where.
+                    random.skip(3);
+                }
+                true
+            }
+        };
+        self.action = Action::Hurt(Hurt::Stop);
+        if is_still && self.stop == 0 {
+            return self.suffer(program, asked, random, Hurt::Stop);
+        }
+        Ok(())
+    }
+
+    /// The voice is one of two.
+    fn cry(&self, random: &mut Random) {
+        if !self.is_beaten() {
+            random.roll();
+        }
+    }
+
+    fn start_flight(&mut self) {
+        self.is_in_air = true;
+        self.harm.is_thrown = true;
+        self.y = self.y.max(FLOOR);
+    }
+
+    /// `0x28EAC`.
+    fn start_guarded(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.action = Action::Hurt(Hurt::StopGuarding);
+        self.looks_right = self.wants_right;
+        self.guard.blows += 1;
+        let is_broken = self.guard.size < self.guard.used;
+        let index = if self.is_in_air {
+            self.harm.end = End::GuardingInAir;
+            self.harm.is_thrown = true;
+            animations::GUARD_IN_AIR
+        } else {
+            self.harm.end = End::Guarding;
+            self.harm.timer = 0;
+            if self.is_low { animations::GUARD_LOW } else { animations::GUARD }
+        };
+        if is_broken {
+            self.break_guard(program, asked.threat.other, random)?;
+            return self.show_own(program, index);
+        }
+        if !self.is_in_air {
+            self.change_guard_speed(program, random)?;
+        }
+        self.show_own(program, index)?;
+        if self.is_in_air && self.stop == 0 {
+            return self.suffer(program, asked, random, Hurt::StopGuarding);
+        }
+        Ok(())
+    }
+
+    /// `0x29092`.
+    fn change_guard_speed(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        const MUCH: u8 = 0x20;
+        const LIMIT: i8 = 8;
+        const FASTEST: i8 = 0xF;
+        let signed = |address| byte(program, address).map(|one| one as i8);
+        let kind = byte(program, GUARD_KIND + u32::from(self.character.index))?;
+        let recent = match self.guard.recent {
+            MUCH.. => -LIMIT,
+            recent => signed(GUARD_SPEED_RECENT + u32::from(recent))?,
+        };
+        let more = signed(GUARD_SPEED + u32::from(kind))?
+            + recent
+            + random.pick(program, GUARD_SPEED_LUCK)?;
+        let speed = self.guard.speed as i8 + more.clamp(-LIMIT, LIMIT);
+        self.guard.speed = speed.clamp(0, FASTEST) as u8;
+        Ok(())
+    }
+
+    /// It has taken too much (`0x28F78`).
+    fn break_guard(
+        &mut self,
+        program: &Memory,
+        other: &Self,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        const STRONG: u8 = 0x10;
+        const SMALLEST: u8 = 0x10;
+        let guard = &mut self.guard;
+        guard.used = 0;
+        guard.wait = 0;
+        self.stun = Stun { amount: 0, wait: 0, ..self.stun };
+        guard.breaks += 1;
+        let kind = byte(program, BREAK_KIND + u32::from(self.character.index))?;
+        let last = match guard.last {
+            STRONG.. => 8,
+            last => byte(program, BREAK_TIME_LAST + u32::from(last))?,
+        };
+        let time = byte(program, BREAK_TIME + u32::from(kind))? + last;
+        // Less if it has broken more times than that of the other one.
+        let less = match guard.breaks as i8 - other.guard.breaks as i8 {
+            ..=0 => 0,
+            1 | 2 => 1,
+            _ => 4,
+        };
+        let time =
+            time.wrapping_sub(less).wrapping_add_signed(random.pick(program, BREAK_TIME_LUCK)?);
+        let (smaller, broken) = match time {
+            0x80.. | 8..0x80 => (0x14, 0x54),
+            7 => (0x10, 0x4E),
+            4..7 => (0xC, 0x48),
+            3 => (8, 0x42),
+            _ => (4, 0x3C),
+        };
+        guard.broken = broken;
+        guard.size = guard.size.saturating_sub(smaller).max(SMALLEST);
+        Ok(())
+    }
+
+    /// `0x29284`.
+    fn finish_hurt(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        let Action::Hurt(Hurt::End(end, part)) = self.action else { return Ok(()) };
+        match end {
+            End::Slide => self.slide_back(program, random, part),
+            End::Guarding => self.slide_guarding(program, asked, random, part),
+            End::GuardingInAir => self.come_down_guarding(program, random, part),
+            End::Thrown => self.fly(program, asked, part),
+            End::Down => self.go_to_floor(program, asked, random, part),
+            End::Wall if part != 0 => self.leave_wall(program, part),
+            End::Wall => self.go_to_floor(program, asked, random, part),
+            End::Dizzy => self.be_dizzy(program, asked),
+            End::OnFloor => self.lie(program, part),
+        }
+    }
+
+    /// Slides for a step, and says whether there is nothing left (`0x2B5AE`).
+    fn slide(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+        is_guard: bool,
+    ) -> Result<bool, DataError> {
+        let harm = &mut self.harm;
+        harm.is_sliding = false;
+        if harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
+            // The place of the dust.
+            random.skip(2);
+        }
+        let place = byte(program, SLIDES + 2 * u32::from(harm.push) + u32::from(is_guard))?;
+        let lists = SLIDE_LISTS[usize::from(harm.is_counter)];
+        let list = lists + u32::from(word(program, lists + 2 * u32::from(place))?);
+        let columns = byte(program, list + u32::from(harm.slid))? as i8;
+        if columns < 0 {
+            return Ok(true);
+        }
+        harm.slid += 1;
+        harm.is_sliding = true;
+        let columns = i32::from(columns) * if self.health < 0 { 2 } else { 1 };
+        self.x += if harm.to_right { columns } else { -columns } << 16;
+        Ok(false)
+    }
+
+    fn start_recover(&mut self) {
+        self.action = Action::Hurt(Hurt::Recover);
+        self.harm.has_fallen = false;
+        self.harm.is_sliding = false;
+    }
+
+    fn die(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.action = Action::Hurt(Hurt::Dead);
+        self.harm.is_lying = true;
+        self.show_own(program, animations::DEAD)
+    }
+
+    fn slide_back(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
+        const DYING: u16 = 8;
+        match part {
+            0 | 2 => {
+                let is_over = self.slide(program, random, false)?;
+                self.end(if is_over { 4 } else { 2 });
+                if self.is_beaten() && self.harm.slid >= DYING {
+                    self.end(6);
+                    return self.show_own(program, animations::DEAD);
+                }
+                self.animation.step(program)
+            }
+            4 if self.is_beaten() => self.die(program),
+            4 => {
+                self.start_recover();
+                Ok(())
+            }
+            _ => {
+                if self.slide(program, random, false)? {
+                    self.end(4);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn slide_guarding(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
+        match part {
+            0 if self.guard.broken != 0 => {
+                let index = if self.is_low { animations::BROKEN_LOW } else { animations::BROKEN };
+                self.end(6);
+                self.show_own(program, index)?;
+                self.animation.step(program)
+            }
+            0 | 2 => {
+                self.end(2);
+                if self.slide(program, random, true)? {
+                    self.end(4);
+                    self.looks_right = !self.harm.to_right;
+                    return self.slide_guarding(program, asked, random, 4);
+                }
+                if self.is_beaten() || self.guard.broken != 0 || !asked.back {
+                    return self.animation.step(program);
+                }
+                self.is_low = asked.down;
+                self.show_own(
+                    program,
+                    if asked.down { animations::GUARD_LOW } else { animations::GUARD },
+                )
+            }
+            4 if self.is_beaten() => self.die(program),
+            4 => {
+                self.start_recover();
+                Ok(())
+            }
+            _ if self.guard.broken != 0 => self.animation.step(program),
+            _ => {
+                self.end(4);
+                Ok(())
+            }
+        }
+    }
+
+    fn come_down_guarding(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
+        const SPEED: i32 = 6 << 16;
+        const UP: i32 = 1 << 16;
+        const FALL: i32 = -0x6800;
+        const FALL_BROKEN: i32 = -0x5800;
+        const SAFE: u8 = 1;
+        match part {
+            0 => {
+                let is_broken = self.guard.broken != 0;
+                self.motion = Motion {
+                    x: if self.harm.to_right { SPEED } else { -SPEED },
+                    y: UP,
+                    more_x: 0,
+                    more_y: if is_broken { FALL_BROKEN } else { FALL },
+                };
+                self.is_in_air = true;
+                self.harm.is_thrown = true;
+                if is_broken {
+                    self.end(6);
+                    self.harm.timer = 0x10;
+                    return self.show_own(program, animations::BROKEN_IN_AIR);
+                }
+                self.way = Way::Back;
+                self.end(2);
+                Ok(())
+            }
+            2 | 4 => {
+                self.harm.is_sliding = part != 2 && self.harm.is_sliding;
+                if part == 2 && self.edge_before.is_some() && self.slide(program, random, true)? {
+                    self.end(4);
+                }
+                if self.fall() {
+                    self.land();
+                    self.harm.safe = SAFE;
+                    return self.start_landing(program);
+                }
+                if self.animation.is_over() {
+                    self.action = Action::Jump(Jump::Air);
+                    self.is_attacking = false;
+                }
+                self.animation.step(program)
+            }
+            _ => {
+                if self.go_through_air() {
+                    self.harm.end = End::Guarding;
+                    self.land();
+                    self.end(6);
+                    return self.show_own(program, animations::BROKEN_LOW);
+                }
+                if self.guard.broken != 0 {
+                    return self.animation.step(program);
+                }
+                self.end(2);
+                Ok(())
+            }
+        }
+    }
+
+    /// The speeds of who is thrown, or bounces after it (`0x2AECA`).
+    fn launch(&mut self, program: &Memory, is_bounce: bool) -> Result<(), DataError> {
+        let harm = &self.harm;
+        let first = THROWS + 4 * u32::from(harm.throw) + u32::from(harm.case);
+        let second = 2 * u32::from(byte(program, first)?) + u32::from(is_bounce);
+        let at = THROW_SPEEDS + 16 * u32::from(byte(program, THROW_PLACES + second)?);
+        let read = |at| program.u32(at).map(|one| one as i32).ok_or(DataError { address: at });
+        let side = if harm.to_right { 1 } else { -1 };
+        self.motion = Motion {
+            x: side * read(at)?,
+            more_x: side * read(at + 4)?,
+            y: read(at + 8)?,
+            more_y: read(at + 12)?,
+        };
+        Ok(())
+    }
+
+    fn start_fall(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.end(2);
+        self.is_attacking = false;
+        self.is_low = false;
+        self.harm.is_sliding = false;
+        self.harm.asks_recovery = false;
+        self.launch(program, false)?;
+        self.is_in_air = true;
+        self.harm.is_thrown = true;
+        Ok(())
+    }
+
+    fn fly(&mut self, program: &Memory, asked: Asked<'_>, part: u8) -> Result<(), DataError> {
+        if part == 0 {
+            self.start_fall(program)?;
+            self.animation.steps = 1;
+        }
+        if self.motion.y >= 0 && self.recovers_in_air(asked) {
+            return self.start_recovery(program, asked);
+        }
+        let is_on_floor = self.go_through_air();
+        if self.motion.y >= 0 {
+            return Ok(());
+        }
+        if is_on_floor {
+            self.start_recover();
+            self.land();
+            return Ok(());
+        }
+        self.harm.is_out = true;
+        self.harm.cannot_recover = false;
+        self.animation.step(program)
+    }
+
+    fn go_to_floor(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
+        const ON_FLOOR: u16 = 4;
+        const MORE_LYING: u8 = 8;
+        const GUARD_WAIT: u8 = 0x18;
+        const LESS_STUN_WAIT: u8 = 0x32;
+        const EFFECTS: u8 = 8;
+        match part {
+            0 | 2 => {
+                if part == 0 {
+                    self.start_fall(program)?;
+                    if self.stun.is_dizzy && !self.is_beaten() {
+                        random.roll();
+                    }
+                }
+                if self.recovers_in_air(asked) {
+                    return self.start_recovery(program, asked);
+                }
+                if !self.go_through_air() {
+                    return self.animation.step(program);
+                }
+                if self.motion.y >= 0 {
+                    return Ok(());
+                }
+                self.end(4);
+                self.land();
+                self.harm.timer = ON_FLOOR;
+                self.harm.cannot_recover = false;
+                if !self.is_beaten() {
+                    self.harm.is_lying = true;
+                    self.guard.longest_wait = GUARD_WAIT;
+                    self.stun.wait = self.stun.wait.saturating_sub(LESS_STUN_WAIT);
+                }
+                random.skip(EFFECTS);
+                self.show_own(program, animations::LAND)
+            }
+            4 => {
+                self.harm.timer = self.harm.timer.wrapping_sub(1);
+                if self.harm.timer != 0 {
+                    return Ok(());
+                }
+                self.end(6);
+                self.is_in_air = true;
+                self.harm.is_thrown = true;
+                self.launch(program, true)?;
+                self.show_own(program, animations::BOUNCE)
+            }
+            6 => {
+                if !self.fall() {
+                    return self.animation.step(program);
+                }
+                self.end(8);
+                random.skip(EFFECTS);
+                self.land();
+                self.harm.bounces = self.harm.bounces.wrapping_add(MORE_LYING);
+                self.show_own(program, animations::LIE)
+            }
+            8 => {
+                self.harm.bounces = self.harm.bounces.wrapping_sub(1);
+                if self.harm.bounces != 0 {
+                    return self.animation.step(program);
+                }
+                if self.is_beaten() {
+                    return self.die(program);
+                }
+                self.end(0xA);
+                self.harm.is_lying = false;
+                self.show_own(program, animations::GET_UP)
+            }
+            _ if !self.animation.is_over() => self.animation.step(program),
+            _ => {
+                self.is_low = false;
+                self.harm.is_out = false;
+                self.harm.wall = 0;
+                if !self.stun.is_dizzy {
+                    self.start_recover();
+                    return Ok(());
+                }
+                self.harm.end = End::Dizzy;
+                self.end(0);
+                self.harm.is_counter = false;
+                self.stun = Stun {
+                    amount: 0,
+                    limit: self.stun.limit.wrapping_add(Stun::MORE),
+                    is_dizzy: false,
+                    wait: 0,
+                };
+                self.harm.timer = word(program, DIZZY + u32::from(random.roll() & 0x1E))?;
+                self.show_own(program, animations::DIZZY)
+            }
+        }
+    }
+
+    /// `0x29910`.
+    fn leave_wall(&mut self, program: &Memory, part: u8) -> Result<(), DataError> {
+        const SPEED: i32 = 6 << 16;
+        if part == 2 {
+            let is_on_floor = self.go_through_air();
+            if !is_on_floor || self.motion.y >= 0 {
+                return if self.motion.y < 0 { self.animation.step(program) } else { Ok(()) };
+            }
+            self.end(4);
+            self.land();
+            self.harm.timer = 4;
+            self.harm.is_after_wall = true;
+            self.harm.is_out = true;
+            self.looks_right = self.motion.x < 0;
+            self.motion.x = if self.motion.x < 0 { -SPEED } else { SPEED };
+            return self.show_own(program, animations::AFTER_WALL);
+        }
+        self.x += self.motion.x;
+        if !self.animation.is_over() {
+            return self.animation.step(program);
+        }
+        self.harm.timer = self.harm.timer.wrapping_sub(1);
+        if self.harm.timer != 0 {
+            return self.animation.step(program);
+        }
+        if self.is_beaten() {
+            return self.die(program);
+        }
+        self.harm.is_after_wall = false;
+        if self.stun.is_dizzy {
+            self.harm.end = End::Down;
+            self.end(0xA);
+            return self.show_own(program, animations::GET_UP);
+        }
+        self.start_recover();
+        self.looks_right = self.wants_right;
+        self.is_low = true;
+        Ok(())
+    }
+
+    /// `0x299E0`. It takes less with the stick and the buttons.
+    fn be_dizzy(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        let mashed = self.mashes();
+        let left = self.harm.timer.wrapping_sub(mashed.into());
+        self.harm.timer = left;
+        if asked.threat.other.is_beaten() || (left as i16) < 0 {
+            self.harm.timer = 0;
+            self.start_recover();
+            return Ok(());
+        }
+        for _ in 0..mashed {
+            self.animation.step(program)?;
+        }
+        self.harm.timer = left.wrapping_sub(1);
+        if self.harm.timer == 0 {
+            self.start_recover();
+            return Ok(());
+        }
+        self.animation.step(program)
+    }
+
+    /// `0x29A52`.
+    fn lie(&mut self, program: &Memory, part: u8) -> Result<(), DataError> {
+        const LYING: u16 = 0x1E;
+        const MORE_LYING: u8 = 8;
+        if part == 0 {
+            self.end(2);
+            self.harm.timer = LYING;
+            return Ok(());
+        }
+        self.harm.timer = self.harm.timer.wrapping_sub(1);
+        if self.harm.timer != 0 {
+            return self.animation.step(program);
+        }
+        if self.is_beaten() {
+            return self.die(program);
+        }
+        self.harm.end = End::Down;
+        if self.stun.is_dizzy {
+            self.end(0xA);
+            return self.show_own(program, animations::GET_UP);
+        }
+        self.end(8);
+        self.harm.bounces = self.harm.bounces.wrapping_add(MORE_LYING);
+        self.y = FLOOR;
+        self.show_own(program, animations::DEAD)
+    }
+
+    /// Whether they press two punches to stop falling (`0x2B330`).
+    fn recovers_in_air(&mut self, asked: Asked<'_>) -> bool {
+        /// How high they have to be, and with the stick at a side.
+        const HIGH: [i16; 2] = [0x30, 0x10];
+        if self.is_beaten() {
+            return false;
+        }
+        if !self.harm.asks_recovery {
+            if self.changed_buttons(0) < 2 {
+                return false;
+            }
+            self.harm.asks_recovery = true;
+        }
+        let harm = &self.harm;
+        if self.stun.is_dizzy || harm.cannot_recover || harm.wall != 0 && harm.is_from_wall {
+            return false;
+        }
+        let high = HIGH[usize::from(asked.forward != asked.back)];
+        (self.row() - (FLOOR >> 16) as i16) as u16 > high as u16
+    }
+
+    /// `0x2B412`.
+    fn start_recovery(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        self.looks_right = self.wants_right;
+        self.way = Way::Back;
+        self.combo = 0;
+        self.motion.more_x = 0;
+        self.harm.is_thrown = false;
+        self.harm.wall = 0;
+        self.harm.is_out = false;
+        self.harm.asks_recovery = false;
+        self.harm.cannot_recover = false;
+        self.harm.is_counter = false;
+        let mut time = 0xC;
+        if asked.forward != asked.back {
+            let (x, y);
+            (x, y, time) = if asked.threat.is_away { (3, 6, 0xE) } else { (1, 4, 0xA) };
+            self.motion = Motion {
+                x: if self.motion.x >> 16 < 0 { -x } else { x } << 16,
+                y: y << 16,
+                more_x: 0,
+                more_y: -0x6000,
+            };
+        }
+        self.harm.safe = time;
+        self.harm.timer = time.into();
+        self.action = Action::Jump(Jump::Recover);
+        self.show_own(program, animations::RECOVER_IN_AIR)
+    }
+
+    /// `0x286B4`, while they do not come to the floor.
+    pub(super) fn keep_recovering(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.harm.timer = self.harm.timer.wrapping_sub(1);
+        if self.harm.timer != 0 {
+            return self.animation.step(program);
+        }
+        self.action = Action::Jump(Jump::Air);
+        if self.edge_before.is_some() {
+            self.harm.is_from_wall = true;
+            self.harm.wall = 0;
+        }
+        Ok(())
+    }
+
+    /// Whether they press two kicks to roll when they are about to fall (`0x29884`).
+    pub(super) fn asks_to_roll(&self) -> bool {
+        const HIGH: i16 = 0x50;
+        let height = self.row() - (FLOOR >> 16) as i16;
+        self.character.style != Style::X
+            && matches!(self.action, Action::Hurt(Hurt::End(_, 2)))
+            && self.is_in_air
+            && (0..HIGH).contains(&height)
+            && self.changed_buttons(4) >= 2
+            && !self.stun.is_dizzy
+            && !self.is_beaten()
+            && !self.harm.cannot_roll
+    }
+
+    /// How many of the three punches, or of the three kicks, have been pressed or released in this step.
+    fn changed_buttons(&self, first: u8) -> u32 {
+        let [now, before, ..] = self.inputs;
+        ((now ^ before) >> (8 + first) & 7).count_ones()
+    }
+
+    fn roll(&mut self, program: &Memory, asked: Asked<'_>, part: Roll) -> Result<(), DataError> {
+        /// Steps before they go, and the least and the most that they go on at the end.
+        const WAIT: u16 = 0xC;
+        const MORE: u8 = 4;
+        let go = |part| Action::Hurt(Hurt::Roll(part));
+        match part {
+            Roll::Falling => {
+                if !self.fall() {
+                    return self.animation.step(program);
+                }
+                self.reset();
+                self.stop = 0;
+                self.land();
+                self.looks_right = self.wants_right;
+                self.harm.timer = WAIT;
+                self.harm.more_roll = MORE;
+                let speed = match self.character.index {
+                    SODOM => 5,
+                    BIRDIE | ZANGIEF => 4,
+                    BALROG => 3,
+                    _ => 6,
+                } << 16;
+                self.motion.x = if self.looks_right { speed } else { -speed };
+                self.start(program, go(Roll::Start), animations::ROLL)
+            }
+            Roll::Start => {
+                self.harm.timer -= 1;
+                if self.harm.timer == 0 {
+                    self.action = go(Roll::Going);
+                    self.harm.timer = 1;
+                }
+                self.animation.step(program)
+            }
+            Roll::Going => {
+                if self.animation.is_over() && self.animation.steps == 1 {
+                    self.harm.timer = self.harm.timer.saturating_sub(1);
+                    self.harm.more_roll -= 1;
+                    if self.harm.more_roll == 0 {
+                        return self.start_crouch(program);
+                    }
+                }
+                // It is shorter without the stick.
+                let goes_on = asked.forward && asked.is_to_a_side();
+                if !goes_on && self.harm.timer == 0 {
+                    self.harm.more_roll = 1;
+                }
+                self.x += self.motion.x;
+                self.animation.step(program)
+            }
+        }
+    }
+
+    /// They can do things again (`0x29AC4`).
+    fn recover(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        self.combo = 0;
+        self.stop = 0;
+        self.harm.case = 0;
+        self.harm.wall = 0;
+        self.harm.is_out = false;
+        self.harm.is_counter = false;
+        self.looks_right = self.wants_right;
+        if let Some(blow) = asked.blow() {
+            self.start_attack(program, asked, blow)
+        } else if self.has_to_guard(program, asked)? {
+            self.start_guard(program, asked)
+        } else if asked.down {
+            self.start_crouch(program)
+        } else {
+            self.start_standing(program)
+        }
+    }
+
+    /// How many of the stick and the buttons have changed in this step (`0x2B56A`).
+    pub(super) fn mashes(&self) -> u8 {
+        const STICK: u16 = 0xFF;
+        let [now, before, ..] = self.inputs;
+        u8::from((now ^ before) & STICK != 0) + u8::from((now & !before) >> 8 != 0)
+    }
+
+    /// Whether an edge that stops them sends the other one back instead (`0x2ADF4`).
+    pub(super) fn sends_other_back(&self) -> bool {
+        matches!(self.action, Action::Hurt(_))
+            && (!self.is_in_air || self.harm.is_sliding)
+            && !self.harm.is_after_wall
+    }
+}
