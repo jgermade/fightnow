@@ -50,13 +50,18 @@ subscription = emu.add_machine_frame_notifier(function()
       fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)
     end
     if blows and frame > FIGHTING and frame % 7 == 0 then
-      -- One button at a time, and with the stick at no side: the rest is for later.
+      -- One button at a time, and the stick somewhere at once, so that not many special moves come out.
       local pressed = math.random(12)
       for button = 1, 6 do
         fields["P" .. player .. " Button " .. button]:set_value(button == pressed and 1 or 0)
       end
-      fields["P" .. player .. " Left"]:set_value(0)
-      fields["P" .. player .. " Right"]:set_value(0)
+      local side = math.random(4)
+      fields["P" .. player .. " Left"]:set_value(side == 1 and 1 or 0)
+      fields["P" .. player .. " Right"]:set_value(side == 2 and 1 or 0)
+      if side < 3 then
+        fields["P" .. player .. " Up"]:set_value(0)
+        fields["P" .. player .. " Down"]:set_value(math.random(3) == 1 and 1 or 0)
+      end
     elseif frame > FIGHTING and frame % 5 == 0 then
       for way, often in ipairs({ 2, 2, 5, 5 }) do
         if math.random(3) == 1 then

@@ -199,7 +199,7 @@ although the file is called `ssf2.zip`.
 - [ ] Its engine, which is another one: meters, air blocking, the three styles, and more.
   - [x] Moving, the view, and the usual punches and kicks, compared step by step.
   - [x] Hits, damage, guarding and falls.
-  - [ ] The blows that only some characters have.
+  - [x] The blows that only some characters have.
   - [ ] Meters, throws, special moves and what is particular of each style.
 - [ ] Its characters, stages and screens.
 

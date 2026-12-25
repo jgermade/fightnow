@@ -38,6 +38,8 @@ const GUARD_DEFENSE: u32 = 0xC_5F7A;
 const GUARD_HEIGHT: u32 = Memory::encrypted(0x2_3B02);
 /// For the style that adds or takes some damage (`0x241B8`).
 const STYLE_DAMAGE: u32 = Memory::encrypted(0x2_41B8);
+/// For how many steps another blow can follow one that hits (`0x25204`).
+const LINKS: u32 = Memory::encrypted(0x2_5204);
 /// Which of two blows wins when both touch.
 const PRIORITY: u32 = 0x2_53A8;
 
@@ -309,6 +311,24 @@ impl Player {
 }
 
 impl Contact {
+    /// Whether they avoid it, and if they are crouched then. Some frames say that they can (`0x2343C`).
+    fn is_avoided(&self, by: &Player, to: &Player) -> Option<bool> {
+        const STANDING: u8 = 5;
+        const CROUCHED: u8 = 6;
+        const MOST: u8 = 3;
+        let (is_low, stopped) = match to.animation.frame.guard {
+            STANDING => (false, 0b01),
+            CROUCHED => (true, 0b11),
+            _ => return None,
+        };
+        let can = to.character.style == Style::V
+            && self.strike.height & stopped == 0
+            && self.strike.number == 1
+            && !by.is_in_air
+            && to.dodges < MOST;
+        can.then_some(is_low)
+    }
+
     /// `0x23254`.
     fn apply(
         self,
@@ -326,7 +346,14 @@ impl Contact {
         const METER_OF_WHO_IS_HIT: u8 = 3;
         let strike = self.strike;
         to.last_hit = strike.number & 0x7F;
+        if let Some(is_low) = self.is_avoided(by, to) {
+            to.is_low = is_low;
+            to.harm.push = strike.push;
+            to.action = Action::Dodge { is_low, is_going: false };
+            return Ok(());
+        }
         by.has_hit = true;
+        by.links = byte(program, LINKS + u32::from(by.character.index))?;
         to.stun.wait = Stun::WAIT;
         to.stun.is_dizzy = false;
         to.guard.wait = LINK_WAIT;

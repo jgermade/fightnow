@@ -188,6 +188,8 @@ impl Player {
     /// Nothing of what happened to them counts any more (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
         self.has_reset = true;
+        self.jabs = 0;
+        self.dodges = 0;
         self.combo = 0;
         self.guard.blows = 0;
         self.guard.recent = 0;
@@ -383,7 +385,9 @@ impl Player {
     fn start_flight(&mut self) {
         self.is_in_air = true;
         self.harm.is_thrown = true;
-        self.y = self.y.max(FLOOR);
+        if self.y < FLOOR {
+            self.y = FLOOR | self.y & 0xFFFF;
+        }
     }
 
     /// `0x28EAC`.
@@ -1082,7 +1086,7 @@ impl Player {
 
     /// Whether an edge that stops them sends the other one back instead (`0x2ADF4`).
     pub(super) fn sends_other_back(&self) -> bool {
-        matches!(self.action, Action::Hurt(_))
+        matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_)))
             && (!self.is_in_air || self.harm.is_sliding)
             && !self.harm.is_after_wall
     }

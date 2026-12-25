@@ -5,10 +5,11 @@ use super::{
     blows::{Blow, Buttons, Side, Steps},
     hits::{Guard, HEALTH, Stun},
     hurt::{Harm, Hurt, Roll},
+    own::{self, InAir, Own},
 };
 use crate::{
     DataError,
-    alpha::character::{Area, Boxes, Character, Frame, List, Motion, Style, Way},
+    alpha::character::{Area, Boxes, Character, Frame, List, Motion, Style, Way, byte},
     rom::Memory,
 };
 
@@ -43,6 +44,15 @@ pub enum Action {
     Attack {
         /// With what.
         blow: Blow,
+        /// Zero if it starts in the next step.
+        part: u8,
+        /// If it is not as those of the others.
+        own: Option<&'static Own>,
+    },
+    /// *Cody* with style V avoids a blow instead of guarding.
+    Dodge {
+        /// Whether they are crouched.
+        is_low: bool,
         /// It has started. If not, it does in the next step.
         is_going: bool,
     },
@@ -77,6 +87,11 @@ pub enum Jump {
 }
 
 impl Action {
+    /// A blow that starts in the next step.
+    pub(super) fn start_attack(blow: Blow) -> Self {
+        Self::Attack { blow, part: 0, own: None }
+    }
+
     /// The number that the original has for that of the action (`$5`).
     pub fn state(self) -> u8 {
         match self {
@@ -113,10 +128,11 @@ impl Action {
             Self::Hurt(Hurt::Roll(part)) => [part as u8, 0],
             Self::Turn { is_low: false } => [8, 0],
             Self::Turn { is_low: true } => [8, 2],
-            Self::Attack { is_going, .. } => [0xA, if is_going { 2 } else { 0 }],
+            Self::Attack { part, .. } => [0xA, part],
             Self::Guard { is_low, is_over } => {
                 [0xC, if is_low { 4 } else { 0 } + if is_over { 2 } else { 0 }]
             }
+            Self::Dodge { is_going, .. } => [0xC, if is_going { 0xC } else { 0xA }],
         }
     }
 }
@@ -150,6 +166,8 @@ mod animations {
 
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
+const GUY: u8 = 7;
+const CODY: u8 = 27;
 /// *M. Bison*, who floats.
 const BISON: u8 = 10;
 /// Who can jump from the edges: *Chun-Li*, *Guy* and *Vega* (`0x2B6AC`).
@@ -246,6 +264,12 @@ pub struct Player {
     pub harm: Harm,
     /// The blow that they are doing has touched the other one (`$5B`).
     pub(super) has_hit: bool,
+    /// Steps left to follow it with another one (`$28E`).
+    pub(super) links: u8,
+    /// Weak punches of *Cody* that have followed each other (`$2AC`).
+    pub(super) jabs: u8,
+    /// How many blows they have avoided (`$27E`).
+    pub(super) dodges: u8,
     /// The attack that hit them, for as long as it goes on (`$25A`).
     pub(super) last_hit: u8,
     /// The controls in the last steps, the newest first: the low byte is the stick, from where they looked.
@@ -301,6 +325,9 @@ impl Default for Player {
             guard: Guard::new(0x40),
             harm: Harm::default(),
             has_hit: false,
+            links: 0,
+            jabs: 0,
+            dodges: 0,
             last_hit: 0,
             inputs: [0; 4],
             edge_before: None,
@@ -388,6 +415,7 @@ impl Player {
             down: stick.down,
             up: stick.up,
             buttons: controls.buttons.pressed_after(self.held),
+            view: *view,
             threat: Threat {
                 is_away: if self.wants_right { stick.left } else { stick.right },
                 other,
@@ -436,8 +464,11 @@ impl Player {
             Action::Walk => self.walk(program, asked)?,
             Action::Jump(jump) => self.jump(program, asked, jump, stick)?,
             Action::Turn { is_low } => self.turn(program, asked, is_low)?,
-            Action::Attack { blow, is_going } => self.attack(program, asked, blow, is_going)?,
+            Action::Attack { blow, part, own } => self.attack(program, asked, blow, part, own)?,
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
+            Action::Dodge { is_low, is_going } => {
+                self.dodge(program, asked, is_low, is_going)?;
+            }
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
         }
@@ -486,6 +517,7 @@ impl Player {
         action: Action,
         index: u8,
     ) -> Result<(), DataError> {
+        self.is_low &= action != Action::StartGoDown;
         self.action = action;
         self.show(program, index)
     }
@@ -690,19 +722,10 @@ impl Player {
             }
             Jump::Air => {
                 if self.fall() {
-                    self.land();
-                    return if let Some(blow) = asked.blow() {
-                        self.start_attack(program, asked, blow)
-                    } else if self.has_to_guard(program, asked)? {
-                        self.start_guard(program, asked)
-                    } else if self.has_to_turn() {
-                        self.start_turn(program, false)
-                    } else {
-                        self.start_landing(program)
-                    };
+                    return self.land_ready(program, asked);
                 }
                 if let Some(blow) = asked.blow() {
-                    return self.start_attack_in_air(program, blow);
+                    return self.start_attack_in_air(program, asked, blow);
                 }
                 if self.can_climb(stick) {
                     self.looks_right = self.edge_before != Some(Edge::Left);
@@ -720,7 +743,7 @@ impl Player {
                 }
                 if jump == Jump::Guard {
                     if let Some(blow) = asked.blow() {
-                        return self.start_attack_in_air(program, blow);
+                        return self.start_attack_in_air(program, asked, blow);
                     }
                     if !self.has_to_guard(program, asked)? {
                         self.action = Action::Jump(Jump::Air);
@@ -758,6 +781,24 @@ impl Player {
         self.is_in_air = false;
         self.harm.is_thrown = false;
         self.is_attacking = false;
+    }
+
+    /// Comes to the floor, and can do something else at once (`0x2BD64`).
+    pub(super) fn land_ready(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+    ) -> Result<(), DataError> {
+        self.land();
+        if let Some(blow) = asked.blow() {
+            self.start_attack(program, asked, blow)
+        } else if self.has_to_guard(program, asked)? {
+            self.start_guard(program, asked)
+        } else if self.has_to_turn() {
+            self.start_turn(program, false)
+        } else {
+            self.start_landing(program)
+        }
     }
 
     /// Comes to the floor, and waits there for a blow if it is about to come.
@@ -801,9 +842,24 @@ impl Player {
         self.is_attacking = true;
         self.has_hit = false;
         self.is_low = false;
-        self.action = Action::Attack { blow, is_going: true };
         let side = Side { is_forward: asked.forward, is_back: asked.back };
-        let index = blow.animation(program, self.character, side, self.distance)?;
+        let (own, mut index) = own::choose(program, self.character, blow, side, self.distance)?;
+        self.action = Action::Attack { blow, part: own.map_or(2, Own::part), own };
+        if let Some(own) = own {
+            self.start_own(own);
+        }
+        self.links = self.links.saturating_sub(1);
+        self.gain(blow.strength);
+        if self.character.index == CODY && blow.number() == 0 && !blow.is_low {
+            // One of each five of these that follow each other is another one.
+            const EVERY: u8 = 5;
+            const OTHER: u8 = 0x20;
+            self.jabs += 1;
+            if self.jabs >= EVERY {
+                self.jabs = 0;
+                index += OTHER;
+            }
+        }
         self.go_on(blow.first_step(self.character, index));
         self.show_from(program, List::Fourth, index)?;
         self.follow_frame(blow);
@@ -811,42 +867,73 @@ impl Player {
     }
 
     /// Moves to where they look.
-    fn go_on(&mut self, columns: i16) {
+    pub(super) fn go_on(&mut self, columns: i16) {
         let columns = i32::from(columns) << 16;
         self.x += if self.looks_right { columns } else { -columns };
     }
 
     /// Steps as far as the frame of a blow says, if it has just started.
-    fn follow_frame(&mut self, blow: Blow) {
+    pub(super) fn follow_frame(&mut self, blow: Blow) {
         if blow.steps(self.character) == Steps::Once {
             let stride = core::mem::take(&mut self.animation.stride);
             self.go_on(stride.into());
         }
     }
 
-    fn start_attack_in_air(&mut self, program: &Memory, blow: Blow) -> Result<(), DataError> {
+    fn start_attack_in_air(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+    ) -> Result<(), DataError> {
         self.is_attacking = true;
         self.has_hit = false;
         self.action = Action::Jump(Jump::Attack);
-        self.show_from(program, List::Fourth, blow.animation_in_air(self.way != Way::None))
+        self.gain(blow.strength);
+        let side = Side { is_forward: asked.forward, is_back: asked.back };
+        let InAir { list, index, own, gain, is_slower } =
+            own::choose_in_air(program, self, blow, side, asked.up)?;
+        if let Some(points) = gain {
+            self.gain(points);
+        }
+        if let Some(own) = own {
+            self.start_own_in_air(own, blow);
+        }
+        if is_slower {
+            self.motion.x >>= 1;
+        }
+        self.show_from(program, list, index)
     }
 
-    /// Goes on with a blow (`0x2F5AC`).
+    /// Goes on with a blow.
     fn attack(
         &mut self,
         program: &Memory,
         asked: Asked<'_>,
         blow: Blow,
-        is_going: bool,
+        part: u8,
+        own: Option<&'static Own>,
     ) -> Result<(), DataError> {
-        /// The frame lets another weak blow start.
-        const REPEATS: u8 = 0x80;
-        /// How far, for those who step while the frame says so.
-        const STRIDE: i16 = 3;
-        if !is_going {
+        if part == 0 && own.is_none() {
             return self.start_attack(program, asked, blow);
         }
-        self.is_low = blow.is_low;
+        self.links = self.links.saturating_sub(1);
+        self.is_low = own.map_or(blow.is_low, |own| own.is_low(blow, part));
+        match own {
+            None => self.go_on_as_usual(program, asked, blow),
+            Some(own) => self.go_on_with(program, asked, blow, part, own),
+        }
+    }
+
+    /// As most of the blows do (`0x2F5AC`).
+    pub(super) fn go_on_as_usual(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+    ) -> Result<(), DataError> {
+        /// How far, for those who step while the frame says so.
+        const STRIDE: i16 = 3;
         if self.animation.frame.stride != 0 && blow.steps(self.character) == Steps::Always {
             self.go_on(STRIDE);
         }
@@ -857,14 +944,44 @@ impl Player {
                 self.start_standing(program)
             };
         }
-        if self.animation.frame.mark & REPEATS != 0
-            && let Some(blow) = asked.buttons.repeat(blow, self.character.style, asked.down)
-        {
-            self.looks_right = self.wants_right;
-            self.action = Action::Attack { blow, is_going: false };
+        if !self.repeat(asked, blow) {
+            self.link(program, asked, blow)?;
         }
         self.animation.step(program)?;
         self.follow_frame(blow);
+        Ok(())
+    }
+
+    /// Changes a weak blow into another one, if the frame lets them.
+    pub(super) fn repeat(&mut self, asked: Asked<'_>, blow: Blow) -> bool {
+        const REPEATS: u8 = 0x80;
+        if self.animation.frame.mark & REPEATS == 0 {
+            return false;
+        }
+        let Some(blow) = asked.buttons.repeat(blow, self.character.style, asked.down) else {
+            return false;
+        };
+        self.looks_right = self.wants_right;
+        self.action = Action::start_attack(blow);
+        true
+    }
+
+    /// Follows a blow that has just hit with another one.
+    fn link(&mut self, program: &Memory, asked: Asked<'_>, blow: Blow) -> Result<(), DataError> {
+        const GEN: [u8; 2] = [17, 19];
+        const GUY_STEP: i16 = 0x18;
+        let is_gen = GEN.contains(&self.character.index) && self.character.style == Style::X;
+        if is_gen || !self.has_hit || self.links == 0 {
+            return Ok(());
+        }
+        let Some(to) = asked.blow() else { return Ok(()) };
+        let side = Side { is_forward: asked.forward, is_back: asked.back };
+        if own::can_link(program, self.character, blow, to, side)? {
+            self.action = Action::start_attack(to);
+            if self.character.index == GUY {
+                self.go_on(GUY_STEP);
+            }
+        }
         Ok(())
     }
 
@@ -875,7 +992,7 @@ impl Player {
         asked: Asked<'_>,
     ) -> Result<bool, DataError> {
         /// How far from the box of a blow, and from who is about to have one.
-        const NEAR_BLOW: i16 = 0x58;
+        const NEAR_BLOW: u16 = 0x58;
         const NEAR: u16 = 0x100;
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
@@ -888,10 +1005,10 @@ impl Player {
             return Ok(false);
         }
         loop {
-            if let Some(area) = other.character.boxes(program, &frame)?.attack {
+            if let Some(area) = other.character.feared(program, &frame)? {
                 let [x, _] = other.center(&area);
-                let distance = x.wrapping_sub(self.column()).wrapping_abs();
-                if distance <= (area.width as i16).wrapping_add(NEAR_BLOW) {
+                let distance = x.wrapping_sub(self.column()).unsigned_abs();
+                if distance <= area.width.wrapping_add(NEAR_BLOW) {
                     return Ok(true);
                 }
             }
@@ -941,6 +1058,62 @@ impl Player {
         let index =
             if is_low { animations::GUARD_LOW_FROM_HIGH } else { animations::GUARD_FROM_LOW };
         self.start(program, Action::Guard { is_low, is_over: false }, index)
+    }
+
+    /// Avoids a blow without guarding (`0x289F0` and `0x28A3A`).
+    fn dodge(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        is_low: bool,
+        is_going: bool,
+    ) -> Result<(), DataError> {
+        const WAITS: u32 = Memory::encrypted(0x2_8A2A);
+        if !is_going {
+            self.harm.timer = byte(program, WAITS + u32::from(self.harm.push))?.into();
+            return self.show_dodge(program, is_low);
+        }
+        let is_over = self.animation.is_over();
+        if !is_over && self.harm.timer != 0 {
+            self.harm.timer -= 1;
+            // It waits in the frame that does not have a mark.
+            return if self.animation.frame.mark == 0 {
+                Ok(())
+            } else {
+                self.animation.step(program)
+            };
+        }
+        if is_over {
+            self.dodges = 0;
+        }
+        if let Some(blow) = asked.blow() {
+            return self.start_attack(program, asked, blow);
+        }
+        if is_over {
+            return if self.has_to_guard(program, asked)? {
+                self.start_guard(program, asked)
+            } else if asked.down {
+                self.start_crouch(program)
+            } else {
+                self.start_standing(program)
+            };
+        }
+        if asked.up {
+            return self.start_jump(program, asked);
+        }
+        if asked.down != is_low {
+            return self.show_dodge(program, asked.down);
+        }
+        self.animation.step(program)
+    }
+
+    fn show_dodge(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
+        const DODGES: u32 = 0x2_D0BC;
+        self.action = Action::Dodge { is_low, is_going: true };
+        let list = DODGES + if is_low { 8 } else { 0 };
+        let index = byte(program, list + u32::from(self.dodges))?;
+        self.dodges = (self.dodges + 1) % 8;
+        self.show_from(program, List::Third, index)
     }
 
     /// Stops waiting (`0x288A2` and `0x28984`).
@@ -1051,6 +1224,7 @@ pub(super) struct Asked<'a> {
     pub down: bool,
     pub up: bool,
     pub buttons: Buttons,
+    pub view: View,
     pub threat: Threat<'a>,
 }
 

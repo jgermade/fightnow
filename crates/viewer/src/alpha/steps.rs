@@ -12,6 +12,8 @@ use fightnow_core::{
 /// What `tools/mame/alpha_steps.lua` writes for each step: the picture, and the memory from `0xFF8000`.
 const RECORD: usize = 4 + 0x1400;
 const RANDOM: usize = 0xAE;
+/// How many of them can be taken before a hit in a step.
+const MOST_RANDOM: usize = 24;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
 /// Of a player: what its controls say.
@@ -58,36 +60,29 @@ impl Seen<'_> {
         Character { index: self.byte(player + 0x102), style }
     }
 
-    /// Whether a blow is one of those that only some characters have.
-    fn is_own_blow(self, player: usize) -> bool {
-        const DHALSIM: u8 = 15;
-        const AKUMA: u8 = 2;
-        const STRONGEST_KICK: [u8; 2] = [2, 4];
-        const DOWN: u8 = 4;
-        // In the air and with the stick down.
-        const IN_AIR: [u8; 9] = [4, 7, 8, 14, 16, 19, 21, 24, 26];
-        let [action, part] = [6, 7].map(|at| self.byte(player + at));
-        let is_in_air = self.byte(player + 0x31) != 0;
-        let character = self.character(player);
-        character.index == DHALSIM
-            || (action == 0xA && (part > 2 || is_in_air))
-            || (is_in_air
-                && IN_AIR.contains(&character.index)
-                && self.byte(player + 0x83) & DOWN != 0)
-            || (character == Character { index: AKUMA, style: Style::X }
-                && [0x81, 0x82].map(|at| self.byte(player + at)) == STRONGEST_KICK)
-    }
-
     /// What a player is doing, if we do not have it yet.
     fn missing(self, player: usize) -> Option<&'static str> {
         let [_, state, action, part] = [4, 5, 6, 7].map(|at| self.byte(player + at));
         match (state, action, part) {
             (0, 0xE | 0x10, _) => Some("a special move"),
-            (0, 0xA, _) | (0, 6, 6) if self.is_own_blow(player) => Some("a blow of their own"),
             (4, ..) => Some("a throw"),
             _ if (self.word(player + 0x50) as i16) < 0 => Some("somebody loses"),
             _ => None,
         }
+    }
+
+    /// Whether a player seems to have started a special move in the same step in which something hits them. Only what
+    /// is seen of them says so.
+    fn is_stopped_move(self, player: usize, index: usize, found: &[String]) -> bool {
+        const JUST_HIT: i32 = 0x02_0000;
+        let start = format!("player {} ", index + 1);
+        let is_seen = |one: &String| {
+            one.strip_prefix(&start)
+                .is_some_and(|what| what.starts_with("frame") || what.starts_with("steps"))
+        };
+        self.long(player + 4) & 0xFF_FFFF == JUST_HIT
+            && !found.is_empty()
+            && found.iter().all(is_seen)
     }
 
     /// What is compared of a player, with its name.
@@ -202,14 +197,36 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     }
     fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16 };
     let mut steps = 0;
+    let mut lucky = 0;
     for after in records {
         fight.random = Random(before.word(RANDOM));
+        let start = fight.clone();
         fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
         steps += 1;
         if let Some(what) = PLAYERS.iter().find_map(|at| after.missing(*at)) {
-            return Ok(format!("OK: {steps} steps, until {what}"));
+            return Ok(format!("OK: {steps} steps, until {what}{}", others(lucky)));
+        }
+        // The game also takes random numbers when it looks for a special move, which we do not do yet.
+        if !differences(&fight, after).is_empty() {
+            let mut other = start;
+            for _ in 0..MOST_RANDOM {
+                other.random.roll();
+                let mut other = other.clone();
+                other.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+                if differences(&other, after).is_empty() {
+                    fight = other;
+                    lucky += 1;
+                    break;
+                }
+            }
         }
         let found = differences(&fight, after);
+        if PLAYERS.iter().enumerate().any(|(index, at)| after.is_stopped_move(*at, index, &found)) {
+            return Ok(format!(
+                "OK: {steps} steps, until a special move that a hit stops{}",
+                others(lucky)
+            ));
+        }
         if !found.is_empty() {
             let [a, b] = PLAYERS.map(|at| before.byte(at + CONTROLS));
             return Err(format!(
@@ -220,5 +237,10 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         }
         before = after;
     }
-    Ok(format!("OK: {steps} steps"))
+    Ok(format!("OK: {steps} steps{}", others(lucky)))
+}
+
+/// In how many steps the random numbers had to be others.
+fn others(steps: usize) -> String {
+    if steps == 0 { String::new() } else { format!(" ({steps} with other random numbers)") }
 }

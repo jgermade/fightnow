@@ -321,6 +321,15 @@ impl Character {
         })
     }
 
+    /// The box of the attack of a frame, for who may have to guard. The game takes the number of the box with a sign
+    /// here, so that some of them are read from before the list.
+    pub(super) fn feared(self, program: &Memory, frame: &Frame) -> Result<Option<Area>, DataError> {
+        let lists = self.box_lists(program)?;
+        let start = lists + u32::from(word(program, lists + 8)?);
+        let offset = Strike::BYTES as i32 * i32::from(frame.attack as i8);
+        (offset != 0).then(|| Area::read(program, start.wrapping_add_signed(offset))).transpose()
+    }
+
     fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
         long(program, self.entry(program, BOXES)? + 4 * self.style as u32)
     }

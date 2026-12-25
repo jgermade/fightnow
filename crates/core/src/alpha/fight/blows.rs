@@ -15,9 +15,11 @@ pub struct Buttons(pub u8);
 
 impl Buttons {
     const ALL: u8 = 0x77;
-    const WEAK_PUNCH: u8 = 1;
+    pub(super) const WEAK_PUNCH: u8 = 1;
     const STRONG_PUNCH: u8 = 4;
     const WEAK: u8 = 0x11;
+    pub(super) const MEDIUM_KICK: u8 = 0x20;
+    pub(super) const STRONG_KICK: u8 = 0x40;
 
     /// Those that are held now and were not before.
     pub(super) fn pressed_after(self, before: Self) -> Self {
@@ -198,7 +200,8 @@ impl Blow {
         (if is_to_a_side { 0x18 } else { 0x12 }) + self.number()
     }
 
-    fn number(self) -> u8 {
+    /// From 0 to 5.
+    pub(super) fn number(self) -> u8 {
         self.strength + if self.is_kick { 3 } else { 0 }
     }
 }

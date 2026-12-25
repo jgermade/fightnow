@@ -6,12 +6,14 @@
 mod blows;
 mod hits;
 mod hurt;
+mod own;
 mod player;
 mod view;
 
 pub use blows::{Blow, Buttons};
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
 pub use hurt::{End, Harm, Hurt, Roll};
+pub use own::Own;
 pub use player::{Action, Animation, Controls, Jump, Player};
 pub use view::View;
 
@@ -345,7 +347,7 @@ mod tests {
         let away = Controls { stick: RIGHT, ..Controls::default() };
         fight.step(&program, [punch, Controls::default()]).unwrap();
         let blow = Blow { is_low: false, is_kick: false, strength: 0 };
-        assert_eq!(fight.players[0].action, Action::Attack { blow, is_going: true });
+        assert_eq!(fight.players[0].action, Action::Attack { blow, part: 2, own: None });
         assert_eq!(fight.players[1].action, Action::Stand);
         fight.step(&program, [punch, away]).unwrap();
         assert_eq!(fight.players[1].action, Action::Guard { is_low: false, is_over: false });
@@ -422,6 +424,68 @@ mod tests {
         assert_eq!((first.action, second.action), (Action::Stand, Action::Stand));
         assert_eq!(second.combo, 0);
         assert_eq!(columns(&fight), [before[0], before[1] + 6]);
+    }
+
+    /// Presses a button with the stick forward, and keeps the frame that comes with this mark.
+    fn start_own_blow(program: &Memory, buttons: Buttons, mark: u8) -> Fight {
+        let mut fight = start(program);
+        fight.step(program, sticks([NONE; 2])).unwrap();
+        let press = Controls { stick: RIGHT, buttons };
+        fight.step(program, [press, Controls::default()]).unwrap();
+        let animation = &mut fight.players[0].animation;
+        (animation.frame.mark, animation.steps) = (mark, 20);
+        fight
+    }
+
+    #[test]
+    fn some_go_forward_with_a_blow_of_their_own() {
+        let program = program_with_blows();
+        let mut fight = start_own_blow(&program, Buttons(2), 1);
+        let before = columns(&fight)[0];
+        for _ in 0..3 {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+        }
+        assert_eq!(columns(&fight)[0], before + 6);
+        fight.players[0].animation.frame.mark = 0;
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert_eq!(columns(&fight)[0], before + 6);
+    }
+
+    #[test]
+    fn a_kick_of_their_own_can_leave_the_floor() {
+        let program = program_with_blows();
+        let mut fight = start_own_blow(&program, Buttons(0x20), 0);
+        let part = |fight: &Fight| match fight.players[0].action {
+            Action::Attack { part, .. } => part,
+            _ => 0,
+        };
+        let before = columns(&fight)[0];
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert!(fight.players[0].is_in_air);
+        assert_eq!((fight.players[0].y - FLOOR, part(&fight)), (4 << 16, 4));
+        let steps = (0..40).position(|_| {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            !fight.players[0].is_in_air
+        });
+        assert_eq!((steps, part(&fight)), (Some(21), 6));
+        assert_eq!(columns(&fight)[0], before + 77);
+    }
+
+    #[test]
+    fn a_blow_can_be_avoided() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.players[1].character.style = Style::V;
+        fight.players[1].animation.frame.guard = 5;
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        let [first, second] = &fight.players;
+        assert_eq!((second.health, second.guard.used), (HEALTH, 0));
+        assert_eq!((first.stop, first.has_hit), (0, false));
+        assert_eq!(second.action, Action::Dodge { is_low: false, is_going: false });
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        let second = &fight.players[1];
+        assert_eq!(second.action, Action::Dodge { is_low: false, is_going: true });
+        assert_eq!(second.dodges, 1);
     }
 
     #[test]
