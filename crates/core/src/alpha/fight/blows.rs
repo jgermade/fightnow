@@ -21,11 +21,6 @@ impl Buttons {
     pub(super) const MEDIUM_KICK: u8 = 0x20;
     pub(super) const STRONG_KICK: u8 = 0x40;
 
-    /// Those that are held now and were not before.
-    pub(super) fn pressed_after(self, before: Self) -> Self {
-        Self(self.0 & !before.0)
-    }
-
     /// The blow that comes out of them. A punch goes before a kick, and a weak one before a strong one (`0x2B216`).
     pub(super) fn blow(self, is_low: bool) -> Option<Blow> {
         let bit = (self.0 & Self::ALL).trailing_zeros() as u8;
@@ -217,7 +212,6 @@ mod tests {
         assert_eq!(blow(0b0110_0100), Some((false, 2)));
         assert_eq!(blow(0b0110_0000), Some((true, 1)));
         assert_eq!(blow(0b1000_1000), None, "they are not buttons");
-        assert_eq!(Buttons(0b11).pressed_after(Buttons(0b01)), Buttons(0b10));
     }
 
     #[test]

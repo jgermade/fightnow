@@ -3,7 +3,7 @@
 use super::{
     FLOOR, Player, Random,
     hits::{GUARDED, Stun},
-    player::{Action, Asked, Jump},
+    player::{Action, Asked, Jump, SAFE_FROM_HOLDS},
 };
 use crate::{
     DataError,
@@ -130,6 +130,8 @@ pub struct Harm {
     pub(super) to_right: bool,
     /// It stopped a blow of theirs (`$26C`).
     pub is_counter: bool,
+    /// The same, until they do what they want again (`$273`).
+    was_counter: bool,
     /// What they do when they stop being still.
     pub(super) end: End,
     /// Steps left of something (`$3A`), and on the floor (`$DF`).
@@ -141,6 +143,9 @@ pub struct Harm {
     pub is_thrown: bool,
     /// They will come to the floor lying, or have done it (`$2CA`).
     pub(super) has_fallen: bool,
+    /// The other one held them (`$23A`), and for how many steps nobody can (`$23F`).
+    pub(super) was_held: bool,
+    pub(super) safe_from_holds: u8,
     /// They are lying (`$279`).
     pub(super) is_lying: bool,
     /// They cannot recover in the air yet (`$26A`), and they have asked for it (`$27A`).
@@ -205,6 +210,7 @@ impl Player {
             bounces: self.harm.bounces,
             is_lying: self.harm.is_lying,
             safe: self.harm.safe,
+            safe_from_holds: self.harm.safe_from_holds,
             ..Harm::default()
         };
     }
@@ -294,6 +300,7 @@ impl Player {
         self.harm.is_out = false;
         self.harm.safe = 0;
         self.guard.broken = 0;
+        self.harm.was_counter |= self.harm.is_counter;
         let is_still = match self.harm.reaction {
             GUARDED => return self.start_guarded(program, asked, random),
             0xC => {
@@ -303,6 +310,14 @@ impl Player {
                 false
             }
             0xF | 0x1C | 0x1D if !self.is_beaten() && !self.harm.has_fallen => {
+                self.harm.throw = 0x16;
+                self.harm.reaction = 0xC;
+                self.harm.end = End::Thrown;
+                self.start_flight();
+                self.show_reaction(program, 0)?;
+                false
+            }
+            0xD if self.harm.was_held && !self.harm.has_fallen && !self.is_beaten() => {
                 self.harm.throw = 0x16;
                 self.harm.reaction = 0xC;
                 self.harm.end = End::Thrown;
@@ -385,7 +400,8 @@ impl Player {
     fn start_flight(&mut self) {
         self.is_in_air = true;
         self.harm.is_thrown = true;
-        if self.y < FLOOR {
+        // Who is under the floor, because somebody held them there, stays.
+        if (0..FLOOR).contains(&self.y) {
             self.y = FLOOR | self.y & 0xFFFF;
         }
     }
@@ -404,6 +420,7 @@ impl Player {
         let index = if self.is_in_air {
             self.harm.end = End::GuardingInAir;
             self.harm.is_thrown = true;
+            self.harm.safe_from_holds = 0xA;
             animations::GUARD_IN_AIR
         } else {
             self.harm.end = End::Guarding;
@@ -731,6 +748,7 @@ impl Player {
             return Ok(());
         }
         self.harm.is_out = true;
+        self.harm.safe_from_holds = 2;
         self.harm.cannot_recover = false;
         self.animation.step(program)
     }
@@ -821,6 +839,7 @@ impl Player {
                 self.harm.end = End::Dizzy;
                 self.end(0);
                 self.harm.is_counter = false;
+                self.harm.was_counter = false;
                 self.stun = Stun {
                     amount: 0,
                     limit: self.stun.limit.wrapping_add(Stun::MORE),
@@ -966,6 +985,8 @@ impl Player {
             };
         }
         self.harm.safe = time;
+        self.harm.safe_from_holds = time;
+        self.harm.was_held = false;
         self.harm.timer = time.into();
         self.action = Action::Jump(Jump::Recover);
         self.show_own(program, animations::RECOVER_IN_AIR)
@@ -1065,6 +1086,9 @@ impl Player {
         self.harm.wall = 0;
         self.harm.is_out = false;
         self.harm.is_counter = false;
+        self.harm.was_held = false;
+        self.harm.safe_from_holds = if self.harm.was_counter { 2 } else { SAFE_FROM_HOLDS };
+        self.harm.was_counter = false;
         self.looks_right = self.wants_right;
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)

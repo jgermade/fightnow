@@ -200,7 +200,8 @@ although the file is called `ssf2.zip`.
   - [x] Moving, the view, and the usual punches and kicks, compared step by step.
   - [x] Hits, damage, guarding and falls.
   - [x] The blows that only some characters have.
-  - [ ] Meters, throws, special moves and what is particular of each style.
+  - [x] Throws.
+  - [ ] Meters, special moves and what is particular of each style.
 - [ ] Its characters, stages and screens.
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the

@@ -14,6 +14,7 @@ const RECORD: usize = 4 + 0x1400;
 const RANDOM: usize = 0xAE;
 /// How many of them can be taken before a hit in a step.
 const MOST_RANDOM: usize = 24;
+const PICTURES: usize = 0xB4;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
 /// Of a player: what its controls say.
@@ -65,7 +66,6 @@ impl Seen<'_> {
         let [_, state, action, part] = [4, 5, 6, 7].map(|at| self.byte(player + at));
         match (state, action, part) {
             (0, 0xE | 0x10, _) => Some("a special move"),
-            (4, ..) => Some("a throw"),
             _ if (self.word(player + 0x50) as i16) < 0 => Some("somebody loses"),
             _ => None,
         }
@@ -128,7 +128,7 @@ fn values(player: &Player) -> [i32; 22] {
             | i32::from(u16::from_be_bytes(player.action.numbers())),
         player.animation.frame.address as i32,
         player.animation.steps.into(),
-        player.looks_right.into(),
+        i32::from(player.looks_right) | i32::from(player.is_upside_down) << 1,
         player.wants_right.into(),
         if player.harm.is_thrown { 0xFF } else { player.is_in_air.into() },
         edge,
@@ -187,7 +187,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         let frame = Frame::read(program, before.long(at + 0x1C) as u32).map_err(error)?;
         player.x = before.long(at + 0x10);
         player.distance = before.word(at + 0x21C) as i16;
-        player.held = Buttons(before.byte(at + 0x370));
+        player.keep_buttons(Buttons(before.byte(at + 0x370)));
         player.health = before.word(at + 0x50) as i16;
         player.harm.reaction = before.byte(at + 0x55);
         player.meter = before.byte(at + 0x11F);
@@ -195,15 +195,19 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         player.stun.amount = before.byte(at + 0x2CC);
         player.resume(before.byte(at + 7) != 0, frame, before.byte(at + 0x32));
     }
-    fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16 };
+    fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16, pictures: 0 };
     let mut steps = 0;
     let mut lucky = 0;
     for after in records {
         fight.random = Random(before.word(RANDOM));
+        fight.view.pictures = before.byte(PICTURES);
         let start = fight.clone();
         fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
         steps += 1;
-        if let Some(what) = PLAYERS.iter().find_map(|at| after.missing(*at)) {
+        // Gen has two styles, each one with a number of its own.
+        let changes = PLAYERS.iter().any(|at| before.byte(at + 0x102) != after.byte(at + 0x102));
+        let missing = PLAYERS.iter().find_map(|at| after.missing(*at));
+        if let Some(what) = missing.or(changes.then_some("a change of style")) {
             return Ok(format!("OK: {steps} steps, until {what}{}", others(lucky)));
         }
         // The game also takes random numbers when it looks for a special move, which we do not do yet.

@@ -5,6 +5,7 @@
 
 mod blows;
 mod hits;
+mod hold;
 mod hurt;
 mod own;
 mod player;
@@ -12,6 +13,7 @@ mod view;
 
 pub use blows::{Blow, Buttons};
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
+pub use hold::From;
 pub use hurt::{End, Harm, Hurt, Roll};
 pub use own::Own;
 pub use player::{Action, Animation, Controls, Jump, Player};
@@ -19,6 +21,7 @@ pub use view::View;
 
 use super::character::Character;
 use crate::{DataError, rom::Memory};
+use hold::Link;
 
 /// Where the characters stand, and the lowest place where they can be.
 pub const FLOOR: i32 = 0x28 << 16;
@@ -68,19 +71,21 @@ impl Fight {
     /// Goes on for a step (`0x276E2`). The game has more than one of them in some of the pictures.
     pub fn step(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
         self.face();
+        for (player, controls) in self.players.iter_mut().zip(controls) {
+            player.read(controls);
+        }
         for index in self.random.order(program)? {
-            let [first, second] = &mut self.players;
-            let (player, other) = if index == 0 { (first, second) } else { (second, first) };
-            player.step(program, controls[index], other, &self.view, &mut self.random)?;
-            if player.has_reset {
-                other.escape();
+            // Who holds the other one goes for both, and once more when it has just started.
+            if self.players[index].hold.link == Link::IsHeld {
+                continue;
             }
-            if player.has_reset || player.has_landed {
-                other.harm.cannot_recover = false;
-            }
-            let back = core::mem::take(&mut player.sent_back);
-            if !other.is_in_air {
-                other.x += i32::from(back) << 16;
+            let was_holding = self.players[index].hold.link == Link::Holds;
+            self.step_one(program, controls, index)?;
+            if self.players[index].hold.link == Link::Holds {
+                if !was_holding {
+                    self.step_one(program, controls, index)?;
+                }
+                self.step_one(program, controls, 1 - index)?;
             }
         }
         self.measure(program)?;
@@ -88,6 +93,28 @@ impl Fight {
         self.view.follow(&self.players);
         self.push(program)?;
         self.hit(program)
+    }
+
+    fn step_one(
+        &mut self,
+        program: &Memory,
+        controls: [Controls; 2],
+        index: usize,
+    ) -> Result<(), DataError> {
+        let [first, second] = &mut self.players;
+        let (player, other) = if index == 0 { (first, second) } else { (second, first) };
+        player.step(program, controls[index].stick, other, &self.view, &mut self.random)?;
+        if player.has_reset {
+            other.escape();
+        }
+        if player.has_reset || player.has_landed {
+            other.harm.cannot_recover = false;
+        }
+        let back = core::mem::take(&mut player.sent_back);
+        if !other.is_in_air {
+            other.x += i32::from(back) << 16;
+        }
+        Ok(())
     }
 
     /// An attack that has ended can hit again (`0x27884`).
@@ -133,6 +160,9 @@ impl Fight {
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
         let [first, second] = &mut self.players;
+        if first.hold.link != Link::None || first.goes_through || second.goes_through {
+            return Ok(());
+        }
         let (Some(a), Some(b)) = (first.boxes(program)?.push, second.boxes(program)?.push) else {
             return Ok(());
         };
@@ -486,6 +516,100 @@ mod tests {
         let second = &fight.players[1];
         assert_eq!(second.action, Action::Dodge { is_low: false, is_going: true });
         assert_eq!(second.dodges, 1);
+    }
+
+    /// The same, and the punches that hold take 20 points at the end.
+    fn program_with_holds() -> Memory {
+        const LISTS: usize = 0x1500;
+        const LIST: usize = 0x1600;
+        const FRAME: usize = 0x1700;
+        const STRIKES: usize = 0x610;
+        let mut data = program_with_blows().bytes::<0xE_0000>(0).unwrap().to_vec();
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        put(STRIKES + 0x20 * 0x4D, &[0, 0, 0, 0x28, 0, 0x30, 0, 0x28, 20, 0, 0, 0, 5, 0, 1, 0, 2]);
+        // The animations of who holds are always at their end.
+        put(0x100 + 4 * List::Third as usize, &(LIST as u32).to_be_bytes());
+        for i in 0..0x40 {
+            put(LIST + 2 * i, &((FRAME - LIST) as u16).to_be_bytes());
+        }
+        put(FRAME, &[3, 0x80]);
+        put(FRAME + 0x14, &(FRAME as u32).to_be_bytes());
+        // Who is held goes 48 columns ahead and 8 rows up, whoever they are.
+        put(0xD_D212, &(LISTS as u32).to_be_bytes());
+        put(LISTS, &[0, 0x10]);
+        put(LISTS + 0x10, &[0xFF, 0xD0, 0, 8]);
+        Memory::plain(data)
+    }
+
+    const HOLD: Controls = Controls { stick: RIGHT, buttons: Buttons(3) };
+
+    /// The first one holds the other one.
+    fn start_hold(program: &Memory) -> Fight {
+        let mut fight = start_near(program);
+        for _ in 0..4 {
+            fight.step(program, [HOLD, Controls::default()]).unwrap();
+        }
+        assert!(matches!(
+            fight.players[0].action,
+            Action::Throw { part: 6, from: From::Floor, .. }
+        ));
+        assert_eq!(fight.players[1].action, Action::Held { is_ready: true });
+        fight
+    }
+
+    #[test]
+    fn who_is_held_goes_with_the_other_until_they_are_thrown() {
+        let program = program_with_holds();
+        let mut fight = start_hold(&program);
+        let [first, second] = &fight.players;
+        assert_eq!(second.health, HEALTH, "it does not hurt yet");
+        assert_eq!(second.column(), first.column() + if first.looks_right { 48 } else { -48 });
+        assert_eq!(second.y, FLOOR + (8 << 16));
+        // The view does not mind where they are.
+        let view = fight.view.x;
+        fight.players[1].x = 0x3E0 << 16;
+        fight.view.follow(&fight.players);
+        assert_eq!(fight.view.x, view);
+
+        fight.players[0].animation.frame.mark = 1;
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        let [first, second] = &fight.players;
+        assert!(matches!(first.action, Action::Throw { part: 8, .. }));
+        assert!(matches!(second.action, Action::Hurt(_)));
+        assert!(second.health < HEALTH, "{}", second.health);
+    }
+
+    #[test]
+    fn who_is_held_can_get_free() {
+        let program = program_with_holds();
+        let end = |controls| {
+            let mut fight = start_hold(&program);
+            fight.step(&program, [HOLD, controls]).unwrap();
+            let has_fallen = fight.players[1].harm.has_fallen;
+            fight.players[0].animation.frame.mark = 1;
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            (has_fallen, HEALTH - fight.players[1].health)
+        };
+        let (is_held, all) = end(Controls::default());
+        let (is_still_held, half) = end(Controls { stick: LEFT, buttons: Buttons(3) });
+        assert_eq!((is_held, is_still_held), (true, false));
+        assert!(half < all && half > 0, "{half} and {all}");
+    }
+
+    #[test]
+    fn who_is_far_or_in_the_air_is_not_held() {
+        let program = program_with_holds();
+        for (away, is_in_air) in [(0x70, false), (0x40, true)] {
+            let mut fight = start(&program);
+            fight.players[1].x = fight.players[0].x + (away << 16);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            fight.players[1].is_in_air = is_in_air;
+            for _ in 0..4 {
+                fight.step(&program, [HOLD, Controls::default()]).unwrap();
+            }
+            assert!(!matches!(fight.players[1].action, Action::Held { .. }), "{away:x}");
+            assert_eq!(fight.players[1].health, HEALTH);
+        }
     }
 
     #[test]

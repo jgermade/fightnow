@@ -39,7 +39,7 @@ pub(super) fn word(program: &Memory, address: u32) -> Result<u16, DataError> {
     program.u16(address).ok_or(DataError { address })
 }
 
-fn long(program: &Memory, address: u32) -> Result<u32, DataError> {
+pub(super) fn long(program: &Memory, address: u32) -> Result<u32, DataError> {
     program.u32(address).ok_or(DataError { address })
 }
 
@@ -264,8 +264,7 @@ impl Character {
 
     /// The first frame of one of the animations of a list.
     pub fn first_frame(self, program: &Memory, list: List, index: u8) -> Result<Frame, DataError> {
-        let lists = self.entry(program, ANIMATIONS)? + 16 * self.style as u32;
-        let start = long(program, lists + 4 * list as u32)?;
+        let start = self.list(program, list)?;
         let offset = i32::from(word(program, start + 2 * u32::from(index))? as i16);
         Frame::read(program, start.wrapping_add_signed(offset))
     }
@@ -336,12 +335,20 @@ impl Character {
 
     /// The attack of a frame.
     pub fn strike(self, program: &Memory, frame: &Frame) -> Result<Option<Strike>, DataError> {
-        if frame.attack == 0 {
-            return Ok(None);
-        }
+        (frame.attack != 0).then(|| self.strike_at(program, frame.attack)).transpose()
+    }
+
+    /// One of the attacks that they have, which can also be a way to hold or to throw.
+    pub(super) fn strike_at(self, program: &Memory, index: u8) -> Result<Strike, DataError> {
         let lists = self.box_lists(program)?;
         let start = lists + u32::from(word(program, lists + 8)?);
-        Strike::read(program, start + Strike::BYTES * u32::from(frame.attack)).map(Some)
+        Strike::read(program, start + Strike::BYTES * u32::from(index))
+    }
+
+    /// Where one of the lists of animations is.
+    pub(super) fn list(self, program: &Memory, list: List) -> Result<u32, DataError> {
+        let lists = self.entry(program, ANIMATIONS)? + 16 * self.style as u32;
+        long(program, lists + 4 * list as u32)
     }
 
     /// How much they can take before they are dizzy (`0x24596`).

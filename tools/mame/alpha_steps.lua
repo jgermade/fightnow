@@ -20,7 +20,8 @@ local CHARACTER, STYLE = 0x102, 0x132
 local HISTORY = 0xFF8776
 local WAYS = { "Left", "Right", "Up", "Down" }
 
--- With FN_BLOWS, they punch and kick too.
+-- With FN_BLOWS, they punch and kick too. With FN_HOLDS, one of them tries to hold the other one again and again.
+local holds = (os.getenv("FN_HOLDS") or "") ~= ""
 local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
@@ -36,11 +37,79 @@ local function press(name, from)
   if frame == from then fields[name]:set_value(1) elseif frame == from + 6 then fields[name]:set_value(0) end
 end
 
+-- What the one who holds is going to try, and how the other one answers.
+local try = nil
+local function hold()
+  local one = PLAYERS[1 + tonumber(os.getenv("FN_SEED")) // 16 % 2]
+  local pressed = { {}, {} }
+  local mine, theirs = pressed[one == PLAYERS[1] and 1 or 2], pressed[one == PLAYERS[1] and 2 or 1]
+  local other = one == PLAYERS[1] and PLAYERS[2] or PLAYERS[1]
+  local x, y = memory:read_i16(one + 0x10), memory:read_i16(one + 0x14)
+  local apart = memory:read_i16(other + 0x10) - x
+  local toward, back = "Right", "Left"
+  if apart < 0 then toward, back = back, toward end
+  local in_air = memory:read_u8(one + 0x31) ~= 0
+  local function is_idle(player) return memory:read_u32(player + 4) & 0x00FFFF00 == 0 end
+  if not try then
+    if not is_idle(one) or not is_idle(other) then return pressed end
+    try = {
+      from = frame, kind = math.random(4), kicks = math.random(2) == 1, back = math.random(2) == 1,
+      answer = math.random(3), near = math.random(0x28, 0x48),
+    }
+  end
+  local kick = try.kicks and 3 or 0
+  local function press_two()
+    mine[try.back and back or toward] = true
+    mine["Button " .. 2 + kick] = true
+    mine["Button " .. 3 + kick] = true
+  end
+  if not try.at then
+    if try.kind > 2 then try.near = 0x58 end
+    if math.abs(apart) > try.near then
+      mine[toward] = true
+    else
+      try.at = frame
+    end
+  elseif try.kind > 2 then
+    -- Both jump.
+    if frame - try.at < 5 then
+      mine.Up, theirs.Up, mine[toward] = true, true, true
+    elseif in_air and frame - try.at > 5 + 4 * (try.kind - 2) and frame % 6 < 3 then
+      press_two()
+    end
+  elseif frame - try.at < 4 then
+    press_two()
+    mine.Down = try.kind == 2
+  end
+  if try.at and frame - try.at > 4 and memory:read_u8(other + 5) == 6 then
+    if try.answer == 1 and frame % 8 < 4 then
+      theirs["Button " .. frame // 8 % 6 + 1] = true
+      theirs[frame // 8 % 2 == 0 and "Left" or "Right"] = true
+    elseif try.answer == 2 then
+      theirs["Button 2"], theirs["Button 3"], theirs.Left = true, true, true
+    end
+  end
+  if try.at and frame - try.at > 30 and is_idle(one) and is_idle(other) then try = nil end
+  return pressed
+end
+
 subscription = emu.add_machine_frame_notifier(function()
   frame = frame + 1
   for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
   press("1 Player Start", 1400)
   press("2 Players Start", 1400)
+  if holds and frame > FIGHTING then
+    for player, pressed in ipairs(hold()) do
+      for _, name in ipairs({ "Left", "Right", "Up", "Down" }) do
+        fields["P" .. player .. " " .. name]:set_value(pressed[name] and 1 or 0)
+      end
+      for button = 1, 6 do
+        local name = "Button " .. button
+        fields["P" .. player .. " " .. name]:set_value(pressed[name] and 1 or 0)
+      end
+    end
+    return
+  end
   for player, address in ipairs(PLAYERS) do
     if frame > CHOOSING and frame < FIGHTING then
       memory:write_u8(address + CHARACTER, who[player])

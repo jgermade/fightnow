@@ -1314,7 +1314,7 @@ impl Player {
             }
             6 => {
                 self.harm.timer -= 1;
-                if self.held.0 & Buttons::WEAK_PUNCH != 0 {
+                if (self.inputs[0] >> 8) as u8 & Buttons::WEAK_PUNCH != 0 {
                     return self.animation.step(program);
                 }
                 self.change_part(2);

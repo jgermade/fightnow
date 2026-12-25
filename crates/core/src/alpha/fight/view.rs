@@ -22,11 +22,14 @@ pub struct View {
     pub x: i16,
     /// How far up it is.
     pub y: i16,
+    /// How many pictures have been shown, which whoever shows them has to count.
+    /// There are more steps than pictures.
+    pub pictures: u8,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { x: 0x1C0, y: 0 }
+        Self { x: 0x1C0, y: 0, pictures: 0 }
     }
 }
 
@@ -36,7 +39,13 @@ impl View {
 
     /// Follows the players for a step.
     pub(super) fn follow(&mut self, players: &[Player; 2]) {
-        let [a, b] = players;
+        // Who is held does not count.
+        let is_held = |player: &Player| player.hold.is_left_out;
+        let [a, b] = match players {
+            [held, other] if is_held(held) => [other, other],
+            [other, held] if is_held(held) => [other, other],
+            [a, b] => [a, b],
+        };
         let left = (a.column() - a.half_width).min(b.column() - b.half_width);
         let right = (a.column() + a.half_width).max(b.column() + b.half_width);
         let [fastest, fastest_up] = FASTEST;
