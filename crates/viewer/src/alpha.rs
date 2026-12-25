@@ -1,5 +1,7 @@
 //! *Street Fighter Alpha 3*: its characters in the viewer, and their comparison with MAME.
 
+pub mod steps;
+
 use crate::{
     html::{self, Index, list},
     image::PoseImage,

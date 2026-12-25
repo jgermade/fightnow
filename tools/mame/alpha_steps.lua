@@ -1,0 +1,67 @@
+-- Plays a fight of Street Fighter Alpha 3 with two players that move at random, and writes the memory of the game
+-- before each of its steps. tools/compare_alpha.sh runs it.
+--
+-- FN_OUT is the file, FN_SEED changes who plays and what they do, and FN_WHO says who plays, as in "3-4".
+-- Each step has the picture (4 bytes) and the memory from 0xFF8000 (0x1400).
+
+math.randomseed(tonumber(os.getenv("FN_SEED")))
+local machine = manager.machine
+local memory = machine.devices[":maincpu"].spaces["program"]
+local out = assert(io.open(os.getenv("FN_OUT"), "wb"))
+local fields = {}
+for _, port in pairs(machine.ioport.ports) do
+  for name, field in pairs(port.fields) do fields[name] = field end
+end
+
+local CHOOSING, CHOSEN, FIGHTING = 1500, 2300, 2500
+local PLAYERS = { 0xFF8400, 0xFF8800 }
+local CHARACTER, STYLE = 0x102, 0x132
+-- The game shifts this when a step starts, and it is not in the middle of one that was interrupted.
+local HISTORY = 0xFF8776
+local WAYS = { "Left", "Right", "Up", "Down" }
+
+local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
+local styles = {}
+for player = 1, 2 do
+  -- 18 to 20 are not for playing.
+  local character = math.random(0, 28)
+  who[player] = tonumber(who[player]) or (character > 17 and character + 3 or character)
+  styles[player] = ({ 0, 1, 0xFF })[math.random(3)]
+end
+
+local frame = 0
+local function press(name, from)
+  if frame == from then fields[name]:set_value(1) elseif frame == from + 6 then fields[name]:set_value(0) end
+end
+
+subscription = emu.add_machine_frame_notifier(function()
+  frame = frame + 1
+  for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
+  press("1 Player Start", 1400)
+  press("2 Players Start", 1400)
+  for player, address in ipairs(PLAYERS) do
+    if frame > CHOOSING and frame < FIGHTING then
+      memory:write_u8(address + CHARACTER, who[player])
+      memory:write_u8(address + STYLE, styles[player])
+    end
+    if frame > CHOOSING and frame <= CHOSEN then
+      fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)
+    end
+    if frame > FIGHTING and frame % 5 == 0 then
+      for way, often in ipairs({ 2, 2, 5, 5 }) do
+        if math.random(3) == 1 then
+          fields["P" .. player .. " " .. WAYS[way]]:set_value(math.random(often) == 1 and 1 or 0)
+        end
+      end
+    end
+  end
+end)
+
+tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
+  if frame < FIGHTING then return end
+  local bytes = { string.pack(">I4", frame) }
+  for address = 0xFF8000, 0xFF93FE, 2 do
+    bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(address))
+  end
+  out:write(table.concat(bytes))
+end)

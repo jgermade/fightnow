@@ -3,6 +3,7 @@
 //! ROM addresses here are those of MAME's set `sfa3`. The tables of `sfa3u` are in the same places.
 
 pub mod character;
+pub mod fight;
 pub mod sprite;
 
 use crate::rom::{Contents, Kind, Memory, RomError};

@@ -17,6 +17,8 @@ usage: fightnow-viewer html ROM OUT.html
   The same for a character of Street Fighter Alpha 3, by name or number.
        fightnow-viewer alpha ROM DUMP
   Checks the sprites and colors of a dump made with tools/compare_alpha.sh.
+       fightnow-viewer alpha-steps ROM DUMP
+  Plays the fight of a dump made with tools/compare_alpha.sh steps, and stops at the first difference.
        fightnow-viewer compare ROM TRACE
   Checks the sprites, boxes and pictures of a trace made with tools/mame/dump.sh.
        fightnow-viewer random LIST
@@ -48,6 +50,12 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let rom = load_alpha(Path::new(rom))?;
             let dump = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
             println!("{}", alpha::compare(&rom, &dump).map_err(|e| format!("{path}: {e}"))?);
+            Ok(true)
+        }
+        ["alpha-steps", rom, path] => {
+            let rom = load_alpha(Path::new(rom))?;
+            let dump = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            println!("{}", alpha::steps::check(&rom, &dump).map_err(|e| format!("{path}: {e}"))?);
             Ok(true)
         }
         ["compare", rom, trace_path] => {

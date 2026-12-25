@@ -22,6 +22,10 @@ const PARTS: u32 = Memory::encrypted(0x2_FC94);
 /// Their colors, from this same address (`0x1F95C`): five palettes for each set, and two sets for each style.
 const COLORS: u32 = 0x32_C094;
 const COLORS_BYTES: u32 = 5 * 32;
+/// See [`Character::half_width`], [`Character::walk`] and [`Character::jump`].
+const HALF_WIDTHS: u32 = 0xD_CAD2;
+const WALKS: u32 = 0xD_D492;
+const JUMPS_START: u32 = 0xD_D792;
 
 fn word(program: &Memory, address: u32) -> Result<u16, DataError> {
     program.u16(address).ok_or(DataError { address })
@@ -56,6 +60,31 @@ impl Style {
     }
 }
 
+/// The side that the player asks for, from where the character looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Way {
+    /// None.
+    #[default]
+    None,
+    /// To where they look.
+    Forward,
+    /// Away from it.
+    Back,
+}
+
+/// A speed and what is added to it in every step, with 16 bits of fraction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Motion {
+    /// To the side.
+    pub x: i32,
+    /// Upwards.
+    pub y: i32,
+    /// What is added to `x`.
+    pub more_x: i32,
+    /// What is added to `y`.
+    pub more_y: i32,
+}
+
 /// The lists of animations of a character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
@@ -84,6 +113,8 @@ pub struct Frame {
     pub address: u32,
     /// How many steps it is seen.
     pub steps: u8,
+    /// Something that depends on the animation, such as which one comes after it (`$35`).
+    pub mark: u8,
     /// The top bit: it goes to another address after it. The next one: the animation ends.
     pub flags: u8,
     /// Address of its [sprite](super::sprite::Sprite).
@@ -94,6 +125,8 @@ pub struct Frame {
     pub attack: u8,
     /// What else it does, as a place in another list of the character.
     pub action: u8,
+    /// How far over its feet it touches the floor, when it comes down.
+    pub rise: u8,
 }
 
 /// Bytes of a [`Frame`].
@@ -104,10 +137,10 @@ const ENDS: u8 = 0x40;
 impl Frame {
     /// Reads the one that is at an address.
     pub fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
-        let bytes: [u8; 11] = program.bytes(address).ok_or(DataError { address })?;
-        let [steps, flags, _, _, a, b, c, d, boxes, attack, action] = bytes;
+        let bytes: [u8; 12] = program.bytes(address).ok_or(DataError { address })?;
+        let [steps, flags, _, mark, a, b, c, d, boxes, attack, action, rise] = bytes;
         let sprite = u32::from_be_bytes([a, b, c, d]);
-        Ok(Self { address, steps, flags, sprite, boxes, attack, action })
+        Ok(Self { address, steps, mark, flags, sprite, boxes, attack, action, rise })
     }
 
     /// The address of the next one, unless this is the last one (`0x2A7E2`).
@@ -203,6 +236,47 @@ impl Character {
             known.extend(animations.iter().flatten());
         }
         Ok(animations)
+    }
+
+    /// The first frame of one of the animations of a list.
+    pub fn first_frame(self, program: &Memory, list: List, index: u8) -> Result<Frame, DataError> {
+        let lists = self.entry(program, ANIMATIONS)? + 16 * self.style as u32;
+        let start = long(program, lists + 4 * list as u32)?;
+        let offset = i32::from(word(program, start + 2 * u32::from(index))? as i16);
+        Frame::read(program, start.wrapping_add_signed(offset))
+    }
+
+    /// Half of the width that they take at the edges of the view (`$A6`).
+    pub fn half_width(self, program: &Memory) -> Result<i16, DataError> {
+        Ok(word(program, HALF_WIDTHS + 2 * u32::from(self.index))? as i16)
+    }
+
+    /// How fast they walk to a side, in the direction that they look.
+    pub fn walk(self, program: &Memory, way: Way) -> Result<i32, DataError> {
+        let table = WALKS + 0x100 * self.motion();
+        let at = table + 8 * u32::from(self.index) + if way == Way::Back { 4 } else { 0 };
+        Ok(long(program, at)? as i32)
+    }
+
+    /// How they start a jump. The table also has a fourth one, which is equal to the first one in Ryu and not used yet.
+    pub fn jump(self, program: &Memory, way: Way) -> Result<Motion, DataError> {
+        let place = match way {
+            Way::None => 0,
+            Way::Forward => 0x20,
+            Way::Back => 0x30,
+        };
+        let at = JUMPS_START + 0x800 * self.motion() + 0x40 * u32::from(self.index) + place;
+        let [x, y, more_x, more_y] = [at, at + 4, at + 8, at + 12].map(|at| long(program, at));
+        Ok(Motion { x: x? as i32, y: y? as i32, more_x: more_x? as i32, more_y: more_y? as i32 })
+    }
+
+    /// The place of the style in the tables of speeds (`0x2BE6A`), which is not that of the others.
+    fn motion(self) -> u32 {
+        match self.style {
+            Style::A => 0,
+            Style::V => 1,
+            Style::X => 2,
+        }
     }
 
     /// The boxes of a frame.
