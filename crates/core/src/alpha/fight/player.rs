@@ -8,6 +8,8 @@ use super::{
     hurt::{Harm, Hurt, Roll},
     motion::Progress,
     own::{self, InAir, Own},
+    script::{Place, Scene},
+    shot::{Feared, Shots},
     special::{SLOTS, Special},
 };
 use crate::{
@@ -229,6 +231,18 @@ impl Animation {
         self.flags & 0x80 != 0
     }
 
+    /// The same, for a projectile (`0x33210`).
+    pub(super) fn step_as_shot(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.steps = self.steps.wrapping_sub(1);
+        if self.steps == 0 {
+            match self.frame.next(program)? {
+                Some(address) => *self = Self::new(Frame::read(program, address)?),
+                None => self.flags = 0xFF,
+            }
+        }
+        Ok(())
+    }
+
     /// Goes on for a step (`0x2A7EA`).
     pub(super) fn step(&mut self, program: &Memory) -> Result<(), DataError> {
         self.steps = self.steps.wrapping_sub(1);
@@ -242,6 +256,29 @@ impl Animation {
         }
         Ok(())
     }
+}
+
+/// What somebody needs to remember while they do a special move.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Doing {
+    /// Another move cannot stop it (`$CE`).
+    pub(super) is_bound: bool,
+    /// It started with style V active (`$3E`).
+    pub(super) is_free: bool,
+    /// Who presses back guards, wherever they are (`$216`).
+    pub(super) is_threat: bool,
+    /// Nobody else moves (`$AB`).
+    pub(super) is_freezing: bool,
+    /// What their blow takes, if it is not zero (`$CC`).
+    pub(super) damage: u8,
+    /// How much more a blow takes from them (`$294`).
+    pub(super) weakness: u8,
+    /// How many times they still have to do something (`$1FE`).
+    pub(super) times: u8,
+    /// To where they go, when it is not to where they look (`$3C`).
+    pub(super) to_right: bool,
+    /// It is not the first one of two ways to do it, such as with kicks (`$81`).
+    pub(super) is_other_way: bool,
 }
 
 /// Steps left for some things that are not seen.
@@ -297,6 +334,8 @@ pub struct Player {
     pub meter: u8,
     /// Steps left for which they do not move, as both of them do after a blow (`$5F`).
     pub stop: u8,
+    /// Who has gone through the other one pushes them, and not the other way round (`$29D`).
+    pub(super) stays: bool,
     /// How many blows they have taken in a row (`$5E`).
     pub combo: u8,
     /// They are crouched (`$2C8`).
@@ -339,6 +378,10 @@ pub struct Player {
     pub(super) last_strength: u8,
     /// What they are doing with the other one.
     pub(super) hold: Hold,
+    /// About a special move.
+    pub(super) doing: Doing,
+    /// The first player or the second one.
+    pub(super) side: u8,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
     pub(super) has_come_near: bool,
     /// The other one does not push them (`$DE`).
@@ -386,6 +429,7 @@ impl Default for Player {
             action: Action::Start,
             animation: Animation::new(frame),
             way: Way::None,
+            stays: false,
             is_in_air: false,
             was_in_air: false,
             edge: None,
@@ -406,6 +450,8 @@ impl Default for Player {
             pressed: 0,
             last_strength: 0,
             hold: Hold::default(),
+            doing: Doing::default(),
+            side: 0,
             has_come_near: false,
             goes_through: false,
             is_upside_down: false,
@@ -452,6 +498,7 @@ impl Player {
             },
             guard: Guard::new(character.guard_size(program)?),
             taunts: u8::from(character.style != Style::X),
+            side: u8::from(!looks_right),
             ..Self::default()
         })
     }
@@ -526,7 +573,9 @@ impl Player {
         other: &mut Self,
         view: &View,
         random: &mut Random,
+        shots: &mut Shots,
     ) -> Result<(), DataError> {
+        let feared = shots.feared(self.side);
         // The game does it again if there is another step with the same controls.
         let swap = |word: u16| word & !3 | word >> 1 & 1 | (word & 1) << 1;
         if self.looks_right || self.is_upside_down {
@@ -542,13 +591,13 @@ impl Player {
         let buttons = Buttons((self.pressed >> 8) as u8);
         let is_away = if self.wants_right { stick.left } else { stick.right };
         let ask = |other| {
-            let threat = Threat { is_away, other };
+            let threat = Threat { is_away, feared, other };
             Asked { stick, forward, back, down, up, buttons, view: *view, threat }
         };
         self.edge_before = self.edge;
         self.was_in_air = self.is_in_air;
         [self.has_reset, self.has_landed] = [false; 2];
-        self.look_for_specials(program, random)?;
+        self.look_for_specials(program, other, random)?;
         if self.asks_to_roll(program, random)? {
             self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
         }
@@ -557,7 +606,7 @@ impl Player {
             Action::Throw { .. } => {
                 // The other one is going to change.
                 let before = other.clone();
-                self.go_on_holding_other(program, ask(&before), other, random)?;
+                self.go_on_holding_other(program, ask(&before), other, random, shots)?;
                 if self.hold.link == Link::None {
                     self.stay_inside(view);
                 }
@@ -570,13 +619,24 @@ impl Player {
             }
             _ => {}
         }
-        let asked = ask(other);
         if self.stop != 0 && !matches!(self.action, Action::Hurt(_)) {
             self.stop -= 1;
             self.move_while_still(program)?;
             self.stay_inside(view);
             return Ok(());
         }
+        if let Action::Special { special, part } = self.action {
+            let before = other.clone();
+            let asked = ask(&before);
+            self.do_special(
+                Scene { program, asked, other, random, shots, place: Place::Held },
+                special,
+                part,
+            )?;
+            self.stay_inside(view);
+            return Ok(());
+        }
+        let asked = ask(other);
         match self.action {
             Action::Start => {
                 // *M. Bison* comes down from floating.
@@ -1001,6 +1061,19 @@ impl Player {
         }
     }
 
+    /// Stops a special move with a blow, with style V active.
+    pub(super) fn start_blow_now(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+    ) -> Result<(), DataError> {
+        self.doing = Doing { is_free: true, ..Doing::default() };
+        match asked.blow() {
+            Some(blow) => self.start_attack(program, asked, blow),
+            None => Ok(()),
+        }
+    }
+
     /// Starts a blow in this same step (`0x2B1C8`).
     pub(super) fn start_attack(
         &mut self,
@@ -1016,6 +1089,7 @@ impl Player {
         self.is_attacking = true;
         self.has_hit = false;
         self.is_low = false;
+        self.doing.weakness = 0;
         self.last_strength = blow.strength;
         let side = Side { is_forward: asked.forward, is_back: asked.back };
         let (own, mut index) = own::choose(program, self.character, blow, side, self.distance)?;
@@ -1069,6 +1143,7 @@ impl Player {
             self.start_hold(hold);
             return Ok(());
         }
+        self.doing.weakness = 0;
         self.last_strength = blow.strength;
         self.is_attacking = true;
         self.has_hit = false;
@@ -1181,8 +1256,14 @@ impl Player {
         const NEAR: u16 = 0x100;
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
-        let Threat { is_away, other } = asked.threat;
-        if !is_away || (self.is_in_air && self.character.style == Style::X) || !other.is_attacking {
+        let Threat { is_away, feared, other } = asked.threat;
+        if !is_away || (self.is_in_air && self.character.style == Style::X) {
+            return Ok(false);
+        }
+        if feared.are_near(self.column()) || other.doing.is_threat {
+            return Ok(true);
+        }
+        if !other.is_attacking {
             return Ok(false);
         }
         let mut frame = other.animation.frame;
@@ -1399,6 +1480,8 @@ pub struct Controls {
 pub(super) struct Threat<'a> {
     /// The stick is away from the other one.
     pub is_away: bool,
+    /// The projectiles that could arrive.
+    pub feared: Feared,
     pub other: &'a Player,
 }
 

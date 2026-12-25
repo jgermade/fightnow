@@ -154,15 +154,15 @@ impl Strike {
         to.harm.reaction = self.reaction;
         to.harm.bounces = self.bounces;
         to.harm.has_fallen |= self.hurts_guard;
-        to.harm.to_right = self.goes_right(by, to, view);
+        to.harm.to_right = self.goes_right(by.source(), to, view);
         to.is_upside_down = false;
     }
 
     /// To which side they go (`0x23C8E`).
-    fn goes_right(&self, by: &Player, to: &Player, view: i16) -> bool {
+    fn goes_right(&self, by: Source, to: &Player, view: i16) -> bool {
         const NEAR: i16 = 0xC0;
         match self.side {
-            side if side & 0x80 != 0 => by.column() < to.column(),
+            side if side & 0x80 != 0 => by.column < to.column(),
             2 => to.column().wrapping_sub(view) <= NEAR,
             side => by.looks_right != (side != 0),
         }
@@ -172,11 +172,14 @@ impl Strike {
     pub(super) fn damage_before_defense(
         self,
         program: &Memory,
-        by: &Player,
+        [by, to]: [&Player; 2],
+        (fixed, is_shot): (u8, bool),
         random: &mut Random,
     ) -> Result<u8, DataError> {
         const LARGEST: u8 = 0x7F;
-        let mut damage = self.damage;
+        /// Of what the frame does: it cannot hit any more.
+        const IS_DONE: u8 = 0x80;
+        let mut damage = if fixed == 0 { self.damage } else { fixed };
         if damage == 0 {
             return Ok(0);
         }
@@ -199,7 +202,22 @@ impl Strike {
             damage = damage.wrapping_add_signed(luck);
             damage = if (damage as i8) < 0 { 1 } else { damage.max(1) };
         }
-        Ok(damage)
+        // Some moves are weak against others, whoever does them.
+        let frame = &to.animation.frame;
+        let is_done = to.character.action(program, frame)?[3] & IS_DONE != 0;
+        let how = if is_shot {
+            0
+        } else if to.is_attacking && by.doing.weakness != 0 && !is_done {
+            by.doing.weakness
+        } else {
+            to.doing.weakness
+        };
+        Ok(match how {
+            1 => damage.wrapping_mul(2),
+            2 => damage + damage / 4,
+            3 => damage + damage / 2,
+            _ => damage,
+        })
     }
 
     fn damage(
@@ -207,10 +225,11 @@ impl Strike {
         program: &Memory,
         by: &Player,
         to: &Player,
+        by_what: (u8, bool),
         random: &mut Random,
         is_guarded: bool,
     ) -> Result<i16, DataError> {
-        let mut damage = self.damage_before_defense(program, by, random)?;
+        let mut damage = self.damage_before_defense(program, [by, to], by_what, random)?;
         if self.damage == 0 {
             return Ok(0);
         }
@@ -225,7 +244,7 @@ impl Strike {
                 Style::X => -1,
             };
             damage = match style(by) + style(to) {
-                ..0 => damage / 4,
+                ..0 => damage.div_ceil(4),
                 0 => damage.div_ceil(8),
                 _ => damage.wrapping_add(0xF) / 16,
             }
@@ -285,10 +304,21 @@ impl Strike {
     }
 }
 
+/// Where an attack comes from: a player, or a projectile of theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) looks_right: bool,
+    pub(super) column: i16,
+    pub(super) is_shot: bool,
+    /// If it is not zero, it is used and not that of the attack.
+    pub(super) damage: u8,
+}
+
 /// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
 #[derive(Clone, Copy)]
-struct Contact {
+pub(super) struct Contact {
     strike: Strike,
+    source: Source,
     distances: [u16; 3],
 }
 
@@ -390,6 +420,8 @@ impl Fight {
     /// Looks for the attacks that touch the other one, and applies them (`0x22DAE`).
     pub(super) fn hit(&mut self, program: &Memory) -> Result<(), DataError> {
         let [first, second] = &self.players;
+        // Those of each player go first against those of the other one.
+        self.shots.meet(program, &self.view)?;
         let by_first = first.touches(program, second)?;
         let by_second = second.touches(program, first)?;
         let (goes_first, goes_second) = match (by_first, by_second) {
@@ -399,12 +431,31 @@ impl Fight {
             },
             _ => (true, true),
         };
-        let Self { players: [first, second], random, view } = self;
+        let is_free = [by_second.is_none(), by_first.is_none()];
+        let Self { players: [first, second], random, view, shots } = self;
         if let Some(contact) = by_first.filter(|_| goes_first) {
             contact.apply(program, first, second, random, view.x)?;
         }
         if let Some(contact) = by_second.filter(|_| goes_second) {
             contact.apply(program, second, first, random, view.x)?;
+        }
+        // Then the projectiles, those of the first player first. Nobody is touched twice in a step.
+        for (owner, is_free) in [(0, is_free[1]), (1, is_free[0])] {
+            let [by, to] =
+                if owner == 0 { [&mut *first, &mut *second] } else { [&mut *second, &mut *first] };
+            let mut is_free = is_free;
+            for shot in shots.of(owner) {
+                let Some((strike, source)) = shot.attack(program, view)?.filter(|_| is_free) else {
+                    continue;
+                };
+                let center = shot.center(&strike.area);
+                let Some(contact) = to.is_touched(program, strike, source, center)? else {
+                    continue;
+                };
+                is_free = false;
+                let is_avoided = contact.apply(program, by, to, random, view.x)?;
+                shot.has_touched(is_avoided);
+            }
         }
         Ok(())
     }
@@ -436,8 +487,37 @@ impl Random {
 impl Player {
     /// Whether their attack touches the other one (`0x22F54`).
     fn touches(&self, program: &Memory, other: &Self) -> Result<Option<Contact>, DataError> {
+        let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
+            return Ok(None);
+        };
+        if strike.number == other.last_hit {
+            return Ok(None);
+        }
+        let center = self.center(&strike.area);
+        other.is_touched(program, strike, self.source(), center)
+    }
+
+    /// Where their own attacks come from.
+    fn source(&self) -> Source {
+        Source {
+            looks_right: self.looks_right,
+            column: self.column(),
+            is_shot: false,
+            damage: self.doing.damage,
+        }
+    }
+
+    /// Whether an attack touches them (`0x22F86`).
+    pub(super) fn is_touched(
+        &self,
+        program: &Memory,
+        strike: Strike,
+        source: Source,
+        center: [i16; 2],
+    ) -> Result<Option<Contact>, DataError> {
         /// A frame that nothing can hit.
         const NEVER: u8 = 0xFF;
+        let other = self;
         let frame = &other.animation.frame;
         if other.hold.link != Link::None
             || other.harm.safe != 0
@@ -448,29 +528,18 @@ impl Player {
         {
             return Ok(None);
         }
-        let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
-            return Ok(None);
-        };
-        if strike.number == other.last_hit {
-            return Ok(None);
-        }
         let weak = other.boxes(program)?.weak;
         let distances = weak.map(|area| {
-            area.and_then(|area| self.reach(&strike.area, other, &area)).unwrap_or(u16::MAX)
+            area.and_then(|area| reach((center, source.is_shot), &strike.area, other, &area))
+                .unwrap_or(u16::MAX)
         });
         let is_far = distances == [u16::MAX; 3];
-        Ok((!is_far).then_some(Contact { strike, distances }))
+        Ok((!is_far).then_some(Contact { strike, source, distances }))
     }
 
     /// How far an area of the other one is, if it touches one of this player.
     pub(super) fn reach(&self, area: &Area, other: &Self, theirs: &Area) -> Option<u16> {
-        let [x, y] = self.center(area);
-        let [other_x, other_y] = other.center(theirs);
-        let across = other_x.wrapping_sub(x).unsigned_abs();
-        let up = other_y.wrapping_sub(y).unsigned_abs();
-        (across <= area.width.wrapping_add(theirs.width)
-            && up <= area.height.wrapping_add(theirs.height))
-        .then(|| across.wrapping_add(up))
+        reach((self.center(area), false), area, other, theirs)
     }
 
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
@@ -503,20 +572,20 @@ impl Contact {
         let can = to.character.style == Style::V
             && self.strike.height & stopped == 0
             && self.strike.number == 1
-            && !by.is_in_air
+            && (self.source.is_shot || !by.is_in_air)
             && to.dodges < MOST;
         can.then_some(is_low)
     }
 
-    /// `0x23254`.
-    fn apply(
+    /// `0x23254`. Says whether they avoid it.
+    pub(super) fn apply(
         self,
         program: &Memory,
         by: &mut Player,
         to: &mut Player,
         random: &mut Random,
         view: i16,
-    ) -> Result<(), DataError> {
+    ) -> Result<bool, DataError> {
         const LINK_WAIT: u8 = 0x5A;
         /// How many random numbers it takes.
         const SPARK: u8 = 2;
@@ -530,10 +599,12 @@ impl Contact {
             to.is_low = is_low;
             to.harm.push = strike.push;
             to.action = Action::Dodge { is_low, is_going: false };
-            return Ok(());
+            return Ok(true);
         }
-        by.has_hit = true;
-        by.links = byte(program, LINKS + u32::from(by.character.index))?;
+        if !self.source.is_shot {
+            by.has_hit = true;
+            by.links = byte(program, LINKS + u32::from(by.character.index))?;
+        }
         to.stun.wait = Stun::WAIT;
         to.stun.is_dizzy = false;
         to.guard.wait = LINK_WAIT;
@@ -541,6 +612,7 @@ impl Contact {
         to.goes_through = false;
         let harm = &mut to.harm;
         harm.was_held = false;
+        harm.is_by_shot = self.source.is_shot;
         harm.bounces = strike.bounces;
         harm.throw = strike.throw;
         harm.push = strike.push;
@@ -559,13 +631,20 @@ impl Contact {
         } else {
             is_strong_counter = self.react(by, to);
         }
-        to.harm.to_right = strike.goes_right(by, to, view);
+        to.harm.to_right = strike.goes_right(self.source, to, view);
         by.gain(strike.meter >> u8::from(is_guarded));
         if !is_guarded {
             to.gain(METER_OF_WHO_IS_HIT);
         }
 
-        let damage = strike.damage(program, by, to, random, is_guarded)?;
+        let damage = strike.damage(
+            program,
+            by,
+            to,
+            (self.source.damage, self.source.is_shot),
+            random,
+            is_guarded,
+        )?;
         to.lose(strike, damage);
         if to.is_beaten() {
             breaks = false;
@@ -577,9 +656,12 @@ impl Contact {
             stop if is_strong_counter => (stop + 0x10).min(0x1E),
             stop => stop,
         };
-        [by.stop, to.stop] = [stop; 2];
+        to.stop = stop;
+        if !self.source.is_shot {
+            by.stop = stop;
+        }
         to.effects += SPARK;
-        Ok(())
+        Ok(false)
     }
 
     /// How who does not guard takes it (`0x23588`). Says whether it stopped another blow so hard that they fall.
@@ -593,7 +675,8 @@ impl Contact {
         }
         let is_in_air = to.is_in_air || to.stun.is_dizzy;
         let kind = strike.reaction;
-        let is_soft_from_air = by.is_in_air && to.harm.is_counter;
+        let is_from_air = by.is_in_air && !self.source.is_shot;
+        let is_soft_from_air = is_from_air && to.harm.is_counter;
         let harm = &mut to.harm;
         let mut is_strong_counter = false;
         // The strength, from 0 to 2, and whether it goes to the body.
@@ -616,7 +699,7 @@ impl Contact {
                 } else {
                     3
                 };
-            if by.is_in_air && harm.push < 3 {
+            if is_from_air && harm.push < 3 {
                 harm.push = 0;
             }
         };
@@ -663,6 +746,9 @@ impl Contact {
             0 => strike.damage,
             other => other,
         } & 0x7F;
+        if self.source.is_shot {
+            worn /= 2;
+        }
         let from = |table: u32, worn: u8| byte(program, table + u32::from(worn));
         worn = match strike.strength {
             0 if by.is_in_air => worn / 2,
@@ -726,6 +812,25 @@ impl Contact {
         }
         Ok(breaks)
     }
+}
+
+/// How far an area is from one of a player, if it touches it. That of a projectile has to go in a bit more.
+fn reach(
+    (center, is_shot): ([i16; 2], bool),
+    area: &Area,
+    other: &Player,
+    theirs: &Area,
+) -> Option<u16> {
+    /// How much less those of a projectile reach.
+    const NARROWER: u16 = 2;
+    let [x, y] = center;
+    let width = area.width.wrapping_add(theirs.width);
+    let [other_x, other_y] = other.center(theirs);
+    let across = other_x.wrapping_sub(x).unsigned_abs();
+    let up = other_y.wrapping_sub(y).unsigned_abs();
+    (across <= if is_shot { width.saturating_sub(NARROWER) } else { width }
+        && up <= area.height.wrapping_add(theirs.height))
+    .then(|| across.wrapping_add(up))
 }
 
 /// Takes a half of something, or less: `0x24424`.

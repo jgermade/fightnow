@@ -2,7 +2,9 @@
 -- before each of its steps. tools/compare_alpha.sh runs it.
 --
 -- FN_OUT is the file, FN_SEED changes who plays and what they do, and FN_WHO says who plays, as in "3-4".
--- Each step has the picture (4 bytes) and the memory from 0xFF8000 (0x1400).
+-- Each step has the picture (4 bytes) and the memory from 0xFF8000 (0x1400). Then comes what is needed of
+-- the 24 projectiles that there can be, 30 bytes for each one: see SHOT.
+-- In the end there are the places for new ones of each player: how many there are, and where the next 12 are.
 
 math.randomseed(tonumber(os.getenv("FN_SEED")))
 local machine = manager.machine
@@ -40,15 +42,20 @@ local function press(name, from)
 end
 
 -- The motions, as in a keypad for who looks to the right. 0 is no button, P a punch, K a kick, A all of the punches, L all
--- of the kicks, B a punch and a kick, S the start button, and ! a longer time.
+-- of the kicks, B a punch and a kick, S the start button, p and h a weak and a strong punch, k a weak kick, ! a longer time,
+-- and a comma some time. With FN_MOTIONS, only those that it has, with spaces between them.
 local MOTIONS = {
   "236P", "236K", "214P", "214K", "623P", "623K", "421P", "421K", "632P", "412P", "412K", "1236P", "1239P", "2369P",
   "2369K", "41236P", "41236K", "63214P", "63214K", "623A", "421A", "623L", "421L", "23623P", "23623K", "23623P",
   "23623K", "21421P", "21421K", "236236P", "214214P", "632143214P", "632143214K", "412361236P", "236S", "214S",
   "236236S", "214214S", "8624P", "8624K", "86248624P", "4268P", "4268K", "2!8P", "2!8K", "4!6P", "4!6K", "4!3P",
   "4!3K", "1!6K", "1!646P", "1!646K", "1!319K", "656P", "5A", "5L", "PPPPPP", "KKKKKK", "5S", "5B", "4!4A5", "4!4L5",
-  "28", "6B",
+  "28", "6B", "pp6kh",
 }
+if os.getenv("FN_MOTIONS") then
+  MOTIONS = {}
+  for motion in os.getenv("FN_MOTIONS"):gmatch("%S+") do table.insert(MOTIONS, motion) end
+end
 local STICKS = {
   ["1"] = { -1, -1 }, ["2"] = { 0, -1 }, ["3"] = { 1, -1 }, ["4"] = { -1, 0 }, ["5"] = { 0, 0 }, ["6"] = { 1, 0 },
   ["7"] = { -1, 1 }, ["8"] = { 0, 1 }, ["9"] = { 1, 1 },
@@ -72,11 +79,14 @@ local function move(player)
       now.stick = STICKS[what]
     elseif what == "!" then
       now.left = 66
+    elseif what == "," then
+      now.left = math.random(3, 30)
     elseif what ~= "" then
       now.left = 3
       local one = math.random(3)
       local all = {
         P = { one }, K = { 3 + one }, A = { 1, 2, 3 }, L = { 4, 5, 6 }, B = { one, 3 + one }, S = { 7 },
+        p = { 1 }, h = { 3 }, k = { 4 },
       }
       for _, button in ipairs(all[what]) do now.held[button] = true end
     end
@@ -207,11 +217,27 @@ subscription = emu.add_machine_frame_notifier(function()
   end
 end)
 
+-- Of a projectile: what it does, to where it looks, its place, its frame, its steps, its speeds, how many times it can
+-- hit, its number and its damage. They are words, because the last two are next to others.
+local SHOTS, SHOT_SIZE = 0xFF9400, 0x100
+local FREE = 0xFFEE84
+local SHOT = { 0x00, 0x02, 0x04, 0x06, 0x0A, 0x10, 0x12, 0x14, 0x16, 0x1C, 0x1E, 0x32, 0x50, 0x72, 0xCC }
+
 tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
   if frame < FIGHTING then return end
   local bytes = { string.pack(">I4", frame) }
   for address = 0xFF8000, 0xFF93FE, 2 do
     bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(address))
+  end
+  for shot = 0, 23 do
+    for _, offset in ipairs(SHOT) do
+      bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(SHOTS + SHOT_SIZE * shot + offset))
+    end
+  end
+  for player = 0, 1 do
+    bytes[#bytes + 1] = string.pack(">I2", memory:read_u8(FREE + 0x32 + player))
+    local list = 0xFF0000 | memory:read_u16(FREE + 2 * player)
+    for one = 0, 11 do bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(list + 2 * one)) end
   end
   out:write(table.concat(bytes))
 end)

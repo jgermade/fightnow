@@ -9,8 +9,11 @@ mod hold;
 mod hurt;
 mod looks;
 mod motion;
+mod moves;
 mod own;
 mod player;
+mod script;
+mod shot;
 mod special;
 mod view;
 
@@ -27,6 +30,7 @@ pub use view::View;
 use super::character::Character;
 use crate::{DataError, rom::Memory};
 use hold::Link;
+pub use shot::{Flight, Shot, Shots};
 
 /// Where the characters stand, and the lowest place where they can be.
 pub const FLOOR: i32 = 0x28 << 16;
@@ -57,6 +61,8 @@ pub struct Fight {
     pub view: View,
     /// Who goes first is decided at random in each step.
     pub random: Random,
+    /// What they have thrown.
+    pub shots: Shots,
 }
 
 impl Fight {
@@ -70,6 +76,7 @@ impl Fight {
             ],
             view: View::default(),
             random: Random::default(),
+            shots: Shots::default(),
         })
     }
 
@@ -80,6 +87,11 @@ impl Fight {
             player.read(controls);
         }
         for index in self.random.order(program)? {
+            // With a super combo, only who does it moves for a while.
+            let is_frozen = self.players.iter().any(|one| one.doing.is_freezing);
+            if is_frozen && !self.players[index].doing.is_freezing {
+                continue;
+            }
             // Who holds the other one goes for both, and once more when it has just started.
             if self.players[index].hold.link == Link::IsHeld {
                 continue;
@@ -99,8 +111,11 @@ impl Fight {
         self.measure(program)?;
         self.forget_hits();
         self.view.follow(&self.players);
+        let is_frozen = self.players.iter().any(|one| one.doing.is_freezing);
+        self.shots.step(program, &mut self.players, &self.view, is_frozen)?;
         self.push(program)?;
-        self.hit(program)
+        self.view.steps = self.view.steps.wrapping_add(1);
+        if is_frozen { Ok(()) } else { self.hit(program) }
     }
 
     fn step_one(
@@ -111,7 +126,14 @@ impl Fight {
     ) -> Result<(), DataError> {
         let [first, second] = &mut self.players;
         let (player, other) = if index == 0 { (first, second) } else { (second, first) };
-        player.step(program, controls[index].stick, other, &self.view, &mut self.random)?;
+        player.step(
+            program,
+            controls[index].stick,
+            other,
+            &self.view,
+            &mut self.random,
+            &mut self.shots,
+        )?;
         if player.has_reset {
             other.escape();
         }
@@ -167,7 +189,10 @@ impl Fight {
 
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
-        let [first, second] = &mut self.players;
+        let [mut first, mut second] = self.players.each_mut();
+        if core::mem::take(&mut first.stays) {
+            [first, second] = [second, first];
+        }
         if first.hold.link != Link::None || first.goes_through || second.goes_through {
             return Ok(());
         }
@@ -266,8 +291,8 @@ mod tests {
     use crate::alpha::character::{List, Style};
     use alloc::{vec, vec::Vec};
 
-    /// A program with one character, whose animations are all a picture of three steps, with a box to push.
-    fn program() -> Memory {
+    /// A program with some characters, whose animations are all a picture of three steps, with a box to push.
+    pub(super) fn program() -> Memory {
         const LISTS: usize = 0x100;
         const LIST: usize = 0x200;
         const FRAME: usize = 0x300;
@@ -275,7 +300,11 @@ mod tests {
         const BOXES: usize = 0x500;
         let mut data: Vec<u8> = vec![0; 0xE_0000];
         let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
-        put(0xD_D412, &(LISTS as u32).to_be_bytes());
+        for i in 0..4 {
+            put(0xD_D412 + 4 * i, &(LISTS as u32).to_be_bytes());
+            put(0xD_D092 + 4 * i, &(FRAME_BOXES as u32).to_be_bytes());
+            put(0xD_D012 + 4 * i, &(BOXES as u32).to_be_bytes());
+        }
         for i in 0..12 {
             put(LISTS + 4 * i, &(LIST as u32).to_be_bytes());
         }
@@ -283,9 +312,7 @@ mod tests {
             put(LIST + 2 * i, &((FRAME - LIST) as u16).to_be_bytes());
         }
         put(FRAME, &[3, 0x40]);
-        put(0xD_D092, &(FRAME_BOXES as u32).to_be_bytes());
         put(FRAME_BOXES + 3, &[1]);
-        put(0xD_D012, &(BOXES as u32).to_be_bytes());
         put(BOXES, &(BOXES as u32 + 0x10).to_be_bytes());
         // The first one of a list is never used. Center, and half of the size.
         put(BOXES + 0x10 + 0x10, &[0, 0, 0, 0x28, 0, 0x14, 0, 0x28]);
@@ -305,7 +332,7 @@ mod tests {
         Memory::plain(data)
     }
 
-    fn start(program: &Memory) -> Fight {
+    pub(super) fn start(program: &Memory) -> Fight {
         Fight::new(program, [Character { index: 0, style: Style::A }; 2]).unwrap()
     }
 
@@ -706,7 +733,7 @@ mod tests {
         }
         fight.step(&program, [punch, Controls::default()]).unwrap();
         let special = Special { id: 2, is_super: false };
-        assert_eq!(fight.players[0].action, Action::Special { special, part: 0 });
+        assert_eq!(fight.players[0].action, Action::Special { special, part: 2 });
         assert_eq!(fight.players[0].last_strength, 0);
     }
 
@@ -715,5 +742,28 @@ mod tests {
         let mut random = Random(0x1234);
         let rolled: Vec<u8> = (0..3).map(|_| random.roll()).collect();
         assert_eq!(rolled, [0x6A, 0x0D, 0xF6]);
+    }
+
+    #[test]
+    fn special_moves_start_and_do_not_fail() {
+        let program = program();
+        let mut ended = 0;
+        for index in 0..4 {
+            for id in (0..0x20).step_by(2) {
+                let special = Special { id, is_super: false };
+                let mut fight = start(&program);
+                fight.players[0].character.index = index;
+                if moves::script(index, special).is_none() {
+                    continue;
+                }
+                fight.players[0].action = Action::Special { special, part: 0 };
+                for _ in 0..200 {
+                    fight.step(&program, sticks([NONE; 2])).unwrap();
+                }
+                ended += u32::from(!matches!(fight.players[0].action, Action::Special { .. }));
+            }
+        }
+        // The others wait for something that this program does not have.
+        assert!(ended > 10, "{ended}");
     }
 }

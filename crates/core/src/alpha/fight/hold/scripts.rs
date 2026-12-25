@@ -4,14 +4,15 @@
 //! cannot, they go to the third one.
 
 use super::{
-    Do::{self, *},
+    super::script::{
+        Do::*,
+        If::*,
+        Part,
+        Place::{self, ByMark, ByStride, Held, Holder, Nothing, SameFrame, Still},
+        Script,
+    },
     From,
-    If::*,
-    Place::{self, ByMark, ByStride, Held, Holder, Nothing, SameFrame, Still},
 };
-
-type Part = &'static [Do];
-type Script = &'static [Part];
 
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;

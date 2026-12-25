@@ -578,35 +578,149 @@ pub(super) fn taunt(who: u8) -> u8 {
     ALL[usize::from(who)]
 }
 
-/// The number of the blow that answers another one after guarding, and its first part (`0x2E0D6`).
-pub(super) fn answer(who: u8, style: Style) -> (u8, u8) {
+/// A blow right after guarding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Answer {
+    /// The special move that it is, and from which part.
+    pub(super) id: u8,
+    pub(super) part: u8,
+    /// For how many steps the other one stops. For some more, nothing can hit who does it.
+    pub(super) stop: u8,
+    /// Its first animation, if it is not that of the first part.
+    pub(super) show: Option<u8>,
+    /// Its strength, if it is always the same.
+    pub(super) strength: Option<u8>,
+}
+
+/// The one of a character, with style A or V.
+pub(super) fn answer(who: u8, style: Style) -> Answer {
+    // What there is not, or stays as it was.
+    const NO: u8 = 0xFF;
     let [a, v] = match who {
-        1 => [(0, 0xA), (0x10, 0)],
-        2 => [(0, 0xA), (0xC, 0)],
-        3 => [(0xA, 0), (0xE, 0)],
-        4 => [(0x14, 0), (0x16, 0)],
-        5 => [(0x10, 0), (2, 0xA)],
-        6 => [(8, 0), (0x10, 0)],
-        7 => [(0xC, 0), (8, 0)],
-        8 => [(0xA, 0), (0xE, 0)],
-        9 => [(6, 0), (0x10, 0)],
-        10 => [(0xE, 0), (0x12, 0)],
-        11 => [(0x10, 0), (0xE, 0)],
-        12 => [(0xA, 0), (4, 0)],
-        13 => [(4, 0), (6, 0)],
-        14 => [(0x12, 0), (0x14, 0)],
-        15 => [(0xA, 0), (0x12, 0)],
-        16 => [(4, 0), (6, 0)],
-        17 | 19 => [(0x14, 0), (0x16, 0)],
-        21 => [(8, 0xA), (0xE, 0)],
-        22 => [(0xE, 0), (4, 0xC)],
-        24 | 26 => [(6, 0); 2],
-        25 => [(0x16, 0), (0x14, 0)],
-        27 => [(0x14, 0), (0x16, 0)],
-        28 => [(0xC, 0), (0xE, 0)],
-        29 => [(0xE, 0); 2],
-        30 | 31 => [(0x10, 6), (4, 0xC)],
-        _ => [(0, 0xA), (0xE, 0)],
+        1 => [(0, 0xA, 0x15, 3, 4), (0x10, 0, 0x19, 0x28, NO)],
+        2 => [(0, 0xA, 0x15, 0x44, NO), (0xC, 0, 0x1A, 0x43, NO)],
+        3 => [(0xA, 0, 0x19, 5, NO), (0xE, 0, 0x18, 5, NO)],
+        4 => [(0x14, 0, 0x14, 7, 2), (0x16, 0, 0x14, 6, 4)],
+        5 => [(0x10, 0, 0x11, 0, 4), (2, 0xA, 0x1B, 1, 4)],
+        6 => [(8, 0, 0x1A, 0x1A, 0), (0x10, 0, 0x1B, 0x1A, 0)],
+        7 => [(0xC, 0, 0x12, 5, NO), (8, 0, 0x11, 6, NO)],
+        8 => [(0xA, 0, 0x15, 3, NO), (0xE, 0, 0x16, 4, NO)],
+        9 => [(6, 0, 8, NO, 0), (0x10, 0, 0x11, NO, 0)],
+        10 => [(0xE, 0, 0x16, 0x19, NO), (0x12, 0, 0x1C, 0x19, NO)],
+        11 => [(0x10, 0, 0xD, 0x1A, 4), (0xE, 0, 0x13, 0x13, 4)],
+        12 => [(0xA, 0, 0x14, 1, NO), (4, 0, 0x17, 2, NO)],
+        13 => [(4, 0, 0x18, 0x19, NO), (6, 0, 0x1C, 0x19, NO)],
+        14 => [(0x12, 0, 0x18, NO, NO), (0x14, 0, 0x17, NO, NO)],
+        15 => [(0xA, 0, 0x15, 0x16, NO), (0x12, 0, 0x1A, 0x16, NO)],
+        16 => [(4, 0, 0x20, 8, 4), (6, 0, 0x16, 0x2E, 4)],
+        17 => [(0x16, 0, 0x13, 8, 4), (0x14, 0, 0x10, 7, 4)],
+        19 => [(0x16, 0, 0x18, 0xA, 4), (0x14, 0, 0x13, 9, 4)],
+        21 => [(8, 0xA, 0x15, 3, 4), (0xE, 0, 0x15, 4, NO)],
+        22 => [(0xE, 0, 0x14, 0x28, 4), (4, 0xC, 0x15, 0x28, 4)],
+        24 => [(6, 0, 0x16, 0xB, 0), (6, 0, 0x17, 0xB, NO)],
+        25 => [(0x16, 0, 0x15, 0x31, 4), (0x14, 0, 0x16, 0x31, NO)],
+        26 => [(6, 0, 0x1C, 0x1E, NO), (6, 0, 0x18, 0x1E, NO)],
+        27 => [(0x14, 0, 0x15, 0x18, NO), (0x16, 0, 0x1A, 0x19, NO)],
+        28 => [(0xC, 0, 0x1A, 7, 4), (0xE, 0, 0x15, 7, NO)],
+        29 => [(0xE, 0, 0x18, 0xC, 4), (0xE, 0, 0x17, 0xC, NO)],
+        30 | 31 => [(0x10, 6, 0x14, 0x28, 4), (4, 0xC, 0x15, 0x28, 4)],
+        _ => [(0, 0xA, 0x15, 0x16, 4), (0xE, 0, 0x16, 0x16, NO)],
     };
-    if style == Style::A { a } else { v }
+    let (id, part, stop, show, strength) = if style == Style::A { a } else { v };
+    let there = |one: u8| (one != NO).then_some(one);
+    Answer { id, part, stop, show: there(show), strength: there(strength) }
+}
+
+/// How a special move starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Start {
+    /// Whether they attack since then, if this does not leave it as it was.
+    pub(super) attacks: Option<bool>,
+    /// Whether they look at the other one.
+    pub(super) turns: bool,
+    /// Its strength, if the buttons do not say it.
+    pub(super) strength: Option<u8>,
+}
+
+/// How each move of a character starts.
+pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
+    if is_super && id == shadows(who) {
+        return Start { attacks: None, turns: !is_in_air, strength: None };
+    }
+    let leaves = match (who, is_super) {
+        (0, false) => id == 0xC,
+        (1, false) => matches!(id, 0xC | 0xE | 0x14),
+        (2, false) => matches!(id, 6 | 0x10 | 0x18 | 0x1A | 0x1C),
+        (2 | 27, true) => matches!(id, 0x16 | 0x1E),
+        (3, false) => id == 0xC,
+        (8 | 21 | 29, false) => matches!(id, 0xC | 0x12),
+        (5 | 24, false) => id == 0xE,
+        (6, false) => matches!(id, 0 | 0x14),
+        (6, true) => id == 6,
+        (7, false) => matches!(id, 0 | 0xE),
+        (7, true) => id == 0x14,
+        (10, false) => matches!(id, 0xE | 0x10 | 0x12),
+        (12, false) => matches!(id, 0xE | 0x12 | 0x14),
+        (12, true) => matches!(id, 0x18 | 0x1C),
+        (15, false) => matches!(id, 0x14 | 0x16) || id == 0 && !is_in_air,
+        (15, true) => id == 0x10,
+        (17 | 19, false) => matches!(id, 0x10 | 0x12),
+        (22, false) => id == 0x18,
+        (25, false) => matches!(id, 0 | 2 | 0x12),
+        (26, _) => !matches!(id, 6),
+        (27, false) => matches!(id, 2 | 0x10),
+        (28, false) => matches!(id, 0xA | 0x16 | 0x1E),
+        (28, true) => matches!(id, 0x1A | 0x1C | 0x1E),
+        (30 | 31, true) => id == 0x1C,
+        _ => false,
+    };
+    let clears = !is_super
+        && match who {
+            0 => id == 0x12,
+            9 => id == 0xE,
+            14 => matches!(id, 4 | 6 | 0x10 | 0x14),
+            15 => matches!(id, 0 | 0xC),
+            27 => id == 0x1C,
+            28 => matches!(id, 0 | 2),
+            30 | 31 => matches!(id, 0 | 0xE | 0x10 | 0x14 | 0x16 | 0x2A),
+            _ => false,
+        }
+        || is_super && matches!((who, id), (9, 0xC) | (11, 0x16));
+    let stays = match who {
+        0 | 1 => id == 6,
+        2 => {
+            if is_super {
+                id == 0x12
+            } else {
+                matches!(id, 6 | 8)
+            }
+        }
+        4 => id == 4 && is_in_air,
+        6 => matches!(id, 0xC | 0x18) && !is_super,
+        10 | 17 | 19 => id == 0xE && is_in_air,
+        12 => matches!(id, 0x12 | 0x1A) && !is_super,
+        13 => id == 0x16,
+        15 => id == 0xC,
+        22 => id == 0x12,
+        _ => false,
+    };
+    let strength = match (who, id, is_super) {
+        (0..=2, 0x16, true) | (7 | 21 | 22, 0x14, true) | (24, 0x12, true) => Some(4),
+        (6, 2, true) | (12 | 28 | 30 | 31, 0x1C, true) | (27, 0x1E, true) => Some(4),
+        (6, 0xC, false) | (27, 0xA, false) => Some(2),
+        (12, 0x18, true) => Some(0),
+        _ => None,
+    };
+    Start { attacks: if leaves { None } else { Some(!clears) }, turns: !stays, strength }
+}
+
+/// The motions that are forgotten when a move starts, by their place.
+pub(super) fn forgets(who: u8, id: u8, is_super: bool) -> &'static [u8] {
+    match (who, is_super) {
+        (3, false) if id == 0 => &[1, 2, 4],
+        (3, true) if id == 6 => &[1, 2, 4],
+        (10, _) => &[0, 1, 2, 5, 6, 7, 8],
+        (29, _) if matches!(id, 2 | 0x14) => &[0, 1, 3, 4, 5, 7],
+        _ => &[],
+    }
 }

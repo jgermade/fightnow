@@ -1,0 +1,206 @@
+//! What each kind of projectile has of its own.
+
+use super::{Flight, Shot, long, word};
+use crate::{
+    DataError,
+    alpha::{
+        character::{Style, Way},
+        fight::{FLOOR, Player},
+    },
+    rom::Memory,
+};
+
+/// The usual ones, of *Ryu* and others.
+pub(crate) const WAVE: u8 = 0;
+/// That of *Ken*.
+const KEN: u8 = 1;
+/// Those of *Akuma*. The variants are on the floor, down from the air, red, and both super combos.
+const AKUMA: u8 = 2;
+/// That of *Charlie*. While the usual one flies, who presses back guards.
+const CHARLIE: u8 = 3;
+
+/// One of the speeds of a table, which is in the middle of the program.
+fn speed(program: &Memory, table: u32, index: u8) -> Result<i32, DataError> {
+    Ok(long(program, Memory::encrypted(table) + 4 * u32::from(index))? as i32)
+}
+
+/// Whether the original keeps the part of its end in another place (`$6`).
+pub(super) fn ends_as_acts(kind: u8) -> bool {
+    kind == CHARLIE
+}
+
+/// Which boxes each frame of a kind has.
+pub(super) fn frames(kind: u8) -> u32 {
+    match kind {
+        KEN => 0x7_3614,
+        AKUMA => 0x7_3BA4,
+        CHARLIE => 0x7_4E7C,
+        _ => 0x7_2DC6,
+    }
+}
+
+impl Shot {
+    /// Its place and speeds.
+    pub(super) fn start(&mut self, program: &Memory, owner: &Player) -> Result<(), DataError> {
+        let is_x = owner.character.style == Style::X;
+        match self.kind[0] {
+            WAVE => {
+                self.boxes = 0x7_2DCE;
+                self.set_wave_boxes(program)?;
+                let number = self.number / 2;
+                self.motion.x = self.ahead(speed(program, 0x7_2C92, number)?);
+                self.x += self.ahead(0x59) << 16;
+                self.y += 0x36 << 16;
+                self.show(program, if is_x { number + 0x11 } else { number })
+            }
+            KEN => {
+                let number = self.number / 2;
+                self.appear([0x7_361C, 0x7_357E], [0x59, 0x36], program)?;
+                self.show(program, number)
+            }
+            AKUMA => {
+                let number = self.number / 2;
+                let from = match self.kind[1] {
+                    0 => [0x59, 0x36],
+                    2 | 8 => [0x3E, 0x31],
+                    _ => [0x59, 0x36],
+                };
+                self.appear([0x7_3BAC, 0x7_37C0], from, program)?;
+                self.motion.y = speed(program, 0x7_37FC, number)?;
+                if self.kind[1] == 2 && owner.way == Way::Back {
+                    self.motion.x -= self.ahead(1 << 16);
+                }
+                self.set_akuma_boxes(program)?;
+                self.show(program, number)
+            }
+            CHARLIE => {
+                /// How far they appear, for the marks of the frames of who throws them.
+                const AWAY: [i32; 5] = [0x44, 0x44, 0x50, 0x7A, 0x75];
+                let is_super = self.kind[1] != 0;
+                let mark = if is_super { self.animation.frame.mark } else { 0 };
+                let away = AWAY[usize::from(mark).min(AWAY.len() - 1)];
+                self.appear([0x7_4E84, 0x7_4DCC], [away, 0x44], program)?;
+                if is_super {
+                    self.motion.x = self.ahead(5 << 16);
+                }
+                self.show(program, self.number / 2 + if is_super { 3 } else { 0 })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Its boxes and speed, and how far from its owner it appears.
+    fn appear(
+        &mut self,
+        [boxes, speeds]: [u32; 2],
+        [x, y]: [i32; 2],
+        program: &Memory,
+    ) -> Result<(), DataError> {
+        self.boxes = boxes;
+        self.motion.x = self.ahead(speed(program, speeds, self.number / 2)?);
+        self.x += self.ahead(x) << 16;
+        self.y += y << 16;
+        Ok(())
+    }
+
+    /// Goes on. Says whether it does something else after this.
+    pub(super) fn fly(&mut self, program: &Memory) -> Result<bool, DataError> {
+        /// How far from the floor those that go down end.
+        const NEAR: i32 = 0x10 << 16;
+        if let [AKUMA, 2 | 8] = self.kind
+            && self.y >> 16 <= (FLOOR + NEAR) >> 16
+        {
+            self.flight = Flight::End(false);
+            self.y = FLOOR | self.y & 0xFFFF;
+            self.show(program, 0x10)?;
+            return Ok(false);
+        }
+        self.go();
+        Ok(false)
+    }
+
+    /// What it changes of its owner, while it flies and when it is gone.
+    pub(super) fn tell(&self, owner: &mut Player) {
+        if self.kind[0] == CHARLIE {
+            match self.flight {
+                Flight::Fly => owner.doing.is_threat = true,
+                Flight::Gone if self.kind[1] == 0 => owner.doing.is_threat = false,
+                _ => {}
+            }
+        }
+    }
+
+    /// When it hits, before it goes on.
+    pub(super) fn has_hit(&mut self, program: &Memory) -> Result<(), DataError> {
+        match self.kind[0] {
+            WAVE => self.set_wave_boxes(program),
+            AKUMA => self.set_akuma_boxes(program),
+            _ => Ok(()),
+        }
+    }
+
+    /// The animation that starts when another one sends it back, if there is one.
+    pub(super) fn returned(&self, how: u8) -> Option<u8> {
+        match (self.kind[0], how, self.number / 2) {
+            (AKUMA, 6, number @ 3..=5) => Some(0x11 + number - 3),
+            (AKUMA, 6, number @ 12..=14) => Some(0x17 + number - 12),
+            (AKUMA, 8, number @ 0..=2) => Some(0x1A + number),
+            (AKUMA, 8, number @ 3..=5) => Some(0x14 + number - 3),
+            (AKUMA, 8, number @ 6..=8) => Some(0x1D + number - 6),
+            _ => None,
+        }
+    }
+
+    /// Starts the animation of its end.
+    pub(super) fn end(&mut self, program: &Memory) -> Result<(), DataError> {
+        match self.kind[0] {
+            KEN => self.show(program, 3),
+            AKUMA if matches!(self.kind[1], 2 | 8) => self.show(program, 0x10),
+            AKUMA => self.show(program, 0xF),
+            CHARLIE => self.show(program, 6),
+            _ => self.show(program, 6),
+        }
+    }
+
+    /// Whether the animation of its end is over.
+    pub(super) fn has_ended(&self) -> bool {
+        // That of Charlie does not wait for it.
+        self.animation.is_over() != (self.kind[0] == CHARLIE)
+    }
+
+    /// Those of a super combo have others for each hit that is left (`0x72D92`).
+    fn set_wave_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            6 => 0x7_2FE8,
+            8 => 0x7_312C,
+            10..0x16 => 0x7_32DC,
+            _ => return Ok(()),
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    fn set_akuma_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            6 => 0x7_4C46,
+            8 => 0x7_4C92,
+            0xA => 0x7_4CDE,
+            0xC => 0x7_49A6,
+            0xE => 0x7_4A2A,
+            0x10 => 0x7_4B02,
+            0x12 => 0x7_3CB6,
+            0x14 => 0x7_3E66,
+            0x16 => 0x7_40EE,
+            0x18 => 0x7_444E,
+            0x1A => 0x7_457E,
+            0x1C => 0x7_4746,
+            _ => return Ok(()),
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    fn set_boxes_by_hits(&mut self, program: &Memory, list: u32) -> Result<(), DataError> {
+        let start = word(program, list + 2 * self.hits as u32)?;
+        self.boxes = list + u32::from(start);
+        Ok(())
+    }
+}

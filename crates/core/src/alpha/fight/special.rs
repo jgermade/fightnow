@@ -2,13 +2,15 @@
 
 use super::{
     FLOOR, GUARDED, Hurt, Jump, Random,
-    looks::{Else, Look, Place, Shots, Strength, looks},
+    looks::{Answer, Else, Look, Place, Shots, Strength, looks},
     motion::{Eye, Input, Progress},
-    player::{Action, Player},
+    moves,
+    player::{Action, Doing, Player},
+    script::Scene,
 };
 use crate::{
     DataError,
-    alpha::character::{Style, Way},
+    alpha::character::{List, Style, Way},
     rom::Memory,
 };
 
@@ -68,6 +70,13 @@ const WHOLE: u8 = 0x90;
 /// How many motions can be in progress.
 pub(super) const SLOTS: usize = 15;
 
+impl Special {
+    /// Whether we have all of it, for a character. It is for comparisons.
+    pub fn is_done(self, who: u8) -> bool {
+        moves::script(who, self).is_some()
+    }
+}
+
 impl Player {
     /// What they do with the controls, for the motions.
     pub(super) fn input(&self) -> Input {
@@ -101,6 +110,7 @@ impl Player {
     pub(super) fn look_for_specials(
         &mut self,
         program: &Memory,
+        other: &mut Self,
         random: &mut Random,
     ) -> Result<(), DataError> {
         let input = self.input();
@@ -148,6 +158,8 @@ impl Player {
                     if one.when == When::WholeIfV && style == Style::V { 4 } else { one.part };
                 self.strength(one, input);
                 self.start_special(id, part, one.is_super);
+                self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
+                self.doing.is_other_way = input.moved() >> 8 & 7 != 7;
                 return Ok(());
             }
             match one.or_else {
@@ -157,8 +169,18 @@ impl Player {
                 Else::GoOn | Else::SkipInAir(_) => {}
             }
         }
-        if let Some((id, part)) = self.answers_guard(input) {
-            self.start_special(id, part, false);
+        if let Some(answer) = self.answers_guard(input) {
+            /// For how many more steps than the other one stops.
+            const SAFE: u8 = 4;
+            self.start_special(answer.id, answer.part, false);
+            self.is_low = false;
+            self.stop = 0;
+            other.stop = answer.stop;
+            self.harm.safe = answer.stop + SAFE;
+            self.last_strength = answer.strength.unwrap_or(self.last_strength);
+            if let Some(show) = answer.show {
+                self.show_from(program, List::Third, show)?;
+            }
         } else if self.taunts != 0 && input.pressed & TAUNT != 0 && self.can_start(false, false) {
             self.start_special(super::looks::taunt(self.character.index), 0, false);
         }
@@ -166,8 +188,41 @@ impl Player {
     }
 
     fn start_special(&mut self, id: u8, part: u8, is_super: bool) {
-        self.looks_right = self.wants_right;
+        let start = super::looks::start(self.character.index, id, is_super, self.is_in_air);
+        for slot in super::looks::forgets(self.character.index, id, is_super) {
+            self.motions[usize::from(*slot)] = Progress::default();
+        }
+        if start.turns {
+            self.looks_right = self.wants_right;
+        }
+        self.last_strength = start.strength.unwrap_or(self.last_strength);
+        if !self.is_in_air {
+            self.motion.more_x = 0;
+        }
+        self.combo = 0;
+        self.harm.is_out = false;
+        self.is_attacking = start.attacks.unwrap_or(self.is_attacking);
+        self.doing = Doing::default();
+        self.is_low = false;
         self.action = Action::Special { special: Special { id, is_super }, part };
+    }
+
+    /// Goes on for a step.
+    pub(super) fn do_special(
+        &mut self,
+        mut scene: Scene<'_>,
+        special: Special,
+        part: u8,
+    ) -> Result<(), DataError> {
+        let script = moves::script(self.character.index, special);
+        match script.and_then(|script| script.get(usize::from(part / 2))) {
+            Some(list) => {
+                self.follow(&mut scene, list)?;
+                let place = scene.place;
+                self.place(scene.program, scene.other, place)
+            }
+            None => Ok(()),
+        }
     }
 
     /// The change of *Gen* that was waiting (`0x2B828`).
@@ -300,10 +355,10 @@ impl Player {
     }
 
     /// A blow right after guarding, with a level of the meter (`0x2EDF8`).
-    fn answers_guard(&self, input: Input) -> Option<(u8, u8)> {
+    fn answers_guard(&self, input: Input) -> Option<Answer> {
         const FORWARD: u16 = 2;
-        /// How many can be done.
-        const MOST: u8 = 8;
+        /// It has to be soon.
+        const MOST: u16 = 8;
         let level = match self.character.style {
             Style::A => LEVEL,
             Style::V => HALF,
@@ -317,7 +372,7 @@ impl Player {
             && matches!(self.action, Action::Hurt(_))
             && self.harm.reaction == GUARDED
             && !self.is_in_air
-            && self.guard.blows < MOST)
+            && self.harm.slid < MOST)
             .then(|| super::looks::answer(self.character.index, self.character.style))
     }
 }

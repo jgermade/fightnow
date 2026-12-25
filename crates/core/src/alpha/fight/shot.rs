@@ -1,0 +1,629 @@
+//! What players throw: projectiles.
+
+mod kinds;
+
+use super::{
+    Player, View,
+    hits::{Source, Strike},
+    player::Animation,
+};
+use crate::{
+    DataError,
+    alpha::character::{Area, Frame, Motion, byte, long, word},
+    rom::Memory,
+};
+use alloc::vec::Vec;
+
+/// Where the animations of each kind are.
+const ANIMATIONS: u32 = 0x3_327A;
+
+/// How many of them can come from each player.
+const PLACES: u8 = 12;
+
+/// How a player throws one. What has three numbers is for each strength.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Cast {
+    pub(super) kind: u8,
+    /// There can be some of a kind that differ (`$3`).
+    pub(super) variant: u8,
+    /// The strength is added to it.
+    pub(super) number: u8,
+    /// How many more times it can hit after the first one.
+    pub(super) hits: [i16; 3],
+    pub(super) class: Class,
+    /// If it is not that of the attack.
+    pub(super) damage: [u8; 3],
+    /// After how many steps the damage starts to be less, and then every so many.
+    pub(super) fades: [u8; 2],
+}
+
+impl Cast {
+    /// One that hits once.
+    pub(super) const fn new(kind: u8, number: u8, damage: u8) -> Self {
+        Self {
+            kind,
+            variant: 0,
+            number,
+            hits: [0; 3],
+            class: Class::Usual,
+            damage: [damage; 3],
+            fades: [2, 8],
+        }
+    }
+}
+
+/// What happens when it touches one of the other player (`$BD`).
+#[allow(dead_code, reason = "for the characters that are left")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Class {
+    /// Each of them can hit once less.
+    Usual,
+    /// It always ends.
+    Weak,
+    /// It sends others back, but not the strong ones.
+    Returns,
+    /// Of a super combo.
+    Strong,
+    /// It sends the strong ones back too.
+    ReturnsStrong,
+    /// As the usual ones, but nobody can send it back.
+    Heavy,
+    /// The same, and it always ends.
+    HeavyWeak,
+}
+
+impl Class {
+    fn always_ends(self) -> bool {
+        matches!(self, Self::Weak | Self::HeavyWeak)
+    }
+
+    /// Whether it sends another one back (`0x24E10`).
+    fn returns(self, other: Self) -> bool {
+        match self {
+            Self::Returns => matches!(other, Self::Usual | Self::Weak),
+            Self::ReturnsStrong => matches!(other, Self::Usual | Self::Weak | Self::Strong),
+            _ => false,
+        }
+    }
+}
+
+/// What a projectile is doing (`$4` to `$6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flight {
+    /// It starts in the next step.
+    Start,
+    /// It goes.
+    Fly,
+    /// It has hit something, and will go on. It has two parts, as those of the next one.
+    Hit(bool),
+    /// It is with something that sends it back, in one of the ways that there are.
+    Returned(u8, bool),
+    /// It has ended.
+    End(bool),
+    /// It is not there any more.
+    Gone,
+}
+
+/// A projectile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shot {
+    /// The table of the original where it is, which is that of who threw it, and its place there.
+    pub place: [u8; 2],
+    /// Whose it is.
+    pub owner: u8,
+    /// Which one it is (`$2` and `$3`).
+    pub kind: [u8; 2],
+    /// The strength, and more (`$72`).
+    pub number: u8,
+    /// Place in the stage, with 16 bits of fraction.
+    pub x: i32,
+    /// Upwards, in the same way.
+    pub y: i32,
+    /// How it moves.
+    pub motion: Motion,
+    /// To where it goes.
+    pub looks_right: bool,
+    /// What is seen.
+    pub animation: Animation,
+    /// What it is doing.
+    pub flight: Flight,
+    /// It can hit.
+    pub is_ready: bool,
+    /// How many more times it can hit after the next one.
+    pub hits: i16,
+    /// What it takes, if it is not zero. It is less with the time.
+    pub damage: u8,
+    /// Steps until it is less, and each how many.
+    fades: [u8; 2],
+    class: Class,
+    /// Steps left of something.
+    wait: u8,
+    /// The address of its boxes.
+    boxes: u32,
+}
+
+impl Shot {
+    /// The number of what it does in the original.
+    pub fn numbers(&self) -> [u8; 3] {
+        match self.flight {
+            Flight::Start => [0, 0, 0],
+            Flight::Fly => [2, 0, 0],
+            Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
+            Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
+            Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
+            Flight::End(part) => [4, 2 * u8::from(part), 0],
+            Flight::Gone => [6, 0, 0],
+        }
+    }
+
+    /// The column where it is.
+    pub fn column(&self) -> i16 {
+        (self.x >> 16) as i16
+    }
+
+    fn ahead(&self, speed: i32) -> i32 {
+        if self.looks_right { speed } else { -speed }
+    }
+
+    /// Starts one of the animations of its kind (`0x331D0`).
+    fn show(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
+        let list = long(program, ANIMATIONS + 4 * u32::from(self.kind[0]))?;
+        let start = word(program, list + 2 * u32::from(index))?;
+        self.animation = Animation::new(Frame::read(program, list + u32::from(start))?);
+        Ok(())
+    }
+
+    fn go(&mut self) {
+        self.x = self.x.wrapping_add(self.motion.x);
+        self.y = self.y.wrapping_add(self.motion.y);
+    }
+
+    /// One of its boxes, for others to touch it.
+    fn weak(&self, program: &Memory) -> Result<Option<Area>, DataError> {
+        let index = byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()))?;
+        if index == 0 {
+            return Ok(None);
+        }
+        let start = self.boxes + u32::from(word(program, self.boxes)?);
+        Area::read(program, start + 8 * u32::from(index)).map(Some)
+    }
+
+    fn boxes_index(&self) -> u8 {
+        self.animation.frame.boxes
+    }
+
+    /// Its attack.
+    fn strike(&self, program: &Memory) -> Result<Option<Strike>, DataError> {
+        let index = u32::from(self.animation.frame.attack);
+        if index == 0 {
+            return Ok(None);
+        }
+        let start = self.boxes + u32::from(word(program, self.boxes + 8)?);
+        Strike::read(program, start + Strike::BYTES * index).map(Some)
+    }
+
+    /// Whether the original looks at what it touches, because it is near of what is seen.
+    fn is_near(&self, view: &View) -> bool {
+        const AROUND: i16 = 0x40;
+        const WIDTH: u16 = 0x200;
+        self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
+    }
+
+    /// What it does also when nothing moves because of a super combo.
+    fn prepare(&mut self, program: &Memory, owner: &Player) -> Result<(), DataError> {
+        if self.is_ready && self.damage != 0 {
+            self.fade();
+        }
+        if self.flight == Flight::Start {
+            self.flight = Flight::Fly;
+            self.start(program, owner)?;
+        }
+        Ok(())
+    }
+
+    /// Goes on for a step.
+    fn step(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
+        /// For how many steps it waits after it hits.
+        const HIT: u8 = 2;
+        const RETURNED: u8 = 0x18;
+        match self.flight {
+            Flight::Start | Flight::Gone => {}
+            Flight::Fly => {
+                if !self.fly(program)? {
+                    self.animation.step_as_shot(program)?;
+                    if !self.is_near(view) {
+                        self.flight = Flight::Gone;
+                    }
+                }
+            }
+            Flight::Hit(false) => {
+                self.flight = Flight::Hit(true);
+                self.wait = HIT;
+                self.has_hit(program)?;
+                self.animation.step_as_shot(program)?;
+            }
+            Flight::Hit(true) => {
+                self.wait -= 1;
+                if self.wait == 0 {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                }
+            }
+            Flight::Returned(4, false) => {
+                self.flight = Flight::Returned(4, true);
+                self.wait = RETURNED;
+                self.animation.step_as_shot(program)?;
+            }
+            Flight::Returned(4, true) => {
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait as i8 <= 0 && self.wait != 0 {
+                    self.flight = Flight::Gone;
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            Flight::Returned(how, false) => {
+                self.flight = Flight::Returned(how, true);
+                self.looks_right ^= true;
+                self.wait = HIT;
+                if let Some(next) = self.returned(how) {
+                    self.show(program, next)?;
+                } else {
+                    self.animation.step_as_shot(program)?;
+                }
+            }
+            Flight::Returned(how, true) => {
+                self.wait = self.wait.wrapping_sub(1);
+                // One of the ways takes another step.
+                if self.wait == if how == 8 { 0xFF } else { 0 } {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                    self.motion.x = -self.motion.x;
+                    self.motion.more_x = -self.motion.more_x;
+                    self.motion.y = if how == 8 { self.returned_rise() } else { 0 };
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            Flight::End(false) => {
+                self.flight = Flight::End(true);
+                self.end(program)?;
+            }
+            Flight::End(true) => {
+                if self.has_ended() {
+                    self.flight = Flight::Gone;
+                }
+                self.animation.step_as_shot(program)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How fast it goes up when somebody sends it back in the last way.
+    fn returned_rise(&self) -> i32 {
+        match self.number / 2 {
+            0 | 3 | 6 => 0x1_8000,
+            1 | 4 | 7 => 0x2_0000,
+            _ => 0x2_8000,
+        }
+    }
+
+    /// It takes less after some steps (`0x32FDA`).
+    fn fade(&mut self) {
+        let [left, every] = &mut self.fades;
+        if *left != 0 {
+            *left -= 1;
+            if *left != 0 {
+                return;
+            }
+            *left = *every;
+        }
+        self.damage = (self.damage - 1).max(1);
+    }
+
+    /// It has touched something, and can hit once less.
+    fn spend(&mut self, ends: bool) {
+        self.is_ready = false;
+        self.flight = Flight::Hit(false);
+        if !ends {
+            self.hits -= 1;
+        }
+        if ends || self.hits < 0 {
+            self.flight = Flight::End(false);
+        }
+    }
+
+    /// Where its hits come from.
+    fn source(&self) -> Source {
+        Source {
+            looks_right: self.looks_right,
+            column: self.column(),
+            is_shot: true,
+            damage: self.damage,
+        }
+    }
+}
+
+/// Where the projectiles that can hit somebody are.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Feared([Option<i16>; PLACES as usize]);
+
+impl Feared {
+    /// Whether one could hit soon who is in a column.
+    pub(super) fn are_near(self, column: i16) -> bool {
+        const NEAR: i16 = 0x50;
+        self.0.iter().flatten().any(|shot| (-NEAR..NEAR).contains(&shot.wrapping_sub(column)))
+    }
+}
+
+/// All the projectiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shots {
+    /// In the order of their places.
+    all: Vec<Shot>,
+    /// The places that each player has left. The next one is the last.
+    places: [Vec<u8>; 2],
+    /// The fractions of where the last one of each place was. The next one starts with them.
+    rests: [[[u16; 2]; PLACES as usize]; 2],
+}
+
+impl Default for Shots {
+    fn default() -> Self {
+        let places = || (0..PLACES).collect();
+        Self {
+            all: Vec::new(),
+            places: [places(), places()],
+            rests: [[[0; 2]; PLACES as usize]; 2],
+        }
+    }
+}
+
+impl Shots {
+    /// With these places left, for comparisons.
+    pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[u16; 2]; PLACES as usize]; 2]) {
+        *self = Self { all: Vec::new(), places, rests };
+    }
+
+    /// Those that there are, from the first place of the first player.
+    pub fn iter(&self) -> impl Iterator<Item = &Shot> {
+        self.all.iter()
+    }
+
+    /// Those of the other player.
+    pub(super) fn feared(&self, side: u8) -> Feared {
+        let mut feared = Feared::default();
+        let theirs = self.all.iter().filter(|shot| shot.is_ready && shot.owner != side);
+        for (place, shot) in feared.0.iter_mut().zip(theirs) {
+            *place = Some(shot.column());
+        }
+        feared
+    }
+
+    /// A player throws one. There is a limit.
+    pub(super) fn add(&mut self, by: &mut Player, cast: &Cast) {
+        let side = usize::from(by.side);
+        let Some(place) = self.places[side].pop() else { return };
+        let strength = usize::from(by.last_strength / 2).min(2);
+        let rest = self.rests[side][usize::from(place)];
+        let shot = Shot {
+            place: [by.side, place],
+            owner: by.side,
+            kind: [cast.kind, cast.variant],
+            number: cast.number + by.last_strength,
+            x: by.x & !0xFFFF | i32::from(rest[0]),
+            y: by.y & !0xFFFF | i32::from(rest[1]),
+            motion: Motion::default(),
+            looks_right: by.looks_right,
+            animation: by.animation,
+            flight: Flight::Start,
+            is_ready: true,
+            hits: cast.hits[strength],
+            damage: cast.damage[strength],
+            fades: cast.fades,
+            class: cast.class,
+            wait: 0,
+            boxes: 0,
+        };
+        by.shots += 1;
+        let at = self.all.partition_point(|one| one.place < shot.place);
+        self.all.insert(at, shot);
+    }
+
+    /// Goes on for a step (`0x32E9C`).
+    pub(super) fn step(
+        &mut self,
+        program: &Memory,
+        players: &mut [Player; 2],
+        view: &View,
+        is_frozen: bool,
+    ) -> Result<(), DataError> {
+        self.all.retain(|shot| {
+            let is_gone = shot.flight == Flight::Gone;
+            if is_gone {
+                let [side, place] = shot.place;
+                self.places[usize::from(side)].push(place);
+                self.rests[usize::from(side)][usize::from(place)] = [shot.x as u16, shot.y as u16];
+                let owner = &mut players[usize::from(shot.owner)];
+                owner.shots = owner.shots.wrapping_sub(1);
+                shot.tell(owner);
+            }
+            !is_gone
+        });
+        for shot in &mut self.all {
+            let owner = &mut players[usize::from(shot.owner)];
+            shot.prepare(program, owner)?;
+            shot.tell(owner);
+            if !is_frozen {
+                shot.step(program, view)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Those of a player touch those of the other one (`0x24D6C`).
+    pub(super) fn meet(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
+        let of = |owner: u8, all: &[Shot]| {
+            let is_there = |shot: &Shot| shot.owner == owner && shot.is_near(view);
+            (0..all.len()).filter(|one| is_there(&all[*one])).collect::<Vec<_>>()
+        };
+        let others = of(1, &self.all);
+        for one in of(0, &self.all) {
+            for &other in &others {
+                let [a, b] = [&self.all[one], &self.all[other]];
+                if !a.is_ready {
+                    break;
+                }
+                if !b.is_ready {
+                    continue;
+                }
+                let Some(area) = a.weak(program)? else { break };
+                let Some(their_area) = b.weak(program)? else { continue };
+                if !touches(a, &area, b, &their_area) {
+                    continue;
+                }
+                let [a_class, b_class] = [a.class, b.class];
+                if a_class.returns(b_class) || b_class.returns(a_class) {
+                    let (from, to) =
+                        if a_class.returns(b_class) { (one, other) } else { (other, one) };
+                    let how = Flight::Returned(4 + self.all[from].number, false);
+                    let owner = self.all[from].owner;
+                    for shot in [from, to] {
+                        self.all[shot].is_ready = false;
+                        self.all[shot].flight = how;
+                    }
+                    self.all[to].owner = owner;
+                } else {
+                    self.all[one].spend(a_class.always_ends());
+                    self.all[other].spend(b_class.always_ends());
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes them out one by one, so as to see whom they touch.
+    pub(super) fn of(&mut self, owner: u8) -> impl Iterator<Item = &mut Shot> {
+        self.all.iter_mut().filter(move |shot| shot.owner == owner)
+    }
+}
+
+/// What a projectile does to who it touches.
+impl Shot {
+    /// The attack, if it can hit now, and where it comes from.
+    pub(super) fn attack(
+        &self,
+        program: &Memory,
+        view: &View,
+    ) -> Result<Option<(Strike, Source)>, DataError> {
+        if !self.is_ready || !self.is_near(view) {
+            return Ok(None);
+        }
+        Ok(self.strike(program)?.map(|strike| (strike, self.source())))
+    }
+
+    /// Where the middle of an area of it is.
+    pub(super) fn center(&self, area: &Area) -> [i16; 2] {
+        let x = if self.looks_right { area.x.wrapping_neg() } else { area.x };
+        [self.column().wrapping_add(x), ((self.y >> 16) as i16).wrapping_add(area.y)]
+    }
+
+    /// It has hit a player, who may have avoided it.
+    pub(super) fn has_touched(&mut self, is_avoided: bool) {
+        self.is_ready = false;
+        if !is_avoided {
+            self.spend(false);
+        }
+    }
+}
+
+fn touches(one: &Shot, area: &Area, other: &Shot, their_area: &Area) -> bool {
+    let [[x, y], [other_x, other_y]] = [one.center(area), other.center(their_area)];
+    x.wrapping_sub(other_x).unsigned_abs() <= area.width.wrapping_add(their_area.width)
+        && y.wrapping_sub(other_y).unsigned_abs() <= area.height.wrapping_add(their_area.height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        super::tests::{program, start},
+        *,
+    };
+
+    fn cast(hits: i16) -> Cast {
+        Cast { hits: [hits; 3], ..Cast::new(kinds::WAVE, 4, 10) }
+    }
+
+    /// One that has started, and nothing else.
+    fn shot(hits: i16) -> Shot {
+        let mut fight = start(&program());
+        fight.shots.add(&mut fight.players[0], &cast(hits));
+        let mut shot = fight.shots.all.remove(0);
+        shot.flight = Flight::Fly;
+        shot
+    }
+
+    #[test]
+    fn it_takes_less_with_the_time() {
+        let mut shot = shot(0);
+        let damage = core::array::from_fn(|_| {
+            shot.fade();
+            shot.damage
+        });
+        assert_eq!(damage, [10, 9, 9, 9, 9, 9, 9, 9, 9, 8]);
+        for _ in 0..100 {
+            shot.fade();
+        }
+        assert_eq!(shot.damage, 1);
+    }
+
+    #[test]
+    fn it_ends_when_it_cannot_hit_any_more() {
+        let mut shot = shot(1);
+        shot.spend(false);
+        assert_eq!((shot.flight, shot.is_ready), (Flight::Hit(false), false));
+        shot.spend(false);
+        assert_eq!(shot.flight, Flight::End(false));
+        let mut shot = self::shot(5);
+        shot.spend(true);
+        assert_eq!(shot.flight, Flight::End(false));
+        shot = self::shot(5);
+        shot.has_touched(true);
+        assert_eq!((shot.flight, shot.is_ready), (Flight::Fly, false));
+    }
+
+    #[test]
+    fn some_send_others_back() {
+        assert!(Class::Returns.returns(Class::Weak) && !Class::Returns.returns(Class::Strong));
+        assert!(Class::ReturnsStrong.returns(Class::Strong));
+        assert!(!Class::ReturnsStrong.returns(Class::Heavy));
+        assert!(!Class::Usual.returns(Class::Usual));
+    }
+
+    #[test]
+    fn each_player_has_some_places() {
+        let program = program();
+        let mut fight = start(&program);
+        let [first, second] = &mut fight.players;
+        for _ in 0..PLACES + 3 {
+            fight.shots.add(first, &cast(0));
+        }
+        fight.shots.add(second, &cast(0));
+        assert_eq!((first.shots, second.shots), (PLACES, 1));
+        assert!(fight.shots.all.is_sorted_by_key(|shot| shot.place));
+        // A place can be used again after what was there has gone.
+        fight.shots.all[3].flight = Flight::Gone;
+        let place = fight.shots.all[3].place[1];
+        fight.shots.step(&program, &mut fight.players, &fight.view, true).unwrap();
+        assert_eq!(fight.players[0].shots, PLACES - 1);
+        assert_eq!(fight.shots.places[0], [place]);
+    }
+
+    #[test]
+    fn those_of_the_other_one_are_feared() {
+        let mut fight = start(&program());
+        fight.shots.add(&mut fight.players[0], &cast(0));
+        let column = fight.players[0].column();
+        assert!(fight.shots.feared(1).are_near(column + 0x40));
+        assert!(!fight.shots.feared(1).are_near(column + 0x60));
+        assert!(!fight.shots.feared(0).are_near(column));
+    }
+}

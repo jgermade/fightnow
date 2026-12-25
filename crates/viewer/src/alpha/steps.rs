@@ -13,13 +13,20 @@ use fightnow_core::{
     rom::Memory,
 };
 
-/// What `tools/mame/alpha_steps.lua` writes for each step: the picture, and the memory from `0xFF8000`.
-const RECORD: usize = 4 + 0x1400;
+/// What `tools/mame/alpha_steps.lua` writes for each step: the picture, the memory from `0xFF8000`, and the projectiles.
+const RECORD: usize = FREE + 2 * 2 * (PLACES + 1);
+const FREE: usize = SHOTS + 2 * PLACES * SHOT;
+const SHOTS: usize = 4 + 0x1400;
+/// Bytes of a projectile, and how many each player has.
+const SHOT: usize = 30;
+const PLACES: usize = 12;
 const RANDOM: usize = 0xAE;
 /// How many of them can be taken before a hit in a step.
 /// Why the comparison ends.
 const LOST: &str = "somebody loses";
 const PICTURES: usize = 0xB4;
+/// How many steps there have been.
+const STEPS: usize = 0x81;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
 /// Of a player: what its controls say.
@@ -92,10 +99,76 @@ impl Seen<'_> {
     fn missing(self, player: usize) -> Option<&'static str> {
         let [_, state, action, part] = [4, 5, 6, 7].map(|at| self.byte(player + at));
         match (state, action, part) {
-            (0, 0xE | 0x10, _) => Some("a special move"),
+            (0, 0xE | 0x10, _) if !self.special(player).is_some_and(|(is_done, _)| is_done) => {
+                Some("a special move")
+            }
             _ if (self.word(player + 0x50) as i16) < 0 => Some(LOST),
             _ => None,
         }
+    }
+
+    /// The special move that a player is doing, and whether we have it.
+    fn special(self, player: usize) -> Option<(bool, Special)> {
+        let [_, state, action, _] = [4, 5, 6, 7].map(|at| self.byte(player + at));
+        let special = Special { id: self.byte(player + 0xAA), is_super: action == 0x10 };
+        (state == 0 && matches!(action, 0xE | 0x10))
+            .then(|| (special.is_done(self.byte(player + 0x102)), special))
+    }
+
+    /// What is compared of the projectiles.
+    fn shots(self) -> Vec<[i32; 12]> {
+        let mut all = Vec::new();
+        for place in 0..2 * PLACES {
+            let at = SHOTS + SHOT * place;
+            let word = |one: usize| {
+                i32::from(self.0[at + 2 * one]) << 8 | i32::from(self.0[at + 2 * one + 1])
+            };
+            // The things that come with style V active are not projectiles.
+            if word(0) >> 8 == 0 || word(1) >> 8 == 0x22 {
+                continue;
+            }
+            all.push([
+                place as i32,
+                (word(0) >> 8 == 1).into(),
+                word(1),
+                // Nothing else matters when it is gone.
+                if word(2) >> 8 == 6 { 6 << 16 } else { word(2) << 8 | word(3) >> 8 },
+                word(4) & 0xFF,
+                word(5) << 16 | word(6),
+                word(7),
+                word(9) << 16 | word(10),
+                word(11) >> 8,
+                i32::from(word(12) as i16),
+                word(13) >> 8,
+                word(14) >> 8,
+            ]);
+        }
+        all
+    }
+
+    /// Where the next projectiles of each player go, the last one first, and the fractions that each place has.
+    fn free_shots(self) -> ([Vec<u8>; 2], [[[u16; 2]; PLACES]; 2]) {
+        let word = |at: usize| u16::from_be_bytes([self.0[at], self.0[at + 1]]);
+        let places = [0, 1].map(|player| {
+            let at = FREE + 2 * (PLACES + 1) * player;
+            let count = usize::from(word(at)).min(PLACES);
+            let first = 0x9400 + 0x100 * (PLACES * player) as u16;
+            (1..=count)
+                .rev()
+                .map(|one| (word(at + 2 * one).wrapping_sub(first) >> 8) as u8)
+                .collect()
+        });
+        let rests = [0, 1].map(|player| {
+            core::array::from_fn(|place| {
+                [6, 8].map(|one| word(SHOTS + SHOT * (PLACES * player + place) + 2 * one))
+            })
+        });
+        (places, rests)
+    }
+
+    /// Whether nobody has thrown anything.
+    fn are_places_free(self) -> bool {
+        (0..2 * PLACES).all(|place| self.0[SHOTS + SHOT * place] == 0)
     }
 
     /// Whether a player seems to have started a special move in the same step in which something hits them. Only what
@@ -179,9 +252,7 @@ fn values(player: &Player) -> [i32; 22] {
 fn starts(fight: &Fight, seen: Seen) -> Vec<String> {
     let mut found = Vec::new();
     for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
-        let [_, state, action, _] = [4, 5, 6, 7].map(|one| seen.byte(at + one));
-        let theirs = (state == 0 && matches!(action, 0xE | 0x10))
-            .then(|| Special { id: seen.byte(at + 0xAA), is_super: action == 0x10 });
+        let theirs = seen.special(at).map(|(_, special)| special);
         let ours = match player.action {
             Action::Special { special, .. } => Some(special),
             _ => None,
@@ -211,6 +282,32 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
                 ));
             }
         }
+    }
+    let ours: Vec<_> = fight
+        .shots
+        .iter()
+        .map(|shot| {
+            let [side, place] = shot.place;
+            let [state, how, part] = shot.numbers();
+            [
+                i32::from(side) * PLACES as i32 + i32::from(place),
+                shot.is_ready.into(),
+                u16::from_be_bytes(shot.kind).into(),
+                i32::from_be_bytes([0, state, how, part]),
+                shot.looks_right.into(),
+                shot.x,
+                shot.y >> 16,
+                shot.animation.frame.address as i32,
+                shot.animation.steps.into(),
+                shot.hits.into(),
+                shot.number.into(),
+                shot.damage.into(),
+            ]
+        })
+        .collect();
+    let theirs = seen.shots();
+    if ours != theirs {
+        found.push(format!("projectiles: {ours:x?}, and {theirs:x?} in MAME"));
     }
     let theirs = [seen.word(VIEW) as i16, seen.word(VIEW + 4) as i16];
     let ours = [fight.view.x, fight.view.y];
@@ -253,7 +350,10 @@ fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
             stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
         });
     }
-    fight.view = View { x: seen.word(VIEW) as i16, y: seen.word(VIEW + 4) as i16, pictures: 0 };
+    let (places, rests) = seen.free_shots();
+    fight.shots.resume(places, rests);
+    fight.view =
+        View { x: seen.word(VIEW) as i16, y: seen.word(VIEW + 4) as i16, ..View::default() };
     Ok(fight)
 }
 
@@ -279,7 +379,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             if what(after) == Some(LOST) {
                 return Ok(format!("OK: {steps} steps, until {LOST}{}", specials(missed)));
             }
-            if PLAYERS.iter().all(|at| after.is_still(*at)) {
+            if PLAYERS.iter().all(|at| after.is_still(*at)) && after.are_places_free() {
                 fight = Some(resume(program, after).map_err(error)?);
             }
             before = after;
@@ -287,8 +387,15 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         };
         now.random = Random(before.word(RANDOM));
         now.view.pictures = before.byte(PICTURES);
+        now.view.steps = before.byte(STEPS);
         now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
         steps += 1;
+        // The script lends some while they do a special move.
+        for (player, at) in now.players.iter_mut().zip(PLAYERS) {
+            if after.special(at).is_some() && after.byte(at + 0x11F) == 0x90 {
+                player.meter = 0x90;
+            }
+        }
         let picture = after.picture();
         if let Some(what) = what(after) {
             let wrong = starts(now, after);

@@ -4,7 +4,7 @@ use super::{
     FLOOR, Player, Random,
     hits::{GUARDED, Stun},
     motion::{Eye, P632},
-    player::{Action, Asked, Jump, SAFE_FROM_HOLDS},
+    player::{Action, Asked, Doing, Jump, SAFE_FROM_HOLDS},
     special::weakest,
 };
 use crate::{
@@ -165,6 +165,8 @@ pub struct Harm {
     /// They slide in this step (`$23D`), or after an edge (`$AD`).
     pub(super) is_sliding: bool,
     pub(super) is_after_wall: bool,
+    /// It was a projectile (`$239`).
+    pub(super) is_by_shot: bool,
     /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
     pub(super) is_out: bool,
     pub(super) safe: u8,
@@ -201,6 +203,7 @@ impl Player {
         self.has_reset = true;
         self.jabs = 0;
         self.stops_for[0] = 0;
+        self.doing = Doing::default();
         self.dodges = 0;
         self.combo = 0;
         self.guard.blows = 0;
@@ -303,6 +306,7 @@ impl Player {
         random: &mut Random,
     ) -> Result<(), DataError> {
         self.is_attacking = false;
+        self.doing = Doing { is_threat: false, weakness: 0, damage: 0, ..self.doing };
         self.harm.is_sliding = false;
         self.harm.slid = 0;
         self.harm.is_out = false;
@@ -1148,5 +1152,6 @@ impl Player {
         matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_)))
             && (!self.is_in_air || self.harm.is_sliding)
             && !self.harm.is_after_wall
+            && !self.harm.is_by_shot
     }
 }

@@ -1,7 +1,6 @@
 //! Holding the other one, to throw them.
 //!
-//! Each character has a program for this. They all have the same pieces, so here they are lists of [things to do](Do), which
-//! are in [`scripts`].
+//! Each character has a program for this, which is in [`scripts`].
 
 mod scripts;
 
@@ -10,9 +9,13 @@ use super::{
     hits::{LARGEST_COMBO, Strike},
     player::Asked,
 };
+use super::{
+    script::{Do, Place, Scene},
+    shot::Shots,
+};
 use crate::{
     DataError,
-    alpha::character::{Frame, List, Motion, Style, byte, long, word},
+    alpha::character::{Frame, List, Style, byte, long, word},
     rom::Memory,
 };
 use scripts::script;
@@ -49,227 +52,30 @@ pub(super) struct Hold {
     /// The view does not follow them (`$263`).
     pub(super) is_left_out: bool,
     /// How long the other one still has to resist (`$AE`).
-    left: i16,
+    pub(super) left: i16,
     /// They have already hurt them.
-    has_hurt: bool,
+    pub(super) has_hurt: bool,
     /// They do another thing.
-    is_other: bool,
+    pub(super) is_other: bool,
     /// Steps left of the orb of *Rose* until it hits again.
-    orb: u8,
+    pub(super) orb: u8,
     /// Times that the orb has shaken who is held.
-    shakes: u8,
+    pub(super) shakes: u8,
     /// How much *Guy* has done with the stick (`$1C0`), and for how long it counts.
-    secret: [u8; 2],
+    pub(super) secret: [u8; 2],
 }
 
-/// How the two of them are placed after a step.
+/// Where the other one has to be, to hold them.
+#[allow(dead_code, reason = "for the characters that are left")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
-    /// The held one goes to where the other one is.
-    Held,
-    /// The same, but they are seen as they were.
-    SameFrame,
-    /// Who holds goes to where the held one is.
-    Holder,
-    /// Neither moves.
-    Still,
-    /// Who holds goes to the other one if the frame says it with its stride, or with its mark.
-    ByStride,
-    ByMark,
-    /// Nothing changes.
-    Nothing,
-}
-
-/// A thing to do. Those that are numbers are of an animation, or of a blow in the list of the character.
-#[derive(Debug, Clone, Copy)]
-enum Do {
-    /// Goes on with the animation.
-    Step,
-    /// Starts one that is only for this, or one of the usual ones.
-    Show(u8),
-    ShowUsual(u8),
-    /// The other one goes on with theirs, or starts another one.
-    StepOther,
-    ShowOther(u8),
-    /// Goes to another part, or to the next one.
-    Part(u8),
-    Next,
-    Gain(u8),
-    /// If they can hold the other one, does this and nothing else.
-    Grab(u8, &'static [Do]),
-    GrabInAir(u8, &'static [Do]),
-    /// If it is so, does this and nothing else.
-    When(If, &'static [Do]),
-    /// The same, but it goes on after it.
-    Also(If, &'static [Do]),
-    /// Looks to where the stick is, or to the other side.
-    Toward,
-    Away,
-    /// The same, but to the left without the stick.
-    AwayOrLeft,
-    /// And these to the right.
-    TowardOrRight,
-    TurnRight,
-    TurnUnlessBack,
-    Turn,
-    /// Looks at the other one.
-    Face,
-    /// Looks to where they move, or from where they come.
-    FaceAlong,
-    FaceAgainst,
-    /// Hurts the other one, who is still held.
-    Hurt(u8),
-    /// The same, with the mark of the frame.
-    HurtByMark(u8),
-    /// Hurts them many times, one for each mark, until they get free or lose. The first one can be another blow.
-    Squeeze(u8, u8),
-    /// The same, but it ends if they had already asked to get free.
-    SqueezeWeakly(u8),
-    /// The same as the first one, but it does this when they lose.
-    SqueezeOr(u8, u8, &'static [Do]),
-    /// How *Sakura* does it.
-    SqueezeFast(u8, u8, &'static [Do]),
-    /// Each one presses buttons.
-    Struggle,
-    /// The view follows the other one too.
-    LookAtBoth,
-    /// Throws them, with another blow if they did not ask to get free.
-    Throw(u8),
-    ThrowBy(u8, u8),
-    /// A light that is seen, which takes random numbers.
-    Spark,
-    /// Moves forward and up from now on, with this speed and how it changes, in columns with 16 bits of fraction.
-    Speed([i32; 4]),
-    /// Only the first two, and it does not change forward.
-    Jump([i32; 2]),
-    SpeedAcross([i32; 2]),
-    /// How fast they go up.
-    Rise(i32),
-    /// The speed to the side does not change any more.
-    Steady,
-    StopAcross,
-    /// They do not go up or down any more, or only up.
-    StopUp,
-    StopRise,
-    /// They do not go back.
-    StopBack,
-    Halve,
-    /// What pulls them down.
-    Pull(i32),
-    /// They leave the floor.
-    Fly,
+pub(super) enum Reach {
+    /// On the floor, and nothing has hit them.
+    Floor,
+    Air,
+    /// The next ones do not mind whether something has hit them.
     NotInAir,
-    Move,
-    /// The same, only to the side.
-    GoAcross,
-    /// They are on the floor.
-    Land,
-    /// Also without a fraction of their column.
-    LandWhole,
-    /// Keeps the fraction of the row.
-    LandAsIs,
-    /// Only the row, with its fraction, or this much over it and without it.
-    Lower,
-    LowerTo(i16),
-    Raise(i16),
-    /// They do what they want again.
-    Stand,
-    Crouch,
-    StandOrCrouch,
-    LandReady,
-    JumpIfAlive,
-    /// For how many steps they wait.
-    Wait(u8),
-    /// For how long the other one can resist.
-    Resist(i16),
-    /// The animation changes in the next step, or its mark does not count any more.
-    Hurry,
-    ClearMark,
-    ClearStride,
-    /// They do another thing after this.
-    Other,
-    /// How they are placed, when it is not as usual, and to do it right now.
-    Put(Place),
-    PutNow,
-    /// The other one turns, or loses the fraction of the column, or does not fall as somebody who was held.
-    TurnOther,
-    WholeOther,
-    /// The other one does not push them until they are on the floor again.
-    GoThrough,
-    Forget,
-    /// The orb of *Rose*.
-    Orb,
-    OrbInAir,
-    /// *Guy* does this if they ask for it with the stick.
-    Secret(&'static [Do]),
-    /// How *Zangief* leaves the floor.
-    Leap,
-}
-
-/// When to do it.
-#[derive(Debug, Clone, Copy)]
-enum If {
-    /// The animation goes on, or has ended.
-    Playing,
-    Over,
-    /// About the mark of the frame.
-    NoMark,
-    Marked,
-    NotMark(u8),
-    Mark(u8),
-    /// The top bit of it.
-    LowMark,
-    HighMark,
-    /// About the stride of it.
-    NoStride,
-    NegativeStride,
-    /// Falls, and has not come to the floor, or has.
-    Flies,
-    Falls,
-    /// Moves and comes to the floor. The next one does not look at whether they are going up.
-    Lands,
-    Touches,
-    /// The other way round.
-    Stays,
-    /// It goes through the floor.
-    Sinks,
-    /// The same, only up and down.
-    LandsStraight,
-    TouchesStraight,
-    /// Falls and is this near of the floor.
-    IsNear(i16),
-    /// The same, but only once and without moving.
-    ComesNear(i16),
-    Rises,
-    /// Steps left, after taking one.
-    Waits,
-    HasWaited,
-    /// See [`Do::Other`].
-    IsOther,
-    /// They hold the stick forward, or not.
-    Forward,
-    NotForward,
-    /// The other one cannot get free, or has.
-    HasFallen,
-    IsFree,
-    /// The other one has lost, or not.
-    IsBeaten,
-    IsAlive,
-    OtherIsHigh,
-    /// The last blow of this one was weak, or not.
-    WasWeak,
-    WasStrong,
-    /// There is no time left to resist.
-    NoTime,
-}
-
-/// What is needed for all of it.
-struct Scene<'a> {
-    program: &'a Memory,
-    asked: Asked<'a>,
-    other: &'a mut Player,
-    random: &'a mut Random,
-    place: Place,
+    NotLow,
+    Anywhere,
 }
 
 impl Player {
@@ -313,296 +119,38 @@ impl Player {
         asked: Asked<'_>,
         other: &mut Self,
         random: &mut Random,
+        shots: &mut Shots,
     ) -> Result<(), DataError> {
         let Action::Throw { is_kick, from, part } = self.action else { return Ok(()) };
         let (parts, place) = script(self.character.index, from, is_kick);
         let Some(list) = parts.get(usize::from(part / 2)) else { return Ok(()) };
-        let mut scene = Scene { program, asked, other, random, place };
+        let mut scene = Scene { program, asked, other, random, shots, place };
         self.follow(&mut scene, list)?;
         let place = scene.place;
         self.place(program, other, place)
     }
 
-    /// Does all of a list. Says whether nothing else has to be done.
-    fn follow(&mut self, scene: &mut Scene<'_>, list: &[Do]) -> Result<bool, DataError> {
-        for one in list {
-            if self.follow_one(scene, *one)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    fn follow_one(&mut self, scene: &mut Scene<'_>, one: Do) -> Result<bool, DataError> {
-        let program = scene.program;
-        match one {
-            Do::Step => self.animation.step(program)?,
-            Do::Show(index) => self.show_from(program, List::Third, index)?,
-            Do::ShowUsual(index) => self.show(program, index)?,
-            Do::StepOther => scene.other.animation.step(program)?,
-            Do::ShowOther(index) => scene.other.show_from(program, List::Own, index)?,
-            Do::Part(to) => self.set_part(|_| to),
-            Do::Next => self.set_part(|part| part + 2),
-            Do::Gain(points) => self.gain(points),
-            Do::Grab(index, then) | Do::GrabInAir(index, then) => {
-                let in_air = matches!(one, Do::GrabInAir(..));
-                if self.grab(scene, index, in_air)? {
-                    self.follow(scene, then)?;
-                    return Ok(true);
-                }
-            }
-            Do::When(when, then) => {
-                if self.is_so(scene, when)? {
-                    self.follow(scene, then)?;
-                    return Ok(true);
-                }
-            }
-            Do::Also(when, then) => {
-                if self.is_so(scene, when)? && self.follow(scene, then)? {
-                    return Ok(true);
-                }
-            }
-            Do::Toward | Do::Away if scene.asked.forward == scene.asked.back => {}
-            Do::Toward => self.looks_right = scene.asked.stick.right,
-            Do::Away => self.looks_right = scene.asked.stick.left,
-            Do::AwayOrLeft => self.looks_right = scene.asked.stick.left,
-            Do::TowardOrRight => self.looks_right = !scene.asked.stick.left,
-            Do::TurnRight => self.looks_right |= scene.asked.stick.right,
-            Do::TurnUnlessBack => self.looks_right ^= !scene.asked.back,
-            Do::Turn => self.looks_right ^= true,
-            Do::Face => self.looks_right = self.wants_right,
-            Do::FaceAlong | Do::FaceAgainst => {
-                let speed = self.motion.x >> 16;
-                if speed != 0 {
-                    self.looks_right = (speed > 0) == matches!(one, Do::FaceAlong);
-                }
-            }
-            Do::Hurt(index) => self.hurt_held(scene, index)?,
-            Do::HurtByMark(first) => {
-                self.hurt_held(scene, first.wrapping_add(self.animation.frame.mark))?;
-            }
-            Do::Squeeze(first, next) => return self.squeeze(scene, first, next, None),
-            Do::SqueezeWeakly(index) => return self.squeeze_weakly(scene, index),
-            Do::SqueezeOr(first, next, lost) => {
-                return self.squeeze(scene, first, next, Some(lost));
-            }
-            Do::SqueezeFast(first, next, lost) => {
-                return self.squeeze_fast(scene, first, next, lost);
-            }
-            Do::Struggle => {
-                self.press(program)?;
-                scene.other.resist(&mut self.hold.left);
-            }
-            Do::Throw(index) => self.throw(scene, index)?,
-            Do::ThrowBy(index, free) => {
-                self.throw(scene, if scene.other.harm.has_fallen { index } else { free })?;
-            }
-            Do::Spark => scene.random.skip(2),
-            Do::Speed([x, y, more_x, more_y]) => {
-                self.motion = Motion { x: self.ahead(x), y, more_x: self.ahead(more_x), more_y };
-            }
-            Do::Jump([x, y]) => {
-                self.motion = Motion { x: self.ahead(x), y, more_x: 0, ..self.motion };
-            }
-            Do::SpeedAcross([x, more_x]) => {
-                [self.motion.x, self.motion.more_x] = [self.ahead(x), self.ahead(more_x)];
-            }
-            Do::Steady => self.motion.more_x = 0,
-            Do::Rise(speed) => self.motion.y = speed,
-            Do::StopAcross => [self.motion.x, self.motion.more_x] = [0; 2],
-            Do::StopUp => self.motion.y = 0,
-            Do::StopRise => self.motion.y = self.motion.y.min(0),
-            Do::StopBack => {
-                if (self.motion.x >= 0) != self.looks_right {
-                    [self.motion.x, self.motion.more_x] = [0; 2];
-                }
-            }
-            Do::Halve => {
-                let Motion { x, y, more_x, more_y } = &mut self.motion;
-                for speed in [x, y, more_x, more_y] {
-                    *speed >>= 1;
-                }
-            }
-            Do::Pull(speed) => self.motion.more_y = speed,
-            Do::LookAtBoth => scene.other.hold.is_left_out = false,
-            Do::Fly => self.is_in_air = true,
-            Do::NotInAir => self.is_in_air = false,
-            Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
-            Do::Move => self.move_freely(),
-            Do::Land | Do::LandWhole | Do::LandAsIs => {
-                self.y = FLOOR | if matches!(one, Do::LandAsIs) { self.y & 0xFFFF } else { 0 };
-                self.is_in_air = false;
-                self.goes_through = false;
-                if matches!(one, Do::LandWhole) {
-                    self.x &= !0xFFFF;
-                }
-            }
-            Do::Lower => self.y = FLOOR | self.y & 0xFFFF,
-            Do::LowerTo(rows) => self.y = FLOOR + (i32::from(rows) << 16),
-            Do::Raise(rows) => self.y += i32::from(rows) << 16,
-            Do::Stand => {
-                self.goes_through = false;
-                self.start_standing(program)?;
-            }
-            Do::Crouch => self.start_crouch(program)?,
-            Do::StandOrCrouch if self.is_low => self.start_crouch(program)?,
-            Do::StandOrCrouch => self.start_standing(program)?,
-            Do::LandReady => self.land_from_hold(program, scene.asked)?,
-            Do::JumpIfAlive => {
-                if !scene.other.is_beaten() && scene.asked.up {
-                    self.start_jump(program, scene.asked)?;
-                }
-            }
-            Do::Wait(steps) => self.hold.count = steps,
-            Do::Resist(steps) => {
-                self.hold = Hold { left: steps, link: self.hold.link, ..Hold::default() };
-            }
-            Do::Hurry => self.animation.steps = 1,
-            Do::ClearMark => self.animation.frame.mark = 0,
-            Do::ClearStride => self.animation.frame.stride = 0,
-            Do::Other => self.hold.is_other = true,
-            Do::Put(place) => scene.place = place,
-            Do::PutNow => self.place(program, scene.other, scene.place)?,
-            Do::TurnOther => scene.other.looks_right ^= true,
-            Do::WholeOther => scene.other.x &= !0xFFFF,
-            Do::Forget => scene.other.harm.was_held = false,
-            Do::Orb => {
-                let is_down = self.hold.shakes & 1 == 0;
-                return self.hurt_with_orb(scene, 0x36, is_down);
-            }
-            Do::OrbInAir => {
-                let is_down = scene.asked.view.pictures & 1 != 0;
-                return self.hurt_with_orb(scene, 0x41, is_down);
-            }
-            Do::GoThrough => self.goes_through = true,
-            Do::Secret(then) => {
-                if self.finds_secret(scene.asked) {
-                    self.follow(scene, then)?;
-                    return Ok(true);
-                }
-            }
-            Do::Leap => {
-                const SPEED: i32 = 0x2_8000;
-                let stick = scene.asked;
-                // It only goes to one of the sides.
-                let goes = if self.looks_right { stick.forward } else { stick.back };
-                self.motion = Motion {
-                    x: self.ahead(if goes { -SPEED } else { 0 }),
-                    y: 2 << 16,
-                    more_x: 0,
-                    more_y: -0x4000,
-                };
-            }
-        }
-        Ok(false)
-    }
-
-    fn is_so(&mut self, scene: &mut Scene<'_>, when: If) -> Result<bool, DataError> {
-        const HIGH: u8 = 0x80;
-        const FLOOR_ROW: i16 = (FLOOR >> 16) as i16;
-        let mark = self.animation.frame.mark;
-        Ok(match when {
-            If::Playing => !self.animation.is_over(),
-            If::Over => self.animation.is_over(),
-            If::NoMark => mark == 0,
-            If::Marked => mark != 0,
-            If::NotMark(number) => mark != number,
-            If::Mark(number) => mark == number,
-            If::LowMark => mark & HIGH == 0,
-            If::HighMark => mark & HIGH != 0,
-            If::NoStride => self.animation.frame.stride == 0,
-            If::NegativeStride => self.animation.frame.stride < 0,
-            If::Flies => !self.fall(),
-            If::Falls => self.fall(),
-            If::Stays | If::Sinks => {
-                self.move_freely();
-                if matches!(when, If::Sinks) {
-                    self.row() < FLOOR_ROW
-                } else {
-                    self.row() > FLOOR_ROW
-                }
-            }
-            If::Lands => {
-                self.move_freely();
-                self.motion.y < 0 && self.row() <= FLOOR_ROW
-            }
-            If::Touches => {
-                self.move_freely();
-                self.row() <= FLOOR_ROW
-            }
-            If::LandsStraight => {
-                self.move_straight();
-                self.motion.y < 0 && self.row() <= FLOOR_ROW
-            }
-            If::TouchesStraight => {
-                self.move_straight();
-                self.row() <= FLOOR_ROW
-            }
-            If::IsNear(rows) => {
-                self.move_freely();
-                self.motion.y < 0 && self.row() <= FLOOR_ROW + rows
-            }
-            If::ComesNear(rows) => {
-                let is_first = !self.has_come_near
-                    && self.motion.y >> 16 < 0
-                    && self.row() <= FLOOR_ROW + rows;
-                self.has_come_near |= is_first;
-                is_first
-            }
-            If::Rises => self.motion.y >= 0,
-            If::Waits => {
-                self.hold.count = self.hold.count.wrapping_sub(1);
-                self.hold.count != 0
-            }
-            If::HasWaited => {
-                self.hold.count = self.hold.count.wrapping_sub(1);
-                self.hold.count == 0
-            }
-            If::IsOther => self.hold.is_other,
-            If::Forward => scene.asked.forward && !scene.asked.back,
-            If::NotForward => !scene.asked.forward || scene.asked.back,
-            If::HasFallen => scene.other.harm.has_fallen,
-            If::IsFree => !scene.other.harm.has_fallen,
-            If::IsBeaten => scene.other.is_beaten(),
-            If::IsAlive => !scene.other.is_beaten(),
-            If::OtherIsHigh => scene.other.row() > FLOOR_ROW,
-            If::WasWeak => self.last_strength == 0,
-            If::WasStrong => self.last_strength != 0,
-            If::NoTime => self.hold.left == 0,
-        })
-    }
-
-    fn set_part(&mut self, change: impl FnOnce(u8) -> u8) {
-        if let Action::Throw { part, .. } = &mut self.action {
-            *part = change(*part);
-        }
-    }
-
-    fn ahead(&self, speed: i32) -> i32 {
-        if self.looks_right { speed } else { -speed }
-    }
-
-    /// The frames do not matter here.
-    fn move_freely(&mut self) {
-        self.x = self.x.wrapping_add(self.motion.x);
-        self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);
-        self.move_straight();
-    }
-
-    fn move_straight(&mut self) {
-        self.y = self.y.wrapping_add(self.motion.y);
-        self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
-    }
-
     /// Holds the other one, if they are near and nothing saves them (`0x2E3FE` and `0x2E636`).
-    fn grab(&mut self, scene: &mut Scene<'_>, index: u8, in_air: bool) -> Result<bool, DataError> {
+    pub(super) fn grab(
+        &mut self,
+        scene: &mut Scene<'_>,
+        index: u8,
+        reach: Reach,
+    ) -> Result<bool, DataError> {
         const ASKS: u8 = 4;
         /// Those of the style X are easier to hold, but only for who looks right. For who looks left, all are harder.
         const EASIER: u16 = 4;
         const HARDER: u16 = 2;
         let (program, other) = (scene.program, &mut *scene.other);
-        if other.is_in_air != in_air
-            || other.harm.is_thrown && !in_air
+        let is_flying = other.is_in_air || other.harm.is_thrown;
+        let is_there = match reach {
+            Reach::Floor | Reach::NotInAir => !is_flying,
+            Reach::Air => other.is_in_air,
+            Reach::NotLow => !other.is_low,
+            Reach::Anywhere => true,
+        };
+        let is_usual = reach == Reach::Floor;
+        if !is_there
             || other.harm.safe_from_holds != 0
             || other.harm.safe != 0
             || other.hold.link != Link::None
@@ -612,10 +160,10 @@ impl Player {
         }
         let can = match other.action {
             Action::Hurt(Hurt::Roll(_)) => false,
-            Action::Hurt(_) => in_air || other.guard.broken != 0 || other.harm.end == End::Dizzy,
+            Action::Hurt(_) => !is_usual || other.guard.broken != 0 || other.harm.end == End::Dizzy,
             _ => true,
         };
-        if !can || in_air && (other.harm.is_out || other.stun.is_dizzy) {
+        if !can || !is_usual && (other.harm.is_out || other.stun.is_dizzy) {
             return Ok(false);
         }
         let Some(mut body) = other.boxes(program)?.push else {
@@ -662,7 +210,7 @@ impl Player {
     }
 
     /// Takes health from the other one, who is still held (`0x2E970`). There is no defense for it.
-    fn hurt_held(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
+    pub(super) fn hurt_held(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
         let other = &mut *scene.other;
         let strike = self.character.strike_at(scene.program, index)?;
         other.combo = (other.combo + 1).min(LARGEST_COMBO);
@@ -670,7 +218,12 @@ impl Player {
         if other.is_beaten() || self.is_beaten() {
             return Ok(());
         }
-        let damage = strike.damage_before_defense(scene.program, self, scene.random)?;
+        let damage = strike.damage_before_defense(
+            scene.program,
+            [self, other],
+            (self.doing.damage, false),
+            scene.random,
+        )?;
         other.lose(strike, damage.into());
         if other.is_beaten() {
             other.harm.has_fallen = true;
@@ -679,7 +232,7 @@ impl Player {
     }
 
     /// Lets the other one go, as if a blow had hit them (`0x2E7F2`).
-    fn throw(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
+    pub(super) fn throw(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
         const GUARD_WAIT: u8 = 0x5A;
         let (program, other) = (scene.program, &mut *scene.other);
         let strike = self.character.strike_at(program, index)?;
@@ -687,7 +240,12 @@ impl Player {
         strike.throw(self, other, scene.asked.view.x);
         other.harm.was_held = true;
         if !other.is_beaten() && !self.is_beaten() {
-            let mut damage = strike.damage_before_defense(program, self, scene.random)?;
+            let mut damage = strike.damage_before_defense(
+                program,
+                [self, other],
+                (self.doing.damage, false),
+                scene.random,
+            )?;
             if other.hold.link == Link::IsHeld && !other.harm.has_fallen {
                 damage /= 2;
             }
@@ -709,8 +267,31 @@ impl Player {
         Ok(())
     }
 
+    /// Lets the other one go, lying on the floor (`0x2E720`).
+    pub(super) fn drop_other(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
+        const REACTION: u8 = 0x20;
+        const LYING: u16 = 0x40;
+        const FRAME: u8 = 0x1B;
+        // It does not change how others are thrown.
+        let before = scene.other.harm;
+        self.throw(scene, index)?;
+        let other = &mut *scene.other;
+        other.harm.bounces = before.bounces;
+        other.harm.push = before.push;
+        other.harm.throw = before.throw;
+        other.action = Action::Hurt(Hurt::End(End::OnFloor, 2));
+        other.is_in_air = false;
+        other.harm.end = End::OnFloor;
+        other.harm.reaction = REACTION;
+        other.harm.is_thrown = false;
+        other.harm.is_lying = true;
+        other.harm.timer = LYING;
+        other.harm.to_right = self.looks_right;
+        other.show_from(scene.program, List::Own, FRAME)
+    }
+
     /// Hurts the other one each time that the frame has a mark. Says whether it goes on.
-    fn squeeze(
+    pub(super) fn squeeze(
         &mut self,
         scene: &mut Scene<'_>,
         first: u8,
@@ -738,7 +319,11 @@ impl Player {
         Ok(false)
     }
 
-    fn squeeze_weakly(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<bool, DataError> {
+    pub(super) fn squeeze_weakly(
+        &mut self,
+        scene: &mut Scene<'_>,
+        index: u8,
+    ) -> Result<bool, DataError> {
         if self.animation.frame.mark != 0 {
             self.animation.frame.mark = 0;
             self.hurt_held(scene, index)?;
@@ -757,7 +342,7 @@ impl Player {
         Ok(true)
     }
 
-    fn squeeze_fast(
+    pub(super) fn squeeze_fast(
         &mut self,
         scene: &mut Scene<'_>,
         first: u8,
@@ -786,7 +371,7 @@ impl Player {
     }
 
     /// The animation goes faster with the buttons and with the stick (`0x2EA06`).
-    fn press(&mut self, program: &Memory) -> Result<(), DataError> {
+    pub(super) fn press(&mut self, program: &Memory) -> Result<(), DataError> {
         for _ in self.has_pressed().into_iter().filter(|&is| is) {
             self.animation.step(program)?;
         }
@@ -794,7 +379,7 @@ impl Player {
     }
 
     /// The same for the held one, who takes steps from what is left. Says whether they are free (`0x2EA7A`).
-    fn resist(&self, left: &mut i16) -> bool {
+    pub(super) fn resist(&self, left: &mut i16) -> bool {
         let [buttons, stick] = self.has_pressed();
         *left -= 1 + 3 * i16::from(stick) + i16::from(buttons);
         if *left < 0 {
@@ -805,7 +390,7 @@ impl Player {
     }
 
     /// The orb hits again and again, and shakes who is held.
-    fn hurt_with_orb(
+    pub(super) fn hurt_with_orb(
         &mut self,
         scene: &mut Scene<'_>,
         blow: u8,
@@ -834,7 +419,7 @@ impl Player {
     }
 
     /// Forward, up and back, and then a button that is not weak (`0x42CDC`).
-    fn finds_secret(&mut self, asked: Asked<'_>) -> bool {
+    pub(super) fn finds_secret(&mut self, asked: Asked<'_>) -> bool {
         const TIME: u8 = 4;
         const FORWARD: u16 = 2;
         const UP: u16 = 8;
@@ -861,7 +446,12 @@ impl Player {
     }
 
     /// Puts the two of them together, as the frame of who holds says (`0x2F9BE`, `0x2FA36`, `0x2FAAE` and `0x2FB96`).
-    fn place(&mut self, program: &Memory, other: &mut Self, place: Place) -> Result<(), DataError> {
+    pub(super) fn place(
+        &mut self,
+        program: &Memory,
+        other: &mut Self,
+        place: Place,
+    ) -> Result<(), DataError> {
         if self.hold.link != Link::Holds || place == Place::Nothing {
             return Ok(());
         }
