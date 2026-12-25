@@ -4,6 +4,7 @@ mod adon;
 mod akuma;
 mod balrog;
 mod birdie;
+mod bison;
 mod blanka;
 mod cammy;
 mod charlie;
@@ -11,12 +12,14 @@ mod chun_li;
 mod cody;
 mod dan;
 mod dhalsim;
+mod r#gen;
 mod guy;
 mod honda;
 mod juni;
 mod karin;
 mod ken;
 mod mika;
+mod rolento;
 mod rose;
 mod ryu;
 mod sagat;
@@ -95,6 +98,47 @@ fn forget_hit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
     Ok(false)
 }
 
+/// Many blows, for as long as they press any of three buttons. The animations are one for each strength, and after each
+/// one of them there is that of how it ends.
+fn strike_again(
+    player: &mut Player,
+    scene: &mut Scene<'_>,
+    buttons: u16,
+    first: u8,
+) -> Result<bool, DataError> {
+    /// The buttons have to be faster to change to a stronger one: how many steps are left at most.
+    const SOONER: [u8; 3] = [0, 3, 6];
+    const TIME: u8 = 0xF;
+    let end = [Next, Unbind, ShowByLevel(first + 1)];
+    if player.is_beaten() || scene.other.is_beaten() {
+        return player.follow(scene, &end);
+    }
+    if scene.other.harm.wall != 0 {
+        scene.other.harm.wall = 0;
+        scene.other.harm.is_out = true;
+    }
+    if player.animation.steps == 1 && player.animation.frame.stride != 0 {
+        player.animation.frame.stride = 0;
+        player.doing.weakness = 0;
+    }
+    let strength = (buttons & 7).trailing_zeros() as usize;
+    if strength < SOONER.len() && SOONER[strength] < player.hold.count {
+        player.hold.count = TIME;
+        let strength = 2 * strength as u8;
+        if strength != player.last_strength {
+            player.last_strength = strength;
+            let same = u32::from(player.animation.frame.mark);
+            player.follow_one(scene, ShowByLevel(first))?;
+            return player.show_frame_at(scene.program, same);
+        }
+        return player.follow_one(scene, Step);
+    }
+    if player.follow(scene, &[Tick, When(IsWaiting, &[Step])])? {
+        return Ok(true);
+    }
+    player.follow(scene, &end)
+}
+
 /// What a character does, if we have it.
 pub(super) fn script(who: u8, special: Special) -> Option<Script> {
     match who {
@@ -108,11 +152,14 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         7 => guy::script(special.id),
         8 => birdie::script(special.id),
         9 => rose::script(special.id),
+        10 => bison::script(special.id),
         11 => sagat::script(special.id),
         12 => dan::script(special.id),
         13 => sakura::script(special.id),
+        14 => rolento::script(special.id),
         15 => dhalsim::script(special.id),
         16 => zangief::script(special.id),
+        17 | 19 => r#gen::script(special.id),
         21 => balrog::script(special.id),
         22 => cammy::script(special.id),
         24 => honda::script(special.id),

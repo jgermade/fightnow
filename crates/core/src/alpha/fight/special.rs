@@ -171,6 +171,9 @@ impl Player {
                 self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
                 self.doing.is_other_way = input.moved() >> 8 & 7 != 7;
                 self.doing.is_kick = input.moved() >> 8 & 7 == 0;
+                if self.character.index == ROLENTO {
+                    self.choose_jump(id, input);
+                }
                 if matches!(one.motion, Motion::Keep(_)) {
                     /// The first ones are with punches, and then the same with kicks.
                     const FIRST: u8 = 1;
@@ -212,6 +215,18 @@ impl Player {
         Ok(())
     }
 
+    /// To where *Rolento* jumps with his staff (`0x4F9FC`, `0x4FA6C` and `0x4FAD4`). Only one of the ways needs the
+    /// stick forward.
+    fn choose_jump(&mut self, id: u8, input: Input) {
+        const FORWARD: u16 = 2;
+        let is_back = match id {
+            4 => input.held_by_look & FORWARD == 0,
+            6 | 0x1C => input.held_by_look & BACK != 0,
+            _ => return,
+        };
+        self.way = if is_back { Way::Back } else { Way::Forward };
+    }
+
     /// A blow right after guarding, if they ask for it. Says whether it starts.
     fn start_answer(
         &mut self,
@@ -223,11 +238,15 @@ impl Player {
         self.pay_for_answer();
         /// For how many more steps than the other one stops.
         const SAFE: u8 = 4;
+        /// The same, when *M. Bison* goes behind them.
+        const SAFER: u8 = 8;
+        const GOES_BEHIND: (u8, u8) = (10, 0x12);
+        let is_safer = (self.character.index, answer.id) == GOES_BEHIND;
         self.start_special(answer.id, answer.part, false);
         self.is_low = false;
         self.stop = 0;
         other.stop = answer.stop;
-        self.harm.safe = answer.stop + SAFE;
+        self.harm.safe = answer.stop + if is_safer { SAFER } else { SAFE };
         self.last_strength = answer.strength.unwrap_or(self.last_strength);
         if let Some(show) = answer.show {
             self.show_from(program, List::Third, show)?;
@@ -297,15 +316,8 @@ impl Player {
 
     /// Whether a special move can start on the floor (`0x2ED00` and `0x2ECD8`).
     fn can_start(&self, is_super: bool, is_demon: bool) -> bool {
-        if is_super && !is_demon {
-            let level = match self.character.style {
-                Style::A => LEVEL,
-                Style::X => WHOLE,
-                Style::V => HALF,
-            };
-            if self.meter < level {
-                return false;
-            }
+        if is_super && !is_demon && !self.has_level() {
+            return false;
         }
         if self.action == Action::Hurt(Hurt::Recover) {
             return true;
@@ -328,6 +340,16 @@ impl Player {
     /// The same, in the air (`0x2ED28`).
     fn can_start_in_air(&self) -> bool {
         !self.stun.is_dizzy && matches!(self.action, Action::Jump(jump) if jump != Jump::Attack)
+    }
+
+    /// Whether they have what the style needs from the meter.
+    fn has_level(&self) -> bool {
+        let level = match self.character.style {
+            Style::A => LEVEL,
+            Style::X => WHOLE,
+            Style::V => HALF,
+        };
+        self.meter >= level
     }
 
     /// The number of a special move, if it can start.
@@ -381,6 +403,9 @@ impl Player {
         }
         if let (When::OrBack(back), true) = (one.when, input.held_by_look & BACK != 0) {
             id = back;
+        }
+        if self.is_in_air && one.is_super && one.place != Place::Floor && !self.has_level() {
+            return None;
         }
         match one.place {
             Place::Both(in_air) if self.is_in_air => self.can_start_in_air().then_some(in_air),
@@ -458,5 +483,6 @@ const STANCES: u8 = 2;
 const BACK: u16 = 1;
 const DAN: u8 = 12;
 const DHALSIM: u8 = 15;
+const ROLENTO: u8 = 14;
 /// The button that only provokes the other one.
 const TAUNT: u16 = 0x8000;

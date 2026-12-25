@@ -797,7 +797,11 @@ mod tests {
         const KARIN: u8 = 29;
         const JUNI: u8 = 30;
         const JULI: u8 = 31;
-        const OWN: [u8; 8] = [HONDA, BLANKA, MIKA, CODY, VEGA, KARIN, JUNI, JULI];
+        const BISON: u8 = 10;
+        const ROLENTO: u8 = 14;
+        const GEN: [u8; 2] = [17, 19];
+        const OWN: [u8; 12] =
+            [HONDA, BLANKA, MIKA, CODY, VEGA, KARIN, JUNI, JULI, BISON, ROLENTO, GEN[0], GEN[1]];
         let memory = program();
         let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
         for table in [0xD_D412, 0xD_D092, 0xD_D012] {

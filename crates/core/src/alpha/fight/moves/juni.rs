@@ -63,7 +63,6 @@ const THROW: Script = &[
                     Put(Place::SameFrame),
                     PutNow,
                     ShowOther(0x2E),
-                    ShowOther(0x2E),
                     Put(Place::Nothing),
                 ],
             )],

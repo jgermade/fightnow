@@ -145,7 +145,6 @@ impl Player {
         index: u8,
         reach: Reach,
     ) -> Result<bool, DataError> {
-        const ASKS: u8 = 4;
         /// Those of the style X are easier to hold, but only for who looks right. For who looks left, all are harder.
         const EASIER: u16 = 4;
         const HARDER: u16 = 2;
@@ -195,6 +194,55 @@ impl Player {
         if self.reach(&strike.area, other, &body).is_none() {
             return Ok(false);
         }
+        self.start_holding(other);
+        Ok(true)
+    }
+
+    /// The same as from the floor, with something that is in another column (`0x2E534`). It says nothing if it does not
+    /// touch them, and otherwise whether they do not guard it.
+    pub(super) fn grab_from(
+        &mut self,
+        scene: &mut Scene<'_>,
+        index: u8,
+        column: i16,
+    ) -> Result<Option<bool>, DataError> {
+        const GUARDS: core::ops::RangeInclusive<u8> = 1..=3;
+        let other = &mut *scene.other;
+        let boxes = other.boxes(scene.program)?;
+        let can = match other.action {
+            Action::Hurt(Hurt::Roll(_)) => false,
+            Action::Hurt(_) => other.guard.broken != 0 || other.harm.end == End::Dizzy,
+            _ => true,
+        };
+        if !can
+            || other.is_in_air
+            || other.harm.is_thrown
+            || other.harm.safe_from_holds != 0
+            || other.harm.safe != 0
+            || other.hold.link != Link::None
+            || other.is_beaten()
+            || boxes.weak == [None; 3]
+        {
+            return Ok(None);
+        }
+        let Some(body) = boxes.push else { return Ok(None) };
+        let strike = self.character.strike_at(scene.program, index)?;
+        let x = core::mem::replace(&mut self.x, i32::from(column) << 16);
+        let is_there = self.reach(&strike.area, other, &body).is_some();
+        self.x = x;
+        if !is_there {
+            return Ok(None);
+        }
+        if other.is_low && GUARDS.contains(&other.animation.frame.guard) {
+            return Ok(Some(false));
+        }
+        self.start_holding(other);
+        Ok(Some(true))
+    }
+
+    /// (`0x2E4C2`)
+    pub(super) fn start_holding(&mut self, other: &mut Self) {
+        const ASKS: u8 = 4;
         other.action = Action::Held { is_ready: false };
         other.hold = Hold { link: Link::IsHeld, count: ASKS, is_left_out: true, ..Hold::default() };
         other.harm.has_fallen = true;
@@ -202,7 +250,7 @@ impl Player {
         self.is_attacking = false;
         [self.doing.is_threat, other.doing.is_threat] = [false; 2];
         self.hold = Hold { link: Link::Holds, ..Hold::default() };
-        Ok(true)
+        self.curse = None;
     }
 
     /// Goes on for a step, held by the other one (`0x29C48`).

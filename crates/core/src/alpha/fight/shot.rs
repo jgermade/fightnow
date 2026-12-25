@@ -3,8 +3,8 @@
 mod kinds;
 
 pub(super) use kinds::{
-    BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GROWING, HEAD, INFERNO, PALM, REFLECT, SMALL_WAVE,
-    SPARK, STONE, SUPER_FLAME, TIGER, TORNADO,
+    BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
+    REFLECT, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
 };
 
 use super::{
@@ -150,8 +150,13 @@ pub struct Shot {
     /// How strong it is, for those that can be more or less, and how many times it has been sent back.
     charge: u8,
     turns: u8,
-    /// It is not seen in the step in which it starts, so it does not touch anything (only the fruit of *Blanka*).
+    /// It is not seen yet, so it does not touch anything: the fruit of *Blanka* and the ball of
+    /// *M. Bison* in the step in which they start, and the bomb of *Rolento* until it has fallen.
     is_unseen: bool,
+    /// Where it goes to, or what goes with it.
+    aim: [i32; 2],
+    /// It has hit a player, or they have guarded it.
+    has_touched: bool,
     /// The address of its boxes.
     boxes: u32,
 }
@@ -161,11 +166,15 @@ impl Shot {
     pub fn numbers(&self) -> [u8; 3] {
         match self.flight {
             Flight::Start => [0, 0, 0],
+            Flight::Fly if self.kind[0] == WHISTLE => [2, 0, 0],
             Flight::Fly => [2, 0, 2 * self.part],
             Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
             Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
             Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
-            Flight::End(part) if self.kind[0] == STONE => [4, 2 * (u8::from(part) + self.part), 0],
+            Flight::End(_) if self.kind[0] == PSYCHO => [4, 0, 0],
+            Flight::End(part) if matches!(self.kind[0], STONE | STAFF) => {
+                [4, 2 * (u8::from(part) + self.part), 0]
+            }
             Flight::End(part) => {
                 let is_left = self.kind[0] == FRUIT && self.part == kinds::LEFT_ALONE;
                 [4, 2 * u8::from(part) + 4 * u8::from(is_left), 0]
@@ -293,6 +302,7 @@ impl Shot {
             || self.go_as_stone(program)?
             || self.go_as_tornado(program, owner)?
             || self.go_as_ball(program, view, owner)?
+            || self.go_as_staff(program, view, owner)?
         {
             return Ok(());
         }
@@ -492,7 +502,7 @@ impl Shots {
             place: [by.side, place],
             owner: by.side,
             kind: [cast.kind, cast.variant],
-            number: cast.number + by.last_strength,
+            number: cast.number.wrapping_add(by.last_strength),
             x: by.x & !0xFFFF | i32::from(rest[0]),
             y: by.y & !0xFFFF | i32::from(rest[1]),
             motion: Motion::default(),
@@ -510,6 +520,8 @@ impl Shots {
             charge: by.charge,
             turns: 0,
             is_unseen: false,
+            aim: [0; 2],
+            has_touched: false,
             boxes: 0,
         };
         if kinds::is_counted(cast.kind) {
@@ -548,12 +560,27 @@ impl Shots {
                 shot.go_as_fruit(program, players, view, random, is_frozen)?;
                 continue;
             }
+            let theirs = players[1 - usize::from(shot.owner)].x;
+            if shot.go_as_grenade(program, view, random, is_frozen)?
+                || shot.go_as_whistle(program, players, is_frozen)?
+            {
+                continue;
+            }
             let owner = &mut players[usize::from(shot.owner)];
             let waits = shot.waits_to_go();
+            if shot.kind[0] == PSYCHO {
+                shot.is_unseen = waits;
+            }
+            if shot.flight == Flight::Start {
+                shot.take_aim(program, theirs)?;
+            }
             shot.prepare(program, owner)?;
             shot.tell(owner);
             if !is_frozen && shot.is_struck(program, &players[1 - usize::from(shot.owner)])? {
                 shot.flight = Flight::End(false);
+                if shot.kind[0] == STAFF {
+                    shot.go_as_blade();
+                }
                 shot.animation.step_as_shot(program)?;
                 if !shot.is_near(view) {
                     shot.flight = Flight::Gone;
@@ -641,6 +668,7 @@ impl Shot {
     pub(super) fn has_touched(&mut self, is_avoided: bool) {
         self.is_ready = false;
         if !is_avoided {
+            self.has_touched = true;
             self.spend(false);
         }
     }

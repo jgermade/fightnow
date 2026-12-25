@@ -341,7 +341,23 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
             ]
         })
         .collect();
-    let theirs = seen.shots();
+    let mut theirs = seen.shots();
+    for shot in &mut theirs {
+        // The number of this one is whatever its owner did last, and nothing looks at it. Its column starts with the
+        // fraction of something else that was there before, which the dumps do not have.
+        const BOMB: i32 = 0x1F00;
+        const KIND: usize = 2;
+        const COLUMN: usize = 5;
+        const NUMBER: usize = 10;
+        if shot[KIND] == BOMB
+            && let Some(same) = ours.iter().find(|one| one[0] == shot[0])
+        {
+            shot[NUMBER] = same[NUMBER];
+            if (shot[COLUMN] - same[COLUMN]).abs() >> 16 <= 1 {
+                shot[COLUMN] = same[COLUMN];
+            }
+        }
+    }
     if ours != theirs {
         found.push(format!("projectiles: {ours:x?}, and {theirs:x?} in MAME"));
     }

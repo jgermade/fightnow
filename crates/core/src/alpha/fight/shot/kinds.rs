@@ -26,6 +26,8 @@ pub(crate) const SPARK: u8 = 9;
 pub(crate) const REFLECT: u8 = 0x16;
 /// That of *Sagat*, which can be high or low.
 pub(crate) const TIGER: u8 = 0xB;
+/// The ball of *M. Bison*.
+pub(crate) const PSYCHO: u8 = 0xA;
 /// Those of *Dan*, which go for less.
 pub(crate) const SMALL_WAVE: u8 = 0xC;
 /// Those of *Sakura*. The bigger they are, the less they go.
@@ -51,6 +53,11 @@ pub(super) const KNIFE: [u8; 2] = [STONE, 6];
 pub(crate) const TORNADO: u8 = 0x24;
 /// That of the strongest move of *Juli*, which goes along the floor even while she stops everything.
 pub(crate) const BALL: u8 = 6;
+/// The blades of *Rolento*. Those of his super combo go up, and come down on the other one.
+pub(crate) const STAFF: u8 = 0xE;
+/// What he leaves behind in the other one, and what falls when he provokes.
+pub(crate) const GRENADE: u8 = 0x18;
+pub(crate) const WHISTLE: u8 = 0x1F;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
@@ -82,7 +89,7 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
 
 /// Whether its owner cannot throw another one because of it.
 pub(super) fn is_counted(kind: u8) -> bool {
-    kind != FRUIT
+    !matches!(kind, FRUIT | GRENADE)
 }
 
 /// Which boxes each frame of a kind has.
@@ -97,9 +104,13 @@ pub(super) fn frames(kind: u8) -> u32 {
         FRUIT => 0x7_B562,
         AROUND => 0x7_91A2,
         STONE => 0x7_B9A6,
+        STAFF => 0x7_8A18,
+        GRENADE => 0x7_98A4,
+        WHISTLE => 0x7_AE0E,
         TORNADO => 0x7_C0F0,
         SPARK => 0x7_60B2,
         REFLECT => 0x7_9350,
+        PSYCHO => 0x7_682A,
         TIGER => 0x7_6B94,
         SMALL_WAVE => 0x7_759E,
         GROWING => 0x7_7DB6,
@@ -132,6 +143,10 @@ impl Shot {
                 let number = self.number / 2;
                 self.appear([0x7_361C, 0x7_357E], [0x59, 0x36], program)?;
                 self.show(program, number)
+            }
+            PSYCHO => {
+                self.appear([0x7_6832, 0x7_681A], [0x30, 0x46], program)?;
+                self.show(program, self.number / 2)
             }
             AKUMA => {
                 let number = self.number / 2;
@@ -268,6 +283,7 @@ impl Shot {
                 self.set_tiger_boxes(program)?;
                 self.show(program, self.number / 2)
             }
+            STAFF => self.start_as_blade(program),
             REFLECT => {
                 self.boxes = 0x7_9360;
                 self.show(program, 8 + self.number / 2)
@@ -541,7 +557,8 @@ impl Shot {
     pub(super) fn always_goes_on(&self, owner: &Player) -> bool {
         let is_going = matches!(self.flight, Flight::Fly | Flight::End(_));
         self.kind[0] == BALL && is_going && owner.doing.is_freezing
-            || matches!(self.kind[0], STONE | TORNADO) && matches!(self.flight, Flight::End(_))
+            || matches!(self.kind[0], STONE | STAFF | TORNADO)
+                && matches!(self.flight, Flight::End(_))
     }
 
     pub(super) fn is_gone(&self) -> bool {
@@ -553,7 +570,7 @@ impl Shot {
 
     /// It does nothing else in the step in which it starts.
     pub(super) fn waits_to_go(&self) -> bool {
-        self.flight == Flight::Start && self.kind[0] == SPARK
+        self.flight == Flight::Start && matches!(self.kind[0], SPARK | PSYCHO)
     }
 
     /// The spark of *Rose*, while she has it.
@@ -758,7 +775,7 @@ impl Shot {
     /// Starts the animation of its end.
     pub(super) fn end(&mut self, program: &Memory) -> Result<(), DataError> {
         match self.kind[0] {
-            KEN | CHUN_LI => self.show(program, 3),
+            KEN | CHUN_LI | PSYCHO => self.show(program, 3),
             AKUMA if matches!(self.kind[1], 2 | 8) => self.show(program, 0x10),
             AKUMA => self.show(program, 0xF),
             TORNADO => self.show(program, 7),
@@ -1076,6 +1093,283 @@ impl Shot {
         Ok(true)
     }
 
+    /// Where the blades of the super combo come down: the original has where each one goes, from the other player.
+    pub(super) fn take_aim(&mut self, program: &Memory, theirs: i32) -> Result<(), DataError> {
+        const PLACES: u32 = 0x5_0626;
+        const EACH: u32 = 6;
+        if self.kind[0] != STAFF || self.kind[1] == 0 {
+            return Ok(());
+        }
+        let at = PLACES + EACH * u32::from(self.goes);
+        let [x, y] = [word(program, at + 2)? as i16, word(program, at + 4)? as i16];
+        let x = if self.looks_right { -x } else { x };
+        let column = ((theirs >> 16) as i16).wrapping_add(x);
+        self.aim = [i32::from(column) << 16, i32::from(y) << 16];
+        self.is_ready = false;
+        Ok(())
+    }
+
+    fn start_as_blade(&mut self, program: &Memory) -> Result<(), DataError> {
+        const FROM: u32 = 0x7_86EE;
+        const SPEEDS: u32 = 0x7_871E;
+        const SHOWS: [u8; 6] = [0, 1, 2, 0x11, 0x12, 0x13];
+        self.boxes = 0x7_8A20;
+        let index = self.number / 2 + if self.kind[1] == 0 { 0 } else { 3 };
+        let read = |one: u8| speed(program, SPEEDS + 16 * u32::from(index), one);
+        let from = Memory::encrypted(FROM) + 2 * u32::from(self.kind[1]);
+        let [x, y] = [word(program, from)? as i16, word(program, from + 2)? as i16];
+        self.motion = Motion {
+            x: self.ahead(read(0)?),
+            y: read(1)?,
+            more_x: self.ahead(read(2)?),
+            more_y: read(3)?,
+        };
+        self.x += self.ahead(x.into()) << 16;
+        self.y += i32::from(y) << 16;
+        // Those from above turn one way or another by their place in the table.
+        const PLACES: u8 = 12;
+        let turns = self.kind[1] != 0 && (PLACES - self.place[1]) & 2 != 0;
+        self.show(program, SHOWS[usize::from(index).min(5)] + if turns { 9 } else { 0 })
+    }
+
+    /// It only falls. The other number is how fast it comes back when somebody sends it back.
+    pub(super) fn go_as_blade(&mut self) {
+        if self.kind[1] != 0 && self.animation.frame.mark != 0 {
+            self.is_ready = self.flight == Flight::Fly;
+            self.animation.frame.mark = 0;
+            self.x = self.aim[0] | self.x & 0xFFFF;
+            self.y = self.y.wrapping_add(self.aim[1]);
+        }
+        self.go();
+        self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+    }
+
+    /// The blades of *Rolento* (`0x7860E`). They jump on the floor if they have not hit anybody.
+    pub(super) fn go_as_staff(
+        &mut self,
+        program: &Memory,
+        view: &View,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        const RETURNED: [u8; 6] = [6, 7, 8, 0x14, 0x15, 0x16];
+        const BACK: [u8; 6] = [9, 0xA, 0xB, 0x17, 0x18, 0x19];
+        if self.kind[0] != STAFF {
+            return Ok(false);
+        }
+        let is_down = |shot: &Self| shot.y >> 16 < FLOOR >> 16;
+        let index = usize::from(self.number / 2 + if self.kind[1] == 0 { 0 } else { 3 }).min(5);
+        match self.flight {
+            Flight::Fly => {
+                if is_down(self) {
+                    self.y = FLOOR | self.y & 0xFFFF;
+                    self.flight = Flight::End(false);
+                }
+                self.go_as_blade();
+                self.animation.step_as_shot(program)?;
+                if !self.is_near(view) {
+                    self.flight = Flight::Gone;
+                }
+            }
+            Flight::Returned(how @ (6 | 8), false) => {
+                self.flight = Flight::Returned(how, true);
+                self.looks_right ^= true;
+                self.wait = 2;
+                self.has_touched = false;
+                let show = if how == 6 { RETURNED[index] } else { BACK[index] };
+                self.show(program, show)?;
+            }
+            Flight::Returned(how @ (6 | 8), true) => {
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait == if how == 8 { 0xFF } else { 0 } {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                    self.motion.x = -self.motion.x;
+                    if self.kind[1] != 0 {
+                        self.motion.x = self.motion.more_x;
+                        if owner.looks_right {
+                            self.motion.x = -self.motion.x;
+                        }
+                    }
+                    self.motion.y = if how == 8 { 4 << 16 } else { 0 };
+                    self.motion.more_y = 0;
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            Flight::End(false) if self.has_touched => {
+                self.flight = Flight::Gone;
+            }
+            Flight::End(false) => {
+                self.flight = Flight::End(true);
+                self.part = 0;
+                self.motion.y = 0xA << 16;
+                self.motion.more_y = -0x1_0000;
+                self.show(program, 3)?;
+            }
+            Flight::End(true) => {
+                self.y = self.y.wrapping_add(self.motion.y);
+                self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+                if is_down(self) {
+                    if self.part != 0 {
+                        self.flight = Flight::Gone;
+                        self.y &= !0xFFFF;
+                    } else {
+                        self.part = 1;
+                        self.y = FLOOR;
+                        [self.motion.y, self.motion.more_y] = [2 << 16, -0x4000];
+                    }
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The grenades of *Rolento* (`0x79648`) fall, wait on the floor and explode. Says whether this was one.
+    pub(super) fn go_as_grenade(
+        &mut self,
+        program: &Memory,
+        view: &View,
+        random: &mut Random,
+        is_frozen: bool,
+    ) -> Result<bool, DataError> {
+        // The parts: it falls, it is on the floor, and it explodes.
+        const FALLS: u8 = 0;
+        const LIES: u8 = 1;
+        if self.kind[0] != GRENADE {
+            return Ok(false);
+        }
+        match self.flight {
+            Flight::Start | Flight::Fly => {
+                if self.flight == Flight::Start {
+                    self.flight = Flight::Fly;
+                    self.boxes = 0x7_98AC;
+                    self.motion = Motion {
+                        x: self.ahead(0x1_2000),
+                        y: 16 << 16,
+                        more_x: 0,
+                        more_y: -0x1_8000,
+                    };
+                    self.x += 8 << 16;
+                    self.y += 1 << 16;
+                    self.show(program, 4)?;
+                }
+                if is_frozen {
+                    return Ok(true);
+                }
+                if self.part != FALLS && self.animation.is_over() {
+                    if self.part != LIES {
+                        self.is_ready = false;
+                        self.flight = Flight::End(false);
+                        return Ok(true);
+                    }
+                    self.go_and_fall();
+                    self.part += 1;
+                    // Two of the pieces that are seen take one each.
+                    random.skip(2);
+                    self.show(program, 0xC + self.number / 2)?;
+                } else {
+                    if self.part <= LIES {
+                        self.go_and_fall();
+                    }
+                    if self.part == FALLS && self.y >> 16 < FLOOR >> 16 {
+                        self.part = LIES;
+                        self.y = FLOOR;
+                        [self.motion.y, self.motion.more_y] = [0; 2];
+                        self.show(program, 5)?;
+                    } else {
+                        self.animation.step_as_shot(program)?;
+                    }
+                }
+                if !self.is_near(view) {
+                    self.flight = Flight::Gone;
+                }
+            }
+            Flight::End(_) => self.flight = Flight::Gone,
+            Flight::Gone => {}
+            _ => {
+                self.is_ready = false;
+                self.flight = Flight::End(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn go_and_fall(&mut self) {
+        self.x = self.x.wrapping_add(self.motion.x);
+        self.y = self.y.wrapping_add(self.motion.y);
+        self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+    }
+
+    /// The bomb that falls when *Rolento* provokes (`0x7AD34`, with `0xA42FA`). It can hit after it has fallen three
+    /// times.
+    pub(super) fn go_as_whistle(
+        &mut self,
+        program: &Memory,
+        players: &[Player; 2],
+        is_frozen: bool,
+    ) -> Result<bool, DataError> {
+        const TIMES: u8 = 3;
+        if self.kind[0] != WHISTLE {
+            return Ok(false);
+        }
+        let away = |shift: u8| {
+            let [owner, other] = [usize::from(self.place[0]), 1 - usize::from(self.place[0])];
+            players[other].x.wrapping_sub(players[owner].x) >> shift
+        };
+        match self.flight {
+            Flight::Start => {
+                self.flight = Flight::Fly;
+                self.is_unseen = true;
+                self.boxes = 0x7_AE16;
+                self.aim = [(self.x & !0xFFFF) + (self.ahead(0x33) << 16), FLOOR + (0x3B << 16)];
+                self.motion = Motion { x: away(7), y: 3 << 16, more_x: 0, more_y: -0xA000 };
+                self.show(program, 0x10)?;
+            }
+            Flight::Fly => {
+                if self.part == TIMES {
+                    self.is_unseen = false;
+                    self.x = self.aim[0] & !0xFFFF | self.x & 0xFFFF;
+                    self.y = self.aim[1] & !0xFFFF | self.y & 0xFFFF;
+                    if is_frozen {
+                        return Ok(true);
+                    }
+                    if self.animation.is_over() {
+                        self.is_ready = false;
+                        self.flight = Flight::End(false);
+                    } else {
+                        self.animation.step_as_shot(program)?;
+                    }
+                    return Ok(true);
+                }
+                if is_frozen {
+                    return Ok(true);
+                }
+                let [x, y] = &mut self.aim;
+                *x = x.wrapping_add(self.motion.x);
+                *y = y.wrapping_add(self.motion.y);
+                self.motion.y += self.motion.more_y;
+                if *y >> 16 < FLOOR >> 16 {
+                    *y = FLOOR;
+                    let motion = |x, y, more_y| Motion { x, y, more_x: 0, more_y };
+                    self.motion = match self.part {
+                        0 => motion(away(7), 4 << 16, -0x8000),
+                        1 => motion(away(8), 2 << 16, -0x4000),
+                        _ => Motion::default(),
+                    };
+                    self.part += 1;
+                }
+            }
+            Flight::End(_) => self.flight = Flight::Gone,
+            Flight::Gone => {}
+            _ => {
+                self.is_ready = false;
+                self.flight = Flight::End(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A stone goes up a bit when it ends, and the knife is on the floor again.
     pub(super) fn go_as_stone(&mut self, program: &Memory) -> Result<bool, DataError> {
         if self.kind[0] != STONE || !matches!(self.flight, Flight::End(_)) {
@@ -1111,7 +1405,7 @@ impl Shot {
 
     /// The blow of a player touches this stone, which ends (`0x251A8`).
     pub(super) fn is_struck(&self, program: &Memory, by: &Player) -> Result<bool, DataError> {
-        if self.kind[0] != STONE || self.flight != Flight::Fly {
+        if !matches!(self.kind[0], STONE | STAFF) || self.flight != Flight::Fly {
             return Ok(false);
         }
         let Some(mine) = self.strike(program)? else { return Ok(false) };

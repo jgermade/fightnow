@@ -173,7 +173,7 @@ impl Action {
 pub(super) const SAFE_FROM_HOLDS: u8 = 5;
 
 /// The animations of the first list that are used here.
-mod animations {
+pub(super) mod animations {
     pub const STAND: u8 = 0;
     pub const CROUCH: u8 = 1;
     pub const FORWARD: u8 = 2;
@@ -292,6 +292,9 @@ pub(super) struct Doing {
     pub(super) is_bouncing: bool,
     /// Numbers that only one of the moves knows (from `$1F0`).
     pub(super) more: [i16; 6],
+    /// How far the wire of *Rolento* has gone (`$1E4`), and how he moves who he has in it (from `$1D4`).
+    pub(super) reaches: i32,
+    pub(super) pulls: Motion,
     /// The ropes that *R. Mika* has called.
     pub(super) rope: Option<super::moves::Rope>,
 }
@@ -301,6 +304,46 @@ impl Doing {
     pub(super) fn kept(self) -> Self {
         let Self { misses, hits_all, is_bouncing, .. } = self;
         Self { misses, hits_all, is_bouncing, ..Self::default() }
+    }
+}
+
+/// What the touch of *Gen* does: it takes health from them little by little.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Curse {
+    /// How many times it is still going to take it (`$284`), and how many steps are left for the next one (`$285`).
+    times: u8,
+    wait: u8,
+    /// How many steps there are between them (`$28F`).
+    every: u8,
+    damage: u8,
+}
+
+impl Curse {
+    const EVERY: u8 = 0x3C;
+
+    /// It is faster if they already had it (`0x582CA`).
+    pub(super) fn new(before: Option<Self>, damage: u8) -> Self {
+        const SOONER: u8 = 0xA;
+        const TIMES: u8 = 9;
+        match before {
+            Some(curse) => {
+                Self { every: curse.every.saturating_sub(SOONER).max(TIMES), damage, ..curse }
+            }
+            None => Self { times: TIMES, wait: Self::EVERY, every: Self::EVERY, damage },
+        }
+    }
+
+    /// Goes on for a step. Says whether it takes health now, and what is left of it. When nothing is, they are dizzy.
+    fn step(mut self) -> (bool, Option<Self>) {
+        /// The last time it ends before.
+        const LAST: u8 = 0x18;
+        self.wait -= 1;
+        if self.wait != 0 {
+            let is_over = self.times == 0 && self.every.saturating_sub(self.wait) >= LAST;
+            return (false, (!is_over).then_some(self));
+        }
+        let left = self.times.checked_sub(1);
+        (true, left.map(|times| Self { times, wait: self.every, ..self }))
     }
 }
 
@@ -427,6 +470,8 @@ pub struct Player {
     pub(super) hold: Hold,
     /// About a special move.
     pub(super) doing: Doing,
+    /// *Gen* has touched them.
+    pub(super) curse: Option<Curse>,
     /// The first player or the second one.
     pub(super) side: u8,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
@@ -512,6 +557,7 @@ impl Default for Player {
             last_is_kick: false,
             hold: Hold::default(),
             doing: Doing::default(),
+            curse: None,
             side: 0,
             has_come_near: false,
             goes_through: false,
@@ -665,6 +711,7 @@ impl Player {
         if self.asks_to_roll(program, random)? {
             self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
         }
+        self.suffer_curse(other);
         self.pass_time(program)?;
         match self.action {
             Action::Throw { .. } => {
@@ -741,6 +788,58 @@ impl Player {
         }
         self.stay_inside(view);
         Ok(())
+    }
+
+    /// Loses health since *Gen* touched them (`0x27E54`).
+    fn suffer_curse(&mut self, other: &mut Self) {
+        const FALLS: u8 = 0xD;
+        const FREED: u8 = 0xF;
+        let Some(curse) = self.curse else { return };
+        if self.is_beaten() || other.is_beaten() {
+            return;
+        }
+        let (hurts, left) = curse.step();
+        self.curse = left;
+        if hurts {
+            self.health -= i16::from(curse.damage);
+        }
+        if !self.is_beaten() {
+            if left.is_none() {
+                self.action = Action::Hurt(Hurt::Start);
+                self.harm.fall(FALLS);
+                self.harm.to_right = other.looks_right;
+                self.harm.push = 0;
+                self.stun = Stun { amount: 0, wait: 0, is_dizzy: true, ..self.stun };
+            }
+            return;
+        }
+        let holds = self.hold.link != Link::None;
+        self.action = Action::Hurt(Hurt::Start);
+        self.harm.fall(FALLS);
+        if holds {
+            [self.hold, other.hold] = [Hold::default(); 2];
+            other.action = Action::Hurt(Hurt::Start);
+            other.harm.fall(FREED);
+            other.harm.to_right = !other.looks_right;
+        }
+    }
+
+    /// Does another thing while *Gen* changes, if it can be (`0x2B7F6`). Says whether it does.
+    pub(super) fn leave_change(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+    ) -> Result<bool, DataError> {
+        if let Some(blow) = asked.blow() {
+            self.start_attack(program, asked, blow)?;
+        } else if self.has_to_guard(program, asked)? {
+            self.start_guard(program, asked)?;
+        } else if self.has_to_turn() {
+            self.start_turn(program, false)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// What goes on whatever they do (`0x27CDA`).
@@ -1084,7 +1183,6 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
-        self.change_stance();
         self.land();
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
@@ -1104,6 +1202,7 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
+        self.change_stance();
         self.land();
         self.has_landed = true;
         self.looks_right = self.wants_right;
@@ -1631,5 +1730,33 @@ impl Asked<'_> {
         } else {
             Way::None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_curse_hurts_nine_times_and_then_ends() {
+        let mut left = Some(Curse::new(None, 1));
+        let [mut steps, mut hurts] = [0, 0];
+        while let Some(curse) = left {
+            let hurt;
+            (hurt, left) = curse.step();
+            steps += 1;
+            hurts += u32::from(hurt);
+        }
+        assert_eq!(hurts, 9);
+        // The last wait is shorter.
+        assert_eq!(steps, 9 * u32::from(Curse::EVERY) + 0x18);
+    }
+
+    #[test]
+    fn a_curse_on_another_one_is_faster() {
+        let first = Curse::new(None, 1);
+        let again = Curse::new(Some(first), 2);
+        assert!(again.every < first.every && again.damage == 2);
+        assert_eq!((again.times, again.wait), (first.times, first.wait));
     }
 }
