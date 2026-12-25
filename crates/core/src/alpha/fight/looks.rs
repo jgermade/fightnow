@@ -453,7 +453,7 @@ const BLANKA: &[Look] = &[
     look(0, P46, 0x8).punch(),
     look(2, K46, 0xC).kick(),
     look(3, K28, 0xE).kick(),
-    look(6, ALL_KICKS, 0x0).when(When::NotBack),
+    look(6, ALL_KICKS, 0x0).when(When::OrBack(2)),
 ];
 
 const MIKA: &[Look] = &[

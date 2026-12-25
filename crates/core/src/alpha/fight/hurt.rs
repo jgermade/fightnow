@@ -308,7 +308,14 @@ impl Player {
         random: &mut Random,
     ) -> Result<(), DataError> {
         self.is_attacking = false;
-        self.doing = Doing { is_threat: false, weakness: 0, damage: 0, ..self.doing };
+        self.doing = Doing {
+            is_threat: false,
+            weakness: 0,
+            damage: 0,
+            hits_all: false,
+            is_bouncing: false,
+            ..self.doing
+        };
         self.harm.is_sliding = false;
         self.harm.slid = 0;
         self.harm.is_out = false;
@@ -555,7 +562,9 @@ impl Player {
         }
         let place = byte(program, SLIDES + 2 * u32::from(harm.push) + u32::from(is_guard))?;
         let lists = SLIDE_LISTS[usize::from(harm.is_counter)];
-        let list = lists + u32::from(word(program, lists + 2 * u32::from(place))?);
+        // Some of the second ones are among the first ones, which are before them.
+        let from = word(program, lists + 2 * u32::from(place))? as i16;
+        let list = lists.wrapping_add_signed(from.into());
         let columns = byte(program, list + u32::from(harm.slid))? as i8;
         if columns < 0 {
             return Ok(true);

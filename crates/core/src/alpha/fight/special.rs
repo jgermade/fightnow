@@ -5,7 +5,7 @@ use super::{
     looks::{Answer, Else, Look, Place, Shots, Strength, looks},
     motion::{Eye, Input, Motion, Progress},
     moves,
-    player::{Action, Doing, Player},
+    player::{Action, Player},
     script::Scene,
 };
 use crate::{
@@ -33,8 +33,8 @@ pub(super) enum When {
     Rises,
     /// In the air, in a jump forward, and high enough.
     JumpsForward,
-    /// Without the stick back.
-    NotBack,
+    /// It is another one with the stick back, which cannot stop a blow.
+    OrBack(u8),
     /// Thrown up by a blow.
     Falling,
     /// When they have just been able to do things again, after a blow.
@@ -251,7 +251,7 @@ impl Player {
         }
         self.harm.is_out = false;
         self.is_attacking = start.attacks.unwrap_or(self.is_attacking);
-        self.doing = Doing::default();
+        self.doing = self.doing.kept();
         self.is_low = false;
         self.action = Action::Special { special: Special { id, is_super }, part };
     }
@@ -355,6 +355,7 @@ impl Player {
         let is_x = style == Style::X;
         let can = match one.when {
             When::Always | When::Demon | When::OrKick(_) => true,
+            When::OrBack(_) => input.held_by_look & BACK == 0 || self.stops_for[0] == 0,
             When::Never | When::Falling => false,
             When::AirHigh(rows) => !self.is_in_air || up >= rows,
             When::AirNotX => !self.is_in_air || !is_x,
@@ -366,7 +367,6 @@ impl Player {
                 !self.is_in_air || self.way == Way::Forward && up > high
             }
             When::OtherStance(_) => !matches!(self.action, Action::Attack { .. }),
-            When::NotBack => input.held_by_look & BACK == 0,
             When::GettingUp => self.harm.just_up != 0,
             When::GettingUpIfX => !is_x || self.harm.just_up != 0,
             When::WholeIfV => style != Style::V || self.meter >= WHOLE,
@@ -376,6 +376,9 @@ impl Player {
         }
         if let (When::OrKick(kick), true) = (one.when, input.moved() & 0x700 == 0) {
             id = kick;
+        }
+        if let (When::OrBack(back), true) = (one.when, input.held_by_look & BACK != 0) {
+            id = back;
         }
         match one.place {
             Place::Both(in_air) if self.is_in_air => self.can_start_in_air().then_some(in_air),

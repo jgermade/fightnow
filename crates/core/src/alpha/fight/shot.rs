@@ -3,12 +3,12 @@
 mod kinds;
 
 pub(super) use kinds::{
-    FIRE, FIRE_X, FLAME, GLOVE, GROWING, HEAD, INFERNO, PALM, REFLECT, SMALL_WAVE, SPARK,
+    FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GROWING, HEAD, INFERNO, PALM, REFLECT, SMALL_WAVE, SPARK,
     SUPER_FLAME, TIGER,
 };
 
 use super::{
-    Player, View,
+    Player, Random, View,
     hits::{Source, Strike},
     player::Animation,
 };
@@ -150,6 +150,8 @@ pub struct Shot {
     /// How strong it is, for those that can be more or less, and how many times it has been sent back.
     charge: u8,
     turns: u8,
+    /// It is not seen in the step in which it starts, so it does not touch anything (only the fruit of *Blanka*).
+    is_unseen: bool,
     /// The address of its boxes.
     boxes: u32,
 }
@@ -163,7 +165,10 @@ impl Shot {
             Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
             Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
             Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
-            Flight::End(part) => [4, 2 * u8::from(part), 0],
+            Flight::End(part) => {
+                let is_left = self.kind[0] == FRUIT && self.part == kinds::LEFT_ALONE;
+                [4, 2 * u8::from(part) + 4 * u8::from(is_left), 0]
+            }
             Flight::Gone => [6, 0, 0],
         }
     }
@@ -260,7 +265,7 @@ impl Shot {
     fn is_near(&self, view: &View) -> bool {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
-        self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
+        !self.is_unseen && self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
     }
 
     /// What it does also when nothing moves because of a super combo.
@@ -408,6 +413,7 @@ impl Shot {
             column: self.column(),
             is_shot: true,
             damage: self.damage,
+            hits_all: false,
         }
     }
 }
@@ -469,8 +475,13 @@ impl Shots {
 
     /// A player throws one. There is a limit.
     pub(super) fn add(&mut self, by: &mut Player, cast: &Cast) {
+        self.add_numbered(by, cast, 0);
+    }
+
+    /// The same, one of many. Says whether there was a place for it.
+    pub(super) fn add_numbered(&mut self, by: &mut Player, cast: &Cast, number: u8) -> bool {
         let side = usize::from(by.side);
-        let Some(place) = self.places[side].pop() else { return };
+        let Some(place) = self.places[side].pop() else { return false };
         let strength = usize::from(by.last_strength / 2).min(2);
         let rest = self.rests[side][usize::from(place)];
         let shot = Shot {
@@ -490,15 +501,19 @@ impl Shots {
             fades: cast.fades,
             class: cast.class,
             wait: 0,
-            goes: 0,
+            goes: number,
             part: 0,
             charge: by.charge,
             turns: 0,
+            is_unseen: false,
             boxes: 0,
         };
-        by.shots += 1;
+        if kinds::is_counted(cast.kind) {
+            by.shots += 1;
+        }
         let at = self.all.partition_point(|one| one.place < shot.place);
         self.all.insert(at, shot);
+        true
     }
 
     /// Goes on for a step (`0x32E9C`).
@@ -507,6 +522,7 @@ impl Shots {
         program: &Memory,
         players: &mut [Player; 2],
         view: &View,
+        random: &mut Random,
         is_frozen: bool,
     ) -> Result<(), DataError> {
         self.all.retain(|shot| {
@@ -516,12 +532,18 @@ impl Shots {
                 self.places[usize::from(side)].push(place);
                 self.rests[usize::from(side)][usize::from(place)] = [shot.x as u16, shot.y as u16];
                 let owner = &mut players[usize::from(shot.owner)];
-                owner.shots = owner.shots.wrapping_sub(1);
+                if kinds::is_counted(shot.kind[0]) {
+                    owner.shots = owner.shots.wrapping_sub(1);
+                }
                 shot.tell(owner);
             }
             !is_gone
         });
         for shot in &mut self.all {
+            if shot.kind[0] == FRUIT {
+                shot.go_as_fruit(program, players, view, random, is_frozen)?;
+                continue;
+            }
             let owner = &mut players[usize::from(shot.owner)];
             let waits = shot.waits_to_go();
             shot.prepare(program, owner)?;
@@ -688,7 +710,10 @@ mod tests {
         // A place can be used again after what was there has gone.
         fight.shots.all[3].flight = Flight::Gone;
         let place = fight.shots.all[3].place[1];
-        fight.shots.step(&program, &mut fight.players, &fight.view, true).unwrap();
+        fight
+            .shots
+            .step(&program, &mut fight.players, &fight.view, &mut fight.random, true)
+            .unwrap();
         assert_eq!(fight.players[0].shots, PLACES - 1);
         assert_eq!(fight.shots.places[0], [place]);
     }
@@ -701,5 +726,34 @@ mod tests {
         assert!(fight.shots.feared(1).are_near(column + 0x40));
         assert!(!fight.shots.feared(1).are_near(column + 0x60));
         assert!(!fight.shots.feared(0).are_near(column));
+    }
+
+    #[test]
+    fn fruit_stays_on_the_floor_until_it_disappears() {
+        let program = program();
+        let mut fight = start(&program);
+        let cast = Cast { variant: 2, ..Cast::new(FRUIT, 0, 0) };
+        fight.shots.add(&mut fight.players[0], &cast);
+        assert_eq!(fight.players[0].shots, 0);
+        let step = |fight: &mut super::super::Fight, is_frozen| {
+            let super::super::Fight { shots, players, view, random, .. } = fight;
+            shots.step(&program, players, view, random, is_frozen).unwrap();
+        };
+        step(&mut fight, false);
+        let high = fight.shots.all[0].y;
+        step(&mut fight, true);
+        assert_eq!((fight.shots.all[0].part, fight.shots.all[0].y), (0, high));
+        for _ in 0..150 {
+            step(&mut fight, false);
+        }
+        // Nobody has hit it, and it cannot hit anybody.
+        let fruit = &fight.shots.all[0];
+        assert_eq!((fruit.part, fruit.is_ready), (2, false));
+        assert!(fruit.y < high);
+        for _ in 0..250 {
+            step(&mut fight, false);
+        }
+        assert!(fight.shots.all.is_empty());
+        assert_eq!(fight.shots.places[0].len(), usize::from(PLACES));
     }
 }

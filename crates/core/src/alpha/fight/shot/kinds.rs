@@ -4,8 +4,8 @@ use super::{Class, Flight, Shot, byte, long, word};
 use crate::{
     DataError,
     alpha::{
-        character::{Style, Way},
-        fight::{Action, FLOOR, Player},
+        character::{Motion, Style, Way},
+        fight::{Action, FLOOR, Player, Random, View},
     },
     rom::Memory,
 };
@@ -42,9 +42,16 @@ pub(crate) const PALM: u8 = 0x10;
 pub(crate) const GLOVE: u8 = 0x1D;
 /// What is around the head of *E. Honda* in his strongest headbutt, and touches the other one for him.
 pub(crate) const HEAD: u8 = 5;
+/// What falls in the strongest move of *Blanka*. The second variant stays on the floor, and anybody can hit it.
+pub(crate) const FRUIT: u8 = 0x20;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
+
+/// The part of the fruit that nobody has hit, when it disappears.
+pub(super) const LEFT_ALONE: u8 = 5;
+/// How the fruit falls.
+const FRUIT_FALLS: i32 = -0x4800;
 
 /// One of the speeds of a table, which is in the middle of the program.
 fn speed(program: &Memory, table: u32, index: u8) -> Result<i32, DataError> {
@@ -66,6 +73,11 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
     kind == FIRE
 }
 
+/// Whether its owner cannot throw another one because of it.
+pub(super) fn is_counted(kind: u8) -> bool {
+    kind != FRUIT
+}
+
 /// Which boxes each frame of a kind has.
 pub(super) fn frames(kind: u8) -> u32 {
     match kind {
@@ -74,6 +86,7 @@ pub(super) fn frames(kind: u8) -> u32 {
         CHARLIE => 0x7_4E7C,
         CHUN_LI => 0x7_5208,
         HEAD => 0x7_53B0,
+        FRUIT => 0x7_B562,
         AROUND => 0x7_91A2,
         SPARK => 0x7_60B2,
         REFLECT => 0x7_9350,
@@ -695,6 +708,199 @@ impl Shot {
             SUPER_FLAME => self.show(program, if self.kind[1] == 0 { 0x18 } else { 0x1F }),
             _ => self.show(program, 6),
         }
+    }
+
+    /// The fruit of *Blanka* (`0x7AE70`).
+    pub(super) fn go_as_fruit(
+        &mut self,
+        program: &Memory,
+        players: &mut [Player; 2],
+        view: &View,
+        random: &mut Random,
+        is_frozen: bool,
+    ) -> Result<(), DataError> {
+        const LYING: u32 = 0x7_B574;
+        /// For how many steps it lies on the floor, and how long it takes to disappear.
+        const LIES: u8 = 0xFF;
+        const DISAPPEARS: u8 = 0x20;
+        /// How soon it can be hit again.
+        const AGAIN: u8 = 0x10;
+        let is_loose = self.kind[1] != 0;
+        // The other one lies a bit higher, as if it were farther.
+        let floor = FLOOR + if is_loose { 0x10 << 16 } else { 0 };
+        if !matches!(self.flight, Flight::Start | Flight::End(_)) && is_frozen {
+            return Ok(());
+        }
+        self.is_unseen = self.flight == Flight::Start;
+        match (self.flight, self.part) {
+            (Flight::Start, _) => {
+                self.start_fruit(program, view, random)?;
+                self.flight = Flight::Fly;
+            }
+            (Flight::Fly, 0) => {
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait > 0x7F {
+                    self.part = 1;
+                }
+            }
+            (Flight::Fly, 1) => {
+                self.fall_as_fruit();
+                if self.y >> 16 <= floor >> 16 {
+                    self.y = floor | self.y & 0xFFFF;
+                    if is_loose {
+                        self.part = 2;
+                        self.motion = Motion::default();
+                        self.is_ready = false;
+                        self.boxes = LYING;
+                        self.wait = LIES;
+                        random.skip(2);
+                    } else {
+                        self.end_fruit();
+                    }
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            (Flight::Fly, 2) => {
+                if let Some(side) = self.is_hit_by(program, players)? {
+                    self.part = 3;
+                    self.is_ready = true;
+                    self.owner = side;
+                    let by = &players[usize::from(side)];
+                    self.looks_right = self.column().wrapping_sub(by.column()) >= 0;
+                    self.goes = AGAIN;
+                    self.launch_fruit(program, by, 0)?;
+                    random.skip(2);
+                }
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait == 0 {
+                    self.end_fruit();
+                    self.part = LEFT_ALONE;
+                }
+            }
+            (Flight::Fly, part) => {
+                self.goes = self.goes.saturating_sub(1);
+                if part == 3
+                    && self.goes == 0
+                    && let Some(side) = self.is_hit_by(program, players)?
+                {
+                    self.part = 4;
+                    self.is_ready = true;
+                    let by = &players[usize::from(side)];
+                    let how = match by.is_in_air {
+                        false => 0,
+                        true if by.motion.y >= 0 => 1,
+                        true => 2,
+                    };
+                    self.launch_fruit(program, by, how)?;
+                    random.skip(2);
+                }
+                self.x = self.x.wrapping_add(self.motion.x);
+                self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);
+                self.fall_as_fruit();
+                if self.motion.y < 0 && self.y >> 16 <= floor >> 16 {
+                    self.end_fruit();
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            (Flight::Hit(_) | Flight::Returned(..), _) => self.end_fruit(),
+            // It has not been hit by anybody.
+            (Flight::End(is_going), LEFT_ALONE) => {
+                if !is_going {
+                    self.flight = Flight::End(true);
+                    self.wait = DISAPPEARS;
+                }
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait > 0x7F {
+                    self.flight = Flight::Gone;
+                }
+            }
+            (Flight::End(is_going), _) => {
+                if !is_going {
+                    self.flight = Flight::End(true);
+                    self.motion = Motion { y: 5 << 16, more_y: FRUIT_FALLS, ..Motion::default() };
+                    self.is_ready = false;
+                }
+                self.fall_as_fruit();
+                if self.motion.y < 0 && self.y >> 16 <= floor >> 16 {
+                    self.flight = Flight::Gone;
+                }
+                self.animation.step_as_shot(program)?;
+            }
+            (Flight::Gone, _) => {}
+        }
+        Ok(())
+    }
+
+    fn start_fruit(
+        &mut self,
+        program: &Memory,
+        view: &View,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        /// Which fruit, for each strength.
+        const KINDS: [u8; 5] = [0, 6, 9, 0xC, 0xF];
+        const WAITS: u8 = 0x3C;
+        self.boxes = 0x7_B56A;
+        self.motion = Motion { more_y: FRUIT_FALLS, ..Motion::default() };
+        let luck = random.roll();
+        let (column, row, first) = if self.kind[1] == 0 {
+            let place = i16::from(self.goes);
+            self.wait = 6 * (self.goes & 1);
+            let ahead = 0x20 + 0x18 * place;
+            let column = self.column() + if self.looks_right { ahead } else { -ahead };
+            (column, 0xC8, KINDS[usize::from(luck & 0xF) % KINDS.len()])
+        } else {
+            self.hits = 3;
+            self.wait = WAITS;
+            (view.x + 0x40 + i16::from(luck), 0xD0, 3)
+        };
+        self.x = i32::from(column) << 16 | self.x & 0xFFFF;
+        self.y = (FLOOR + (row << 16)) | self.y & 0xFFFF;
+        self.show(program, first + self.number / 2)
+    }
+
+    fn fall_as_fruit(&mut self) {
+        self.y = self.y.wrapping_add(self.motion.y);
+        self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+    }
+
+    fn end_fruit(&mut self) {
+        self.flight = Flight::End(false);
+        self.part = 0;
+    }
+
+    /// Who hits it now. While it flies, only who hit it before can.
+    fn is_hit_by(&self, program: &Memory, players: &[Player; 2]) -> Result<Option<u8>, DataError> {
+        let Some(area) = self.weak(program)? else { return Ok(None) };
+        let [x, y] = self.center(&area);
+        for side in [self.owner, 1 - self.owner] {
+            if side != self.owner && self.is_ready {
+                break;
+            }
+            let by = &players[usize::from(side)];
+            let Some(strike) = by.character.strike(program, &by.animation.frame)? else { continue };
+            let [their_x, their_y] = by.center(&strike.area);
+            if their_y.wrapping_sub(y).unsigned_abs() < area.height + strike.area.height
+                && their_x.wrapping_sub(x).unsigned_abs() <= area.width + strike.area.width
+            {
+                return Ok(Some(side));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Its speeds, for the strength of who hits it and how they do it: on the floor, going up or coming down.
+    fn launch_fruit(&mut self, program: &Memory, by: &Player, how: u32) -> Result<(), DataError> {
+        const SPEEDS: u32 = 0x7_B234;
+        let at = SPEEDS + 0x40 * how + 8 * u32::from(by.last_strength & 6);
+        let read = |index: u32| long(program, at + 4 * index).map(|speed| speed as i32);
+        self.motion = Motion {
+            x: self.ahead(read(0)?),
+            more_x: self.ahead(read(1)?),
+            y: read(2)?,
+            more_y: read(3)?,
+        };
+        Ok(())
     }
 
     /// Whether the animation of its end is over.

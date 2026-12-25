@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Edge, FLOOR, Player,
+        FLOOR, Player,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -11,7 +11,7 @@ use super::{
         },
         shot::{Cast, Class, HEAD},
     },
-    CROUCH, FINISH, SLIDE, is_down,
+    CROUCH, FINISH, SLIDE, forget_hit, has_hit, is_at_edge, is_down, touches,
 };
 use crate::{
     DataError,
@@ -64,19 +64,6 @@ fn start_to_fly(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
 /// For how many more steps he flies.
 fn fly_on(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = [9, 0xC, 0x28][level(player)];
-    player.has_hit = false;
-    Ok(false)
-}
-fn has_hit(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.has_hit
-}
-fn touches(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.touches
-}
-fn is_at_edge(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.edge == Some(if player.looks_right { Edge::Right } else { Edge::Left })
-}
-fn forget_hit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.has_hit = false;
     Ok(false)
 }

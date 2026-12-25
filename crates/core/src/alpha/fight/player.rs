@@ -286,8 +286,20 @@ pub(super) struct Doing {
     pub(super) is_kick: bool,
     /// Cannot hit now, and for how many steps in some of the moves (`$A8`).
     pub(super) misses: u8,
+    /// It hits frames that nothing else can hit (`$DD`).
+    pub(super) hits_all: bool,
+    /// He bounces, and sends the other one back from an edge although they are in the air (`$2D9`).
+    pub(super) is_bouncing: bool,
     /// Numbers that only one of the moves knows (from `$1F0`).
     pub(super) more: [i16; 6],
+}
+
+impl Doing {
+    /// What another move does not forget. It lasts until they stand or crouch again.
+    pub(super) fn kept(self) -> Self {
+        let Self { misses, hits_all, is_bouncing, .. } = self;
+        Self { misses, hits_all, is_bouncing, ..Self::default() }
+    }
 }
 
 /// Steps left for some things that are not seen.
@@ -1026,6 +1038,7 @@ impl Player {
         self.goes_through = false;
         self.harm.is_thrown = false;
         self.is_attacking = false;
+        [self.doing.hits_all, self.doing.is_bouncing] = [false; 2];
     }
 
     /// The same after some blows of their own: they look at the other one before that (`0x2BD64`).
@@ -1111,7 +1124,7 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
-        self.doing = Doing { is_free: true, ..Doing::default() };
+        self.doing = Doing { is_free: true, ..self.doing.kept() };
         match asked.blow() {
             Some(blow) => self.start_attack(program, asked, blow),
             None => Ok(()),

@@ -4,6 +4,7 @@ mod adon;
 mod akuma;
 mod balrog;
 mod birdie;
+mod blanka;
 mod cammy;
 mod charlie;
 mod chun_li;
@@ -20,7 +21,7 @@ mod sodom;
 mod zangief;
 
 use super::{
-    FLOOR, Player,
+    Edge, FLOOR, Player,
     script::{
         Do::{self, *},
         If::*,
@@ -66,6 +67,27 @@ fn is_down(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.row() <= (FLOOR >> 16) as i16
 }
 
+/// They have touched the other one with this.
+fn has_hit(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.has_hit
+}
+
+/// They are against the other one.
+fn touches(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.touches
+}
+
+/// Something at the end of the view stops them, on the side to where they look.
+fn is_at_edge(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.edge == Some(if player.looks_right { Edge::Right } else { Edge::Left })
+}
+
+/// From now on, only the next hit counts.
+fn forget_hit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.has_hit = false;
+    Ok(false)
+}
+
 /// What a character does, if we have it.
 pub(super) fn script(who: u8, special: Special) -> Option<Script> {
     match who {
@@ -87,6 +109,7 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         21 => balrog::script(special.id),
         22 => cammy::script(special.id),
         24 => honda::script(special.id),
+        25 => blanka::script(special.id),
         _ => None,
     }
 }

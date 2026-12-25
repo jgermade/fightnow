@@ -116,7 +116,7 @@ impl Fight {
         self.forget_hits();
         self.view.follow(&self.players);
         let is_frozen = self.players.iter().any(|one| one.doing.is_freezing);
-        self.shots.step(program, &mut self.players, &self.view, is_frozen)?;
+        self.shots.step(program, &mut self.players, &self.view, &mut self.random, is_frozen)?;
         self.push(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
@@ -148,7 +148,8 @@ impl Fight {
             other.harm.cannot_recover = false;
         }
         let back = core::mem::take(&mut player.sent_back);
-        if !other.is_in_air {
+        let bounces = other.doing.is_bouncing;
+        if !other.is_in_air || bounces {
             other.x += i32::from(back) << 16;
         }
         Ok(())
@@ -763,14 +764,17 @@ mod tests {
     #[test]
     fn special_moves_start_and_do_not_fail() {
         const HONDA: u8 = 24;
+        const BLANKA: u8 = 25;
         let memory = program();
         let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
         for table in [0xD_D412, 0xD_D092, 0xD_D012] {
-            data.copy_within(table..table + 4, table + 4 * usize::from(HONDA));
+            for index in [HONDA, BLANKA] {
+                data.copy_within(table..table + 4, table + 4 * usize::from(index));
+            }
         }
         let program = Memory::plain(data);
         let mut ended = 0;
-        for index in [0, 1, 2, 3, HONDA] {
+        for index in [0, 1, 2, 3, HONDA, BLANKA] {
             for id in (0..0x20).step_by(2) {
                 let special = Special { id, is_super: false };
                 let mut fight = start(&program);

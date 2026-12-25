@@ -312,6 +312,8 @@ pub(super) struct Source {
     pub(super) is_shot: bool,
     /// If it is not zero, it is used and not that of the attack.
     pub(super) damage: u8,
+    /// It hits frames that nothing else can hit.
+    pub(super) hits_all: bool,
 }
 
 /// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
@@ -504,6 +506,7 @@ impl Player {
             column: self.column(),
             is_shot: false,
             damage: self.doing.damage,
+            hits_all: self.doing.hits_all,
         }
     }
 
@@ -524,7 +527,7 @@ impl Player {
             || other.harm.is_out
             || other.stun.is_dizzy
             || frame.boxes == 0
-            || frame.guard == NEVER
+            || frame.guard == NEVER && !source.hits_all
         {
             return Ok(None);
         }
