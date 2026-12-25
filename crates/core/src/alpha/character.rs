@@ -211,6 +211,11 @@ pub struct Boxes {
     pub attack: Option<Area>,
 }
 
+/// Where one of the lists of boxes starts. It can be before the place that says it.
+fn list_at(program: &Memory, lists: u32, index: u32) -> Result<u32, DataError> {
+    Ok(lists.wrapping_add_signed(i32::from(word(program, lists + 2 * index)? as i16)))
+}
+
 /// A character with a style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Character {
@@ -218,6 +223,8 @@ pub struct Character {
     pub index: u8,
     /// Their style.
     pub style: Style,
+    /// *Vega* has lost his claw, so his boxes are others.
+    pub is_bare: bool,
 }
 
 impl Character {
@@ -307,7 +314,7 @@ impl Character {
         let lists = self.box_lists(program)?;
         // Zero means that there is none.
         let area = |list: u32, index: u8, bytes: u32| {
-            let start = lists + u32::from(word(program, lists + 2 * list)?);
+            let start = list_at(program, lists, list)?;
             let at = start + bytes * u32::from(index);
             (index != 0).then(|| Area::read(program, at)).transpose()
         };
@@ -324,12 +331,16 @@ impl Character {
     /// here, so that some of them are read from before the list.
     pub(super) fn feared(self, program: &Memory, frame: &Frame) -> Result<Option<Area>, DataError> {
         let lists = self.box_lists(program)?;
-        let start = lists + u32::from(word(program, lists + 8)?);
+        let start = list_at(program, lists, 4)?;
         let offset = Strike::BYTES as i32 * i32::from(frame.attack as i8);
         (offset != 0).then(|| Area::read(program, start.wrapping_add_signed(offset))).transpose()
     }
 
     fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
+        const BARE: u32 = 0x13_E498;
+        if self.is_bare {
+            return Ok(BARE);
+        }
         long(program, self.entry(program, BOXES)? + 4 * self.style as u32)
     }
 
@@ -341,7 +352,7 @@ impl Character {
     /// One of the attacks that they have, which can also be a way to hold or to throw.
     pub(super) fn strike_at(self, program: &Memory, index: u8) -> Result<Strike, DataError> {
         let lists = self.box_lists(program)?;
-        let start = lists + u32::from(word(program, lists + 8)?);
+        let start = list_at(program, lists, 4)?;
         Strike::read(program, start + Strike::BYTES * u32::from(index))
     }
 
@@ -425,7 +436,7 @@ mod tests {
         }
         data[0x40..0x4C].copy_from_slice(&[0, 0x0C, 0, 0, 0, 0x20, 0, 0x30, 0, 0, 0, 1]);
         let program = Memory::plain(data);
-        let character = Character { index: 0, style: Style::A };
+        let character = Character { index: 0, style: Style::A, is_bare: false };
         let list = |list| character.animations(&program, list).unwrap();
         assert_eq!(list(List::Common), [Some(0x4C), None, Some(0x60)]);
         assert_eq!(list(List::Own), [Some(0x76), None, Some(0x47)]);

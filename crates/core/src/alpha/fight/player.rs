@@ -6,6 +6,7 @@ use super::{
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
     hurt::{Harm, Hurt, Roll},
+    knife::{CODY, Hand},
     motion::Progress,
     own::{self, InAir, Own},
     script::{Place, Scene},
@@ -201,7 +202,6 @@ mod animations {
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
 const GUY: u8 = 7;
-const CODY: u8 = 27;
 const MIKA: u8 = 26;
 /// He has a number for each of his two ways to fight.
 const GEN: [u8; 2] = [17, 19];
@@ -379,6 +379,14 @@ pub struct Player {
     pub(super) links: u8,
     /// Weak punches of *Cody* that have followed each other (`$2AC`).
     pub(super) jabs: u8,
+    /// What *Cody* has in his hand, whether he could take the knife (`$1E5`), and where it was when it stopped, if he has
+    /// thrown it.
+    pub hand: Hand,
+    pub(super) is_near_knife: bool,
+    pub(super) knife_at: [i32; 2],
+    /// *Vega* has his mask (`$6B`), and has been hit in this step.
+    pub has_mask: bool,
+    pub(super) is_struck: bool,
     /// How many projectiles *Rose* has taken for her next one (`$1E0`).
     pub(super) charge: u8,
     /// The column where he will appear, for *Dhalsim*, with its fraction.
@@ -413,6 +421,8 @@ pub struct Player {
     pub(super) stances: u8,
     /// The strength of the last blow that they started (`$82`).
     pub(super) last_strength: u8,
+    /// It was a kick (`$81`).
+    pub(super) last_is_kick: bool,
     /// What they are doing with the other one.
     pub(super) hold: Hold,
     /// About a special move.
@@ -459,7 +469,7 @@ impl Default for Player {
             guard: 0,
         };
         Self {
-            character: Character { index: 0, style: Style::A },
+            character: Character { index: 0, style: Style::A, is_bare: false },
             x: 0,
             y: FLOOR,
             motion: Motion::default(),
@@ -487,6 +497,11 @@ impl Default for Player {
             was_guarded: false,
             links: 0,
             jabs: 0,
+            hand: Hand::Empty,
+            has_mask: true,
+            is_struck: false,
+            is_near_knife: false,
+            knife_at: [0; 2],
             charge: 0,
             goes_to: 0,
             touches: false,
@@ -494,6 +509,7 @@ impl Default for Player {
             counts: [0; 3],
             pressed: 0,
             last_strength: 0,
+            last_is_kick: false,
             hold: Hold::default(),
             doing: Doing::default(),
             side: 0,
@@ -709,7 +725,12 @@ impl Player {
             Action::Walk => self.walk(program, asked)?,
             Action::Jump(jump) => self.jump(program, asked, jump, stick)?,
             Action::Turn { is_low } => self.turn(program, asked, is_low)?,
-            Action::Attack { blow, part, own } => self.attack(program, asked, blow, part, own)?,
+            Action::Attack { blow, part, own } => {
+                self.attack(program, asked, blow, part, own)?;
+                if own.is_some_and(|own| own.raises_dust(part)) && asked.view.pictures & 3 == 0 {
+                    random.skip(2);
+                }
+            }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
             Action::Dodge { is_low, is_going } => {
                 self.dodge(program, asked, is_low, is_going)?;
@@ -1043,6 +1064,7 @@ impl Player {
         self.goes_through = false;
         self.harm.is_thrown = false;
         self.is_attacking = false;
+        self.doing.is_threat = false;
         [self.doing.hits_all, self.doing.is_bouncing] = [false; 2];
     }
 
@@ -1153,14 +1175,23 @@ impl Player {
         self.is_low = false;
         self.doing.weakness = 0;
         self.last_strength = blow.strength;
+        self.last_is_kick = blow.is_kick;
         let side = Side { is_forward: asked.forward, is_back: asked.back };
-        let (own, mut index) = own::choose(program, self.character, blow, side, self.distance)?;
+        let (own, mut index) = if self.takes_knife(blow) {
+            own::TAKES_KNIFE
+        } else if self.hand == Hand::Holds && !blow.is_kick {
+            const WITH_KNIFE: [u8; 2] = [0x23, 0x26];
+            self.is_low = blow.is_low;
+            (None, WITH_KNIFE[usize::from(blow.is_low)] + blow.strength)
+        } else {
+            own::choose(program, self.character, blow, side, self.distance)?
+        };
         self.action = Action::Attack { blow, part: own.map_or(2, Own::part), own };
         if let Some(own) = own {
             self.start_own(own);
         }
         self.links = self.links.saturating_sub(1);
-        self.gain(blow.strength);
+        self.gain(if self.takes_knife(blow) { 2 } else { blow.strength });
         if self.character.index == MIKA && blow.is_low && blow.is_kick {
             // The game does it twice for these.
             self.gain(blow.strength);
@@ -1172,7 +1203,11 @@ impl Player {
             // It hurts twice as much who was attacking.
             self.doing.weakness = 1;
         }
-        if self.character.index == CODY && blow.number() == 0 && !blow.is_low {
+        if self.character.index == CODY
+            && blow.number() == 0
+            && !blow.is_low
+            && self.hand != Hand::Holds
+        {
             // One of each five of these that follow each other is another one.
             const EVERY: u8 = 5;
             const OTHER: u8 = 0x20;
@@ -1186,6 +1221,14 @@ impl Player {
         self.show_from(program, List::Fourth, index)?;
         self.follow_frame(blow);
         Ok(())
+    }
+
+    /// *Cody* takes the knife that is near of him with two punches, while he is crouched.
+    fn takes_knife(&self, blow: Blow) -> bool {
+        self.is_near_knife
+            && blow.is_low
+            && !blow.is_kick
+            && matches!(self.input().moved() >> 8 & 7, 3 | 5 | 6 | 7)
     }
 
     /// Moves to where they look.
@@ -1214,6 +1257,7 @@ impl Player {
         }
         self.doing.weakness = 0;
         self.last_strength = blow.strength;
+        self.last_is_kick = blow.is_kick;
         self.is_attacking = true;
         self.has_hit = false;
         self.action = Action::Jump(Jump::Attack);

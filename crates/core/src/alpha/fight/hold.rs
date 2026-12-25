@@ -81,6 +81,8 @@ pub(super) enum Reach {
     /// In the air, whatever they do. The second one, also when nothing could hit them.
     SurelyInAir,
     EverInAir,
+    /// Anywhere, whatever they do.
+    Surely,
 }
 
 impl Player {
@@ -153,17 +155,21 @@ impl Player {
             Reach::Floor | Reach::NotInAir => !is_flying,
             Reach::Air | Reach::SurelyInAir | Reach::EverInAir => other.is_in_air,
             Reach::NotLow => !other.is_low,
-            Reach::Anywhere => true,
+            Reach::Anywhere | Reach::Surely => true,
             Reach::Unguarded => !other.is_in_air && other.animation.frame.guard == 0,
         };
         let is_usual = reach == Reach::Floor;
-        let is_sure = matches!(reach, Reach::Unguarded | Reach::SurelyInAir | Reach::EverInAir);
+        let is_sure = matches!(
+            reach,
+            Reach::Unguarded | Reach::SurelyInAir | Reach::EverInAir | Reach::Surely
+        );
         if !is_there
             || other.harm.safe_from_holds != 0 && !is_sure
             || other.harm.safe != 0
             || other.hold.link != Link::None
             || other.boxes(program)?.weak == [None; 3] && reach != Reach::EverInAir
-            || other.stun.is_dizzy && matches!(reach, Reach::SurelyInAir | Reach::EverInAir)
+            || other.stun.is_dizzy
+                && matches!(reach, Reach::SurelyInAir | Reach::EverInAir | Reach::Surely)
         {
             return Ok(false);
         }

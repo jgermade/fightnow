@@ -35,7 +35,7 @@ fn every_animation_of_every_character_can_be_read() {
     let program = &set.program;
     let mut frames = BTreeSet::new();
     for (index, style) in (0..CHARACTERS).flat_map(|one| Style::ALL.map(|style| (one, style))) {
-        let character = Character { index, style };
+        let character = Character { index, style, is_bare: false };
         let mut own = BTreeSet::new();
         for list in List::ALL {
             for start in character.animations(program, list).unwrap().into_iter().flatten() {

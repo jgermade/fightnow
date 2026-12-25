@@ -21,6 +21,8 @@ pub(super) enum When {
     Always,
     /// It needs something that is not done yet, such as somebody else at their side.
     Never,
+    /// *Vega* has his claw.
+    HasClaw,
     /// In the air, these rows from the floor at least.
     AirHigh(i16),
     /// In the air, not with style X.
@@ -47,8 +49,8 @@ pub(super) enum When {
     OrKick(u8),
     /// *Gen* changes from this character to the other one. If it cannot be now, it is after what they are doing.
     OtherStance(u8),
-    /// With style V it needs all of the meter, and starts later.
-    WholeIfV,
+    /// With style X it starts in another part.
+    LaterIfX,
 }
 
 /// The number of what starts, and where.
@@ -163,7 +165,7 @@ impl Player {
             }
             if let Some(id) = self.can_do(one, input) {
                 let part =
-                    if one.when == When::WholeIfV && style == Style::V { 4 } else { one.part };
+                    if one.when == When::LaterIfX && style == Style::X { 4 } else { one.part };
                 self.strength(one, input);
                 self.start_special(id, part, one.is_super);
                 self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
@@ -354,9 +356,10 @@ impl Player {
         let falls = self.motion.y < 0;
         let is_x = style == Style::X;
         let can = match one.when {
-            When::Always | When::Demon | When::OrKick(_) => true,
+            When::Always | When::LaterIfX | When::Demon | When::OrKick(_) => true,
             When::OrBack(_) => input.held_by_look & BACK == 0 || self.stops_for[0] == 0,
             When::Never | When::Falling => false,
+            When::HasClaw => !self.character.is_bare,
             When::AirHigh(rows) => !self.is_in_air || up >= rows,
             When::AirNotX => !self.is_in_air || !is_x,
             When::OnceInAir => !self.is_in_air || !is_x && !self.has_teleported,
@@ -369,7 +372,6 @@ impl Player {
             When::OtherStance(_) => !matches!(self.action, Action::Attack { .. }),
             When::GettingUp => self.harm.just_up != 0,
             When::GettingUpIfX => !is_x || self.harm.just_up != 0,
-            When::WholeIfV => style != Style::V || self.meter >= WHOLE,
         };
         if !can {
             return None;

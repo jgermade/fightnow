@@ -33,7 +33,7 @@ pub fn page(set: &AlphaSet, who: &str) -> Result<String, String> {
         |(i, name): (usize, &&str)| name.eq_ignore_ascii_case(who) || i.to_string() == who;
     let index = NAMES.iter().enumerate().position(is_wanted);
     let index = index.ok_or_else(|| format!("{who} is none of these: {}", NAMES.join(", ")))?;
-    let character = Character { index: index as u8, style: Style::A };
+    let character = Character { index: index as u8, style: Style::A, is_bare: false };
     write_page(set, NAMES[index], character).map_err(|e| e.to_string())
 }
 
@@ -143,7 +143,7 @@ impl<'a> Seen<'a> {
             _ => Style::X,
         };
         Some(Self {
-            character: Character { index: memory[0x102], style },
+            character: Character { index: memory[0x102], style, is_bare: false },
             is_flipped: memory[0xB] & 1 != 0,
             // It shakes with the blows (`0x21BF0`).
             x: word(memory, 0x10).wrapping_add(word(memory, 0xD4)),
@@ -215,7 +215,7 @@ pub fn compare(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         let mut views = Vec::new();
         for player in 0..2 {
             let Some(seen) = Seen::read(moment, player) else { continue };
-            let Character { index, style } = seen.character;
+            let Character { index, style, .. } = seen.character;
             let context = |what: &str| {
                 let name = NAMES.get(usize::from(index)).unwrap_or(&"?");
                 format!("frame {number}, player {}, {name} ({style:?}): {what}", player + 1)
@@ -264,7 +264,7 @@ mod tests {
         moment[second + 0x132] = 0xFF;
         moment[second + 0x1D] = 0x14;
         let seen = Seen::read(&moment, 1).unwrap();
-        assert_eq!(seen.character, Character { index: 4, style: Style::X });
+        assert_eq!(seen.character, Character { index: 4, style: Style::X, is_bare: false });
         assert_eq!((seen.is_flipped, seen.x, seen.frame), (true, 9, 0x14_0000));
         assert!(Seen::read(&moment, 0).is_none());
     }

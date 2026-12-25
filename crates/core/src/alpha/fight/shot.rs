@@ -3,8 +3,8 @@
 mod kinds;
 
 pub(super) use kinds::{
-    FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GROWING, HEAD, INFERNO, PALM, REFLECT, SMALL_WAVE, SPARK,
-    SUPER_FLAME, TIGER,
+    BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GROWING, HEAD, INFERNO, PALM, REFLECT, SMALL_WAVE,
+    SPARK, STONE, SUPER_FLAME, TIGER, TORNADO,
 };
 
 use super::{
@@ -165,6 +165,7 @@ impl Shot {
             Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
             Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
             Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
+            Flight::End(part) if self.kind[0] == STONE => [4, 2 * (u8::from(part) + self.part), 0],
             Flight::End(part) => {
                 let is_left = self.kind[0] == FRUIT && self.part == kinds::LEFT_ALONE;
                 [4, 2 * u8::from(part) + 4 * u8::from(is_left), 0]
@@ -289,6 +290,9 @@ impl Shot {
             || self.sends_back(owner)
             || self.go_as_spark(program, owner)?
             || self.go_as_fire(program, owner)?
+            || self.go_as_stone(program)?
+            || self.go_as_tornado(program, owner)?
+            || self.go_as_ball(program, view, owner)?
         {
             return Ok(());
         }
@@ -548,7 +552,16 @@ impl Shots {
             let waits = shot.waits_to_go();
             shot.prepare(program, owner)?;
             shot.tell(owner);
-            if !is_frozen && !waits {
+            if !is_frozen && shot.is_struck(program, &players[1 - usize::from(shot.owner)])? {
+                shot.flight = Flight::End(false);
+                shot.animation.step_as_shot(program)?;
+                if !shot.is_near(view) {
+                    shot.flight = Flight::Gone;
+                }
+                continue;
+            }
+            let owner = &mut players[usize::from(shot.owner)];
+            if (!is_frozen || shot.always_goes_on(owner)) && !waits {
                 shot.step(program, view, owner)?;
                 shot.push(program, players)?;
             }

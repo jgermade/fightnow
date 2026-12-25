@@ -5,7 +5,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Motion, Style, Way},
-        fight::{Action, FLOOR, Player, Random, View},
+        fight::{Action, FLOOR, Player, Random, View, knife::Hand},
     },
     rom::Memory,
 };
@@ -44,6 +44,13 @@ pub(crate) const GLOVE: u8 = 0x1D;
 pub(crate) const HEAD: u8 = 5;
 /// What falls in the strongest move of *Blanka*. The second variant stays on the floor, and anybody can hit it.
 pub(crate) const FRUIT: u8 = 0x20;
+/// The stone that *Cody* throws. The other variant is his knife.
+pub(crate) const STONE: u8 = 0x21;
+pub(super) const KNIFE: [u8; 2] = [STONE, 6];
+/// His tornado, which stays where it is.
+pub(crate) const TORNADO: u8 = 0x24;
+/// That of the strongest move of *Juli*, which goes along the floor even while she stops everything.
+pub(crate) const BALL: u8 = 6;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
@@ -86,8 +93,11 @@ pub(super) fn frames(kind: u8) -> u32 {
         CHARLIE => 0x7_4E7C,
         CHUN_LI => 0x7_5208,
         HEAD => 0x7_53B0,
+        BALL => 0x7_56D2,
         FRUIT => 0x7_B562,
         AROUND => 0x7_91A2,
+        STONE => 0x7_B9A6,
+        TORNADO => 0x7_C0F0,
         SPARK => 0x7_60B2,
         REFLECT => 0x7_9350,
         TIGER => 0x7_6B94,
@@ -196,6 +206,13 @@ impl Shot {
                 self.boxes = 0x7_53B8;
                 self.show(program, 0)
             }
+            BALL => {
+                self.set_ball_boxes(program)?;
+                self.motion.x = self.ahead(speed(program, 0x7_5406, self.number / 2)?);
+                self.x += self.ahead(0x59) << 16;
+                self.y = FLOOR | self.y & 0xFFFF;
+                self.show(program, 5)
+            }
             INFERNO => {
                 self.boxes = 0x7_9F24;
                 self.show(program, 0x19 + self.number / 2)
@@ -220,6 +237,29 @@ impl Shot {
                 }
                 self.go_some_steps(owner);
                 self.show(program, self.number / 2)
+            }
+            STONE => {
+                const SPEEDS: u32 = 0x7_B7CC;
+                let index = self.number + self.kind[1];
+                let read = |one: u8| speed(program, SPEEDS + 8 * u32::from(index), one);
+                self.boxes = 0x7_B9AE;
+                // The longer he holds the button, the stronger it is.
+                self.damage = 0x15 - 2 * self.goes;
+                self.motion = Motion {
+                    x: self.ahead(read(0)?),
+                    more_x: self.ahead(read(1)?),
+                    y: read(2)?,
+                    more_y: read(3)?,
+                };
+                self.x += self.ahead(0x4D) << 16;
+                self.y += 0x5B << 16;
+                self.show(program, index / 2)
+            }
+            TORNADO => {
+                self.set_tornado_boxes(program)?;
+                self.x += self.ahead(0x3C) << 16;
+                self.goes = self.number / 2;
+                self.show(program, 6)
             }
             TIGER => {
                 const LOW: core::ops::RangeInclusive<u8> = 6..=0xA;
@@ -279,6 +319,16 @@ impl Shot {
             self.flight = Flight::End(false);
             self.y = FLOOR | self.y & 0xFFFF;
             self.show(program, 0x10)?;
+            return Ok(false);
+        }
+        if self.kind[0] == STONE {
+            self.x = self.x.wrapping_add(self.motion.x);
+            self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);
+            self.y = self.y.wrapping_add(self.motion.y);
+            self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+            if self.y >> 16 <= FLOOR >> 16 {
+                self.flight = Flight::End(false);
+            }
             return Ok(false);
         }
         if matches!(self.kind[0], CHUN_LI | SMALL_WAVE | GROWING) {
@@ -487,6 +537,13 @@ impl Shot {
         Ok(true)
     }
 
+    /// It ends also while nothing else moves.
+    pub(super) fn always_goes_on(&self, owner: &Player) -> bool {
+        let is_going = matches!(self.flight, Flight::Fly | Flight::End(_));
+        self.kind[0] == BALL && is_going && owner.doing.is_freezing
+            || matches!(self.kind[0], STONE | TORNADO) && matches!(self.flight, Flight::End(_))
+    }
+
     pub(super) fn is_gone(&self) -> bool {
         self.flight == Flight::Gone
             || matches!(self.kind[0], HEAD | PALM | GLOVE) && matches!(self.flight, Flight::End(_))
@@ -661,6 +718,10 @@ impl Shot {
                 _ => {}
             }
         }
+        if self.kind == KNIFE && self.flight == Flight::Gone {
+            owner.hand = Hand::Empty;
+            owner.knife_at = [self.x, self.y];
+        }
         if self.kind[0] == CHUN_LI && matches!(self.flight, Flight::End(true) | Flight::Gone) {
             owner.doing.is_threat = false;
         }
@@ -674,6 +735,7 @@ impl Shot {
             TIGER => self.set_tiger_boxes(program),
             SMALL_WAVE => self.set_small_boxes(program),
             GROWING => self.set_growing_boxes(program),
+            BALL => self.set_ball_boxes(program),
             _ => Ok(()),
         }
     }
@@ -686,6 +748,7 @@ impl Shot {
             (AKUMA, 8, number @ 0..=2) => Some(0x1A + number),
             (AKUMA, 8, number @ 3..=5) => Some(0x14 + number - 3),
             (AKUMA, 8, number @ 6..=8) => Some(0x1D + number - 6),
+            (STONE, 8, number) => Some((number + self.kind[1] / 2).min(3)),
             (GROWING, 8, number @ 0..=2) => Some(0xC + number),
             (SMALL_WAVE, 8, number) => Some([7, 8, 9, 0xA][usize::from(number).min(3)]),
             _ => None,
@@ -698,6 +761,7 @@ impl Shot {
             KEN | CHUN_LI => self.show(program, 3),
             AKUMA if matches!(self.kind[1], 2 | 8) => self.show(program, 0x10),
             AKUMA => self.show(program, 0xF),
+            TORNADO => self.show(program, 7),
             CHARLIE => self.show(program, 6),
             SPARK => self.show(program, 0xB),
             GROWING if self.kind[1] != 0 => self.show(program, 6 + self.animation.frame.mark),
@@ -918,6 +982,146 @@ impl Shot {
             _ => return Ok(()),
         };
         self.set_boxes_by_hits(program, list)
+    }
+
+    fn set_tornado_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            0 => 0x7_C132,
+            2 => 0x7_C216,
+            _ => 0x7_C346,
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    /// It ends when her move does, but goes on until it is not seen. Says whether that was all.
+    pub(super) fn go_as_ball(
+        &mut self,
+        program: &Memory,
+        view: &View,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        const STAYS: u8 = 0x80;
+        if self.kind[0] != BALL || !matches!(self.flight, Flight::Fly | Flight::End(_)) {
+            return Ok(false);
+        }
+        let is_there = matches!(owner.action, Action::Special { special, .. } if special.is_super);
+        match self.flight {
+            Flight::Fly if !is_there => {
+                self.flight = Flight::End(false);
+                self.is_ready = false;
+            }
+            Flight::End(false) => {
+                self.flight = Flight::End(true);
+                self.is_ready = false;
+            }
+            _ => {}
+        }
+        if self.animation.frame.mark & STAYS == 0 {
+            self.x = self.x.wrapping_add(self.motion.x);
+        }
+        self.animation.step_as_shot(program)?;
+        if !self.is_near(view) {
+            self.flight = Flight::Gone;
+        }
+        Ok(true)
+    }
+
+    fn set_ball_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            0 => 0x7_5714,
+            2 => 0x7_57F8,
+            _ => 0x7_5928,
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    /// The tornado stays until it has turned some times, or something hits him.
+    pub(super) fn go_as_tornado(
+        &mut self,
+        program: &Memory,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        const HIT: u8 = 2;
+        if self.kind[0] != TORNADO {
+            return Ok(false);
+        }
+        match &mut self.flight {
+            Flight::Fly => {
+                let has_turned = self.animation.is_over();
+                if has_turned {
+                    self.goes = self.goes.wrapping_sub(1);
+                }
+                if matches!(owner.action, Action::Hurt(_) | Action::Held { .. })
+                    || has_turned && self.goes > 0x7F
+                {
+                    self.is_ready = false;
+                    self.flight = Flight::End(false);
+                }
+            }
+            Flight::Hit(part) | Flight::Returned(_, part) => {
+                if core::mem::replace(part, true) {
+                    self.wait -= 1;
+                    if self.wait == 0 {
+                        self.is_ready = true;
+                        self.flight = Flight::Fly;
+                    }
+                    return Ok(true);
+                }
+                self.wait = HIT;
+                self.set_tornado_boxes(program)?;
+            }
+            _ => return Ok(false),
+        }
+        self.animation.step_as_shot(program)?;
+        Ok(true)
+    }
+
+    /// A stone goes up a bit when it ends, and the knife is on the floor again.
+    pub(super) fn go_as_stone(&mut self, program: &Memory) -> Result<bool, DataError> {
+        if self.kind[0] != STONE || !matches!(self.flight, Flight::End(_)) {
+            return Ok(false);
+        }
+        if self.kind == KNIFE {
+            self.flight = Flight::Gone;
+            return Ok(true);
+        }
+        let is_down = |shot: &Self| shot.y >> 16 < FLOOR >> 16;
+        if self.flight == Flight::End(false) {
+            self.flight = Flight::End(true);
+            self.part = 0;
+            self.is_ready = false;
+            self.motion = Motion { y: 7 << 16, more_y: -0x1_0000, ..Motion::default() };
+            return Ok(true);
+        }
+        self.y = self.y.wrapping_add(self.motion.y);
+        self.motion.y = self.motion.y.wrapping_add(self.motion.more_y);
+        if is_down(self) {
+            if self.part != 0 {
+                self.flight = Flight::Gone;
+                self.y &= !0xFFFF;
+            } else {
+                self.part = 1;
+                self.y = FLOOR;
+                self.motion = Motion { y: 2 << 16, more_y: -0x4000, ..Motion::default() };
+            }
+        }
+        self.animation.step_as_shot(program)?;
+        Ok(true)
+    }
+
+    /// The blow of a player touches this stone, which ends (`0x251A8`).
+    pub(super) fn is_struck(&self, program: &Memory, by: &Player) -> Result<bool, DataError> {
+        if self.kind[0] != STONE || self.flight != Flight::Fly {
+            return Ok(false);
+        }
+        let Some(mine) = self.strike(program)? else { return Ok(false) };
+        let Some(strike) = by.character.strike(program, &by.animation.frame)? else {
+            return Ok(false);
+        };
+        let [x, y] = self.center(&mine.area);
+        let [their_x, their_y] = by.center(&strike.area);
+        Ok(their_x.wrapping_sub(x).unsigned_abs() <= mine.area.width + strike.area.width
+            && their_y.wrapping_sub(y).unsigned_abs() <= mine.area.height + strike.area.height)
     }
 
     fn set_growing_boxes(&mut self, program: &Memory) -> Result<(), DataError> {

@@ -5,6 +5,7 @@
 use super::{
     FLOOR, Player,
     blows::{Blow, Buttons, Side},
+    knife::{CODY, Hand},
     player::{Action, Asked, Jump},
 };
 use crate::{
@@ -72,6 +73,8 @@ enum Course {
     Dhalsim,
     /// His weak punch with the stick back, which waits while the button is held.
     Hold,
+    /// *Cody* takes the knife from the floor.
+    TakeKnife,
     /// In the air.
     Air(Air),
 }
@@ -424,7 +427,7 @@ pub(super) fn choose(
     side: Side,
     distance: i16,
 ) -> Result<(Option<&'static Own>, u8), DataError> {
-    let Character { index, style } = character;
+    let Character { index, style, .. } = character;
     if index == dhalsim::INDEX {
         let (own, animation) = dhalsim::blow(program, style, blow, side, distance)?;
         return Ok((Some(own), animation));
@@ -473,7 +476,7 @@ pub(super) fn choose_in_air(
     side: Side,
     is_up: bool,
 ) -> Result<InAir, DataError> {
-    let Character { index, style } = player.character;
+    let Character { index, style, .. } = player.character;
     let is_to_a_side = player.way != Way::None;
     let is_x = style == Style::X;
     // Whether the stick is down.
@@ -523,6 +526,10 @@ pub(super) fn choose_in_air(
         // R. Mika
         (26, false, 2) if is_down && is_to_a_side => other(0x20),
         (26, true, 0) if is_down && is_to_a_side => other(0x21),
+        // Cody, with the knife
+        (27, false, strength) if player.hand == Hand::Holds => {
+            other(strength + of_side(0x29, 0x2C))
+        }
         _ => usual,
     })
 }
@@ -566,6 +573,11 @@ impl Own {
         self.part
     }
 
+    /// *Cody* slides, which takes random numbers some of the times.
+    pub(super) fn raises_dust(&self, part: u8) -> bool {
+        part == 8 && matches!(self.course, Course::Slide(Slide::Timed(..)))
+    }
+
     /// Whether they are crouched.
     pub(super) fn is_low(&self, blow: Blow, part: u8) -> bool {
         blow.is_low
@@ -577,7 +589,32 @@ impl Own {
     }
 }
 
+/// With its animation.
+pub(super) static TAKES_KNIFE: (Option<&Own>, u8) =
+    (Some(&own(&[CODY], ALL, "LP1", Ask::Any, 0, 4, Course::TakeKnife)), 0x22);
+
 impl Player {
+    /// *Cody* can hit as soon as he has the knife.
+    fn go_on_taking(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+    ) -> Result<(), DataError> {
+        const PUNCHES: u16 = 7;
+        if self.hand == Hand::Holds {
+            if self.pressed >> 8 & PUNCHES != 0 {
+                self.action = Action::start_attack(Blow { is_low: asked.down, ..blow });
+                return self.animation.step(program);
+            }
+            self.take_mark();
+        }
+        if self.animation.is_over() {
+            return self.start_standing(program);
+        }
+        self.animation.step(program)
+    }
+
     /// Starts one of these, before its animation.
     pub(super) fn start_own(&mut self, own: &Own) {
         self.motion = own.motion;
@@ -586,6 +623,7 @@ impl Player {
             Course::ByChange => self.harm.timer = u16::MAX,
             Course::Hold => self.harm.timer = 0x20,
             Course::TwoHits => self.harm.timer = 0,
+            Course::TakeKnife => self.is_attacking = false,
             Course::Leap(Leap::Hop | Leap::BackKick) => self.is_in_air = true,
             // The one that starts in the air.
             Course::Leap(Leap::Flip) if own.part == 6 => {
@@ -666,6 +704,7 @@ impl Player {
             Course::Usual => return self.go_on_as_usual(program, asked, blow),
             Course::Dhalsim => return self.go_on_as_dhalsim(program, asked, blow),
             Course::Hold => return self.go_on_holding(program, asked, blow, part),
+            Course::TakeKnife => return self.go_on_taking(program, asked, blow),
             Course::Slide(kind) => return self.go_on_sliding(program, asked, blow, part, kind),
             Course::Leap(kind) => return self.go_on_leaping(program, blow, part, kind),
             Course::Dive => return self.go_on_diving(program, part),
@@ -1357,7 +1396,8 @@ mod tests {
         let program = Memory::plain(alloc::vec![0; 0xE_0000]);
         let choose = |index, style, name: &str, is_forward| {
             let side = Side { is_forward, is_back: false };
-            choose(&program, Character { index, style }, button(name), side, 50).unwrap()
+            choose(&program, Character { index, style, is_bare: false }, button(name), side, 50)
+                .unwrap()
         };
         let (own, animation) = choose(0, Style::A, "SP2", true);
         assert_eq!((own.map(|one| one.part), animation), (Some(4), 0x1E));
@@ -1380,7 +1420,7 @@ mod tests {
         let program = Memory::plain(data);
         let choose = |style, name: &str, is_back, distance| {
             let side = Side { is_forward: false, is_back };
-            let character = Character { index: 15, style };
+            let character = Character { index: 15, style, is_bare: false };
             choose(&program, character, button(name), side, distance).unwrap()
         };
         assert_eq!(choose(Style::A, "SP2", false, 0), (Some(&dhalsim::USUAL), 1));
@@ -1399,7 +1439,7 @@ mod tests {
         data[0xD_CA73] = 0x40;
         data[0xD_CA72 + 0x41] = 0b100;
         let program = Memory::plain(data);
-        let character = Character { index: 0, style: Style::A };
+        let character = Character { index: 0, style: Style::A, is_bare: false };
         let link = |to: &str, is_forward, is_back| {
             let side = Side { is_forward, is_back };
             can_link(&program, character, button("SP1"), button(to), side).unwrap()

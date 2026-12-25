@@ -231,7 +231,7 @@ mod tests {
         let program = Memory::plain(alloc::vec![0; 0x7_0000]);
         let blow = Blow { is_low: false, is_kick: true, strength: 1 };
         let animation = |index, is_back, is_forward| {
-            let character = Character { index, style: Style::V };
+            let character = Character { index, style: Style::V, is_bare: false };
             blow.animation(&program, character, Side { is_forward, is_back }, 50).unwrap()
         };
         assert_eq!([animation(0, true, false), animation(0, false, false)], [8, 9]);

@@ -468,7 +468,7 @@ const MIKA: &[Look] = &[
 ];
 
 const CODY: &[Look] = &[
-    over(4, P236236, 0x18).not(X).or(V, 0x1E).when(When::WholeIfV).punch(),
+    over(4, P236236, 0x18).not(V).or(X, 0x1E).when(When::LaterIfX).punch(),
     over(5, K23623, 0x1A).only(A).kick(),
     look(1, P412, 0xA).not(X).when(When::Falling),
     look(3, P236, 0xE).few_shots().punch(),
@@ -480,7 +480,7 @@ const CODY: &[Look] = &[
 const VEGA: &[Look] = &[
     over(3, K1319, 0x12).not(V).kick(),
     over(5, K4646, 0x1A).only(A).kick(),
-    over(6, P4646, 0x1C).only(A).whole().when(When::Never),
+    over(6, P4646, 0x1C).only(A).whole().when(When::HasClaw),
     look(1, K28, 0x6).kick(),
     look(4, K16, 0x18).kick().only(V),
     look(0, P46, 0x4).punch(),
@@ -661,7 +661,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         (0, false) => id == 0xC,
         (1, false) => matches!(id, 0xC | 0xE | 0x14),
         (2, false) => matches!(id, 6 | 0x10 | 0x18 | 0x1A | 0x1C),
-        (2 | 27, true) => matches!(id, 0x16 | 0x1E),
+        (2, true) => matches!(id, 0x16 | 0x1E),
         (3, false) => id == 0xC,
         (8, false) => matches!(id, 4 | 0xC | 0x12),
         (21 | 29, false) => matches!(id, 0xC | 0x12),
@@ -680,8 +680,8 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         (25, false) => matches!(id, 0 | 2 | 0x12),
         (26, _) => !matches!(id, 6),
         (27, false) => matches!(id, 2 | 0x10),
-        (28, false) => matches!(id, 0xA | 0x16 | 0x1E),
-        (28, true) => matches!(id, 0x1A | 0x1C | 0x1E),
+        (28, false) => matches!(id, 6 | 0xA | 0x16 | 0x1E),
+        (28, true) => matches!(id, 0x12 | 0x1A | 0x1C | 0x1E),
         (30 | 31, true) => id == 0x1C,
         _ => false,
     };
@@ -696,7 +696,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
             30 | 31 => matches!(id, 0 | 0xE | 0x10 | 0x14 | 0x16 | 0x2A),
             _ => false,
         }
-        || is_super && matches!((who, id), (9, 0xC) | (11, 0x16));
+        || is_super && matches!((who, id), (9, 0xC) | (11, 0x16) | (27, 0x1E));
     let stays = match who {
         0 | 1 => id == 6,
         2 => {

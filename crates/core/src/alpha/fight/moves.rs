@@ -8,10 +8,13 @@ mod blanka;
 mod cammy;
 mod charlie;
 mod chun_li;
+mod cody;
 mod dan;
 mod dhalsim;
 mod guy;
 mod honda;
+mod juni;
+mod karin;
 mod ken;
 mod mika;
 mod rose;
@@ -19,6 +22,7 @@ mod ryu;
 mod sagat;
 mod sakura;
 mod sodom;
+mod vega;
 mod zangief;
 
 use super::{
@@ -114,6 +118,10 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         24 => honda::script(special.id),
         25 => blanka::script(special.id),
         26 => mika::script(special.id),
+        27 => cody::script(special.id),
+        30 | 31 => juni::script(special.id),
+        29 => karin::script(special.id),
+        28 => vega::script(special.id),
         _ => None,
     }
 }

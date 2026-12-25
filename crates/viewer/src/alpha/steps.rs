@@ -6,8 +6,8 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Frame, Style},
         fight::{
-            Action, Buttons, Controls, Edge, Fight, Player, Progress, Random, Special, Stick, View,
-            Waits,
+            Action, Buttons, Controls, Edge, Fight, Hand, Knife, Player, Progress, Random, Special,
+            Stick, View, Waits, Worn,
         },
     },
     rom::Memory,
@@ -81,7 +81,7 @@ impl Seen<'_> {
             1 => Style::V,
             _ => Style::X,
         };
-        Character { index: self.byte(player + 0x102), style }
+        Character { index: self.byte(player + 0x102), style, is_bare: self.lacks(player, 0x6A) }
     }
 
     /// Whether a player stands, or is about to, and nothing is left of what they did before.
@@ -105,6 +105,23 @@ impl Seen<'_> {
             }
             _ if (self.word(player + 0x50) as i16) < 0 => Some(LOST),
             _ => None,
+        }
+    }
+
+    /// Whether *Vega* has lost his claw or his mask.
+    fn lacks(self, player: usize, piece: usize) -> bool {
+        const VEGA: u8 = 28;
+        self.byte(player + 0x102) == VEGA && self.byte(player + piece) == 0
+    }
+
+    /// What *Cody* has in his hand.
+    fn hand(self, player: usize) -> Hand {
+        const CODY: u8 = 27;
+        match self.byte(player + 0x1E4) {
+            _ if self.byte(player + 0x102) != CODY => Hand::Empty,
+            0 => Hand::Empty,
+            1 => Hand::Throws,
+            _ => Hand::Holds,
         }
     }
 
@@ -284,6 +301,24 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
             }
         }
     }
+    for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+        let worn = [!player.character.is_bare, player.has_mask];
+        let theirs_worn = [0x6A, 0x6B].map(|piece| !seen.lacks(at, piece));
+        if worn != theirs_worn {
+            found.push(format!(
+                "player {} claw and mask: {worn:?}, and {theirs_worn:?} in MAME",
+                index + 1
+            ));
+        }
+        let theirs = seen.hand(at);
+        if fight.knife.is_some() && player.hand != theirs {
+            found.push(format!(
+                "player {} hand: {:?}, and {theirs:?} in MAME",
+                index + 1,
+                player.hand
+            ));
+        }
+    }
     let ours: Vec<_> = fight
         .shots
         .iter()
@@ -318,8 +353,11 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     found
 }
 
+/// What the comparison cannot read, so it goes on as it was.
+type Things = (Option<Knife>, [Option<Worn>; 2]);
+
 /// A fight as it is when both players stand still.
-fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
+fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight, DataError> {
     let mut fight = Fight::new(program, PLAYERS.map(|at| seen.character(at)))?;
     for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
         let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
@@ -348,10 +386,25 @@ fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
             safe_from_holds: seen.byte(at + 0x23F),
             jabs: seen.byte(at + 0x2AC),
             charge: seen.byte(at + 0x1E0),
-            counts: [0x1FD, 0x1FE, 0x1FF].map(|one| seen.byte(at + one)),
+            counts: {
+                const KARIN: u8 = 29;
+                let first = if seen.byte(at + 0x102) == KARIN { 0x1FB } else { 0x1FD };
+                [first, 0x1FE, 0x1FF].map(|one| seen.byte(at + one))
+            },
             taunts: seen.byte(at + 0xBC),
             stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
         });
+    }
+    let hands = PLAYERS.map(|at| seen.hand(at));
+    for (player, hand) in fight.players.iter_mut().zip(hands) {
+        player.hand = hand;
+    }
+    let (knife, worn) = before.unwrap_or_default();
+    if let Some(now) = &mut fight.knife {
+        now.resume(knife, hands);
+    }
+    if before.is_some() {
+        fight.worn = worn;
     }
     let (places, rests) = seen.free_shots();
     fight.shots.resume(places, rests);
@@ -370,11 +423,12 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut records = dump.chunks_exact(RECORD).map(Seen);
     let error = |e: fightnow_core::DataError| e.to_string();
     let Some(mut before) = records.next() else { return Err("it is empty".into()) };
-    let mut fight = Some(resume(program, before).map_err(error)?);
+    let mut fight = Some(resume(program, before, None).map_err(error)?);
     if !PLAYERS.iter().all(|at| before.is_still(*at)) {
         return Ok("OK: 0 steps, as they are not in their places yet".into());
     }
     let mut steps = 0;
+    let mut things: Option<Things> = None;
     let mut missed = [0; 2];
     let mut taken = 0;
     for (record, after) in records.enumerate() {
@@ -387,12 +441,22 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                     others(taken)
                 ));
             }
+            if let Some((_, worn)) = &mut things {
+                for (worn, at) in worn.iter_mut().zip(PLAYERS) {
+                    if let ([2, 0, 0], Some(worn)) =
+                        ([5, 6, 7].map(|one| after.byte(at + one)), worn)
+                    {
+                        worn.count_hit();
+                    }
+                }
+            }
             if PLAYERS.iter().all(|at| after.is_still(*at)) && after.are_places_free() {
-                fight = Some(resume(program, after).map_err(error)?);
+                fight = Some(resume(program, after, things).map_err(error)?);
             }
             before = after;
             continue;
         };
+        things = Some((now.knife, now.worn));
         now.random = Random(before.word(RANDOM));
         now.view.pictures = before.byte(PICTURES);
         now.view.all_pictures = before.byte(ALL_PICTURES);

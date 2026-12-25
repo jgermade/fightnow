@@ -327,6 +327,7 @@ impl Player {
         asked: Asked<'_>,
         random: &mut Random,
     ) -> Result<(), DataError> {
+        self.is_struck = true;
         self.is_attacking = false;
         self.doing = Doing {
             is_threat: false,

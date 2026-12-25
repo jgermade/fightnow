@@ -7,6 +7,7 @@ mod blows;
 mod hits;
 mod hold;
 mod hurt;
+mod knife;
 mod looks;
 mod motion;
 mod moves;
@@ -16,16 +17,19 @@ mod script;
 mod shot;
 mod special;
 mod view;
+mod worn;
 
 pub use blows::{Blow, Buttons};
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
 pub use hold::From;
 pub use hurt::{End, Harm, Hurt, Roll};
+pub use knife::{Hand, Knife};
 pub use motion::Progress;
 pub use own::Own;
 pub use player::{Action, Animation, Controls, Jump, Player, Waits};
 pub use special::Special;
 pub use view::View;
+pub use worn::{Loose, Worn};
 
 use super::character::Character;
 use crate::{DataError, rom::Memory};
@@ -63,6 +67,10 @@ pub struct Fight {
     pub random: Random,
     /// What they have thrown.
     pub shots: Shots,
+    /// What *Cody* can take from the floor.
+    pub knife: Option<Knife>,
+    /// The claw and the mask of each player who is *Vega*.
+    pub worn: [Option<Worn>; 2],
     /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
     /// stage that are not done here. It is for comparisons.
     pub others_take: u8,
@@ -72,11 +80,14 @@ impl Fight {
     /// Two characters that are ready.
     pub fn new(program: &Memory, characters: [Character; 2]) -> Result<Self, DataError> {
         let [first, second] = characters;
+        let players = [
+            Player::new(program, first, MIDDLE - START, true)?,
+            Player::new(program, second, MIDDLE + START, false)?,
+        ];
         Ok(Self {
-            players: [
-                Player::new(program, first, MIDDLE - START, true)?,
-                Player::new(program, second, MIDDLE + START, false)?,
-            ],
+            knife: Knife::new(&players),
+            worn: [Worn::new(&players[0]), Worn::new(&players[1])],
+            players,
             view: View::default(),
             random: Random::default(),
             shots: Shots::default(),
@@ -117,6 +128,18 @@ impl Fight {
         self.view.follow(&self.players);
         let is_frozen = self.players.iter().any(|one| one.doing.is_freezing);
         self.shots.step(program, &mut self.players, &self.view, &mut self.random, is_frozen)?;
+        if let Some(knife) = &mut self.knife
+            && !is_frozen
+        {
+            knife.step(program, &mut self.players, &self.view)?;
+        }
+        for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
+            if let Some(worn) = worn
+                && !is_frozen
+            {
+                worn.step(program, player, &self.view, &mut self.random)?;
+            }
+        }
         let [first, second] = &mut self.players;
         moves::move_rope(first, second, &self.view);
         moves::move_rope(second, first, &self.view);
@@ -349,7 +372,7 @@ mod tests {
     }
 
     pub(super) fn start(program: &Memory) -> Fight {
-        Fight::new(program, [Character { index: 0, style: Style::A }; 2]).unwrap()
+        Fight::new(program, [Character { index: 0, style: Style::A, is_bare: false }; 2]).unwrap()
     }
 
     const RIGHT: Stick = Stick { right: true, left: false, down: false, up: false };
@@ -769,17 +792,23 @@ mod tests {
         const HONDA: u8 = 24;
         const BLANKA: u8 = 25;
         const MIKA: u8 = 26;
+        const CODY: u8 = 27;
+        const VEGA: u8 = 28;
+        const KARIN: u8 = 29;
+        const JUNI: u8 = 30;
+        const JULI: u8 = 31;
+        const OWN: [u8; 8] = [HONDA, BLANKA, MIKA, CODY, VEGA, KARIN, JUNI, JULI];
         let memory = program();
         let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
         for table in [0xD_D412, 0xD_D092, 0xD_D012] {
-            for index in [HONDA, BLANKA, MIKA] {
+            for index in OWN {
                 data.copy_within(table..table + 4, table + 4 * usize::from(index));
             }
         }
         let program = Memory::plain(data);
         let mut ended = 0;
-        for index in [0, 1, 2, 3, HONDA, BLANKA, MIKA] {
-            for id in (0..0x22).step_by(2) {
+        for index in [0, 1, 2, 3].into_iter().chain(OWN) {
+            for id in (0..0x2C).step_by(2) {
                 let special = Special { id, is_super: false };
                 let mut fight = start(&program);
                 fight.players[0].character.index = index;
