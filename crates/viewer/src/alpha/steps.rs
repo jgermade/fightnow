@@ -141,8 +141,7 @@ impl Seen<'_> {
             let word = |one: usize| {
                 i32::from(self.0[at + 2 * one]) << 8 | i32::from(self.0[at + 2 * one + 1])
             };
-            // The things that come with style V active are not projectiles.
-            if word(0) >> 8 == 0 || word(1) >> 8 == 0x22 {
+            if word(0) >> 8 == 0 {
                 continue;
             }
             all.push([
@@ -346,6 +345,21 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
         // The number of this one is whatever its owner did last, and nothing looks at it. Its column starts with the
         // fraction of something else that was there before, which the dumps do not have.
         const BOMB: i32 = 0x1F00;
+        /// The shadow of a player with style V active has nothing else than its place and its frame. One that waits to
+        /// start does not have them yet.
+        const SHADOW: i32 = 0x2200;
+        const STATE: usize = 3;
+        const FRAME: usize = 7;
+        const DAMAGE: usize = 11;
+        if let Some(same) = ours.iter().find(|one| one[0] == shot[0]) {
+            let is_shadow = shot[KIND] == SHADOW;
+            if is_shadow {
+                shot[FRAME + 1..].copy_from_slice(&same[FRAME + 1..]);
+            } else if shot[STATE] == 0 && same[STATE] == 0 {
+                shot[FRAME..=FRAME + 1].copy_from_slice(&same[FRAME..=FRAME + 1]);
+                shot[DAMAGE] = same[DAMAGE];
+            }
+        }
         const KIND: usize = 2;
         const COLUMN: usize = 5;
         const NUMBER: usize = 10;

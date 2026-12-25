@@ -11,7 +11,7 @@ use super::{
         Place::{self, ByMark, ByStride, Held, Holder, Nothing, SameFrame, Still},
         Script,
     },
-    From,
+    From, Player,
 };
 
 /// How much is added to their speed up in each step.
@@ -634,8 +634,8 @@ const DHALSIM: [Script; 3] = [
         start!(1, 0),
         dhalsim_holds!([Turn, Show(4)]),
         MISSED,
-        &[Next, Resist(0xB4), Squeeze(2, 3), Throw(1), Next, Show(5)],
-        &[Squeeze(2, 3), Throw(1), Next, Show(5)],
+        &[Next, Resist(0xB4), Squeeze(2, 3), Throw(1), Call(Player::let_recover), Next, Show(5)],
+        &[Squeeze(2, 3), Throw(1), Call(Player::let_recover), Next, Show(5)],
         &[Step, When(NoMark, &[]), Next, JumpIfAlive],
         MISSED,
     ],
@@ -941,7 +941,7 @@ macro_rules! honda {
             MISSED,
             marked!(Next, Throw(0x4C)),
             &[Step, When(Over, &[Stand]), Also(Mark(2), &[ClearMark, Turn])],
-            &[Squeeze(0x59, 0x5E), Next, Throw(0x4D), GoThrough, Show(2)],
+            &[Squeeze(0x59, 0x5E), Next, Throw(0x4D), Call(Player::let_recover), GoThrough, Show(2)],
             MISSED,
         ]
     };

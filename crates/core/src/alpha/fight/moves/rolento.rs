@@ -499,7 +499,8 @@ fn look_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     }
     let input = player.input();
     let style = player.character.style;
-    let mut eye = Eye { program: scene.program, random: scene.random, input, style };
+    let has_shadows = player.shadows.is_some();
+    let mut eye = Eye { program: scene.program, random: scene.random, input, style, has_shadows };
     let motion = &mut player.motions[AGAIN];
     motion.by_look();
     if motion.look(P236, &mut eye)? && input.moved() >> 8 & PUNCHES != 0 {

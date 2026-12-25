@@ -202,6 +202,7 @@ pub(super) mod animations {
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
 const GUY: u8 = 7;
+const BIRDIE: u8 = 8;
 const MIKA: u8 = 26;
 /// He has a number for each of his two ways to fight.
 const GEN: [u8; 2] = [17, 19];
@@ -299,11 +300,47 @@ pub(super) struct Doing {
     pub(super) rope: Option<super::moves::Rope>,
 }
 
+/// How long style V is still active, so that their shadow does what they do, some steps after them (from `$B9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shadows {
+    /// What is left of the meter for it, and the steps until it is less.
+    pub(super) left: u8,
+    every: u8,
+    /// How many steps there are in all.
+    pub(super) steps: u16,
+}
+
+impl Shadows {
+    const EVERY: u8 = 3;
+    /// With all of the meter it lasts less than it says.
+    const MOST: u8 = 0x90;
+    const LONGEST: (u8, u16) = (0x9A, 0x1CE);
+
+    pub(super) fn new(meter: u8) -> Self {
+        let (left, steps) = if meter == Self::MOST {
+            Self::LONGEST
+        } else {
+            (meter, u16::from(meter) * u16::from(Self::EVERY))
+        };
+        Self { left, every: Self::EVERY, steps }
+    }
+
+    /// Goes on for a step. Says what is left, if there is something.
+    fn step(self) -> Option<Self> {
+        let Self { left, every, steps } = self;
+        let steps = steps.wrapping_sub(1);
+        if every > 1 {
+            return Some(Self { left, every: every - 1, steps });
+        }
+        (left > 1).then_some(Self { left: left - 1, every: Self::EVERY, steps })
+    }
+}
+
 impl Doing {
     /// What another move does not forget. It lasts until they stand or crouch again.
     pub(super) fn kept(self) -> Self {
-        let Self { misses, hits_all, is_bouncing, .. } = self;
-        Self { misses, hits_all, is_bouncing, ..Self::default() }
+        let Self { misses, hits_all, is_bouncing, is_threat, .. } = self;
+        Self { misses, hits_all, is_bouncing, is_threat, ..Self::default() }
     }
 }
 
@@ -392,6 +429,12 @@ pub struct Player {
     pub edge: Option<Edge>,
     /// See [`Character::half_width`].
     pub half_width: i16,
+    /// Style V is active.
+    pub(super) shadows: Option<Shadows>,
+    /// How many steps after them the shadow goes (`$2A6`).
+    pub(super) shadow_wait: u8,
+    /// Style V of the other one is active.
+    pub(super) faces_shadows: bool,
     /// They have started a blow that can still hit (`$A9`).
     pub is_attacking: bool,
     /// How far the other one is, from their middle to where the other one starts (`$21C`).
@@ -558,6 +601,9 @@ impl Default for Player {
             hold: Hold::default(),
             doing: Doing::default(),
             curse: None,
+            shadows: None,
+            shadow_wait: 0,
+            faces_shadows: false,
             side: 0,
             has_come_near: false,
             goes_through: false,
@@ -707,12 +753,13 @@ impl Player {
         self.edge_before = self.edge;
         self.was_in_air = self.is_in_air;
         [self.has_reset, self.has_landed] = [false; 2];
+        self.faces_shadows = other.shadows.is_some();
         self.look_for_specials(program, other, random)?;
         if self.asks_to_roll(program, random)? {
             self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
         }
         self.suffer_curse(other);
-        self.pass_time(program)?;
+        self.pass_time(program, other.is_beaten())?;
         match self.action {
             Action::Throw { .. } => {
                 // The other one is going to change.
@@ -843,8 +890,12 @@ impl Player {
     }
 
     /// What goes on whatever they do (`0x27CDA`).
-    fn pass_time(&mut self, program: &Memory) -> Result<(), DataError> {
+    fn pass_time(&mut self, program: &Memory, has_won: bool) -> Result<(), DataError> {
         self.harm.safe = self.harm.safe.saturating_sub(1);
+        if let Some(shadows) = self.shadows.filter(|_| !has_won) {
+            self.shadows = shadows.step();
+            self.meter = self.meter.min(self.shadows.map_or(0, |shadows| shadows.left));
+        }
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);
         self.harm.just_up = self.harm.just_up.saturating_sub(1);
         if self.stop == 0 && self.guard.broken != 0 {
@@ -899,7 +950,7 @@ impl Player {
         self.is_low = false;
         self.looks_right = self.wants_right;
         self.is_in_air = false;
-        self.is_attacking = false;
+        self.is_attacking &= self.shadows.is_some();
         self.y = FLOOR;
         self.start(program, Action::Start, animations::STAND)
     }
@@ -910,7 +961,7 @@ impl Player {
         self.is_low = true;
         self.looks_right = self.wants_right;
         self.is_in_air = false;
-        self.is_attacking = false;
+        self.is_attacking &= self.shadows.is_some();
         self.y = FLOOR;
         self.start(program, Action::Crouch, animations::CROUCH)
     }
@@ -1121,6 +1172,10 @@ impl Player {
                 if self.fall() {
                     return self.land_waiting(program, asked);
                 }
+                if jump == Jump::Attack && self.animation.is_over() && self.shadows.is_some() {
+                    self.action = Action::Jump(Jump::Air);
+                    self.is_attacking = false;
+                }
                 if jump == Jump::Guard {
                     if let Some(blow) = asked.blow() {
                         return self.start_attack_in_air(program, asked, blow);
@@ -1163,7 +1218,6 @@ impl Player {
         self.goes_through = false;
         self.harm.is_thrown = false;
         self.is_attacking = false;
-        self.doing.is_threat = false;
         [self.doing.hits_all, self.doing.is_bouncing] = [false; 2];
     }
 
@@ -1203,7 +1257,11 @@ impl Player {
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
         self.change_stance();
+        // What comes with style V active does not see that they are not attacking any more.
+        let was_attacking = self.is_attacking;
         self.land();
+        self.is_attacking = was_attacking && self.shadows.is_some();
+        self.doing.is_threat &= self.faces_shadows;
         self.has_landed = true;
         self.looks_right = self.wants_right;
         if let Some(blow) = asked.blow() {
@@ -1273,6 +1331,7 @@ impl Player {
         self.has_hit = false;
         self.is_low = false;
         self.doing.weakness = 0;
+        self.doing.is_free = self.shadows.is_some();
         self.last_strength = blow.strength;
         self.last_is_kick = blow.is_kick;
         let side = Side { is_forward: asked.forward, is_back: asked.back };
@@ -1355,6 +1414,7 @@ impl Player {
             return Ok(());
         }
         self.doing.weakness = 0;
+        self.doing.is_free = self.shadows.is_some();
         self.last_strength = blow.strength;
         self.last_is_kick = blow.is_kick;
         self.is_attacking = true;
@@ -1442,14 +1502,17 @@ impl Player {
     fn link(&mut self, program: &Memory, asked: Asked<'_>, blow: Blow) -> Result<(), DataError> {
         const GUY_STEP: i16 = 0x18;
         let is_gen = GEN.contains(&self.character.index) && self.character.style == Style::X;
-        if is_gen || !self.has_hit || self.links == 0 {
+        // When *Birdie* can follow the strongest ones, it is not with style V active.
+        let is_other_way =
+            self.character.index == BIRDIE && blow.strength == 4 && self.doing.is_free;
+        if is_gen || !self.has_hit || is_other_way || self.links == 0 && !self.doing.is_free {
             return Ok(());
         }
         let Some(to) = asked.blow() else { return Ok(()) };
         let side = Side { is_forward: asked.forward, is_back: asked.back };
-        if own::can_link(program, self.character, blow, to, side)? {
+        if self.doing.is_free || own::can_link(program, self.character, blow, to, side)? {
             self.action = Action::start_attack(to);
-            if self.character.index == GUY {
+            if self.character.index == GUY && self.shadows.is_none() {
                 self.go_on(GUY_STEP);
             }
         }
@@ -1468,8 +1531,13 @@ impl Player {
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
         let Threat { is_away, feared, other } = asked.threat;
-        if !is_away || (self.is_in_air && self.character.style == Style::X) {
+        // With style V active they never guard, and the other one does it as soon as they can.
+        if !is_away || self.is_in_air && self.character.style == Style::X || self.shadows.is_some()
+        {
             return Ok(false);
+        }
+        if other.shadows.is_some() {
+            return Ok(true);
         }
         if feared.are_near(self.column()) || other.doing.is_threat {
             return Ok(true);

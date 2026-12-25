@@ -734,9 +734,29 @@ pub(super) fn forgets(who: u8, id: u8, is_super: bool) -> &'static [u8] {
         (3, true) if id == 6 => &[1, 2, 4],
         (4, false) if id == 0xA => &[6],
         (4, true) if id == 0xE => &[6],
-        (10, _) => &[0, 1, 2, 5, 6, 7, 8],
+        (10, _) if !(is_super && id == shadows(who)) => &[0, 1, 2, 5, 6, 7, 8],
         (29, _) if matches!(id, 2 | 0x14) => &[0, 1, 3, 4, 5, 7],
         _ => &[],
+    }
+}
+
+/// The motions that they start again when their style V does, one bit each.
+pub(super) fn forgets_with_shadows(who: u8) -> u16 {
+    match who {
+        1 | 6 => 0b1011_1111,
+        2 | 8 => 0xFFF,
+        4 => 0b1_1111_1011,
+        5 | 9 | 11 => 0x7F,
+        10 | 12 | 14 | 21 | 22 => 0x1FF,
+        13 => 7,
+        15 | 17 | 19 => 0xFF,
+        24 => 1,
+        25 => 0b101_1111,
+        26 | 29 => 0,
+        27 => 0x3F,
+        28 => 3,
+        30 | 31 => 0x7FFF,
+        _ => 0x1F,
     }
 }
 

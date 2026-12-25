@@ -5,7 +5,7 @@ use super::{
     looks::{Answer, Else, Look, Place, Shots, Strength, looks},
     motion::{Eye, Input, Motion, Progress},
     moves,
-    player::{Action, Player},
+    player::{Action, Doing, Player},
     script::Scene,
 };
 use crate::{
@@ -67,7 +67,7 @@ const LEVEL: u8 = 0x30;
 /// With style V, half of it.
 const HALF: u8 = 0x48;
 /// With style X, all of it.
-const WHOLE: u8 = 0x90;
+pub(super) const WHOLE: u8 = 0x90;
 
 /// How many motions can be in progress.
 pub(super) const SLOTS: usize = 15;
@@ -121,10 +121,10 @@ impl Player {
         let input = self.input();
         let style = self.character.style;
         if style == Style::V && self.asks_for_shadows(input) && self.can_start_shadows() {
-            self.start_special(super::looks::shadows(self.character.index), 0, true);
+            self.start_shadows(input);
             return Ok(());
         }
-        let mut eye = Eye { program, random, input, style };
+        let mut eye = Eye { program, random, input, style, has_shadows: self.shadows.is_some() };
         let mut left = 0;
         let answer_at = super::looks::answer_place(self.character.index);
         for (index, one) in looks(self.character.index).iter().enumerate() {
@@ -194,8 +194,10 @@ impl Player {
         {
             return Ok(());
         }
-        if input.pressed & TAUNT != 0 && (self.taunts != 0 || self.character.index == DAN) {
-            // *Dan* can do it as much as he wants. Some can while they go up too.
+        if input.pressed & TAUNT != 0
+            && (self.taunts != 0 || self.character.index == DAN || self.shadows.is_some())
+        {
+            // *Dan* can do it as much as he wants, and the others with style V active. Some can while they go up too.
             let in_air = match self.character.index {
                 DAN => Some(0x12),
                 DHALSIM => Some(0x16),
@@ -213,6 +215,17 @@ impl Player {
             }
         }
         Ok(())
+    }
+
+    /// Style V starts, and their shadow will go after them. The weaker the buttons, the nearer (`0x2F980`).
+    fn start_shadows(&mut self, input: Input) {
+        self.start_special(super::looks::shadows(self.character.index), 0, true);
+        self.shadow_wait = match weakest(input.moved() >> 8) {
+            0 => 0xF,
+            2 => 0x30,
+            _ => 0x51,
+        };
+        self.harm.is_out = true;
     }
 
     /// To where *Rolento* jumps with his staff (`0x4F9FC`, `0x4FA6C` and `0x4FAD4`). Only one of the ways needs the
@@ -272,7 +285,7 @@ impl Player {
         }
         self.harm.is_out = false;
         self.is_attacking = start.attacks.unwrap_or(self.is_attacking);
-        self.doing = self.doing.kept();
+        self.doing = Doing { is_free: self.shadows.is_some(), ..self.doing.kept() };
         self.is_low = false;
         self.action = Action::Special { special: Special { id, is_super }, part };
     }
@@ -310,13 +323,14 @@ impl Player {
 
     fn can_start_shadows(&self) -> bool {
         // They cannot stop a blow.
-        !matches!(self.action, Action::Attack { .. })
+        self.shadows.is_none()
+            && !matches!(self.action, Action::Attack { .. })
             && (self.is_in_air && self.can_start_in_air() || self.can_start(true, false))
     }
 
     /// Whether a special move can start on the floor (`0x2ED00` and `0x2ECD8`).
     fn can_start(&self, is_super: bool, is_demon: bool) -> bool {
-        if is_super && !is_demon && !self.has_level() {
+        if is_super && (self.shadows.is_some() || !is_demon && !self.has_level()) {
             return false;
         }
         if self.action == Action::Hurt(Hurt::Recover) {
@@ -327,7 +341,13 @@ impl Player {
         }
         match self.action {
             Action::Attack { .. } => {
-                is_demon || self.stops_for[0] != 0 || is_super && self.stops_for[1] != 0
+                is_demon
+                    || self.doing.is_free
+                    || self.stops_for[0] != 0
+                    || is_super && self.stops_for[1] != 0
+            }
+            Action::Special { special, .. } if self.shadows.is_some() => {
+                !special.is_super && !self.doing.is_bound
             }
             Action::Special { .. }
             | Action::Hurt(_)
@@ -339,7 +359,14 @@ impl Player {
 
     /// The same, in the air (`0x2ED28`).
     fn can_start_in_air(&self) -> bool {
-        !self.stun.is_dizzy && matches!(self.action, Action::Jump(jump) if jump != Jump::Attack)
+        !self.stun.is_dizzy
+            && match self.action {
+                Action::Jump(jump) => jump != Jump::Attack,
+                Action::Special { special, .. } => {
+                    self.shadows.is_some() && !special.is_super && !self.doing.is_bound
+                }
+                _ => false,
+            }
     }
 
     /// Whether they have what the style needs from the meter.
@@ -360,9 +387,17 @@ impl Player {
         }
         let other = one.other.filter(|(with, _)| *with == style).map(|(_, id)| id);
         let mut id = other.unwrap_or(one.id);
+        let is_active = self.shadows.is_some();
+        let most = match one.shots {
+            Shots::Few if is_active => 2,
+            Shots::None if is_active => u8::MAX,
+            Shots::Few | Shots::None if other.is_none() => 1,
+            Shots::Few | Shots::None | Shots::Any => u8::MAX,
+        };
         if one.is_whole && self.meter < WHOLE
-            || one.is_alone && self.stops_for[0] != 0
-            || one.shots != Shots::Any && self.shots != 0 && other.is_none()
+            || one.is_super && is_active
+            || one.is_alone && self.stops_for[0] != 0 && !is_active
+            || self.shots >= most
         {
             return None;
         }
@@ -379,7 +414,9 @@ impl Player {
         let is_x = style == Style::X;
         let can = match one.when {
             When::Always | When::LaterIfX | When::Demon | When::OrKick(_) => true,
-            When::OrBack(_) => input.held_by_look & BACK == 0 || self.stops_for[0] == 0,
+            When::OrBack(_) => {
+                input.held_by_look & BACK == 0 || self.stops_for[0] == 0 || is_active
+            }
             When::Never | When::Falling => false,
             When::HasClaw => !self.character.is_bare,
             When::AirHigh(rows) => !self.is_in_air || up >= rows,

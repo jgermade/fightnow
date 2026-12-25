@@ -324,6 +324,9 @@ pub(super) enum If {
     IsLeft,
     /// They go up, and not to the sides.
     RisesStraight,
+    /// Style V was active when this started.
+    IsFreely,
+    IsOnFloor,
     /// They came forward, with the stick.
     GoesForward,
     /// Something that only one move looks at.
@@ -634,8 +637,8 @@ impl Player {
                     && !scene.other.is_beaten()
                     && self.pressed >> 8 & 0x77 != 0
                 {
+                    // What comes after this goes on with the blow.
                     self.start_blow_now(program, scene.asked)?;
-                    return Ok(true);
                 }
             }
             Do::Cast(cast) => scene.shots.add(self, cast),
@@ -767,6 +770,8 @@ impl Player {
                 self.move_straight();
                 self.motion.y >= 0
             }
+            If::IsFreely => self.doing.is_free,
+            If::IsOnFloor => !self.is_in_air,
             If::Is(is) => is(self, scene),
             If::Falling => self.motion.y < 0,
             If::HasFallenDown => self.motion.y < 0 && self.row() <= FLOOR_ROW,

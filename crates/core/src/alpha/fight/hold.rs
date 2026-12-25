@@ -65,6 +65,9 @@ pub(super) struct Hold {
     pub(super) secret: [u8; 2],
 }
 
+const DHALSIM: u8 = 15;
+const HONDA: u8 = 24;
+
 /// Where the other one has to be, to hold them.
 #[allow(dead_code, reason = "for the characters that are left")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,9 +148,6 @@ impl Player {
         index: u8,
         reach: Reach,
     ) -> Result<bool, DataError> {
-        /// Those of the style X are easier to hold, but only for who looks right. For who looks left, all are harder.
-        const EASIER: u16 = 4;
-        const HARDER: u16 = 2;
         let (program, other) = (scene.program, &mut *scene.other);
         let is_flying = other.is_in_air || other.harm.is_thrown;
         let is_there = match reach {
@@ -158,6 +158,29 @@ impl Player {
             Reach::Unguarded => !other.is_in_air && other.animation.frame.guard == 0,
         };
         let is_usual = reach == Reach::Floor;
+        // A special move that started with style V active can hold them almost always.
+        let is_free = self.doing.is_free
+            && matches!(
+                reach,
+                Reach::Floor | Reach::NotInAir | Reach::NotLow | Reach::Anywhere | Reach::Air
+            )
+            && (is_usual || other.guard.broken == 0);
+        if is_free {
+            let is_special =
+                matches!(self.action, Action::Special { special, .. } if !special.is_super);
+            if !is_special
+                || self.shadows.is_none()
+                || !is_there
+                || is_flying
+                || other.is_beaten()
+                || other.harm.safe != 0
+                || other.hold.link != Link::None
+                || other.boxes(program)?.weak == [None; 3]
+            {
+                return Ok(false);
+            }
+            return self.grab_body(program, index, other);
+        }
         let is_sure = matches!(
             reach,
             Reach::Unguarded | Reach::SurelyInAir | Reach::EverInAir | Reach::Surely
@@ -181,6 +204,19 @@ impl Player {
         if !can || !is_usual && !is_sure && (other.harm.is_out || other.stun.is_dizzy) {
             return Ok(false);
         }
+        self.grab_body(program, index, other)
+    }
+
+    /// Whether they reach the other one, and holds them then (`0x24936`).
+    fn grab_body(
+        &mut self,
+        program: &Memory,
+        index: u8,
+        other: &mut Self,
+    ) -> Result<bool, DataError> {
+        /// Those of the style X are easier to hold, but only for who looks right. For who looks left, all are harder.
+        const EASIER: u16 = 4;
+        const HARDER: u16 = 2;
         let Some(mut body) = other.boxes(program)?.push else {
             return Ok(false);
         };
@@ -250,6 +286,7 @@ impl Player {
         self.is_attacking = false;
         [self.doing.is_threat, other.doing.is_threat] = [false; 2];
         self.hold = Hold { link: Link::Holds, ..Hold::default() };
+        self.doing.is_free |= self.shadows.is_some();
         self.curse = None;
     }
 
@@ -259,6 +296,7 @@ impl Player {
         const ASKS: u8 = 8;
         if !is_ready {
             self.action = Action::Held { is_ready: true };
+            self.lose_shadows();
             self.harm.is_out = false;
             self.harm.safe = 0;
             self.hold.count = ASKS;
@@ -375,7 +413,10 @@ impl Player {
     ) -> Result<bool, DataError> {
         if self.animation.frame.mark != 0 {
             self.animation.frame.mark = 0;
-            self.hurt_held(scene, if self.hold.has_hurt { next } else { first })?;
+            // Some of them do it in another way with style V active.
+            let is_next = self.hold.has_hurt
+                || self.doing.is_free && matches!(self.character.index, DHALSIM | HONDA);
+            self.hurt_held(scene, if is_next { next } else { first })?;
             self.hold.has_hurt = true;
             if scene.other.is_beaten() {
                 return match lost {
@@ -438,6 +479,14 @@ impl Player {
         }
         Ok(!self.hold.has_hurt
             || scene.other.harm.has_fallen && !scene.other.resist(&mut self.hold.left))
+    }
+
+    /// With style V active, some of them throw the other one as if they were free.
+    pub(super) fn let_recover(&mut self, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+        if self.shadows.is_some() && !scene.other.is_beaten() {
+            scene.other.harm.has_fallen = false;
+        }
+        Ok(false)
     }
 
     /// What they have just pressed: whether there are buttons, and directions.

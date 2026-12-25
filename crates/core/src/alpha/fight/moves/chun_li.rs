@@ -59,7 +59,8 @@ pub(super) fn go_on_after_hit(player: &mut Player, program: &Memory) -> Result<(
         return Ok(());
     }
     let is_this = special.id == 2 && !special.is_super;
-    if !is_this || player.character.style == Style::X || !core::mem::take(&mut player.has_hit) {
+    let is_as_usual = player.character.style == Style::X || player.shadows.is_some();
+    if !is_this || is_as_usual || !core::mem::take(&mut player.has_hit) {
         return Ok(());
     }
     let index = if player.was_guarded { 0x2A + player.last_strength } else { 0x2F };

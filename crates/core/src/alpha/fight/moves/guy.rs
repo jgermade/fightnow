@@ -15,7 +15,7 @@ use super::{
 use crate::{DataError, alpha::character::Style};
 
 const LEAP: Script = &[
-    &[Next, Bind, Gain(5), LaunchPairsBy(0x4_1F4C), Show(7)],
+    &[Next, Bind, Gain(5), Also(IsFreely, &[Threaten]), LaunchPairsBy(0x4_1F4C), Show(7)],
     &[Also(NoMark, &[Next, Fly]), Step],
     &[
         ACROSS,

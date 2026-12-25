@@ -1,15 +1,17 @@
 //! What players throw: projectiles.
 
 mod kinds;
+mod shadow;
 
 pub(super) use kinds::{
     BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
-    REFLECT, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
+    REFLECT, SHADOW, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
 };
 
 use super::{
     Player, Random, View,
     hits::{Source, Strike},
+    hold::Link,
     player::Animation,
 };
 use crate::{
@@ -18,6 +20,7 @@ use crate::{
     rom::Memory,
 };
 use alloc::vec::Vec;
+use shadow::Trail;
 
 /// Where the animations of each kind are.
 const ANIMATIONS: u32 = 0x3_327A;
@@ -157,6 +160,11 @@ pub struct Shot {
     aim: [i32; 2],
     /// It has hit a player, or they have guarded it.
     has_touched: bool,
+    /// It was thrown with style V active, and the second one waits these steps to start (`$DC`).
+    is_free: bool,
+    delay: u8,
+    /// The shadow of a player does each blow once: the number of the last one (`$54`).
+    last_blow: u8,
     /// The address of its boxes.
     boxes: u32,
 }
@@ -213,6 +221,9 @@ impl Shot {
 
     /// One of its boxes, for others to touch it.
     fn weak(&self, program: &Memory) -> Result<Option<Area>, DataError> {
+        if self.kind[0] == SHADOW {
+            return Ok(None);
+        }
         let index = byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()))?;
         if index == 0 {
             return Ok(None);
@@ -412,6 +423,9 @@ impl Shot {
     fn spend(&mut self, ends: bool) {
         self.is_ready = false;
         self.flight = Flight::Hit(false);
+        if self.kind[0] == SHADOW {
+            return;
+        }
         if !ends {
             self.hits -= 1;
         }
@@ -428,6 +442,8 @@ impl Shot {
             is_shot: true,
             damage: self.damage,
             hits_all: false,
+            is_free: self.is_free,
+            is_shadow: self.kind[0] == SHADOW,
         }
     }
 }
@@ -453,6 +469,8 @@ pub struct Shots {
     places: [Vec<u8>; 2],
     /// The fractions of where the last one of each place was. The next one starts with them.
     rests: [[[u16; 2]; PLACES as usize]; 2],
+    /// Where the players have been, for their shadows.
+    trails: [Trail; 2],
 }
 
 impl Default for Shots {
@@ -462,6 +480,7 @@ impl Default for Shots {
             all: Vec::new(),
             places: [places(), places()],
             rests: [[[0; 2]; PLACES as usize]; 2],
+            trails: Default::default(),
         }
     }
 }
@@ -469,7 +488,7 @@ impl Default for Shots {
 impl Shots {
     /// With these places left, for comparisons.
     pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[u16; 2]; PLACES as usize]; 2]) {
-        *self = Self { all: Vec::new(), places, rests };
+        *self = Self { places, rests, ..Self::default() };
     }
 
     /// Those that there are, from the first place of the first player.
@@ -493,7 +512,21 @@ impl Shots {
     }
 
     /// The same, one of many. Says whether there was a place for it.
+    ///
+    /// With style V active there is another one after some steps, if it is still active then.
     pub(super) fn add_numbered(&mut self, by: &mut Player, cast: &Cast, number: u8) -> bool {
+        let is_there = self.add_later(by, cast, number, 0);
+        let wait = by.shadow_wait;
+        if is_there
+            && kinds::comes_twice([cast.kind, cast.variant])
+            && by.shadows.is_some_and(|shadows| shadows.steps >= wait.into())
+        {
+            self.add_later(by, cast, number, wait);
+        }
+        is_there
+    }
+
+    fn add_later(&mut self, by: &mut Player, cast: &Cast, number: u8, delay: u8) -> bool {
         let side = usize::from(by.side);
         let Some(place) = self.places[side].pop() else { return false };
         let strength = usize::from(by.last_strength / 2).min(2);
@@ -519,9 +552,12 @@ impl Shots {
             part: 0,
             charge: by.charge,
             turns: 0,
-            is_unseen: false,
+            is_unseen: delay != 0,
             aim: [0; 2],
             has_touched: false,
+            is_free: by.doing.is_free,
+            delay,
+            last_blow: 0,
             boxes: 0,
         };
         if kinds::is_counted(cast.kind) {
@@ -541,6 +577,15 @@ impl Shots {
         random: &mut Random,
         is_frozen: bool,
     ) -> Result<(), DataError> {
+        for (player, trail) in players.iter().zip(&mut self.trails) {
+            trail.add(player);
+        }
+        for shot in &mut self.all {
+            if shot.delay != 0 && players[usize::from(shot.owner)].hold.link == Link::IsHeld {
+                shot.delay = 0;
+                shot.flight = Flight::Gone;
+            }
+        }
         self.all.retain(|shot| {
             let is_gone = shot.is_gone();
             if is_gone {
@@ -556,6 +601,18 @@ impl Shots {
             !is_gone
         });
         for shot in &mut self.all {
+            if shot.delay != 0 {
+                shot.delay -= 1;
+                continue;
+            }
+            if shot.kind[0] == SHADOW {
+                let owner = usize::from(shot.owner);
+                shot.go_as_shadow(program, &players[owner], &self.trails[owner])?;
+                continue;
+            }
+            if shot.flight == Flight::Start {
+                shot.is_unseen = false;
+            }
             if shot.kind[0] == FRUIT {
                 shot.go_as_fruit(program, players, view, random, is_frozen)?;
                 continue;

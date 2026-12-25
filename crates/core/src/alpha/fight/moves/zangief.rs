@@ -108,7 +108,7 @@ fn free_other_well(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, D
 const RECOVERS: &[Do] = &[Unbind, SaveOther];
 
 const SPIN: Script = &[
-    &[Next, Bind, Gain(5), ShowBy(0x28), Call(hold_to_spin)],
+    &[Next, Bind, Gain(5), ShowBy(0x28), Also(IsFreely, &[Threaten]), Call(hold_to_spin)],
     &[Call(hold_to_spin)],
     &[When(NotMark(1), &[Step]), Next, Fly, ClearMark, LaunchAllBy(0x5_4F26), Call(go_to_middle)],
     &[Move, Also(Falling, &[Next, Call(fall_from_spin), Steady]), Step],
@@ -153,7 +153,7 @@ fn jump_after_spin(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataE
 }
 
 const BACK_THROW: Script = &[
-    &[Next, Bind, ShowBy(0x21), Gain(5), Call(hold_by_back)],
+    &[Next, Bind, ShowBy(0x21), Gain(5), Also(IsFreely, &[Threaten]), Call(hold_by_back)],
     &[Call(hold_by_back)],
     &[
         Step,

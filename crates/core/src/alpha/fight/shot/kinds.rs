@@ -58,6 +58,8 @@ pub(crate) const STAFF: u8 = 0xE;
 /// What he leaves behind in the other one, and what falls when he provokes.
 pub(crate) const GRENADE: u8 = 0x18;
 pub(crate) const WHISTLE: u8 = 0x1F;
+/// Not a projectile, but the shadow of somebody with style V active.
+pub(crate) const SHADOW: u8 = 0x22;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
@@ -89,7 +91,14 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
 
 /// Whether its owner cannot throw another one because of it.
 pub(super) fn is_counted(kind: u8) -> bool {
-    !matches!(kind, FRUIT | GRENADE)
+    !matches!(kind, FRUIT | GRENADE | SHADOW)
+}
+
+/// Whether there are two of them with style V active. Some are not projectiles, or only of the other styles.
+pub(super) fn comes_twice(kind: [u8; 2]) -> bool {
+    let is_wave =
+        matches!(kind[0], WAVE | KEN | AKUMA | CHARLIE | CHUN_LI | TIGER | SMALL_WAVE | GROWING);
+    is_wave || matches!(kind[0], SPARK | PSYCHO | STAFF | FIRE) || kind == [STONE, 0]
 }
 
 /// Which boxes each frame of a kind has.

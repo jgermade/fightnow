@@ -165,6 +165,8 @@ pub struct Harm {
     /// They slide in this step (`$23D`), or after an edge (`$AD`).
     pub(super) is_sliding: bool,
     pub(super) is_after_wall: bool,
+    /// Somebody with style V active hit them (`$28D`).
+    pub(super) is_caught: bool,
     /// It was a projectile (`$239`).
     pub(super) is_by_shot: bool,
     /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
@@ -224,7 +226,8 @@ impl Player {
         self.goes_through = false;
         self.jabs = 0;
         self.stops_for[0] = 0;
-        self.doing = Doing::default();
+        let is_threat = self.doing.is_threat && self.faces_shadows;
+        self.doing = Doing { is_threat, ..Doing::default() };
         self.dodges = 0;
         self.combo = 0;
         self.guard.blows = 0;
@@ -287,6 +290,9 @@ impl Player {
             Hurt::Stop | Hurt::StopGuarding => {
                 self.stop = self.stop.wrapping_sub(1);
                 if (self.stop as i8) >= 0 {
+                    if self.faces_shadows {
+                        self.shake(program, asked, random)?;
+                    }
                     return self.move_while_still(program);
                 }
                 self.stop = 0;
@@ -304,6 +310,37 @@ impl Player {
             Hurt::Recover => self.recover(program, asked),
             Hurt::Dead => self.animation.step(program),
             Hurt::Roll(part) => self.roll(program, asked, part),
+        }
+    }
+
+    /// They tremble while the blow of somebody with style V active stops them (`0x2B626`).
+    fn shake(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        const DUST: u8 = 2;
+        // They can already change how they guard (`0x2B684`).
+        if self.harm.end == End::Guarding && self.stop != 0 && self.animation.frame.guard != 0 {
+            self.go_on_guarding(program, asked)?;
+        }
+        if self.harm.timer & 1 != 0 && self.edge.is_none() && !self.is_in_air {
+            random.skip(DUST);
+        }
+        let away = if self.is_beaten() { 2 } else { 1 } << 16;
+        let side = self.ahead(3 << 16);
+        self.harm.is_sliding = true;
+        self.x += if self.harm.to_right { away } else { -away };
+        self.x += if self.stop & 1 != 0 { -side } else { side };
+        Ok(())
+    }
+
+    /// Style V is not active any more, because of the other one. It takes from the meter.
+    pub(super) fn lose_shadows(&mut self) {
+        const PRICE: u8 = 0x48;
+        if self.shadows.take().is_some() {
+            self.meter = self.meter.saturating_sub(PRICE);
         }
     }
 
@@ -328,6 +365,8 @@ impl Player {
         random: &mut Random,
     ) -> Result<(), DataError> {
         self.is_struck = true;
+        self.motion = Default::default();
+        self.lose_shadows();
         self.is_attacking = false;
         self.doing = Doing {
             is_threat: false,
@@ -665,14 +704,7 @@ impl Player {
                     self.looks_right = !self.harm.to_right;
                     return self.slide_guarding(program, asked, random, 4);
                 }
-                if self.is_beaten() || self.guard.broken != 0 || !asked.back {
-                    return self.animation.step(program);
-                }
-                self.is_low = asked.down;
-                self.show_own(
-                    program,
-                    if asked.down { animations::GUARD_LOW } else { animations::GUARD },
-                )
+                self.go_on_guarding(program, asked)
             }
             4 if self.is_beaten() => self.die(program),
             4 => {
@@ -685,6 +717,15 @@ impl Player {
                 Ok(())
             }
         }
+    }
+
+    fn go_on_guarding(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        if self.is_beaten() || self.guard.broken != 0 || !asked.back {
+            return self.animation.step(program);
+        }
+        self.is_low = asked.down;
+        let index = if asked.down { animations::GUARD_LOW } else { animations::GUARD };
+        self.show_own(program, index)
     }
 
     fn come_down_guarding(
@@ -828,6 +869,9 @@ impl Player {
                     return self.start_recovery(program, asked);
                 }
                 if !self.go_through_air() {
+                    if self.faces_shadows && self.motion.y >= 0 {
+                        return Ok(());
+                    }
                     return self.animation.step(program);
                 }
                 if self.motion.y >= 0 {
@@ -1084,7 +1128,8 @@ impl Player {
         }
         // Another one, backwards.
         let input = self.input();
-        let mut eye = Eye { program, random, input, style: self.character.style };
+        let mut eye =
+            Eye { program, random, input, style: self.character.style, has_shadows: false };
         if !self.roll_motion.look(P632, &mut eye)? || !falls {
             return Ok(false);
         }

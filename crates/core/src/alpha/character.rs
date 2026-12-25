@@ -336,7 +336,8 @@ impl Character {
         (offset != 0).then(|| Area::read(program, start.wrapping_add_signed(offset))).transpose()
     }
 
-    fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
+    /// Where the lists of the boxes are.
+    pub(super) fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
         const BARE: u32 = 0x13_E498;
         if self.is_bare {
             return Ok(BARE);

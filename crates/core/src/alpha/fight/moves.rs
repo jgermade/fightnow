@@ -29,19 +29,21 @@ mod vega;
 mod zangief;
 
 use super::{
-    Edge, FLOOR, Player,
+    Action, Edge, FLOOR, Jump, Player,
+    player::Shadows,
     script::{
         Do::{self, *},
         If::*,
         Part, Scene, Script,
     },
-    special::Special,
+    special::{Special, WHOLE},
 };
 
 use crate::{DataError, rom::Memory};
 
 pub(super) use mika::{Rope, move_rope};
 
+const CHARLIE: u8 = 3;
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;
 
@@ -139,8 +141,54 @@ fn strike_again(
     player.follow(scene, &end)
 }
 
+/// Style V: from then on their shadow does what they do, some steps after them (`0x35480` and others).
+const SHADOWS: Script = &[
+    &[Next, Threaten, ShowUsual(0x2F), Also(IsOnFloor, &[ShowUsual(0x2B)])],
+    &[Also(HasStride, STOPS_ALL), Step],
+    SHADOWS_COME,
+];
+/// The same for *Charlie*, whose frames have a mark.
+const SHADOWS_BY_MARK: Script = &[SHADOWS[0], &[Also(Marked, STOPS_ALL), Step], SHADOWS_COME];
+const STOPS_ALL: &[Do] = &[Next, Freeze, Wait(0x1E), Call(forget_motions)];
+/// What they had done for other moves.
+fn forget_motions(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    let forgotten = super::looks::forgets_with_shadows(player.character.index);
+    for slot in (0..player.motions.len()).filter(|slot| forgotten >> slot & 1 != 0) {
+        player.motions[slot] = Default::default();
+    }
+    Ok(false)
+}
+const SHADOWS_COME: Part = &[When(Waits, &[Step]), Call(call_shadow)];
+
+/// `0x2F796`.
+fn call_shadow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    /// With all of the meter the other one stops for this, and they are safe for some more steps.
+    const STOPS: u8 = 0xA;
+    const MORE_SAFE: [u8; 2] = [8, 6];
+    let is_whole = player.meter == WHOLE;
+    let shadows = Shadows::new(player.meter);
+    let stop = if is_whole { STOPS } else { shadows.left / 16 + 2 };
+    scene.other.stop = stop;
+    player.harm.safe = stop + MORE_SAFE[usize::from(!is_whole)];
+    player.shadows = Some(shadows);
+    player.harm.is_out = false;
+    player.doing.is_freezing = false;
+    player.is_low = false;
+    player.last_is_kick = false;
+    player.last_strength = 0;
+    scene.shots.add_shadow(player, scene.program)?;
+    if !player.is_in_air {
+        return player.follow_one(scene, Stand);
+    }
+    player.action = Action::Jump(Jump::Air);
+    Ok(false)
+}
+
 /// What a character does, if we have it.
 pub(super) fn script(who: u8, special: Special) -> Option<Script> {
+    if special.is_super && special.id == super::looks::shadows(who) {
+        return Some(if who == CHARLIE { SHADOWS_BY_MARK } else { SHADOWS });
+    }
     match who {
         0 => ryu::script(special.id),
         1 => ken::script(special.id),

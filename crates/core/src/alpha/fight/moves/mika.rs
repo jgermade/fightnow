@@ -78,9 +78,23 @@ const FLIES_HOLDING: Do = When(Flies, HOLDS_ON);
 /// She runs back with them, until she jumps.
 const RUNS_BACK: Part = &[WAITS_FOR_MARK, Next, ClearMark, SpeedAcross([-4 << 16, 0]), Step];
 
+/// With style V active she sends the other one back from an edge.
+fn bounce_if_active(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.is_bouncing |= player.shadows.is_some();
+    Ok(false)
+}
 /// She jumps twice with her hips ahead.
 const PEACH: Script = &[
-    &[Next, Bind, Attack, GainBy(5), Speed([0, 0, 0, -0x8000]), LaunchBy(0x6_28DC), ShowBy(0xD)],
+    &[
+        Next,
+        Bind,
+        Attack,
+        Call(bounce_if_active),
+        GainBy(5),
+        Speed([0, 0, 0, -0x8000]),
+        LaunchBy(0x6_28DC),
+        ShowBy(0xD),
+    ],
     &[
         When(Marked, &[Step]),
         Fly,
@@ -120,7 +134,16 @@ fn still_slides(player: &mut Player, _: &mut Scene<'_>) -> bool {
 
 /// She runs into the other one with her hips, from the air.
 const KICK_JUMP: Script = &[
-    &[Next, Bind, Attack, GainBy(5), Speed([0, 0, 0, -0x8000]), LaunchBy(0x6_3B06), ShowBy(0x30)],
+    &[
+        Next,
+        Bind,
+        Attack,
+        Call(bounce_if_active),
+        GainBy(5),
+        Speed([0, 0, 0, -0x8000]),
+        LaunchBy(0x6_3B06),
+        ShowBy(0x30),
+    ],
     &[
         When(Marked, &[Step]),
         Fly,

@@ -1,6 +1,6 @@
 //! Who hits whom, and what it does to them.
 
-use super::{Fight, Player, Random, hold::Link, hurt::Hurt, player::Action};
+use super::{Fight, Player, Random, hold::Link, hurt::Hurt, player::Action, special::Special};
 use crate::{
     DataError,
     alpha::character::{Area, Style, byte, word},
@@ -109,6 +109,11 @@ impl Strike {
             bounces: bytes[0x1C],
             combo: bytes[0x1D],
         })
+    }
+
+    /// Which one of those of a move it is.
+    pub(super) fn number(&self) -> u8 {
+        self.number
     }
 
     /// With it nobody loses.
@@ -225,11 +230,15 @@ impl Strike {
         program: &Memory,
         by: &Player,
         to: &Player,
-        by_what: (u8, bool),
+        source: Source,
         random: &mut Random,
         is_guarded: bool,
     ) -> Result<i16, DataError> {
+        let by_what = (source.damage, source.is_shot);
         let mut damage = self.damage_before_defense(program, [by, to], by_what, random)?;
+        if source.is_shadow {
+            damage /= 2;
+        }
         if self.damage == 0 {
             return Ok(0);
         }
@@ -279,7 +288,7 @@ impl Strike {
         if ahead >= MUCH {
             defense = defense.wrapping_sub((ahead >> 4 & 0x1F) as i8);
         }
-        let combo = COMBO + 0x20 * u32::from(self.combo);
+        let combo = COMBO + 0x20 * u32::from(if to.harm.is_caught { 1 } else { self.combo });
         defense = defense.wrapping_add(signed(program, combo + u32::from(to.combo.min(LONGEST)))?);
         for (table, limit) in DEFENSE_LUCK.into_iter().zip(DEFENSE_HEALTH) {
             if i16::from(byte(program, limit + index)?) < to.health {
@@ -315,6 +324,9 @@ pub(super) struct Source {
     pub(super) damage: u8,
     /// It hits frames that nothing else can hit.
     pub(super) hits_all: bool,
+    /// It started with style V active, or is the shadow that goes after them then.
+    pub(super) is_free: bool,
+    pub(super) is_shadow: bool,
 }
 
 /// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
@@ -508,6 +520,8 @@ impl Player {
             is_shot: false,
             damage: self.doing.damage,
             hits_all: self.doing.hits_all,
+            is_free: self.doing.is_free,
+            is_shadow: false,
         }
     }
 
@@ -539,6 +553,16 @@ impl Player {
         });
         let is_far = distances == [u16::MAX; 3];
         Ok((!is_far).then_some(Contact { strike, source, distances }))
+    }
+
+    /// Whether they come down with a blow, high enough and near of the other one.
+    fn comes_down_on(&self, other: &Self) -> bool {
+        const HIGH: i16 = 0x40;
+        const NEAR: u16 = 0x50;
+        !matches!(self.action, Action::Special { .. })
+            && self.motion.y < 0
+            && self.row().wrapping_sub(other.row()) >= HIGH
+            && self.column().wrapping_sub(other.column()).unsigned_abs() < NEAR
     }
 
     /// How far an area of the other one is, if it touches one of this player.
@@ -581,6 +605,30 @@ impl Contact {
         can.then_some(is_low)
     }
 
+    /// The move that answers it, with its part, if they were waiting for it. Their frame says for which blows they
+    /// wait (`0x2339C`).
+    fn answer(&self, by: &Player, to: &Player) -> Option<(u8, u8)> {
+        const SODOM: (u8, u8) = (0x16, 0);
+        const KARIN: (u8, u8) = (0xA, 6);
+        const CAMMY: (u8, u8) = (0x18, 6);
+        const HARD: u8 = 2;
+        const NOT_LOW: u8 = 0b10;
+        if self.source.is_shot || by.looks_right == to.looks_right {
+            return None;
+        }
+        let Strike { height, strength, .. } = self.strike;
+        let [is_at_head, is_at_body, _] = self.distances.map(|one| one != u16::MAX);
+        let (can, answer) = match to.animation.frame.guard {
+            4 if by.is_in_air => (is_at_head && by.comes_down_on(to), SODOM),
+            4 => (is_at_body && height & NOT_LOW != 0, SODOM),
+            7 => (strength != HARD && !by.is_low, KARIN),
+            8 => (strength != HARD && by.is_low, KARIN),
+            9 => (is_at_head && strength == 0 && height & NOT_LOW != 0, CAMMY),
+            _ => return None,
+        };
+        can.then_some(answer)
+    }
+
     /// `0x23254`. Says whether they avoid it.
     pub(super) fn apply(
         self,
@@ -597,12 +645,26 @@ impl Contact {
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
         const METER_OF_WHO_IS_HIT: u8 = 3;
+        const CAUGHT: u8 = 3;
         let strike = self.strike;
         to.last_hit = strike.number & 0x7F;
         if let Some(is_low) = self.is_avoided(by, to) {
             to.is_low = is_low;
             to.harm.push = strike.push;
             to.action = Action::Dodge { is_low, is_going: false };
+            return Ok(true);
+        }
+        if let Some((id, part)) = self.answer(by, to) {
+            const KARIN: u8 = 0xA;
+            to.action = Action::Special { special: Special { id, is_super: false }, part };
+            to.is_attacking |= id == KARIN;
+            if part == 0 {
+                /// How long each one stops when it is a hold.
+                const STOPS: [u8; 2] = [0x10, 0xC];
+                [by.stop, to.stop] = STOPS;
+                by.is_attacking = false;
+                [by.doing.is_threat, to.doing.is_threat] = [false; 2];
+            }
             return Ok(true);
         }
         if !self.source.is_shot {
@@ -616,12 +678,17 @@ impl Contact {
         to.goes_through = false;
         let harm = &mut to.harm;
         harm.was_held = false;
-        harm.is_by_shot = self.source.is_shot;
+        harm.is_by_shot = self.source.is_shot && !self.source.is_shadow;
+        harm.is_caught |= self.source.is_free;
         harm.bounces = strike.bounces;
         harm.throw = strike.throw;
-        harm.push = strike.push;
-        harm.is_counter = !harm.is_thrown && to.is_attacking && !is_done;
-        harm.case = if harm.is_thrown { 2 } else { harm.is_counter.into() };
+        harm.push = if self.source.is_shadow { 0 } else { strike.push };
+        harm.is_counter = !harm.is_caught && !harm.is_thrown && to.is_attacking && !is_done;
+        harm.case = match (harm.is_caught, harm.is_thrown) {
+            (true, _) => CAUGHT,
+            (false, true) => 2,
+            (false, false) => harm.is_counter.into(),
+        };
         by.last_was_counter = harm.is_counter;
         to.last_was_counter = harm.is_counter;
         to.action = Action::Hurt(Hurt::Start);
@@ -643,26 +710,31 @@ impl Contact {
             to.gain(METER_OF_WHO_IS_HIT);
         }
 
-        let damage = strike.damage(
-            program,
-            by,
-            to,
-            (self.source.damage, self.source.is_shot),
-            random,
-            is_guarded,
-        )?;
+        let damage = strike.damage(program, by, to, self.source, random, is_guarded)?;
         to.lose(strike, damage);
         if to.is_beaten() {
             breaks = false;
             strike.finish(to, is_guarded);
         }
+        const LONGER: u8 = 0x10;
+        const LONGEST: u8 = 0x1E;
+        // With style V active both stop for half of it, but projectiles do not stop anybody.
+        let is_caught = to.harm.is_caught && !breaks;
         let stop = match strike.stop {
             stop if stop & 0x80 != 0 => 0,
-            stop if breaks => stop.max(0x10),
-            stop if is_strong_counter => (stop + 0x10).min(0x1E),
+            stop if breaks => stop.max(LONGER),
+            stop if is_caught => stop / 2,
             stop => stop,
         };
-        to.stop = stop;
+        let longer = if is_strong_counter && !breaks { LONGER } else { 0 };
+        let last = |stop: u8| if longer == 0 { stop } else { (stop + longer).min(LONGEST) };
+        to.stop = match strike.stop & 0x80 {
+            0 if self.source.is_shadow => to.stop,
+            0 if is_caught && self.source.is_shot => last(to.stop),
+            0 => last(stop),
+            _ => 0,
+        };
+        let stop = if stop == 0 && strike.stop & 0x80 != 0 { 0 } else { last(stop) };
         if !self.source.is_shot {
             by.was_guarded = is_guarded;
             by.stop = stop;
@@ -676,7 +748,9 @@ impl Contact {
         let strike = self.strike;
         to.combo = (to.combo + 1).min(LARGEST_COMBO);
         to.harm.cannot_recover = true;
-        to.stun.take(strike, to.harm.is_counter);
+        if !to.harm.is_caught {
+            to.stun.take(strike, to.harm.is_counter);
+        }
         if to.harm.wall == 2 {
             to.harm.wall = 3;
         }

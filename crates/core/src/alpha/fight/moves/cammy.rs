@@ -133,7 +133,7 @@ pub(super) const KNUCKLE: Script = &[
 
 /// She jumps as a ball, and can hold the other one in two ways, or slide when she comes down.
 pub(super) const COMBINATION: Script = &[
-    &[Next, Times(0), NotLow, StopAttack, Bind, Call(threaten_if_free), Gain(2), Show(0x17)],
+    &[Next, Times(0), NotLow, StopAttack, Bind, Also(IsFreely, &[Threaten]), Gain(2), Show(0x17)],
     &[Step, When(Marked, &[]), Next, Fly, LaunchAllBy(0x5_BC2A)],
     &[Step, When(NoMark, &[]), Next, Raise(0x28)],
     &[
@@ -152,9 +152,6 @@ pub(super) const COMBINATION: Script = &[
     &[Call(slide)],
     &[Call(kick_down)],
 ];
-fn threaten_if_free(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    if player.doing.is_free { player.follow_one(scene, Threaten) } else { Ok(false) }
-}
 fn comes_down(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.y < 0 && player.row() <= 0x28
 }
