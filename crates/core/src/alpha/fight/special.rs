@@ -181,6 +181,7 @@ impl Player {
             }
         }
         if let Some(answer) = self.answers_guard(input) {
+            self.pay_for_answer();
             /// For how many more steps than the other one stops.
             const SAFE: u8 = 4;
             self.start_special(answer.id, answer.part, false);
@@ -383,6 +384,17 @@ impl Player {
         } else {
             weakest(buttons)
         };
+    }
+
+    /// It takes from the meter, and they can guard less from then on.
+    fn pay_for_answer(&mut self) {
+        const SMALLER: u8 = 0x10;
+        const SMALLEST: u8 = 0x10;
+        let price = if self.character.style == Style::A { LEVEL } else { HALF };
+        self.meter = self.meter.saturating_sub(price);
+        let guard = &mut self.guard;
+        guard.size = guard.size.wrapping_sub(SMALLER).max(SMALLEST);
+        guard.used = guard.used.min(guard.size);
     }
 
     /// A blow right after guarding, with a level of the meter (`0x2EDF8`).

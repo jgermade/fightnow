@@ -52,7 +52,7 @@ inputs ─> core (simulation) ─> state ─┬─> renderer
 ## Schedule
 
 **The bars show order and dependencies only; the dates are placeholders, not estimates.**
-Phases 1 to 4 are done.
+Phases 1 to 4, and 7, are done. Phase 9 is the one that goes on.
 
 ```mermaid
 gantt
@@ -202,8 +202,13 @@ although the file is called `ssf2.zip`.
   - [x] The blows that only some characters have.
   - [x] Throws.
   - [x] The motions of the special moves, and when each one can start.
-  - [ ] Meters, special moves and what is particular of each style.
-- [ ] Its characters, stages and screens.
+  - [ ] What the special moves do. (17 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
+        Balrog and Cammy. Left: E. Honda, Blanka, R. Mika, Cody, Vega, Karin, Juni, Juli, Gen, Rolento and M. Bison.)
+  - [ ] What everybody has with style V: starting it, the shadows, and how the meter goes down.
+- [ ] Its stages.
+- [ ] Its screens, from the title to the endings, and the computer as a player.
+- [ ] Its sound: which commands the fights and screens ask for.
+- [ ] Play it in the desktop and the web.
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the
 two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
@@ -239,6 +244,9 @@ Added on 2026-12-22 from the first research pass
 
 ## Next step
 
-The wider field of view of phase 5 is done as a view of the same fight, and Guile,
-Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, the first characters of phase 6, too. The eight of them can play. The stages of the eight are done as well, and so are the four bosses, which only the computer plays with, and
-theirs. One player can play against the computer, whose difficulty changes as in the original. The opponents come one after another. The bonus stages come between them. The game starts with its title and has the screens around the fights and the endings. Mods can change its colors, graphics, music and data. Next: *Champion Edition*. The records in [`RECORD/`](../../RECORD/) tell how phases 1 to 4 were done.
+The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
+in the web, where the game is chosen from those whose ROMs the browser keeps.
+
+Next, in phase 9: the special moves of the characters of *Street Fighter Alpha 3* that are left, starting with E. Honda, and then what everybody has with style V.
+After that come its stages, its screens and its sound, and then it can be played. The end of the
+[record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.

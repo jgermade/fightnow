@@ -2,7 +2,9 @@
 
 mod adon;
 mod akuma;
+mod balrog;
 mod birdie;
+mod cammy;
 mod charlie;
 mod chun_li;
 mod dan;
@@ -81,6 +83,8 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         13 => sakura::script(special.id),
         15 => dhalsim::script(special.id),
         16 => zangief::script(special.id),
+        21 => balrog::script(special.id),
+        22 => cammy::script(special.id),
         _ => None,
     }
 }

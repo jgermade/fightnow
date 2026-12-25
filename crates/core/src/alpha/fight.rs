@@ -195,10 +195,11 @@ impl Fight {
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
         let [mut first, mut second] = self.players.each_mut();
+        [first.touches, second.touches] = [false; 2];
         if core::mem::take(&mut first.stays) {
             [first, second] = [second, first];
         }
-        if first.hold.link != Link::None || first.goes_through || second.goes_through {
+        if first.hold.link != Link::None {
             return Ok(());
         }
         let (Some(a), Some(b)) = (first.boxes(program)?.push, second.boxes(program)?.push) else {
@@ -211,6 +212,10 @@ impl Fight {
         let is_after = bx < ax;
         let over = (a.width + b.width) as i16 - bx.wrapping_sub(ax).wrapping_abs();
         if over < 0 {
+            return Ok(());
+        }
+        [first.touches, second.touches] = [true; 2];
+        if first.goes_through || second.goes_through {
             return Ok(());
         }
         let over = i32::from(over) << 16;

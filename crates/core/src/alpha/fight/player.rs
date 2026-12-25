@@ -369,6 +369,8 @@ pub struct Player {
     pub(super) charge: u8,
     /// The column where he will appear, for *Dhalsim*, with its fraction.
     pub(super) goes_to: i32,
+    /// They were touching the other one after the last step (`$298`).
+    pub(super) touches: bool,
     /// He has done it since he was on the floor (`$1F6`).
     pub(super) has_teleported: bool,
     /// What some of them count, each one in their own way (`$1FD`).
@@ -471,6 +473,7 @@ impl Default for Player {
             jabs: 0,
             charge: 0,
             goes_to: 0,
+            touches: false,
             has_teleported: false,
             counts: [0; 3],
             pressed: 0,
