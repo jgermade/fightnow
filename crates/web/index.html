@@ -80,10 +80,13 @@
       calc(var(--left) + 1.5rem); }
   #welcome p { max-width: 34rem; }
   #welcome.over { background: var(--punch); }
-  .actions { display: flex; flex-wrap: wrap; gap: .8rem; }
-  .big { padding: .8rem 1.8rem; border: 0; border-radius: .5rem; background: var(--mark); color: #000;
-    font-size: 1.4rem; font-weight: 800; }
-  .quiet { padding: .8rem 1.2rem; border: 0; border-radius: .5rem; background: var(--deep); }
+  /* One line for each game: those that are here can be played, and the others wait for their file. */
+  #games { display: grid; gap: .6rem; width: min(100%, 34rem); }
+  #games button { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 0 1.2rem; padding: .7rem 1.1rem; border: 2px dashed #5563b8; border-radius: .5rem; background: none;
+    text-align: left; }
+  #games b { font-size: 1.4rem; font-weight: 800; }
+  #games .here { border: 2px solid var(--mark); background: var(--mark); color: #000; }
   #message { color: var(--mark); white-space: pre-wrap; }
   .small { color: var(--soft); font-weight: 400; font-size: .95rem; }
   /* The panel of a machine, with the keys that are for each thing. It answers to them. */
@@ -175,13 +178,9 @@
 
 <section id="welcome">
   <h1 class="name">fightnow</h1>
-  <p id="intro">Play <em>Street Fighter II</em> in your browser. The game needs your own copy of the arcade
-    ROM set: <em>The World Warrior</em> (<code>sf2</code>), <em>Champion Edition</em> (<code>sf2ceea</code>) or
-    <em>Super Street Fighter II</em> (<code>ssf2r1</code>).</p>
-  <div class="actions">
-    <button id="play" class="big" hidden>Play</button>
-    <button id="choose" class="big">Choose the zip file</button>
-  </div>
+  <p id="intro">Play <em>Street Fighter II</em> in your browser. Each game needs your own copy of its
+    arcade ROM set, with the name that MAME gives it.</p>
+  <div id="games"></div>
   <p id="message" role="alert"></p>
   <div id="machine" class="for-keys" aria-hidden="true">
     <div class="sticks"></div>
@@ -189,9 +188,9 @@
   </div>
   <p class="for-keys">Punches are blue and kicks are red, from weak to strong. Enter starts, and Escape opens the
     menu. A gamepad works too.</p>
-  <p class="small">The file is never sent anywhere. It is kept in this browser for the next time, and you can
-    remove it from the menu.</p>
-  <input type="file" id="file" accept=".zip" hidden>
+  <p class="small">The files are never sent anywhere. They are kept in this browser for the next time, and you
+    can remove them from the menu.</p>
+  <input type="file" id="file" accept=".zip" multiple hidden>
   <input type="file" id="mod-file" accept=".zip" hidden>
 </section>
 
@@ -204,15 +203,16 @@
   <div class="page" id="main" data-title="Pause">
     <button class="row" id="resume">Go on playing</button>
     <button class="row" id="restart" data-note="The game of now is lost.">Start again</button>
-    <button class="row" data-page="game-page">Game</button>
+    <button class="row" data-page="games-page">Change the game</button>
+    <button class="row" data-page="game-page">Fight</button>
     <button class="row" data-page="picture-page">Picture and sound</button>
     <button class="row" data-page="controls-page">Controls</button>
     <button class="row" data-page="moves-page">Moves</button>
     <button class="row" data-page="mods-page">Mods</button>
-    <button class="row" data-page="rom-page">ROM set</button>
+    <button class="row" data-page="licenses-page">Licenses</button>
   </div>
-  <div class="page" id="game-page" data-title="Game" hidden>
-    <label class="row option" data-note=""><span>Game</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
+  <div class="page" id="game-page" data-title="Fight" hidden>
+    <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
     <label class="row option" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
     <!-- The values are the numbers of the original. -->
     <label class="row option fight" data-note=""><span>Player 1</span> <select id="player-1">
@@ -292,11 +292,8 @@
     <a class="row small" href="https://github.com/jgermade/fightnow/blob/main/MODS.md" target="_blank"
       rel="noopener" data-note="It opens another page.">How to make one</a>
   </div>
-  <div class="page" id="rom-page" data-title="ROM set" hidden>
-    <button class="row" id="change-rom"
-      data-note="The game depends on it: sf2, sf2ceea or ssf2r1, as MAME calls them.">Choose another file</button>
-    <button class="row" id="forget-rom"
-      data-note="You will have to choose it again to play.">Remove it from this browser</button>
+  <div class="page" id="games-page" data-title="Games" hidden></div>
+  <div class="page" id="licenses-page" data-title="Licenses" hidden>
     <a class="row small" href="LICENSE-ymfm.txt"
       data-note="The music chip is emulated with a translation of ymfm, by Aaron Giles.">License of ymfm</a>
     <a class="row small" href="LICENSE-cps2crypt.txt"
@@ -377,6 +374,11 @@ const alone = () => players.value === "1";
 // The World Warrior (0), Champion Edition (1) or Super Street Fighter II (2). In the first one only the computer has the
 // bosses, and both players cannot be the same one. In any game only the computer is everyone, one after another.
 let variant = kept("variant", value => [0, 1, 2].includes(value), 0);
+const GAMES = [
+  { name: "The World Warrior", set: "sf2" },
+  { name: "Champion Edition", set: "sf2ce" },
+  { name: "Super Street Fighter II", set: "ssf2" },
+];
 const EVERYONE = "64", BOSSES = ["8", "9", "10", "11"], CHALLENGERS = ["12", "13", "14", "15"];
 const hasMirrors = () => variant > 0;
 const isUsual = value => ![EVERYONE, ...BOSSES, ...CHALLENGERS].includes(value);
@@ -580,6 +582,10 @@ addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (!menu.hidden) { useMenu(event); return; }
   light(event.code, true);
+  if (!welcome.hidden && ["ArrowUp", "ArrowDown"].includes(event.code)) {
+    event.preventDefault();
+    goGame(event.code === "ArrowUp" ? -1 : 1);
+  }
   if (!running) return; // the first screen has its own buttons
   if (event.code === "Escape") {
     event.preventDefault();
@@ -856,7 +862,7 @@ function closeMenu() {
   document.activeElement?.blur();
   stale = heldNow();
   if (playing === chosenMatch()) return;
-  if (loadedMods !== chosenMods()) { setMatch(); begin(); return; }
+  if (loadedMods !== chosenMods()) { setMatch(); begin(rom); return; }
   // In the arcade the number of players only counts from the title on.
   if (!setMatch() || !core.restart()) { fail(); return; }
   playing = chosenMatch();
@@ -982,7 +988,8 @@ function watchMenuPads(now) {
 function usePad(name) {
   use("pad");
   if (!welcome.hidden) {
-    if (["accept", "start"].includes(name) && !byId("play").hidden) byId("play").click();
+    if (["accept", "start"].includes(name)) focusedGame().click();
+    else if (name === "up" || name === "down") goGame(name === "up" ? -1 : 1);
   } else if (menu.hidden) {
     if (name === "start" && !core.waits_for_start()) openMenu();
   } else if (name === "accept") accept();
@@ -1167,6 +1174,7 @@ function fail(text = failure()) {
   page.classList.remove("paused", "bar");
   welcome.hidden = false;
   message.textContent = text;
+  focusedGame().focus();
 }
 function tick(now) {
   requestAnimationFrame(tick);
@@ -1187,7 +1195,7 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 
-// The ROM set stays in the browser, if it lets us, and never leaves it.
+// The mods stay in the browser, if it lets us.
 function storage(mode, use) {
   return new Promise((done, failed) => {
     const opening = indexedDB.open("fightnow", 1);
@@ -1201,12 +1209,124 @@ function storage(mode, use) {
     };
   });
 }
-let rom;
-function showRom() {
-  byId("play").hidden = !rom;
-  byId("intro").hidden = !!rom;
-  byId("choose").className = rom ? "quiet" : "big";
-  byId("choose").textContent = rom ? "Choose another file" : "Choose the zip file";
+// And so do the ROM sets, as files that only this page can see (OPFS). They never leave the browser.
+const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle("roms", { create: true });
+const fileOf = one => `${GAMES[one].set}.zip`;
+// Some browsers only let a worker write.
+const WRITER = `onmessage = async ({ data: [file, data] }) => {
+  try {
+    const out = await file.createSyncAccessHandle();
+    out.truncate(0);
+    const written = out.write(data);
+    out.close();
+    postMessage(written === data.length ? "" : "there is no room");
+  } catch (error) { postMessage(String(error)); }
+};`;
+async function write(file, data) {
+  if (file.createWritable) {
+    const out = await file.createWritable();
+    await out.write(data);
+    await out.close();
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([WRITER], { type: "text/javascript" })), worker = new Worker(url);
+  try {
+    const error = await new Promise((done, failed) => {
+      worker.onmessage = ({ data }) => done(data);
+      worker.onerror = failed;
+      worker.postMessage([file, data]);
+    });
+    if (error) throw new Error(error);
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+}
+let rom; // the one that is being played
+const here = new Set(); // the games whose file we have
+const loose = new Map(); // the files that the browser does not keep, until the page is closed
+async function keepRom(one, data) {
+  here.add(one);
+  try {
+    await write(await (await folder()).getFileHandle(fileOf(one), { create: true }), data);
+    loose.delete(one);
+  } catch {
+    loose.set(one, data);
+    try { await (await folder()).removeEntry(fileOf(one)); } catch {}
+  }
+}
+async function readRom(one) {
+  if (loose.has(one)) return loose.get(one);
+  const file = await (await (await folder()).getFileHandle(fileOf(one))).getFile();
+  return new Uint8Array(await file.arrayBuffer());
+}
+async function forgetRom(one) {
+  here.delete(one);
+  loose.delete(one);
+  try { await (await folder()).removeEntry(fileOf(one)); } catch {}
+}
+async function findRoms() {
+  try {
+    const all = await folder();
+    for (const one of GAMES.keys()) {
+      // One that was not written until its end is empty.
+      try { if ((await (await all.getFileHandle(fileOf(one))).getFile()).size) here.add(one); } catch {}
+    }
+  } catch {}
+  // Before, there was only one, and it was in the database.
+  try {
+    const old = await storage("readonly", files => files.get("rom"));
+    if (!old) return;
+    if (!here.has(variant)) await keepRom(variant, old);
+    if (!loose.has(variant)) await storage("readwrite", files => files.delete("rom"));
+  } catch {}
+}
+
+// The games, before playing and in the menu.
+let wanted; // the one whose file is being chosen
+function pickGame(one) {
+  if (here.has(one)) { openGame(one); return; }
+  wanted = one;
+  byId("file").click();
+}
+const focusedGame = () => document.activeElement.closest?.("#games button")
+  ?? byId("games").querySelector(".last") ?? byId("games").firstElementChild;
+function goGame(by) {
+  const all = [...byId("games").children];
+  const at = all.indexOf(document.activeElement);
+  all[at < 0 ? all.indexOf(focusedGame()) : (at + by + all.length) % all.length].focus();
+}
+function showGames() {
+  byId("intro").hidden = here.size === GAMES.length;
+  byId("games").replaceChildren(...GAMES.map(({ name, set }, one) => {
+    const button = document.createElement("button"), title = document.createElement("b");
+    title.textContent = name;
+    button.append(title, here.has(one) ? "Play" : `Add ${set}.zip`);
+    button.classList.toggle("here", here.has(one));
+    button.classList.toggle("last", here.has(one) && one === variant);
+    button.addEventListener("click", () => pickGame(one));
+    return button;
+  }));
+  const row = (label, note, use) => {
+    const button = document.createElement("button");
+    button.className = "row";
+    button.textContent = label;
+    button.dataset.note = note;
+    button.addEventListener("click", use);
+    return button;
+  };
+  byId("games-page").replaceChildren(
+    ...GAMES.map(({ name, set }, one) => row(name, !here.has(one) ? `Add its file: ${set}.zip.`
+      : one === variant ? "It is the one of now. It starts again." : "The game of now is lost.", () => pickGame(one))),
+    ...[...here].sort().map(one => row(`Remove ${GAMES[one].name}`,
+      "From this browser. Your file stays where it is.", () => removeGame(one))));
+}
+async function removeGame(one) {
+  await forgetRom(one);
+  showGames();
+  if (one !== variant) { openPage("games-page"); return; }
+  rom = undefined;
+  fail(`${GAMES[one].name} is not in this browser any more.`);
 }
 // The characters that can be chosen depend on the game.
 function useEdition() {
@@ -1219,25 +1339,27 @@ function useEdition() {
   showControls();
   setMatch();
 }
-function begin() {
+function begin(data) {
   message.textContent = "";
   const start = () => guarded(() => {
     useMods();
-    upload(rom);
+    upload(data);
     return core.load_rom(Date.now() & 0xFFFF);
   });
   if (!start()) {
     // If it works without the mods, it is because of them.
     const [error, on] = [failure() || "The game does not start.", modsOn];
     modsOn = [];
-    if (!on.length || !start()) { modsOn = on; rom = undefined; showRom(); fail(error); return false; }
+    if (!on.length || !start()) { modsOn = on; fail(error); return false; }
     modsOn = on;
     loadedMods = chosenMods();
     fail(modsFailed());
     return false;
   }
+  rom = data;
   openSpeaker();
   useEdition();
+  showGames();
   playing = chosenMatch();
   welcome.hidden = true;
   menu.hidden = true;
@@ -1250,43 +1372,59 @@ function begin() {
   wakeMouse();
   return true;
 }
-async function openFile(file) {
-  if (!file) return;
-  const data = new Uint8Array(await file.arrayBuffer());
-  upload(data);
-  if (core.is_mod()) { addMod(data); return; }
-  rom = data;
-  // It can be played the same if the browser does not keep it.
-  if (begin()) storage("readwrite", files => files.put(rom, "rom")).then(showRom, showRom);
+async function openGame(one) {
+  try {
+    if (!begin(await readRom(one)) || variant === one) return;
+    // It was kept with the name of another one.
+    await keepRom(variant, rom);
+    await forgetRom(one);
+    showGames();
+  } catch {
+    here.delete(one);
+    showGames();
+    fail(`${GAMES[one].name} is not in this browser any more. Add its file again.`);
+  }
 }
-byId("play").addEventListener("click", begin);
-const chooseFile = () => byId("file").click();
-byId("choose").addEventListener("click", chooseFile);
-byId("change-rom").addEventListener("click", chooseFile);
-byId("file").addEventListener("change", event => {
-  openFile(event.target.files[0]);
+// Each file says what it is. With several, or with one that is not what was asked for, the games are shown to choose.
+async function openFiles(files) {
+  const asked = wanted, added = [], errors = [];
+  wanted = undefined;
+  for (const file of files) {
+    const data = new Uint8Array(await file.arrayBuffer());
+    upload(data);
+    if (core.is_mod()) { addMod(data); continue; }
+    if (!begin(data)) { errors.push(`${file.name}: ${message.textContent}`); continue; }
+    added.push(variant);
+    // It can be played the same if the browser does not keep it.
+    await keepRom(variant, data);
+  }
+  showGames();
+  if (errors.length) fail(errors.join("\n"));
+  else if (added.length > 1) fail("");
+  else if (added.length && asked !== undefined && asked !== variant) {
+    fail(`That file is ${GAMES[variant].name}, and it is ready to play.`);
+  }
+}
+byId("file").addEventListener("change", async event => {
+  await openFiles([...event.target.files]);
   event.target.value = ""; // the same one can be chosen again
 });
-byId("forget-rom").addEventListener("click", async () => {
-  try { await storage("readwrite", files => files.delete("rom")); } catch {}
-  rom = undefined;
-  showRom();
-  fail("The file is not in this browser any more.");
-});
+byId("file").addEventListener("cancel", () => { wanted = undefined; });
 addEventListener("dragover", event => { event.preventDefault(); welcome.classList.add("over"); });
 addEventListener("dragleave", () => welcome.classList.remove("over"));
 addEventListener("drop", event => {
   event.preventDefault();
   welcome.classList.remove("over");
-  openFile(event.dataTransfer.files[0]);
+  wanted = undefined;
+  openFiles([...event.dataTransfer.files]);
 });
+await findRoms();
 try {
-  rom = await storage("readonly", files => files.get("rom"));
   mods = await storage("readonly", files => files.get("mods")) ?? [];
 } catch {}
 showMods();
-showRom();
+showGames();
 showValues();
-if (rom) byId("play").focus();
+if (here.size) focusedGame().focus();
 </script>
 </html>
