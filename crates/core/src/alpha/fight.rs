@@ -117,6 +117,9 @@ impl Fight {
         self.view.follow(&self.players);
         let is_frozen = self.players.iter().any(|one| one.doing.is_freezing);
         self.shots.step(program, &mut self.players, &self.view, &mut self.random, is_frozen)?;
+        let [first, second] = &mut self.players;
+        moves::move_rope(first, second, &self.view);
+        moves::move_rope(second, first, &self.view);
         self.push(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
@@ -765,17 +768,18 @@ mod tests {
     fn special_moves_start_and_do_not_fail() {
         const HONDA: u8 = 24;
         const BLANKA: u8 = 25;
+        const MIKA: u8 = 26;
         let memory = program();
         let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
         for table in [0xD_D412, 0xD_D092, 0xD_D012] {
-            for index in [HONDA, BLANKA] {
+            for index in [HONDA, BLANKA, MIKA] {
                 data.copy_within(table..table + 4, table + 4 * usize::from(index));
             }
         }
         let program = Memory::plain(data);
         let mut ended = 0;
-        for index in [0, 1, 2, 3, HONDA, BLANKA] {
-            for id in (0..0x20).step_by(2) {
+        for index in [0, 1, 2, 3, HONDA, BLANKA, MIKA] {
+            for id in (0..0x22).step_by(2) {
                 let special = Special { id, is_super: false };
                 let mut fight = start(&program);
                 fight.players[0].character.index = index;

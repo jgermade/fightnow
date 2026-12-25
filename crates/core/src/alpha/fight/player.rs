@@ -292,6 +292,8 @@ pub(super) struct Doing {
     pub(super) is_bouncing: bool,
     /// Numbers that only one of the moves knows (from `$1F0`).
     pub(super) more: [i16; 6],
+    /// The ropes that *R. Mika* has called.
+    pub(super) rope: Option<super::moves::Rope>,
 }
 
 impl Doing {
@@ -433,6 +435,8 @@ pub struct Player {
     pub(super) edge_before: Option<Edge>,
     /// In this step they are free to do what they want, or have come to the floor.
     pub(super) has_reset: bool,
+    /// The last blow of either of them stopped another one (`0xFF2342`).
+    pub(super) last_was_counter: bool,
     pub(super) has_landed: bool,
     /// How far the other one goes back, when an edge stops this one after a blow.
     pub(super) sent_back: i16,
@@ -510,6 +514,7 @@ impl Default for Player {
             inputs: [0; 4],
             edge_before: None,
             has_reset: false,
+            last_was_counter: false,
             has_landed: false,
             sent_back: 0,
         }
@@ -1509,6 +1514,9 @@ impl Player {
     /// Nobody goes out of the view (`0x2ADA2`).
     fn stay_inside(&mut self, view: &View) {
         self.edge = None;
+        if self.harm.leaves_view {
+            return;
+        }
         let left = self.column().wrapping_sub(self.half_width).wrapping_sub(view.x);
         let right = left + 2 * self.half_width - View::WIDTH;
         let (edge, out) = match (left, right) {

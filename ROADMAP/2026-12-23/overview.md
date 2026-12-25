@@ -202,8 +202,8 @@ although the file is called `ssf2.zip`.
   - [x] The blows that only some characters have.
   - [x] Throws.
   - [x] The motions of the special moves, and when each one can start.
-  - [ ] What the special moves do. (19 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
-        Balrog, Cammy, E. Honda and Blanka. Left: R. Mika, Cody, Vega, Karin, Juni, Juli, Gen, Rolento and M. Bison.)
+  - [ ] What the special moves do. (20 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
+        Balrog, Cammy, E. Honda, Blanka and R. Mika. Left: Cody, Vega, Karin, Juni, Juli, Gen, Rolento and M. Bison.)
   - [ ] What everybody has with style V: starting it, the shadows, and how the meter goes down.
 - [ ] Its stages.
 - [ ] Its screens, from the title to the endings, and the computer as a player.
@@ -247,6 +247,6 @@ Added on 2026-12-22 from the first research pass
 The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
 in the web, where the game is chosen from those whose ROMs the browser keeps.
 
-Next, in phase 9: the special moves of the characters of *Street Fighter Alpha 3* that are left, starting with R. Mika, and then what everybody has with style V.
+Next, in phase 9: the special moves of the characters of *Street Fighter Alpha 3* that are left, starting with Cody, and then what everybody has with style V.
 After that come its stages, its screens and its sound, and then it can be played. The end of the
 [record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.

@@ -170,6 +170,10 @@ pub struct Harm {
     /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
     pub(super) is_out: bool,
     pub(super) safe: u8,
+    /// The edges of the view do not stop them (`$2AF`).
+    pub(super) leaves_view: bool,
+    /// The view stays where it is (`$26F`).
+    pub(super) holds_view: bool,
 }
 
 impl Harm {
@@ -181,6 +185,21 @@ impl Harm {
 }
 
 impl Player {
+    /// Nobody holds them any more, and they do what they want again, or are dizzy for a while (`0x2E7A4` and `0x2E7CC`).
+    pub(super) fn free_from_hold(&mut self, is_dizzy: bool) {
+        const DIZZY: u16 = 0x64;
+        self.hold = super::hold::Hold::default();
+        self.action = if is_dizzy {
+            self.harm.end = End::Dizzy;
+            self.harm.timer = DIZZY;
+            Action::Hurt(Hurt::End(End::Dizzy, 0))
+        } else if self.is_low {
+            Action::Crouch
+        } else {
+            Action::Start
+        };
+    }
+
     /// Whether they have lost.
     pub fn is_beaten(&self) -> bool {
         self.health < 0
@@ -202,6 +221,7 @@ impl Player {
     pub(super) fn reset(&mut self) {
         self.has_teleported = false;
         self.has_reset = true;
+        self.goes_through = false;
         self.jabs = 0;
         self.stops_for[0] = 0;
         self.doing = Doing::default();
@@ -314,10 +334,14 @@ impl Player {
             damage: 0,
             hits_all: false,
             is_bouncing: false,
+            rope: None,
             ..self.doing
         };
         self.harm.is_sliding = false;
         self.harm.slid = 0;
+        self.harm.leaves_view = false;
+        self.harm.holds_view = false;
+        self.goes_through = false;
         self.harm.is_out = false;
         self.harm.safe = 0;
         self.guard.broken = 0;

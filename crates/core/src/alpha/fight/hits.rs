@@ -288,8 +288,9 @@ impl Strike {
             defense = defense.wrapping_add(random.pick(program, table + 0x20 * index)?);
         }
         let mut damage = less(program, damage, defense)?;
-        // Who presses something in this very step takes less, unless the other one does it too.
-        if !to.harm.is_counter && to.pressed != 0 && by.pressed == 0 {
+        // Who presses something in this very step takes less, unless the other one does it too. The last blow of
+        // the fight also counts for who is thrown.
+        if !to.last_was_counter && to.pressed != 0 && by.pressed == 0 {
             damage = take_part(
                 damage,
                 match to.combo {
@@ -621,6 +622,8 @@ impl Contact {
         harm.push = strike.push;
         harm.is_counter = !harm.is_thrown && to.is_attacking && !is_done;
         harm.case = if harm.is_thrown { 2 } else { harm.is_counter.into() };
+        by.last_was_counter = harm.is_counter;
+        to.last_was_counter = harm.is_counter;
         to.action = Action::Hurt(Hurt::Start);
 
         let guard = to.animation.frame.guard;

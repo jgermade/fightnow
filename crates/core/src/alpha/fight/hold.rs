@@ -194,6 +194,7 @@ impl Player {
         other.harm.has_fallen = true;
         other.is_attacking = false;
         self.is_attacking = false;
+        [self.doing.is_threat, other.doing.is_threat] = [false; 2];
         self.hold = Hold { link: Link::Holds, ..Hold::default() };
         Ok(true)
     }
@@ -515,6 +516,9 @@ impl Player {
 
     /// Who is held stops the other one at the edges of the view (`0x2AE4C`).
     pub(super) fn keep_both_inside(&mut self, other: &mut Self, view: i16) {
+        if self.harm.leaves_view {
+            return;
+        }
         let (left, right) =
             if other.column() >= self.column() { (&*self, &*other) } else { (&*other, &*self) };
         let before = left.column().wrapping_sub(left.half_width).wrapping_sub(view);

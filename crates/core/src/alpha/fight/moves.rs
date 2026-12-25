@@ -13,6 +13,7 @@ mod dhalsim;
 mod guy;
 mod honda;
 mod ken;
+mod mika;
 mod rose;
 mod ryu;
 mod sagat;
@@ -31,6 +32,8 @@ use super::{
 };
 
 use crate::{DataError, rom::Memory};
+
+pub(super) use mika::{Rope, move_rope};
 
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;
@@ -110,6 +113,7 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         22 => cammy::script(special.id),
         24 => honda::script(special.id),
         25 => blanka::script(special.id),
+        26 => mika::script(special.id),
         _ => None,
     }
 }

@@ -43,6 +43,9 @@ impl View {
 
     /// Follows the players for a step.
     pub(super) fn follow(&mut self, players: &[Player; 2]) {
+        if players.iter().any(|one| one.harm.holds_view) {
+            return;
+        }
         // Who is held does not count.
         let is_held = |player: &Player| player.hold.is_left_out;
         let [a, b] = match players {
