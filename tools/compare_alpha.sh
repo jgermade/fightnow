@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Plays random fights of Street Fighter Alpha 3 in MAME, and checks that the sprites and colors that we read
 # for what each player is doing are those that the game draws. With `steps`, the players only move, and our own fight
-# with the same controls has to be the same after every step.
+# with the same controls has to be the same after every step. With `blows` they punch and kick too, and it is compared
+# until something happens that we do not have yet.
 #
-# Usage: tools/compare_alpha.sh [steps] [SEEDS...]    (default: 1 to 8)
+# Usage: tools/compare_alpha.sh [steps | blows] [SEEDS...]    (default: 1 to 8)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=alpha command=alpha
-if [[ ${1:-} == steps ]]; then
+blows=
+if [[ ${1:-} == steps || ${1:-} == blows ]]; then
+  [[ $1 == steps ]] || blows=1
   script=alpha_steps command=alpha-steps
   shift
 fi
@@ -19,7 +22,7 @@ cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-vie
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$1.bin work result who=
+  local out=$root/dumps/$command$blows-$1.bin work result who=
   [[ $1 != *-* ]] || who=$1
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
@@ -28,7 +31,7 @@ compare() {
   ln -s "$(realpath "$root/roms/sfa3.key")" "$work/roms/sfa3/sfa3.key"
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
-  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${1%-*} FN_WHO=$who FN_OUT=$out \
+  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${1%-*} FN_WHO=$who FN_BLOWS=$blows FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run 85 \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \
@@ -41,6 +44,6 @@ compare() {
 }
 
 # One MAME per processor.
-export root script command
+export root script command blows
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

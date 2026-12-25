@@ -1,6 +1,9 @@
 //! A player: what they are doing, and how they move.
 
-use super::{Edge, FLOOR, Stick, View};
+use super::{
+    Edge, FLOOR, Stick, View,
+    blows::{Blow, Buttons, Side, Steps},
+};
 use crate::{
     DataError,
     alpha::character::{Area, Boxes, Character, Frame, List, Motion, Style, Way},
@@ -34,6 +37,20 @@ pub enum Action {
         /// Whether they are crouched.
         is_low: bool,
     },
+    /// Punching or kicking on the floor.
+    Attack {
+        /// With what.
+        blow: Blow,
+        /// It has started. If not, it does in the next step.
+        is_going: bool,
+    },
+    /// Waiting for the blow of the other one, crouched or not.
+    Guard {
+        /// Whether they are crouched.
+        is_low: bool,
+        /// There is nothing to wait for any more.
+        is_over: bool,
+    },
 }
 
 /// The parts of a jump.
@@ -45,6 +62,10 @@ pub enum Jump {
     Air,
     /// On the floor again.
     Land,
+    /// In the air, after a punch or a kick.
+    Attack,
+    /// In the air, waiting for the blow of the other one.
+    Guard,
     /// Against the edge of the view, to jump from it.
     Wall,
 }
@@ -64,9 +85,15 @@ impl Action {
             Self::Jump(Jump::Ready) => [6, 0],
             Self::Jump(Jump::Air) => [6, 2],
             Self::Jump(Jump::Land) => [6, 4],
+            Self::Jump(Jump::Attack) => [6, 6],
+            Self::Jump(Jump::Guard) => [6, 8],
             Self::Jump(Jump::Wall) => [6, 0xA],
             Self::Turn { is_low: false } => [8, 0],
             Self::Turn { is_low: true } => [8, 2],
+            Self::Attack { is_going, .. } => [0xA, if is_going { 2 } else { 0 }],
+            Self::Guard { is_low, is_over } => {
+                [0xC, if is_low { 4 } else { 0 } + if is_over { 2 } else { 0 }]
+            }
         }
     }
 }
@@ -89,6 +116,13 @@ mod animations {
     pub const JUMP_BACK: u8 = 0x14;
     /// Against the edge of the view. *M. Bison* has something else there: how he starts to stand.
     pub const WALL: u8 = 0x30;
+    pub const GUARD: u8 = 0x15;
+    pub const GUARD_FROM_LOW: u8 = 0x16;
+    pub const STOP_GUARD: u8 = 0x17;
+    pub const GUARD_LOW: u8 = 0x18;
+    pub const GUARD_LOW_FROM_HIGH: u8 = 0x19;
+    pub const STOP_GUARD_LOW: u8 = 0x1A;
+    pub const GUARD_IN_AIR: u8 = 0x1C;
 }
 
 /// *M. Bison*, who floats.
@@ -105,11 +139,13 @@ pub struct Animation {
     pub steps: u8,
     /// `$33`: the flags of the frame, or all of them when the animation has ended.
     flags: u8,
+    /// What is left to step with this frame, for those who do it once.
+    stride: i8,
 }
 
 impl Animation {
     fn new(frame: Frame) -> Self {
-        Self { frame, steps: frame.steps, flags: frame.flags }
+        Self { frame, steps: frame.steps, flags: frame.flags, stride: frame.stride }
     }
 
     /// Whether it ends, or starts again, with this frame.
@@ -161,6 +197,12 @@ pub struct Player {
     pub edge: Option<Edge>,
     /// See [`Character::half_width`].
     pub half_width: i16,
+    /// They have started a blow that can still hit (`$A9`).
+    pub is_attacking: bool,
+    /// How far the other one is, from their middle to where the other one starts (`$21C`).
+    pub distance: i16,
+    /// The buttons that they had in the last step.
+    pub held: Buttons,
 }
 
 impl Default for Player {
@@ -169,6 +211,7 @@ impl Default for Player {
         let frame = Frame {
             address: 0,
             steps: 1,
+            stride: 0,
             mark: 0,
             flags: 0,
             sprite: 0,
@@ -191,6 +234,9 @@ impl Default for Player {
             was_in_air: false,
             edge: None,
             half_width: 0,
+            is_attacking: false,
+            distance: 0,
+            held: Buttons(0),
         }
     }
 }
@@ -251,12 +297,25 @@ impl Player {
     pub(super) fn step(
         &mut self,
         program: &Memory,
-        stick: Stick,
+        controls: Controls,
+        other: &Self,
         view: &View,
     ) -> Result<(), DataError> {
+        let stick = controls.stick;
         let forward = if self.looks_right { stick.right } else { stick.left };
         let back = if self.looks_right { stick.left } else { stick.right };
-        let asked = Asked { forward, back, down: stick.down, up: stick.up };
+        let asked = Asked {
+            forward,
+            back,
+            down: stick.down,
+            up: stick.up,
+            buttons: controls.buttons.pressed_after(self.held),
+            threat: Threat {
+                is_away: if self.wants_right { stick.left } else { stick.right },
+                other,
+            },
+        };
+        self.held = controls.buttons;
         let edge = self.edge.take();
         self.was_in_air = self.is_in_air;
         match self.action {
@@ -282,13 +341,20 @@ impl Player {
             Action::Walk => self.walk(program, asked)?,
             Action::Jump(jump) => self.jump(program, asked, jump, edge, stick)?,
             Action::Turn { is_low } => self.turn(program, asked, is_low)?,
+            Action::Attack { blow, is_going } => self.attack(program, asked, blow, is_going)?,
+            Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
+            Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
         }
         self.stay_inside(view);
         Ok(())
     }
 
     fn show(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
-        let frame = self.character.first_frame(program, List::Common, index)?;
+        self.show_from(program, List::Common, index)
+    }
+
+    fn show_from(&mut self, program: &Memory, list: List, index: u8) -> Result<(), DataError> {
+        let frame = self.character.first_frame(program, list, index)?;
         self.animation = Animation::new(frame);
         Ok(())
     }
@@ -306,6 +372,7 @@ impl Player {
     fn start_standing(&mut self, program: &Memory) -> Result<(), DataError> {
         self.looks_right = self.wants_right;
         self.is_in_air = false;
+        self.is_attacking = false;
         self.y = FLOOR;
         self.start(program, Action::Start, animations::STAND)
     }
@@ -313,6 +380,7 @@ impl Player {
     fn start_crouch(&mut self, program: &Memory) -> Result<(), DataError> {
         self.looks_right = self.wants_right;
         self.is_in_air = false;
+        self.is_attacking = false;
         self.y = FLOOR;
         self.start(program, Action::Crouch, animations::CROUCH)
     }
@@ -327,7 +395,7 @@ impl Player {
         self.start(program, Action::Turn { is_low }, index)
     }
 
-    fn start_walk(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
+    fn start_walk(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         self.way = if asked.forward { Way::Forward } else { Way::Back };
         let speed = self.character.walk(program, self.way)?;
         self.motion.x = if self.looks_right { -speed } else { speed };
@@ -335,7 +403,7 @@ impl Player {
         self.start(program, Action::Walk, index)
     }
 
-    fn start_jump(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
+    fn start_jump(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         self.way = asked.way();
         self.take_off(program)?;
         self.start(program, Action::Jump(Jump::Ready), animations::READY)
@@ -351,13 +419,17 @@ impl Player {
         Ok(())
     }
 
-    fn stand(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
+    fn stand(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         if self.has_to_turn() {
             self.start_turn(program, false)
+        } else if let Some(blow) = asked.blow() {
+            self.start_attack(program, asked, blow)
         } else if asked.down {
             self.start(program, Action::StartGoDown, animations::GO_DOWN)
         } else if asked.up {
             self.start_jump(program, asked)
+        } else if self.has_to_guard(program, asked)? {
+            self.start_guard(program, asked)
         } else if asked.is_to_a_side() {
             self.start_walk(program, asked)
         } else {
@@ -365,19 +437,23 @@ impl Player {
         }
     }
 
-    fn crouch(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
+    fn crouch(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         if self.has_to_turn() {
             self.start_turn(program, true)
+        } else if let Some(blow) = asked.blow() {
+            self.start_attack(program, asked, blow)
         } else if !asked.down {
             self.start(program, Action::StartGoUp, animations::GO_UP)
+        } else if self.has_to_guard(program, asked)? {
+            self.start_guard(program, asked)
         } else {
             self.animation.step(program)
         }
     }
 
-    fn go_down(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
-        if asked.up {
-            return self.start_jump(program, asked);
+    fn go_down(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        if let Some(done) = self.react(program, asked) {
+            return done;
         }
         if !asked.down {
             if asked.is_to_a_side() {
@@ -395,10 +471,11 @@ impl Player {
         }
     }
 
-    fn go_up(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
-        if asked.up {
-            self.start_jump(program, asked)
-        } else if asked.down {
+    fn go_up(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        if let Some(done) = self.react(program, asked) {
+            return done;
+        }
+        if asked.down {
             self.action = Action::StartGoDown;
             self.show_marked(program, animations::GO_DOWN)
         } else if self.has_to_turn() {
@@ -410,9 +487,9 @@ impl Player {
         }
     }
 
-    fn walk(&mut self, program: &Memory, asked: Asked) -> Result<(), DataError> {
-        if asked.up {
-            return self.start_jump(program, asked);
+    fn walk(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        if let Some(done) = self.react(program, asked) {
+            return done;
         }
         if asked.down {
             return self.start(program, Action::StartGoDown, animations::GO_DOWN);
@@ -436,12 +513,19 @@ impl Player {
         self.animation.step(program)
     }
 
-    fn turn(&mut self, program: &Memory, asked: Asked, is_low: bool) -> Result<(), DataError> {
+    fn turn(&mut self, program: &Memory, asked: Asked<'_>, is_low: bool) -> Result<(), DataError> {
+        if let Some(blow) = asked.blow() {
+            return self.start_attack(program, asked, blow);
+        }
         if asked.up {
             return self.start_jump(program, asked);
         }
         if !is_low && asked.is_to_a_side() {
             return self.start_walk(program, asked);
+        }
+        // Crouched, this comes before the stick, and if not, after it.
+        if (is_low || !asked.down) && self.has_to_guard(program, asked)? {
+            return self.start_guard(program, asked);
         }
         if is_low != asked.down {
             self.action = Action::Turn { is_low: asked.down };
@@ -458,7 +542,7 @@ impl Player {
     fn jump(
         &mut self,
         program: &Memory,
-        asked: Asked,
+        asked: Asked<'_>,
         jump: Jump,
         edge: Option<Edge>,
         stick: Stick,
@@ -475,23 +559,59 @@ impl Player {
             }
             Jump::Air => {
                 if self.fall() {
-                    self.y = FLOOR;
-                    self.is_in_air = false;
-                    return if self.has_to_turn() {
+                    self.land();
+                    return if let Some(blow) = asked.blow() {
+                        self.start_attack(program, asked, blow)
+                    } else if self.has_to_guard(program, asked)? {
+                        self.start_guard(program, asked)
+                    } else if self.has_to_turn() {
                         self.start_turn(program, false)
                     } else {
                         self.start(program, Action::Jump(Jump::Land), animations::LAND)
                     };
                 }
+                if let Some(blow) = asked.blow() {
+                    return self.start_attack_in_air(program, blow);
+                }
                 if self.can_climb(edge, stick) {
                     self.looks_right = edge != Some(Edge::Left);
                     return self.start(program, Action::Jump(Jump::Wall), animations::WALL);
                 }
+                if self.has_to_guard(program, asked)? {
+                    let action = Action::Jump(Jump::Guard);
+                    return self.start(program, action, animations::GUARD_IN_AIR);
+                }
                 self.animation.step(program)
             }
-            Jump::Land if self.has_to_turn() => self.start_turn(program, false),
-            Jump::Land if self.animation.is_over() => {
-                if asked.down {
+            Jump::Attack | Jump::Guard => {
+                if self.fall() {
+                    self.land();
+                    return if self.has_to_guard(program, asked)? {
+                        self.start_guard(program, asked)
+                    } else {
+                        self.start(program, Action::Jump(Jump::Land), animations::LAND)
+                    };
+                }
+                if jump == Jump::Guard {
+                    if let Some(blow) = asked.blow() {
+                        return self.start_attack_in_air(program, blow);
+                    }
+                    if !self.has_to_guard(program, asked)? {
+                        self.action = Action::Jump(Jump::Air);
+                    }
+                }
+                self.animation.step(program)
+            }
+            Jump::Land => {
+                if let Some(blow) = asked.blow() {
+                    self.start_attack(program, asked, blow)
+                } else if self.has_to_turn() {
+                    self.start_turn(program, false)
+                } else if self.has_to_guard(program, asked)? {
+                    self.start_guard(program, asked)
+                } else if !self.animation.is_over() {
+                    self.animation.step(program)
+                } else if asked.down {
                     self.start(program, Action::StartGoDown, animations::GO_DOWN)
                 } else {
                     self.start_standing(program)
@@ -505,6 +625,193 @@ impl Player {
             }
             _ => self.animation.step(program),
         }
+    }
+
+    fn land(&mut self) {
+        self.y = FLOOR;
+        self.is_in_air = false;
+        self.is_attacking = false;
+    }
+
+    /// What nearly every action does first: a blow, a jump, or waiting for the blow of the other one.
+    fn react(&mut self, program: &Memory, asked: Asked<'_>) -> Option<Result<(), DataError>> {
+        if let Some(blow) = asked.blow() {
+            return Some(self.start_attack(program, asked, blow));
+        }
+        if asked.up {
+            return Some(self.start_jump(program, asked));
+        }
+        match self.has_to_guard(program, asked) {
+            Ok(false) => None,
+            Ok(true) => Some(self.start_guard(program, asked)),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
+    /// Starts a blow in this same step (`0x2B1C8`).
+    fn start_attack(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+    ) -> Result<(), DataError> {
+        self.looks_right = self.wants_right;
+        self.is_attacking = true;
+        self.action = Action::Attack { blow, is_going: true };
+        let side = Side { is_forward: asked.forward, is_back: asked.back };
+        let index = blow.animation(program, self.character, side, self.distance)?;
+        self.go_on(blow.first_step(self.character, index));
+        self.show_from(program, List::Fourth, index)?;
+        self.follow_frame(blow);
+        Ok(())
+    }
+
+    /// Moves to where they look.
+    fn go_on(&mut self, columns: i16) {
+        let columns = i32::from(columns) << 16;
+        self.x += if self.looks_right { columns } else { -columns };
+    }
+
+    /// Steps as far as the frame of a blow says, if it has just started.
+    fn follow_frame(&mut self, blow: Blow) {
+        if blow.steps(self.character) == Steps::Once {
+            let stride = core::mem::take(&mut self.animation.stride);
+            self.go_on(stride.into());
+        }
+    }
+
+    fn start_attack_in_air(&mut self, program: &Memory, blow: Blow) -> Result<(), DataError> {
+        self.is_attacking = true;
+        self.action = Action::Jump(Jump::Attack);
+        self.show_from(program, List::Fourth, blow.animation_in_air(self.way != Way::None))
+    }
+
+    /// Goes on with a blow (`0x2F5AC`).
+    fn attack(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+        is_going: bool,
+    ) -> Result<(), DataError> {
+        /// The frame lets another weak blow start.
+        const REPEATS: u8 = 0x80;
+        /// How far, for those who step while the frame says so.
+        const STRIDE: i16 = 3;
+        if !is_going {
+            return self.start_attack(program, asked, blow);
+        }
+        if self.animation.frame.stride != 0 && blow.steps(self.character) == Steps::Always {
+            self.go_on(STRIDE);
+        }
+        if self.animation.is_over() {
+            return if blow.is_low {
+                self.start_crouch(program)
+            } else {
+                self.start_standing(program)
+            };
+        }
+        if self.animation.frame.mark & REPEATS != 0
+            && let Some(blow) = asked.buttons.repeat(blow, self.character.style, asked.down)
+        {
+            self.looks_right = self.wants_right;
+            self.action = Action::Attack { blow, is_going: false };
+        }
+        self.animation.step(program)?;
+        self.follow_frame(blow);
+        Ok(())
+    }
+
+    /// Whether they wait for the blow of the other one: the stick is away from them, and it could arrive (`0x2AB24`).
+    fn has_to_guard(&self, program: &Memory, asked: Asked<'_>) -> Result<bool, DataError> {
+        /// How far from the box of a blow, and from who is about to have one.
+        const NEAR_BLOW: i16 = 0x58;
+        const NEAR: u16 = 0x100;
+        /// Of what the frame does: it cannot hit any more.
+        const IS_DONE: u8 = 0x80;
+        let Threat { is_away, other } = asked.threat;
+        if !is_away || (self.is_in_air && self.character.style == Style::X) || !other.is_attacking {
+            return Ok(false);
+        }
+        let mut frame = other.animation.frame;
+        if other.character.action(program, &frame)?[3] & IS_DONE != 0 {
+            return Ok(false);
+        }
+        loop {
+            if let Some(area) = other.character.boxes(program, &frame)?.attack {
+                let [x, _] = other.center(&area);
+                let distance = x.wrapping_sub(self.column()).wrapping_abs();
+                if distance <= (area.width as i16).wrapping_add(NEAR_BLOW) {
+                    return Ok(true);
+                }
+            }
+            let Some(next) = frame.next(program)?.filter(|_| frame.flags == 0) else {
+                let distance = other.column().wrapping_sub(self.column()) as u16;
+                return Ok(distance.wrapping_add(NEAR) <= 2 * NEAR);
+            };
+            frame = Frame::read(program, next)?;
+        }
+    }
+
+    /// Starts to wait for a blow (`0x2AC60`).
+    fn start_guard(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        self.looks_right = self.wants_right;
+        let is_low = asked.down;
+        let index = if is_low { animations::GUARD_LOW } else { animations::GUARD };
+        self.start(program, Action::Guard { is_low, is_over: false }, index)
+    }
+
+    /// Goes on waiting, with the stick away or not (`0x287FA` and `0x288E2`).
+    fn guard(&mut self, program: &Memory, asked: Asked<'_>, is_low: bool) -> Result<(), DataError> {
+        if let Some(blow) = asked.blow() {
+            return self.start_attack(program, asked, blow);
+        }
+        if asked.up {
+            return self.start_jump(program, asked);
+        }
+        self.looks_right = self.wants_right;
+        if !self.has_to_guard(program, asked)? {
+            let index = if is_low { animations::STOP_GUARD_LOW } else { animations::STOP_GUARD };
+            self.start(program, Action::Guard { is_low, is_over: true }, index)
+        } else if asked.down != is_low {
+            self.change_guard(program, asked.down)
+        } else {
+            self.animation.step(program)
+        }
+    }
+
+    fn change_guard(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
+        self.looks_right = self.wants_right;
+        let index =
+            if is_low { animations::GUARD_LOW_FROM_HIGH } else { animations::GUARD_FROM_LOW };
+        self.start(program, Action::Guard { is_low, is_over: false }, index)
+    }
+
+    /// Stops waiting (`0x288A2` and `0x28984`).
+    fn stop_guard(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        is_low: bool,
+    ) -> Result<(), DataError> {
+        if let Some(blow) = asked.blow() {
+            return self.start_attack(program, asked, blow);
+        }
+        if asked.up {
+            return self.start_jump(program, asked);
+        }
+        if self.has_to_guard(program, asked)? {
+            // Whatever the stick says of crouching.
+            return self.change_guard(program, is_low);
+        }
+        if asked.is_to_a_side() {
+            return self.start_walk(program, asked);
+        }
+        if self.animation.is_over() {
+            return if is_low { self.start_crouch(program) } else { self.start_standing(program) };
+        }
+        self.looks_right = self.wants_right;
+        self.animation.step(program)
     }
 
     /// Moves in the air, and says whether they come to the floor (`0x2AA08`).
@@ -552,16 +859,39 @@ impl Player {
     }
 }
 
-/// What the stick says, from where the character looks.
+/// What a player does with their controls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Controls {
+    /// The stick.
+    pub stick: Stick,
+    /// The buttons that are held.
+    pub buttons: Buttons,
+}
+
+/// Whether somebody could be hit, for those who want to wait for it.
 #[derive(Clone, Copy)]
-struct Asked {
+struct Threat<'a> {
+    /// The stick is away from the other one.
+    is_away: bool,
+    other: &'a Player,
+}
+
+/// What the stick says, from where the character looks, and the buttons that have just been pressed.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
     forward: bool,
     back: bool,
     down: bool,
     up: bool,
+    buttons: Buttons,
+    threat: Threat<'a>,
 }
 
-impl Asked {
+impl Asked<'_> {
+    fn blow(self) -> Option<Blow> {
+        self.buttons.blow(self.down)
+    }
+
     /// Only to a side, and to nowhere else.
     fn is_to_a_side(self) -> bool {
         self.forward != self.back && !self.down && !self.up

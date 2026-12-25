@@ -20,6 +20,8 @@ local CHARACTER, STYLE = 0x102, 0x132
 local HISTORY = 0xFF8776
 local WAYS = { "Left", "Right", "Up", "Down" }
 
+-- With FN_BLOWS, they punch and kick too.
+local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
 for player = 1, 2 do
@@ -47,7 +49,15 @@ subscription = emu.add_machine_frame_notifier(function()
     if frame > CHOOSING and frame <= CHOSEN then
       fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)
     end
-    if frame > FIGHTING and frame % 5 == 0 then
+    if blows and frame > FIGHTING and frame % 7 == 0 then
+      -- One button at a time, and with the stick at no side: the rest is for later.
+      local pressed = math.random(12)
+      for button = 1, 6 do
+        fields["P" .. player .. " Button " .. button]:set_value(button == pressed and 1 or 0)
+      end
+      fields["P" .. player .. " Left"]:set_value(0)
+      fields["P" .. player .. " Right"]:set_value(0)
+    elseif frame > FIGHTING and frame % 5 == 0 then
       for way, often in ipairs({ 2, 2, 5, 5 }) do
         if math.random(3) == 1 then
           fields["P" .. player .. " " .. WAYS[way]]:set_value(math.random(often) == 1 and 1 or 0)

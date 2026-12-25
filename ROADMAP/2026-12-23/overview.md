@@ -197,6 +197,9 @@ although the file is called `ssf2.zip`.
 
 - [x] Read its two sets, and the animations, sprites, boxes and colors of its characters, compared with MAME.
 - [ ] Its engine, which is another one: meters, air blocking, the three styles, and more.
+  - [x] Moving, the view, and the usual punches and kicks, compared step by step.
+  - [ ] Hits, damage, guarding and falls.
+  - [ ] Meters, throws, special moves and what is particular of each style.
 - [ ] Its characters, stages and screens.
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the

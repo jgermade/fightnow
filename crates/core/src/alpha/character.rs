@@ -27,7 +27,7 @@ const HALF_WIDTHS: u32 = 0xD_CAD2;
 const WALKS: u32 = 0xD_D492;
 const JUMPS_START: u32 = 0xD_D792;
 
-fn word(program: &Memory, address: u32) -> Result<u16, DataError> {
+pub(super) fn word(program: &Memory, address: u32) -> Result<u16, DataError> {
     program.u16(address).ok_or(DataError { address })
 }
 
@@ -113,6 +113,8 @@ pub struct Frame {
     pub address: u32,
     /// How many steps it is seen.
     pub steps: u8,
+    /// How far they step, with some of the blows (`$34`).
+    pub stride: i8,
     /// Something that depends on the animation, such as which one comes after it (`$35`).
     pub mark: u8,
     /// The top bit: it goes to another address after it. The next one: the animation ends.
@@ -138,9 +140,20 @@ impl Frame {
     /// Reads the one that is at an address.
     pub fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
         let bytes: [u8; 12] = program.bytes(address).ok_or(DataError { address })?;
-        let [steps, flags, _, mark, a, b, c, d, boxes, attack, action, rise] = bytes;
+        let [steps, flags, stride, mark, a, b, c, d, boxes, attack, action, rise] = bytes;
         let sprite = u32::from_be_bytes([a, b, c, d]);
-        Ok(Self { address, steps, mark, flags, sprite, boxes, attack, action, rise })
+        Ok(Self {
+            address,
+            steps,
+            stride: stride as i8,
+            mark,
+            flags,
+            sprite,
+            boxes,
+            attack,
+            action,
+            rise,
+        })
     }
 
     /// The address of the next one, unless this is the last one (`0x2A7E2`).

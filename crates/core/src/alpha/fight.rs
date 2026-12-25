@@ -3,10 +3,12 @@
 //! In each step the players go first, one after the other, then the view follows them, and in the end they
 //! push each other.
 
+mod blows;
 mod player;
 mod view;
 
-pub use player::{Action, Animation, Jump, Player};
+pub use blows::{Blow, Buttons};
+pub use player::{Action, Animation, Controls, Jump, Player};
 pub use view::View;
 
 use super::character::Character;
@@ -58,13 +60,14 @@ impl Fight {
     }
 
     /// Goes on for a step (`0x276E2`). The game has more than one of them in some of the pictures.
-    pub fn step(&mut self, program: &Memory, sticks: [Stick; 2]) -> Result<(), DataError> {
+    pub fn step(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
         self.face();
         for index in self.random.order(program)? {
             let [first, second] = &mut self.players;
-            let player = if index == 0 { first } else { second };
-            player.step(program, sticks[index], &self.view)?;
+            let (player, other) = if index == 0 { (first, second) } else { (second, first) };
+            player.step(program, controls[index], other, &self.view)?;
         }
+        self.measure(program)?;
         self.view.follow(&self.players);
         self.push(program)
     }
@@ -82,6 +85,21 @@ impl Fight {
         if !(-NEAR..=NEAR).contains(&distance) {
             second.wants_right = distance < 0;
         }
+    }
+
+    /// How far each one is from the box of the other that pushes (`0x278FA`).
+    fn measure(&mut self, program: &Memory) -> Result<(), DataError> {
+        for index in 0..2 {
+            let boxes = self.players[1 - index].boxes(program)?;
+            let other = self.players[1 - index].column();
+            let player = &mut self.players[index];
+            player.distance = boxes.push.map_or(0, |area| {
+                let start = area.x.wrapping_sub(area.width as i16);
+                let start = if player.wants_right { start } else { start.wrapping_neg() };
+                player.column().wrapping_sub(start.wrapping_add(other)).wrapping_abs()
+            });
+        }
+        Ok(())
     }
 
     /// Who is over the other's place pushes them (`0x249CC`).
@@ -222,6 +240,10 @@ mod tests {
     const LEFT: Stick = Stick { right: false, left: true, ..RIGHT };
     const NONE: Stick = Stick { right: false, ..RIGHT };
 
+    fn sticks(all: [Stick; 2]) -> [Controls; 2] {
+        all.map(|stick| Controls { stick, ..Controls::default() })
+    }
+
     fn columns(fight: &Fight) -> [i16; 2] {
         [fight.players[0].column(), fight.players[1].column()]
     }
@@ -231,19 +253,19 @@ mod tests {
         let program = program();
         let mut fight = start(&program);
         assert_eq!(columns(&fight), [0x220, 0x2E0]);
-        fight.step(&program, [RIGHT, NONE]).unwrap();
+        fight.step(&program, sticks([RIGHT, NONE])).unwrap();
         assert_eq!(columns(&fight), [0x220, 0x2E0], "it takes a step to start");
         for _ in 0..70 {
-            fight.step(&program, [RIGHT, NONE]).unwrap();
+            fight.step(&program, sticks([RIGHT, NONE])).unwrap();
         }
         let [first, second] = columns(&fight);
         assert_eq!(second - first, 0x28);
         assert_eq!(first, 0x220 + 70 * 3 - (second - 0x2E0), "each one gives half of the way");
         // They push the other way with the same strength.
-        fight.step(&program, [RIGHT, LEFT]).unwrap();
+        fight.step(&program, sticks([RIGHT, LEFT])).unwrap();
         let before = columns(&fight);
         for _ in 0..5 {
-            fight.step(&program, [RIGHT, LEFT]).unwrap();
+            fight.step(&program, sticks([RIGHT, LEFT])).unwrap();
         }
         assert_eq!(columns(&fight), before);
     }
@@ -253,7 +275,7 @@ mod tests {
         let program = program();
         let mut fight = start(&program);
         for _ in 0..200 {
-            fight.step(&program, [LEFT, RIGHT]).unwrap();
+            fight.step(&program, sticks([LEFT, RIGHT])).unwrap();
         }
         let left = fight.view.x;
         assert_eq!(columns(&fight), [left + 24, left + View::WIDTH - 24]);
@@ -271,7 +293,7 @@ mod tests {
         let jump = Stick { up: true, ..RIGHT };
         let mut highest = 0;
         for i in 0..60 {
-            fight.step(&program, [if i < 5 { jump } else { NONE }, NONE]).unwrap();
+            fight.step(&program, sticks([if i < 5 { jump } else { NONE }, NONE])).unwrap();
             highest = highest.max(fight.players[0].row());
         }
         let [first, second] = &fight.players;
@@ -279,6 +301,26 @@ mod tests {
         assert!(highest > 0x60, "{highest}");
         assert!(first.x > second.x);
         assert_eq!((first.looks_right, second.looks_right), (false, true));
+    }
+
+    #[test]
+    fn who_is_about_to_be_hit_can_wait_for_it() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.players[1].x = fight.players[0].x + (0x40 << 16);
+        let punch = Controls { buttons: Buttons(1), ..Controls::default() };
+        let away = Controls { stick: RIGHT, ..Controls::default() };
+        fight.step(&program, [punch, Controls::default()]).unwrap();
+        let blow = Blow { is_low: false, is_kick: false, strength: 0 };
+        assert_eq!(fight.players[0].action, Action::Attack { blow, is_going: true });
+        assert_eq!(fight.players[1].action, Action::Stand);
+        fight.step(&program, [punch, away]).unwrap();
+        assert_eq!(fight.players[1].action, Action::Guard { is_low: false, is_over: false });
+        // The button is still held, so there is not another one.
+        for _ in 0..4 {
+            fight.step(&program, [punch, away]).unwrap();
+        }
+        assert_eq!(fight.players.map(|one| one.action), [Action::Stand, Action::Walk]);
     }
 
     #[test]

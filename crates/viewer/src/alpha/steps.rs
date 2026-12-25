@@ -4,7 +4,7 @@ use fightnow_core::{
     alpha::{
         AlphaSet,
         character::{Character, Frame, Style},
-        fight::{Edge, Fight, Player, Random, Stick, View},
+        fight::{Buttons, Controls, Edge, Fight, Player, Random, Stick, View},
     },
     rom::Memory,
 };
@@ -16,8 +16,6 @@ const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
 /// Of a player: what its controls say.
 const CONTROLS: usize = 0x11B;
-/// What it does when it is a special move, which we do not have yet. Some of them need no buttons.
-const SPECIAL: u8 = 0xE;
 
 /// The memory of the game before a step.
 #[derive(Clone, Copy)]
@@ -44,10 +42,11 @@ impl Seen<'_> {
         i32::from(self.word(at)) << 16 | i32::from(self.word(at + 2))
     }
 
-    fn stick(self, player: usize) -> Stick {
+    fn controls(self, player: usize) -> Controls {
         let bits = self.byte(player + CONTROLS);
         let is_set = |bit: u8| bits >> bit & 1 != 0;
-        Stick { right: is_set(0), left: is_set(1), down: is_set(2), up: is_set(3) }
+        let stick = Stick { right: is_set(0), left: is_set(1), down: is_set(2), up: is_set(3) };
+        Controls { stick, buttons: Buttons(self.byte(player + CONTROLS - 1)) }
     }
 
     fn character(self, player: usize) -> Character {
@@ -57,6 +56,38 @@ impl Seen<'_> {
             _ => Style::X,
         };
         Character { index: self.byte(player + 0x102), style }
+    }
+
+    /// Whether a blow is one of those that only some characters have.
+    fn is_own_blow(self, player: usize) -> bool {
+        const DHALSIM: u8 = 15;
+        const AKUMA: u8 = 2;
+        const STRONGEST_KICK: [u8; 2] = [2, 4];
+        const DOWN: u8 = 4;
+        // In the air and with the stick down.
+        const IN_AIR: [u8; 9] = [4, 7, 8, 14, 16, 19, 21, 24, 26];
+        let [action, part] = [6, 7].map(|at| self.byte(player + at));
+        let is_in_air = self.byte(player + 0x31) != 0;
+        let character = self.character(player);
+        character.index == DHALSIM
+            || (action == 0xA && (part > 2 || is_in_air))
+            || (is_in_air
+                && IN_AIR.contains(&character.index)
+                && self.byte(player + 0x83) & DOWN != 0)
+            || (character == Character { index: AKUMA, style: Style::X }
+                && [0x81, 0x82].map(|at| self.byte(player + at)) == STRONGEST_KICK)
+    }
+
+    /// What a player is doing, if we do not have it yet.
+    fn missing(self, player: usize) -> Option<&'static str> {
+        let [_, state, action, part] = [4, 5, 6, 7].map(|at| self.byte(player + at));
+        match (state, action, part) {
+            (0, 0xE | 0x10, _) => Some("a special move"),
+            (0, 0xA, _) | (0, 6, 6) if self.is_own_blow(player) => Some("a blow of their own"),
+            (0, ..) if self.byte(player + 0x5F) == 0 => None,
+            (4, ..) => Some("a throw"),
+            _ => Some("somebody is hit"),
+        }
     }
 
     /// What is compared of a player, with its name.
@@ -72,11 +103,13 @@ impl Seen<'_> {
             ("wants right", self.byte(at + 0x2C9).into()),
             ("in the air", self.byte(at + 0x31).into()),
             ("edge", edge),
+            ("attacking", self.byte(at + 0xA9).into()),
+            ("distance", (self.word(at + 0x21C) as i16).into()),
         ]
     }
 }
 
-fn values(player: &Player) -> [i32; 9] {
+fn values(player: &Player) -> [i32; 11] {
     let edge = match player.edge {
         None => 0,
         Some(Edge::Left) => 1,
@@ -92,6 +125,8 @@ fn values(player: &Player) -> [i32; 9] {
         player.wants_right.into(),
         player.is_in_air.into(),
         edge,
+        player.is_attacking.into(),
+        player.distance.into(),
     ]
 }
 
@@ -128,18 +163,23 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         if before.word(at + 4) != 0x200 || before.byte(at + 6) != 0 {
             return Err(format!("they are not still in picture {}", before.picture()));
         }
+        if before.long(at + 0x10) == 0 {
+            return Ok("OK: 0 steps, as somebody is not in their place yet".into());
+        }
         let frame = Frame::read(program, before.long(at + 0x1C) as u32).map_err(error)?;
         player.x = before.long(at + 0x10);
+        player.distance = before.word(at + 0x21C) as i16;
+        player.held = Buttons(before.byte(at + 0x370));
         player.resume(before.byte(at + 7) != 0, frame, before.byte(at + 0x32));
     }
     fight.view = View { x: before.word(VIEW) as i16, y: before.word(VIEW + 4) as i16 };
     let mut steps = 0;
     for after in records {
         fight.random = Random(before.word(RANDOM));
-        fight.step(program, PLAYERS.map(|at| before.stick(at))).map_err(error)?;
+        fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
         steps += 1;
-        if PLAYERS.iter().any(|at| after.byte(at + 6) == SPECIAL) {
-            return Ok(format!("OK: {steps} steps, until a special move"));
+        if let Some(what) = PLAYERS.iter().find_map(|at| after.missing(*at)) {
+            return Ok(format!("OK: {steps} steps, until {what}"));
         }
         let found = differences(&fight, after);
         if !found.is_empty() {
