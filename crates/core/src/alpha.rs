@@ -5,6 +5,7 @@
 pub mod character;
 pub mod fight;
 pub mod sprite;
+pub mod stage;
 
 use crate::rom::{Contents, Kind, Memory, RomError};
 use alloc::{string::String, vec::Vec};

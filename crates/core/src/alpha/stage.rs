@@ -1,0 +1,320 @@
+//! The stages: three layers of tiles that follow what is seen of the fight at their own pace, the things in them, and their colors.
+//!
+//! A step has two parts, because the players and what they throw go between them: [`Stage::move_layers`] and then
+//! [`Stage::move_things`].
+
+mod floor;
+mod layers;
+mod things;
+
+use super::{
+    character::{byte, long, word},
+    fight::{Random, View},
+};
+use crate::{
+    DataError,
+    rom::Memory,
+    video::{Tile, TileLayer},
+};
+use alloc::{vec, vec::Vec};
+pub use floor::Floor;
+pub use layers::Layer;
+pub use things::Thing;
+
+/// How many stages there are. Some of them are another one with something changed.
+pub const STAGES: u8 = 32;
+/// The colors of all the palettes: 32 for the sprites, and as many for each layer.
+const COLORS: usize = 4 * 32 * 16;
+/// The things that there can be at once.
+const PLACES: usize = 16;
+/// Where the view starts, which is also from where the layers count.
+const MIDDLE: i16 = 0x1C0;
+
+/// The way of playing (`$90`). Some of the stages are different with some of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// One player against the computer (0).
+    Alone,
+    /// The one with 8, where some of the stages have another look.
+    Other,
+    /// Two players (10).
+    #[default]
+    Versus,
+}
+
+/// How the fight goes, as some of the things mind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Ending {
+    /// Nobody has won.
+    #[default]
+    None,
+    /// Somebody has just won, and the picture goes slowly (`$107` and `$11C`).
+    Slow,
+    /// Somebody has won.
+    Over,
+}
+
+/// What a stage has to know of the rest of the fight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Around {
+    /// What is seen.
+    pub view: View,
+    /// Where the players are, to the side.
+    pub players: [i16; 2],
+    /// Everything is stopped (`$125`).
+    pub is_frozen: bool,
+    /// It is one of the steps without a picture of their own (`$134`), in which most of the stage does not move.
+    pub is_extra: bool,
+    /// The first of two steps in the same picture (`$118`), in which the floor does not move either.
+    pub is_unseen: bool,
+    /// It cannot be seen yet (`$8C`).
+    pub is_hidden: bool,
+    /// How the fight goes.
+    pub ending: Ending,
+}
+
+impl Around {
+    fn is_still(&self) -> bool {
+        self.is_frozen || self.is_extra
+    }
+}
+
+/// A stage.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// Which one it is, of [`STAGES`].
+    pub number: u8,
+    mode: Mode,
+    /// The ones of 8, 16 and 32 pixels.
+    pub layers: [Layer; 3],
+    /// How the second layer is in perspective.
+    pub floor: Floor,
+    /// How much the picture shakes (`$123`).
+    pub shake: u8,
+    /// And how far down it is because of that (`$14E`).
+    pub shaken: i16,
+    /// The game goes through them in this order.
+    pub things: [Option<Thing>; PLACES],
+    /// The free places among them, and what is left in each one of who was there: the fraction of its column. The last one is
+    /// the next to be taken.
+    free: Vec<(u8, u16)>,
+    /// Those of the hardware, as it has them.
+    pub colors: Vec<u16>,
+    /// The tiles of each layer. The second one can have two different pictures.
+    maps: [Vec<TileLayer>; 3],
+}
+
+impl Stage {
+    /// One as it is when a fight starts. In the first one of a match something else can happen.
+    pub fn new(
+        program: &Memory,
+        number: u8,
+        mode: Mode,
+        is_first: bool,
+        view: &View,
+        random: &mut Random,
+    ) -> Result<Self, DataError> {
+        let mut stage = Self {
+            number,
+            mode,
+            layers: layers::start(program, number, mode, is_first, view, random)?,
+            floor: Floor::default(),
+            shake: 0,
+            shaken: 0,
+            things: Default::default(),
+            free: (0..PLACES as u8).map(|place| (place, 0)).collect(),
+            colors: vec![0; COLORS],
+            maps: read_maps(program, number)?,
+        };
+        stage.floor.step(number, view.x - MIDDLE, is_first);
+        for thing in things::read(program, number)? {
+            stage.add(thing);
+        }
+        for (to, from, count) in PALETTES {
+            let offset = u32::from(word(program, from + 2 * u32::from(number))?);
+            stage.paint(program, to, from + offset, count)?;
+        }
+        // The third layer has one less.
+        stage.colors[COLORS - 16..].fill(0xFFFF);
+        Ok(stage)
+    }
+
+    fn add(&mut self, mut thing: Thing) {
+        if let Some((place, fraction)) = self.free.pop() {
+            thing.x |= i32::from(fraction);
+            self.things[usize::from(place)] = Some(thing);
+        }
+    }
+
+    /// Copies some palettes, with all of their brightness (`0x1FD9C`).
+    fn paint(
+        &mut self,
+        program: &Memory,
+        to: usize,
+        from: u32,
+        palettes: usize,
+    ) -> Result<(), DataError> {
+        let colors = &mut self.colors[16 * to..16 * (to + palettes)];
+        for (color, address) in colors.iter_mut().zip((from..).step_by(2)) {
+            *color = word(program, address)? | 0xF000;
+        }
+        Ok(())
+    }
+
+    /// Copies one with the brightness that there was (`0x1B730`).
+    fn repaint(&mut self, program: &Memory, to: usize, from: u32) -> Result<(), DataError> {
+        let colors = self.colors.get_mut(to..to + 16).ok_or(DataError { address: from })?;
+        let brightness = colors[0] & 0xF000;
+        for (color, address) in colors.iter_mut().zip((from..).step_by(2)) {
+            *color = word(program, address)? & 0xFFF | brightness;
+        }
+        Ok(())
+    }
+
+    /// The first half of a step: the layers follow the view (`0x17462`).
+    pub fn move_layers(
+        &mut self,
+        program: &Memory,
+        around: &Around,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.shaken = 0;
+        if self.shake != 0 {
+            if !self.shake.is_multiple_of(2) {
+                self.shaken = i16::from(self.shake >> 2);
+            }
+            self.shake -= 1;
+        }
+        layers::step(self, program, around, random)
+    }
+
+    /// The second half: the things of the stage go on (`0x335E0`).
+    pub fn move_things(
+        &mut self,
+        program: &Memory,
+        around: &Around,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        for place in 0..PLACES {
+            let Some(mut thing) = self.things[place].take() else { continue };
+            if thing.step(self, program, around, random)? {
+                self.things[place] = Some(thing);
+            } else {
+                self.free.push((place as u8, thing.x as u16));
+            }
+        }
+        Ok(())
+    }
+
+    /// The tiles of a layer that can be seen now: 0 for the one of 8 pixels, 1 for that of 16, and 2 for that of 32.
+    pub fn map(&self, layer: usize) -> &TileLayer {
+        &self.maps[layer][self.layers[layer].map]
+    }
+
+    /// The order of the layers (`0x18876`), as the hardware takes it.
+    pub fn order(&self, program: &Memory) -> Result<[u16; 2], DataError> {
+        const ORDERS: u32 = Memory::encrypted(0x1_8876);
+        let at = ORDERS + 4 * u32::from(self.number);
+        Ok([word(program, at)?, word(program, at + 2)?])
+    }
+
+    /// Writes some tiles in a layer (`0x1B978`): `from` has a word that is not used, the rows and the columns minus one,
+    /// and the code and the attributes of each tile, column by column.
+    fn put_tiles(
+        &mut self,
+        program: &Memory,
+        layer: usize,
+        (x, y): (i16, i16),
+        from: u32,
+    ) -> Result<(), DataError> {
+        let side = SIDES[layer];
+        // What the hardware has of each one: 64 by 64 tiles.
+        let size = 64 * side as i16;
+        let across = (x.rem_euclid(size) as usize) / side;
+        let y = if layer == 0 { !y } else { y.wrapping_neg() };
+        let down = (y.rem_euclid(size) as usize) / side;
+        let (rows, columns) = (word(program, from + 2)?, word(program, from + 4)?);
+        let mut address = from + 6;
+        for column in 0..=usize::from(columns) {
+            for row in 0..=usize::from(rows) {
+                let tile = Tile {
+                    code: word(program, address)?.wrapping_add(FIRST_CODES[layer]),
+                    attributes: word(program, address + 2)?,
+                };
+                address += 4;
+                let map = &mut self.maps[layer][self.layers[layer].map];
+                // The first layer can be wider than what the hardware has of it.
+                for page in 0..map.width() / size as usize {
+                    let column = (across + column) % 64 + 64 * page;
+                    if let Some(place) = map.tile_mut(column, (down + row) % 64) {
+                        *place = tile;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The palettes of a stage: the first one that they go to, the table with an offset for each stage, and how many there are.
+/// They are those of its things (`0x1FBE4`), and those of each layer (`0x1FC38`).
+const PALETTES: [(usize, u32, usize); 4] =
+    [(15, 0x33_83B4, 6), (32, 0x33_C474, 32), (64, 0x34_0954, 32), (96, 0x34_77B4, 31)];
+
+/// Of the tiles of each layer.
+const SIDES: [usize; 3] = [8, 16, 32];
+/// What is added to their codes.
+const FIRST_CODES: [u16; 3] = [0, 0x6C00, 0xB00];
+/// Where the graphics of all of them start.
+const GRAPHICS: usize = 0x80_0000;
+
+/// Reads the tiles of the layers, which are made of pages (`0x188F6`, `0x18DA4` and `0x18F56`).
+fn read_maps(program: &Memory, number: u8) -> Result<[Vec<TileLayer>; 3], DataError> {
+    const WIDE: u32 = 0x1_9106;
+    const PAGES: [u32; 3] = [0x1_9146, 0x1_9272, 0x1_94A2];
+    let entry = 2 * u32::from(number);
+    let is_wide = word(program, WIDE + entry)? != 0;
+    let pages = |layer: usize| -> Result<u32, DataError> {
+        Ok(PAGES[layer] + u32::from(word(program, PAGES[layer] + entry)?))
+    };
+    let [first, second, third] = [pages(0)?, pages(1)?, pages(2)?];
+    let page = |address: u32| byte(program, address).map(u32::from);
+    let new = |side, size, tile: &dyn Fn(u32, u32) -> Result<Tile, DataError>| {
+        TileLayer::new(side, size, 0, |column, row| tile(column as u32, row as u32))
+            .map(|layer| layer.with_graphics(GRAPHICS))
+    };
+    // The pages go row by row, and everything inside of them column by column.
+    let pages_wide = if is_wide { 4 } else { 2 };
+    let small = new(8, (32 * pages_wide as usize, 64), &|column, row| {
+        // Each one has blocks of 4 by 4 tiles.
+        let blocks = 0x36_7494 + 0x80 * page(first + row / 32 * pages_wide + column / 32)?;
+        let block = word(program, blocks + 2 * (column / 4 % 8 * 8 + row / 4 % 8))?;
+        let at = 0x36_A394 + 0x40 * u32::from(block) + 4 * (column % 4 * 4 + row % 4);
+        Ok(Tile { code: word(program, at)?, attributes: word(program, at + 2)? })
+    })?;
+    // In the other ones, the attributes come after all the codes.
+    let big = |layer: usize, at: u32, side: u32, column: u32, row: u32| {
+        let place = column % side * side + row % side;
+        let attributes = at + 2 * side * side + place;
+        Ok(Tile {
+            code: word(program, at + 2 * place)?.wrapping_add(FIRST_CODES[layer]),
+            attributes: u16::from(byte(program, attributes)?),
+        })
+    };
+    let medium = |start: u32| {
+        new(16, (64, 64), &|column, row| {
+            let at = 0x39_1014 + 0x300 * page(start + row / 16 * 4 + column / 16)?;
+            big(1, at, 16, column, row)
+        })
+    };
+    let large = new(32, (64, 64), &|column, row| {
+        let at = 0x3A_C614 + 0xC0 * page(third + row / 8 * 8 + column / 8)?;
+        big(2, at, 8, column, row)
+    })?;
+    // Only one of the stages has two pictures in the second layer.
+    let mut mediums = vec![medium(second)?];
+    if number == layers::TWO_PICTURES {
+        mediums.push(medium(second + 16)?);
+    }
+    Ok([vec![small], mediums, vec![large]])
+}

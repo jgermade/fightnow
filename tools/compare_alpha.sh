@@ -4,8 +4,10 @@
 # with the same controls has to be the same after every step. With `blows` they punch and kick too, and it is compared
 # until something happens that we do not have yet. With `holds`, one of them tries to hold the other one all the time.
 # With `moves`, they do the motions of the special moves.
+# With `stage` it is the stage that is compared: its layers, the things that there are in it, its colors and its tiles.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves] [SEEDS...]    (default: 1 to 8)
+#        tools/compare_alpha.sh stage [STAGES...]                             (default: all of them, 0 to 31)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
@@ -20,14 +22,20 @@ if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves ]
   [[ $mode != moves ]] || moves=1
   script=alpha_steps command=alpha-steps
   shift
+elif [[ ${1:-} == stage ]]; then
+  mode=stage script=alpha_stage command=alpha-stage
+  shift
+  [[ $# -gt 0 ]] || set -- {0..31}
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:}
+  local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:} life=
   [[ $1 != *-* ]] || who=${1%:*}
+  # With little health, so that there is time to see how the first round ends.
+  [[ $mode != stage ]] || life=1
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/roms/sfa3" "$work/roms/qsound_hle" "$work/home"
@@ -35,7 +43,8 @@ compare() {
   ln -s "$(realpath "$root/roms/sfa3.key")" "$work/roms/sfa3/sfa3.key"
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
-  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_OUT=$out \
+  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
+    FN_STAGE=$1 FN_LIFE=$life FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run 85 \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

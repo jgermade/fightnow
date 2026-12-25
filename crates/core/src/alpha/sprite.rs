@@ -10,14 +10,13 @@ use alloc::vec::Vec;
 /// The usual places of the blocks, as an horizontal and a vertical word (`0x229AE`). The sprites only have where they
 /// are in this list.
 const PLACES: u32 = 0x2_29AE;
-/// The ways of writing a sprite that the characters use, of ten that there are (`0x20F84`): this one...
-const USUAL: u16 = 6;
-/// ...one of single tiles, all with the same attributes...
-const SINGLE: u16 = 0;
-/// ...one with its own places...
-const OWN_PLACES: u16 = 2;
-/// ...and one that is not seen.
+/// One that is not seen, of the ten ways of writing a sprite that there are (`0x20F84`).
 const UNSEEN: u16 = 0x12;
+/// Those with these numbers or more add something to the tiles.
+const ADDED: u16 = 8;
+/// What they add, and the [part](crate::video::Object::code) of the graphics where they are, whoever they are of.
+const ADDED_TILES: u16 = 0x6C00;
+const ADDED_PART: u16 = 0x2000;
 /// What an object can say with its position.
 const POSITION: u16 = 0x3FF;
 
@@ -41,43 +40,45 @@ pub struct Sprite {
     pub x: i16,
     /// From the feet, downwards.
     pub y: i16,
+    /// Where its graphics are, if it does not depend on the character, as in the position of an
+    /// [object](crate::video::Object::code).
+    pub part: Option<u16>,
     /// The ones in front come first.
     pub blocks: Vec<Block>,
 }
 
 impl Sprite {
-    /// Reads the one that is at an address (`0x2113A`, `0x20F9A` and `0x21012`).
+    /// Reads the one that is at an address (`0x20F9A` and those after it).
     pub fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
         let word = |address| program.u16(address).ok_or(DataError { address });
-        let kind = match word(address)? {
-            kind @ (USUAL | SINGLE | OWN_PLACES) => kind,
-            UNSEEN => return Ok(Self { x: 0, y: 0, blocks: Vec::new() }),
+        let kind = word(address)?;
+        // Those of a single tile start with how many there are and the attributes of all of them. The rest, with how many tiles
+        // they are in all and how many blocks there are after the first one, and some of them also with the attributes.
+        let (count, attributes, mut next) = match kind {
+            0 | 4 => (word(address + 2)?, Some(word(address + 4)?), address + 6),
+            2 | 6 | 8 | 0xC | 0x10 => (word(address + 4)? + 1, None, address + 6),
+            0xA | 0xE => (word(address + 4)? + 1, Some(word(address + 6)?), address + 8),
+            UNSEEN => return Ok(Self { x: 0, y: 0, part: None, blocks: Vec::new() }),
             _ => return Err(DataError { address }),
         };
-        // The tiles that it takes in all, and how many blocks there are after the first one.
-        let (tiles, last) = (u32::from(word(address + 2)?), u32::from(word(address + 4)?));
-        let [a, b] = [word(address + 6)?, word(address + 8)?];
-        let [x, y] = if kind == USUAL { [a as i16, b as i16] } else { [0; 2] };
-        let own = u32::from(a) << 16 | u32::from(b);
-        let block = |i| {
-            let start = address + 10;
-            let (place, code, attributes) = match kind {
-                USUAL => {
-                    let at = start + 6 * i;
-                    (PLACES + u32::from(word(at)?), at + 2, at + 4)
-                }
-                OWN_PLACES => (own + 4 * i, start + 4 * i, start + 4 * i + 2),
-                _ => (own + 4 * i, start + 2 * i, address + 4),
-            };
-            Ok(Block {
-                x: word(place)? as i16,
-                y: word(place + 2)? as i16,
-                code: word(code)?,
-                attributes: word(attributes)?,
-            })
+        let mut take = || {
+            next += 2;
+            word(next - 2)
         };
-        let count = if kind == SINGLE { tiles } else { last + 1 };
-        Ok(Self { x, y, blocks: (0..count).map(block).collect::<Result<_, _>>()? })
+        let is_usual = matches!(kind, 4 | 6);
+        let [a, b] = if kind == 8 { [0; 2] } else { [take()?, take()?] };
+        let [x, y] = if is_usual { [a as i16, b as i16] } else { [0; 2] };
+        let own = u32::from(a) << 16 | u32::from(b);
+        let (added, part) = if kind >= ADDED { (ADDED_TILES, Some(ADDED_PART)) } else { (0, None) };
+        let block = |i| {
+            let place = if is_usual { PLACES + u32::from(take()?) } else { own + 4 * i };
+            let code = take()?.wrapping_add(added);
+            let attributes = attributes.map_or_else(&mut take, Ok)?;
+            let [x, y] =
+                if kind == 8 { [take()?, take()?] } else { [word(place)?, word(place + 2)?] };
+            Ok(Block { x: x as i16, y: y as i16, code, attributes })
+        };
+        Ok(Self { x, y, part, blocks: (0..u32::from(count)).map(block).collect::<Result<_, _>>()? })
     }
 
     /// The objects that draw it with the feet at a place. `flip` has [`FLIP_X`], [`FLIP_Y`], or both, and `part` is that of
@@ -87,6 +88,7 @@ impl Sprite {
         let turn = |own: i16, at: i16, tiles: u16, is_turned: bool| {
             if is_turned { -own - at - 16 * tiles as i16 } else { own + at }
         };
+        let part = self.part.unwrap_or(part);
         let compose = |block: &Block| {
             let mut object =
                 Object { x: 0, y: 0, code: block.code, attributes: block.attributes ^ flip };
@@ -129,14 +131,27 @@ mod tests {
     #[test]
     fn a_sprite_can_have_its_own_places() {
         let words =
-            [2_u16, 1, 0, 0, 14, 0x14, 0x1000, 0xFFF0, 0xFFE0, UNSEEN, SINGLE, 1, 3, 0, 14, 0x15];
+            [2_u16, 1, 0, 0, 14, 0x14, 0x1000, 0xFFF0, 0xFFE0, UNSEEN, 0, 1, 3, 0, 14, 0x15];
         let data = words.into_iter().flat_map(u16::to_be_bytes).collect();
         let program = Memory::plain(data);
         let sprite = Sprite::read(&program, 0).unwrap();
         let block = Block { x: -0x10, y: -0x20, code: 0x14, attributes: 0x1000 };
-        assert_eq!(sprite, Sprite { x: 0, y: 0, blocks: vec![block] });
+        assert_eq!(sprite, Sprite { x: 0, y: 0, part: None, blocks: vec![block] });
         assert_eq!(Sprite::read(&program, 18).unwrap().blocks, []);
         let block = Block { x: -0x10, y: -0x20, code: 0x15, attributes: 3 };
         assert_eq!(Sprite::read(&program, 20).unwrap().blocks, [block]);
+    }
+
+    #[test]
+    fn some_of_them_say_where_their_graphics_are() {
+        let words = [8_u16, 2, 0, 0x14, 0x1000, 0xFFF0, 0xFFE0, 0xA, 1, 0, 3, 0, 10, 0x15];
+        let program = Memory::plain(words.into_iter().flat_map(u16::to_be_bytes).collect());
+        let sprite = Sprite::read(&program, 0).unwrap();
+        let block = Block { x: -0x10, y: -0x20, code: 0x6C14, attributes: 0x1000 };
+        assert_eq!(sprite.blocks, [block]);
+        let object = Object { x: 0xF0, y: 0x20E0, code: 0x6C14, attributes: 0x1000 };
+        assert_eq!(sprite.compose((0x100, 0x100), 0, 0x4000), [object]);
+        let block = Block { code: 0x6C15, attributes: 3, ..block };
+        assert_eq!(Sprite::read(&program, 14).unwrap().blocks, [block]);
     }
 }

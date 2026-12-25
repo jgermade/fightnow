@@ -187,7 +187,7 @@ pub struct Tile {
 }
 
 /// A scroll layer: tiles of 8, 16 or 32 pixels that repeat sideways.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TileLayer {
     side: usize,
     columns: usize,
@@ -195,6 +195,8 @@ pub struct TileLayer {
     top: i32,
     /// Column by column.
     tiles: Vec<Tile>,
+    /// Where the graphics start, if it is not where the rest of the layers have them.
+    graphics: Option<usize>,
 }
 
 impl TileLayer {
@@ -208,7 +210,17 @@ impl TileLayer {
     ) -> Result<Self, E> {
         let places = (0..columns).flat_map(|column| (0..rows).map(move |row| (column, row)));
         let tiles = places.map(|(column, row)| tile(column, row)).collect::<Result<_, E>>()?;
-        Ok(Self { side, columns, rows, top, tiles })
+        Ok(Self { side, columns, rows, top, tiles, graphics: None })
+    }
+
+    /// The same with the graphics from another place.
+    pub fn with_graphics(self, start: usize) -> Self {
+        Self { graphics: Some(start), ..self }
+    }
+
+    /// Width in pixels, after which it repeats.
+    pub fn width(&self) -> usize {
+        self.columns * self.side
     }
 
     /// Side of a tile in pixels.
@@ -227,6 +239,12 @@ impl TileLayer {
         if row < self.rows { self.tiles.get_mut(place) } else { None }
     }
 
+    /// The tile of a place, counted from the first row.
+    pub fn tile(&self, column: usize, row: usize) -> Option<Tile> {
+        let place = column % self.columns * self.rows + row;
+        if row < self.rows { self.tiles.get(place).copied() } else { None }
+    }
+
     /// Palette and pen of a pixel, or `None` where nothing is drawn.
     pub fn get(&self, graphics: &[u8], x: i32, y: i32) -> Option<(u8, u8)> {
         let x = x.rem_euclid((self.columns * self.side) as i32) as usize;
@@ -242,7 +260,9 @@ impl TileLayer {
         // and one for the odd ones.
         let (width, half) = if self.side == 8 { (16, column % 2) } else { (self.side, 0) };
         let tile_bytes = width * self.side / 2;
-        let start = if graphics.len() <= FIRST_BOARD {
+        let start = if let Some(start) = self.graphics {
+            start
+        } else if graphics.len() <= FIRST_BOARD {
             LAYER_GRAPHICS
         } else {
             SECOND_LAYER_GRAPHICS[self.side / 16]
