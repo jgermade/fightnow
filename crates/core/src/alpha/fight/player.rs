@@ -301,6 +301,7 @@ pub struct Waits {
     pub safe_from_holds: u8,
     pub jabs: u8,
     pub charge: u8,
+    pub counts: [u8; 3],
     pub taunts: u8,
     pub stops_for: [u8; 2],
 }
@@ -366,6 +367,8 @@ pub struct Player {
     pub(super) jabs: u8,
     /// How many projectiles *Rose* has taken for her next one (`$1E0`).
     pub(super) charge: u8,
+    /// What some of them count, each one in their own way (`$1FD`).
+    pub(super) counts: [u8; 3],
     /// What was not pressed before the last step (`$378`).
     pub(super) pressed: u16,
     /// The stick as it is: right, left, down and up.
@@ -463,6 +466,7 @@ impl Default for Player {
             links: 0,
             jabs: 0,
             charge: 0,
+            counts: [0; 3],
             pressed: 0,
             last_strength: 0,
             hold: Hold::default(),
@@ -578,6 +582,7 @@ impl Player {
         self.harm.safe_from_holds = waits.safe_from_holds;
         self.jabs = waits.jabs;
         self.charge = waits.charge;
+        self.counts = waits.counts;
         self.taunts = waits.taunts;
         self.stops_for = waits.stops_for;
     }

@@ -2,7 +2,7 @@
 
 mod kinds;
 
-pub(super) use kinds::{REFLECT, SPARK};
+pub(super) use kinds::{GROWING, REFLECT, SMALL_WAVE, SPARK, TIGER};
 
 use super::{
     Player, View,
@@ -295,7 +295,8 @@ impl Shot {
             }
             Flight::Hit(false) => {
                 self.flight = Flight::Hit(true);
-                self.wait = HIT;
+                // It waits for a step less, because the game does it twice.
+                self.wait = HIT - u8::from(self.kind[0] == GROWING);
                 self.has_hit(program)?;
                 self.animation.step_as_shot(program)?;
             }
@@ -304,6 +305,10 @@ impl Shot {
                 if self.wait == 0 {
                     self.is_ready = true;
                     self.flight = Flight::Fly;
+                    self.part = (self.kind[0] == GROWING).into();
+                }
+                if kinds::goes_on(self.kind[0]) {
+                    self.animation.step_as_shot(program)?;
                 }
             }
             Flight::Returned(4, false) => {
@@ -335,6 +340,7 @@ impl Shot {
                 if self.wait == if how == 8 { 0xFF } else { 0 } {
                     self.is_ready = true;
                     self.flight = Flight::Fly;
+                    self.part = 0;
                     self.motion.x = -self.motion.x;
                     self.motion.more_x = -self.motion.more_x;
                     self.motion.y = if how == 8 { self.returned_rise() } else { 0 };

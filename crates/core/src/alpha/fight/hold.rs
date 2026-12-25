@@ -390,7 +390,9 @@ impl Player {
 
     /// The same for the held one, who takes steps from what is left. Says whether they are free (`0x2EA7A`).
     pub(super) fn resist(&self, left: &mut i16) -> bool {
-        let [buttons, stick] = self.has_pressed();
+        let [_, stick] = self.has_pressed();
+        // That of provoking does not help.
+        let buttons = self.pressed >> 8 & 0x77 != 0;
         *left -= 1 + 3 * i16::from(stick) + i16::from(buttons);
         if *left < 0 {
             *left = 0;

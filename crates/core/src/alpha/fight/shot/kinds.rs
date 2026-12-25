@@ -24,6 +24,12 @@ const AROUND: u8 = 0x15;
 /// That of *Rose*, which she carries for a while, and what she stops others with.
 pub(crate) const SPARK: u8 = 9;
 pub(crate) const REFLECT: u8 = 0x16;
+/// That of *Sagat*, which can be high or low.
+pub(crate) const TIGER: u8 = 0xB;
+/// Those of *Dan*, which go for less.
+pub(crate) const SMALL_WAVE: u8 = 0xC;
+/// Those of *Sakura*. The bigger they are, the less they go.
+pub(crate) const GROWING: u8 = 0xD;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 
@@ -37,6 +43,11 @@ pub(super) fn ends_as_acts(kind: u8) -> bool {
     kind == CHARLIE
 }
 
+/// Whether its animation goes on while it waits after a hit.
+pub(super) fn goes_on(kind: u8) -> bool {
+    matches!(kind, SMALL_WAVE | GROWING)
+}
+
 /// Which boxes each frame of a kind has.
 pub(super) fn frames(kind: u8) -> u32 {
     match kind {
@@ -47,6 +58,9 @@ pub(super) fn frames(kind: u8) -> u32 {
         AROUND => 0x7_91A2,
         SPARK => 0x7_60B2,
         REFLECT => 0x7_9350,
+        TIGER => 0x7_6B94,
+        SMALL_WAVE => 0x7_759E,
+        GROWING => 0x7_7DB6,
         _ => 0x7_2DC6,
     }
 }
@@ -115,6 +129,32 @@ impl Shot {
                 self.carry(owner);
                 self.show(program, 2)
             }
+            GROWING => {
+                self.appear([0x7_7DCA, 0x7_7C48], [0x59, 0x36], program)?;
+                if self.kind[1] != 0 {
+                    self.set_growing_boxes(program)?;
+                }
+                self.go_some_steps(owner);
+                self.show(program, self.number / 2)
+            }
+            SMALL_WAVE => {
+                self.boxes = 0x7_75A6;
+                self.motion.x = self.ahead(3 << 16);
+                self.x += self.ahead(0x5A) << 16;
+                self.y += 0x44 << 16;
+                if self.kind[1] != 0 {
+                    self.set_small_boxes(program)?;
+                }
+                self.go_some_steps(owner);
+                self.show(program, self.number / 2)
+            }
+            TIGER => {
+                const LOW: core::ops::RangeInclusive<u8> = 6..=0xA;
+                let from = if LOW.contains(&self.number) { [0x6A, 0x33] } else { [0x78, 0x56] };
+                self.appear([0x7_6BB0, 0x7_69D6], from, program)?;
+                self.set_tiger_boxes(program)?;
+                self.show(program, self.number / 2)
+            }
             REFLECT => {
                 self.boxes = 0x7_9360;
                 self.show(program, 8 + self.number / 2)
@@ -125,6 +165,16 @@ impl Shot {
 
     /// With style X it goes until it finds something.
     pub(super) fn go_some_steps(&mut self, owner: &Player) {
+        const SMALL: [u8; 6] = [4, 7, 0xA, 0x10, 0x20, 0x30];
+        const GROWN: [u8; 6] = [0x2D, 0x1E, 0x14, 0xFF, 0xFF, 0xFF];
+        if self.kind[0] == GROWING {
+            self.goes = GROWN[usize::from(self.number / 2).min(GROWN.len() - 1)];
+            return;
+        }
+        if self.kind[0] == SMALL_WAVE {
+            self.goes = SMALL[usize::from(self.number / 2).min(SMALL.len() - 1)];
+            return;
+        }
         self.goes = if owner.character.style == Style::X {
             0xFF
         } else {
@@ -158,9 +208,14 @@ impl Shot {
             self.show(program, 0x10)?;
             return Ok(false);
         }
-        if self.kind[0] == CHUN_LI {
-            self.goes = self.goes.wrapping_sub(1);
-            if self.goes == 0 {
+        if matches!(self.kind[0], CHUN_LI | SMALL_WAVE | GROWING) {
+            let ends = if self.kind == [GROWING, 2] {
+                self.animation.is_over()
+            } else {
+                self.goes = self.goes.wrapping_sub(1);
+                self.goes == 0
+            };
+            if ends {
                 self.flight = Flight::End(true);
                 self.end(program)?;
                 return Ok(true);
@@ -378,6 +433,9 @@ impl Shot {
         match self.kind[0] {
             WAVE => self.set_wave_boxes(program),
             AKUMA => self.set_akuma_boxes(program),
+            TIGER => self.set_tiger_boxes(program),
+            SMALL_WAVE => self.set_small_boxes(program),
+            GROWING => self.set_growing_boxes(program),
             _ => Ok(()),
         }
     }
@@ -390,6 +448,8 @@ impl Shot {
             (AKUMA, 8, number @ 0..=2) => Some(0x1A + number),
             (AKUMA, 8, number @ 3..=5) => Some(0x14 + number - 3),
             (AKUMA, 8, number @ 6..=8) => Some(0x1D + number - 6),
+            (GROWING, 8, number @ 0..=2) => Some(0xC + number),
+            (SMALL_WAVE, 8, number) => Some([7, 8, 9, 0xA][usize::from(number).min(3)]),
             _ => None,
         }
     }
@@ -402,6 +462,9 @@ impl Shot {
             AKUMA => self.show(program, 0xF),
             CHARLIE => self.show(program, 6),
             SPARK => self.show(program, 0xB),
+            GROWING if self.kind[1] != 0 => self.show(program, 6 + self.animation.frame.mark),
+            GROWING => self.show(program, 6 + self.number / 2),
+            TIGER => self.show(program, 9),
             _ => self.show(program, 6),
         }
     }
@@ -420,6 +483,32 @@ impl Shot {
             10..0x16 => 0x7_32DC,
             _ => return Ok(()),
         };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    fn set_growing_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            6 => 0x7_7EDC,
+            8 => 0x7_8140,
+            _ => 0x7_83A6,
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    fn set_small_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            6 => 0x7_76A0,
+            8 => 0x7_77E4,
+            _ => 0x7_7994,
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    /// Only those of the super combo change.
+    fn set_tiger_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        const LISTS: u32 = 0x7_6BA4;
+        let Some(number) = self.number.checked_sub(0xC) else { return Ok(()) };
+        let list = long(program, LISTS + 2 * u32::from(number))?;
         self.set_boxes_by_hits(program, list)
     }
 

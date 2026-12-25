@@ -5,10 +5,13 @@ mod akuma;
 mod birdie;
 mod charlie;
 mod chun_li;
+mod dan;
 mod guy;
 mod ken;
 mod rose;
 mod ryu;
+mod sagat;
+mod sakura;
 mod sodom;
 
 use super::{
@@ -71,6 +74,9 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         7 => guy::script(special.id),
         8 => birdie::script(special.id),
         9 => rose::script(special.id),
+        11 => sagat::script(special.id),
+        12 => dan::script(special.id),
+        13 => sakura::script(special.id),
         _ => None,
     }
 }

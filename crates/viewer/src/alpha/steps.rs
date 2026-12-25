@@ -348,6 +348,7 @@ fn resume(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
             safe_from_holds: seen.byte(at + 0x23F),
             jabs: seen.byte(at + 0x2AC),
             charge: seen.byte(at + 0x1E0),
+            counts: [0x1FD, 0x1FE, 0x1FF].map(|one| seen.byte(at + one)),
             taunts: seen.byte(at + 0xBC),
             stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
         });

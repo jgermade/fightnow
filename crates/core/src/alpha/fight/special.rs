@@ -192,6 +192,17 @@ impl Player {
             if let Some(show) = answer.show {
                 self.show_from(program, List::Third, show)?;
             }
+        } else if input.pressed & TAUNT != 0 && self.character.index == DAN {
+            // He can do it as much as he wants, and while he goes up too.
+            const ON_FLOOR: u8 = 0xE;
+            const IN_AIR: u8 = 0x12;
+            if self.is_in_air {
+                if self.motion.y >= 0 && self.can_start_in_air() {
+                    self.start_special(IN_AIR, 0, false);
+                }
+            } else if self.can_start(false, false) {
+                self.start_special(ON_FLOOR, 0, false);
+            }
         } else if self.taunts != 0 && input.pressed & TAUNT != 0 && self.can_start(false, false) {
             self.start_special(super::looks::taunt(self.character.index), 0, false);
         }
@@ -401,5 +412,6 @@ pub(super) fn weakest(buttons: u16) -> u8 {
 /// What changes in the number of *Gen*, who is 17 or 19.
 const STANCES: u8 = 2;
 const BACK: u16 = 1;
+const DAN: u8 = 12;
 /// The button that only provokes the other one.
 const TAUNT: u16 = 0x8000;
