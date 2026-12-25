@@ -195,6 +195,7 @@ although the file is called `ssf2.zip`.
 
 ### 9. *Street Fighter Alpha 3*
 
+- [x] Read its two sets, and the animations, sprites, boxes and colors of its characters, compared with MAME.
 - [ ] Its engine, which is another one: meters, air blocking, the three styles, and more.
 - [ ] Its characters, stages and screens.
 

@@ -8,7 +8,7 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
-Next comes *Street Fighter Alpha 3*.
+*Street Fighter Alpha 3* is being started: for now, its characters can only be seen in the viewer.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -38,8 +38,8 @@ cargo test
 ```
 
 Tests that need the user's set are reported as *ignored*, with the reason, when
-`roms/sf2.zip`, `roms/sf2ce.zip` or `roms/ssf2.zip` is missing; `FIGHTNOW_ROM`, `FIGHTNOW_CHAMPION_ROM` and `FIGHTNOW_SUPER_ROM` point them
-to other files. All other tests use synthetic data.
+`roms/sf2.zip`, `roms/sf2ce.zip`, `roms/ssf2.zip`, `roms/sfa3.zip` or `roms/sfa3.key` is missing; `FIGHTNOW_ROM`, `FIGHTNOW_CHAMPION_ROM`, `FIGHTNOW_SUPER_ROM`,
+`FIGHTNOW_ALPHA_ROM` and `FIGHTNOW_ALPHA_KEY` point them to other files. All other tests use synthetic data.
 
 ### Against MAME
 
@@ -68,6 +68,9 @@ With `SET=sf2ceea` in the environment, those two compare *Champion Edition*, wit
 `SET=ssf2r1` is for *Super Street Fighter II*: `tools/mame/dump.sh` works with it, and also needs
 `roms/ssf2.key` and `roms/dl-1425.bin`.
 
+`tools/compare_alpha.sh` plays random fights of *Street Fighter Alpha 3* and checks the sprites and colors of the players. It needs
+`roms/sfa3.zip`, `roms/sfa3.key` and `roms/dl-1425.bin`. See `RECORD/2026-12-25.alpha-3-characters`.
+
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
 `compare_sound.sh` checks what the program of the sound board writes to its chips, and when. The
@@ -95,7 +98,7 @@ cargo run --release -p fightnow-viewer -- html roms/sf2.zip dumps/ryu.html
 ```
 
 Writes a page with Ryu's animations and boxes, to open in a browser. It contains graphics
-from the ROM: keep it in `dumps/`.
+from the ROM: keep it in `dumps/`. With `roms/sfa3.zip`, and its key next to it, a last argument says whose page it is: `"R. Mika"`.
 
 ```bash
 FN_SOUND=1 tools/mame/dump.sh tools/mame/inputs/ryu-ko.txt 3250 dumps/ko.csv

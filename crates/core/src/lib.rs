@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+pub mod alpha;
 pub mod animation;
 pub mod boxes;
 pub mod checksum;

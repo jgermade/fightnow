@@ -1,0 +1,58 @@
+//! Checks of what is read from the user's set of *Street Fighter Alpha 3*.
+
+use fightnow_core::{
+    alpha::{AlphaSet, Version, character::*, sprite::Sprite},
+    rom::{RomError, RomSet},
+    zip::Zip,
+};
+use std::collections::BTreeSet;
+
+fn files() -> Vec<(String, Vec<u8>)> {
+    let data = std::fs::read(env!("FIGHTNOW_ALPHA_ROM_PATH")).unwrap();
+    let zip = Zip::new(&data).unwrap();
+    zip.entries().iter().map(|one| (one.name.clone(), zip.read(one).unwrap())).collect()
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_alpha, has_alpha_key)),
+    ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
+)]
+fn every_animation_of_every_character_can_be_read() {
+    let mut files = files();
+    if !files.iter().any(|(name, _)| name.ends_with(".key")) {
+        let Err(RomError::Missing(_, missing)) = AlphaSet::from_files(&files) else {
+            panic!("it should need the key");
+        };
+        assert!(matches!(RomSet::from_files(&files), Err(RomError::Another(_))));
+        assert_eq!(missing.iter().map(|chip| chip.name).collect::<Vec<_>>(), ["sfa3.key"]);
+        files.push(("sfa3.key".into(), std::fs::read(env!("FIGHTNOW_ALPHA_KEY_PATH")).unwrap()));
+    }
+    assert!(matches!(RomSet::from_files(&files), Err(RomError::Another(_))));
+    let set = AlphaSet::from_files(&files).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((set.version, set.graphics.len()), (Version::World, 0x200_0000));
+
+    let program = &set.program;
+    let mut frames = BTreeSet::new();
+    for (index, style) in (0..CHARACTERS).flat_map(|one| Style::ALL.map(|style| (one, style))) {
+        let character = Character { index, style };
+        let mut own = BTreeSet::new();
+        for list in List::ALL {
+            for start in character.animations(program, list).unwrap().into_iter().flatten() {
+                let mut next = Some(start);
+                while let Some(address) = next.filter(|one| own.insert(*one)) {
+                    let frame = Frame::read(program, address).unwrap();
+                    let sprite = Sprite::read(program, frame.sprite);
+                    sprite.unwrap_or_else(|e| panic!("{character:?} {list:?} {address:x}: {e}"));
+                    character.boxes(program, &frame).unwrap();
+                    character.action(program, &frame).unwrap();
+                    next = frame.next(program).unwrap();
+                }
+            }
+        }
+        character.colors(program, false).unwrap();
+        assert!(own.len() > 500, "{character:?} {}", own.len());
+        frames.extend(own);
+    }
+    assert!(frames.len() > 20_000, "{}", frames.len());
+}

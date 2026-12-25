@@ -14,9 +14,11 @@ use std::fmt::Write;
 
 const TEMPLATE: &str = include_str!("viewer.html");
 const PLACEHOLDER: &str = "/*DATA*/null";
+const NAME: &str = "<!--NAME-->";
 
 /// Pixels are written with one character each: the first one is transparent.
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const ALPHABET: &[u8] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/!#$%&()*,-.:;=?@[]^_`{|}~";
 
 /// What each entry of Ryu's action table is. The names are ours, given by looking at
 /// the animations: the ROM has none.
@@ -67,10 +69,10 @@ const ACTIONS: [&str; 43] = [
 ];
 
 /// Values without repetitions, addressed by position.
-struct Index<T>(Vec<T>);
+pub(crate) struct Index<T>(pub Vec<T>);
 
 impl<T: PartialEq> Index<T> {
-    fn position(&mut self, value: T) -> usize {
+    pub fn position(&mut self, value: T) -> usize {
         self.0.iter().position(|v| *v == value).unwrap_or_else(|| {
             self.0.push(value);
             self.0.len() - 1
@@ -78,7 +80,11 @@ impl<T: PartialEq> Index<T> {
     }
 }
 
-fn list<T>(items: impl IntoIterator<Item = T>, write: impl FnMut(T) -> String) -> String {
+/// A list of the page's data.
+pub(crate) fn list<T>(
+    items: impl IntoIterator<Item = T>,
+    write: impl FnMut(T) -> String,
+) -> String {
     format!("[{}]", items.into_iter().map(write).collect::<Vec<_>>().join(","))
 }
 
@@ -142,17 +148,22 @@ pub fn ryu(rom: &RomSet) -> Result<String, DataError> {
         list(colors, |c| c),
         list(images, |i| i),
     );
-    Ok(TEMPLATE.replace(PLACEHOLDER, &data))
+    Ok(fill("Ryu", &data))
 }
 
-fn image_data(image: &PoseImage, colors: &mut Index<(u8, u8)>) -> String {
+/// The page of a character with its data.
+pub(crate) fn fill(name: &str, data: &str) -> String {
+    TEMPLATE.replacen(NAME, name, 1).replacen(PLACEHOLDER, data, 1)
+}
+
+pub(crate) fn image_data(image: &PoseImage, colors: &mut Index<(u8, u8)>) -> String {
     let mut out = format!(
         "{{\"left\":{},\"top\":{},\"width\":{},\"pixels\":\"",
         image.left, image.top, image.width
     );
     out.extend(image.pixels.iter().map(|pixel| {
         let digit = pixel.map_or(0, |color| 1 + colors.position(color));
-        // Ryu uses three palettes at most, of 15 visible colors each.
+        // A character has five palettes at most, of 15 visible colors each.
         char::from(ALPHABET[digit])
     }));
     let _ = write!(out, "\"}}");
@@ -166,6 +177,8 @@ mod tests {
     #[test]
     fn the_template_has_one_place_for_the_data() {
         assert_eq!(TEMPLATE.matches(PLACEHOLDER).count(), 1);
+        assert!(fill("Ken", "{}").contains("<title>Ken: animation viewer</title>"));
+        assert!(ALPHABET.len() > 5 * 15);
         let alphabet = std::str::from_utf8(ALPHABET).unwrap();
         assert!(TEMPLATE.contains(&format!("\"{alphabet}\"")));
     }

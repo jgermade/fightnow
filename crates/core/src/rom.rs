@@ -1,14 +1,16 @@
-//! The user's ROM set, of one of the [variants](Variant) of *Street Fighter II* or of *Super Street Fighter II*.
+//! The user's ROM set, of one of the [variants](Variant) of *Street Fighter II* or of *Super Street Fighter II*, or of
+//! [*Street Fighter Alpha 3*](crate::alpha).
 //!
 //! Files are recognised by size and CRC-32. Their names do not matter.
 
 use crate::{
+    alpha::Version,
     checksum::crc32,
     sound::track::Track,
     zip::{Zip, ZipError},
 };
 use alloc::{string::String, sync::Arc, vec, vec::Vec};
-use core::fmt;
+use core::{fmt, ops::Deref};
 
 mod champion;
 mod cipher;
@@ -29,12 +31,64 @@ pub enum Variant {
 impl Variant {
     /// All of them, from the first one.
     pub const ALL: [Self; 3] = [Self::WorldWarrior, Self::ChampionEdition, Self::Super];
+}
+
+/// What a set can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// *Street Fighter II*, or what came from it.
+    Street(Variant),
+    /// *Street Fighter Alpha 3*.
+    Alpha(Version),
+}
+
+impl Default for Kind {
+    fn default() -> Self {
+        Self::Street(Variant::default())
+    }
+}
+
+impl Kind {
+    fn all() -> impl DoubleEndedIterator<Item = Self> {
+        let alpha = Version::ALL.into_iter().map(Self::Alpha);
+        Variant::ALL.into_iter().map(Self::Street).chain(alpha)
+    }
 
     fn chips(self) -> &'static [Chip] {
         match self {
-            Self::WorldWarrior => &WORLD_WARRIOR,
-            Self::ChampionEdition => &CHAMPION_EDITION,
-            Self::Super => &SUPER,
+            Self::Street(Variant::WorldWarrior) => &WORLD_WARRIOR,
+            Self::Street(Variant::ChampionEdition) => &CHAMPION_EDITION,
+            Self::Street(Variant::Super) => &SUPER,
+            Self::Alpha(Version::World) => &ALPHA_WORLD,
+            Self::Alpha(Version::Usa) => &ALPHA_USA,
+        }
+    }
+
+    /// The key of the games of the second board.
+    fn key(self) -> Option<&'static Chip> {
+        match self {
+            Self::Street(Variant::WorldWarrior | Variant::ChampionEdition) => None,
+            Self::Street(Variant::Super) => Some(&SUPER_KEY),
+            Self::Alpha(Version::World) => Some(&ALPHA_WORLD_KEY),
+            Self::Alpha(Version::Usa) => Some(&ALPHA_USA_KEY),
+        }
+    }
+
+    /// The one that has more of its chips there.
+    fn find(candidates: &[Candidate]) -> Self {
+        let found = |kind: &Self| {
+            kind.chips().iter().filter(|chip| candidates.iter().any(|c| c.is(chip))).count()
+        };
+        // The first one if none does better.
+        Self::all().rev().max_by_key(found).unwrap_or_default()
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Street(variant) => write!(f, "{variant}"),
+            Self::Alpha(version) => write!(f, "{version}"),
         }
     }
 }
@@ -140,7 +194,7 @@ const CHAMPION_EDITION: [Chip; 18] = [
     chip("s92_19.12c", 0xBEAD_E53F, Region::Samples, 0x2_0000),
 ];
 
-/// A mask ROM with graphics of *Super Street Fighter II*.
+/// A mask ROM with graphics of the second board.
 const fn mask(name: &'static str, size: u32, crc: u32, offset: usize) -> Chip {
     Chip { size, ..chip(name, crc, Region::Graphics, offset) }
 }
@@ -150,7 +204,7 @@ const fn cipher(name: &'static str, crc: u32, offset: usize) -> Chip {
     Chip { region: Region::Cipher, ..whole(name, crc, offset) }
 }
 
-/// A chip of samples of that game.
+/// A chip of samples of *Super Street Fighter II*.
 const fn voice(name: &'static str, crc: u32, offset: usize) -> Chip {
     Chip { size: 0x8_0000, ..chip(name, crc, Region::Samples, offset) }
 }
@@ -185,9 +239,53 @@ const SUPER: [Chip; 27] = [
     voice("ssf.q08", 0x6F5A_088C, 0x38_0000),
 ];
 
-/// The key of its encryption, which the newer sets bring instead of the files of above.
-const SUPER_KEY: Chip =
-    Chip { size: cipher::KEY_BYTES as u32, ..chip("ssf2.key", 0xE469_CCBB, Region::Cipher, 0) };
+/// A key of the encryption.
+const fn key(name: &'static str, crc: u32) -> Chip {
+    Chip { size: cipher::KEY_BYTES as u32, ..chip(name, crc, Region::Cipher, 0) }
+}
+
+/// The newer sets bring it instead of the files of above.
+const SUPER_KEY: Chip = key("ssf2.key", 0xE469_CCBB);
+const ALPHA_WORLD_KEY: Chip = key("sfa3.key", 0x54FA_39C6);
+const ALPHA_USA_KEY: Chip = key("sfa3u.key", 0x4A8F_98C1);
+
+/// *Street Fighter Alpha 3*, whose versions only have different two of the chips of the program.
+const fn alpha(first: Chip, second: Chip) -> [Chip; 20] {
+    const MASK: u32 = 0x40_0000;
+    const fn sounds(name: &'static str, crc: u32, offset: usize) -> Chip {
+        Chip { size: MASK, swapped: true, ..chip(name, crc, Region::Samples, offset) }
+    }
+    const fn sound_program(name: &'static str, crc: u32, offset: usize) -> Chip {
+        Chip { size: 0x2_0000, ..chip(name, crc, Region::SoundProgram, offset) }
+    }
+    [
+        first,
+        second,
+        whole("sz3.05c", 0x57FD_0A40, 0x10_0000),
+        whole("sz3.06c", 0xF630_5F8B, 0x18_0000),
+        whole("sz3.07c", 0x6EAB_0F6F, 0x20_0000),
+        whole("sz3.08c", 0x910C_4A3B, 0x28_0000),
+        whole("sz3.09c", 0xB29E_5199, 0x30_0000),
+        whole("sz3.10b", 0xDEB2_FF52, 0x38_0000),
+        mask("sz3.13m", MASK, 0x0F7A_60D9, 0x000_0000),
+        mask("sz3.15m", MASK, 0x8E93_3741, 0x000_0002),
+        mask("sz3.17m", MASK, 0xD6E9_8147, 0x000_0004),
+        mask("sz3.19m", MASK, 0xF31A_728A, 0x000_0006),
+        mask("sz3.14m", MASK, 0x5FF9_8297, 0x100_0000),
+        mask("sz3.16m", MASK, 0x52B5_BDEE, 0x100_0002),
+        mask("sz3.18m", MASK, 0x4063_1ED5, 0x100_0004),
+        mask("sz3.20m", MASK, 0x7634_09B4, 0x100_0006),
+        sound_program("sz3.01", 0xDE81_0084, 0x0_0000),
+        sound_program("sz3.02", 0x7244_5DC4, 0x2_0000),
+        sounds("sz3.11m", 0x1C89_EED1, 0x00_0000),
+        sounds("sz3.12m", 0xF392_B13A, 0x40_0000),
+    ]
+}
+
+const ALPHA_WORLD: [Chip; 20] =
+    alpha(whole("sz3e.03c", 0x9762_B206, 0x00_0000), whole("sz3e.04c", 0x5AD3_F721, 0x08_0000));
+const ALPHA_USA: [Chip; 20] =
+    alpha(whole("sz3u.03c", 0xE007_DA2E, 0x00_0000), whole("sz3u.04c", 0x5F78_F0E7, 0x08_0000));
 
 /// The bytes that the graphics of the second board are ordered in, and what is read from them at once.
 const SHUFFLED: (usize, usize) = (0x20_0000, 8);
@@ -223,8 +321,10 @@ pub enum RomError {
     Zip(ZipError),
     /// One file of the zip could not be read.
     File(String, ZipError),
-    /// These chips of that variant are missing.
-    Missing(Variant, Vec<MissingChip>),
+    /// These chips of that game are missing.
+    Missing(Kind, Vec<MissingChip>),
+    /// It is another game than the one that was asked for.
+    Another(Kind),
 }
 
 impl fmt::Display for RomError {
@@ -232,12 +332,16 @@ impl fmt::Display for RomError {
         match self {
             Self::Zip(error) => write!(f, "{error}"),
             Self::File(name, error) => write!(f, "{name}: {error}"),
-            Self::Missing(variant, chips) => {
+            Self::Another(kind @ Kind::Alpha(_)) => {
+                write!(f, "this is the {kind}, which cannot be played yet")
+            }
+            Self::Another(kind) => write!(f, "this is the {kind}, which is another game"),
+            Self::Missing(kind, chips) => {
                 write!(
                     f,
-                    "this is not a complete {variant}; {} of {} files are missing:",
+                    "this is not a complete {kind}; {} of {} files are missing:",
                     chips.len(),
-                    variant.chips().len()
+                    kind.chips().len()
                 )?;
                 for chip in chips {
                     write!(f, "\n  {} ({} bytes, CRC-32 {:08x})", chip.name, chip.size, chip.crc)?;
@@ -284,17 +388,16 @@ impl Candidate {
     }
 }
 
-/// The variant that has more of its chips there.
-fn find_variant(candidates: &[Candidate]) -> Variant {
-    let found = |variant: &Variant| {
-        variant.chips().iter().filter(|chip| candidates.iter().any(|c| c.is(chip))).count()
-    };
-    // The first one if none does better.
-    Variant::ALL.into_iter().rev().max_by_key(found).unwrap_or_default()
+/// The contents of the chips of a set, in the order that the hardware sees them.
+pub(crate) struct Contents {
+    pub kind: Kind,
+    pub memory: Memory,
+    pub graphics: Vec<u8>,
+    pub sound_program: Vec<u8>,
+    pub samples: Vec<u8>,
 }
 
-impl RomSet {
-    /// Reads a set from the bytes of a zip file.
+impl Contents {
     pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
         let zip = Zip::new(data).map_err(RomError::Zip)?;
         let candidates: Vec<_> = zip
@@ -302,13 +405,12 @@ impl RomSet {
             .iter()
             .map(|e| Candidate { name: e.name.clone(), size: e.size, crc: e.crc })
             .collect();
-        Self::assemble(find_variant(&candidates), &candidates, |i| {
+        Self::assemble(Kind::find(&candidates), &candidates, |i| {
             let entry = &zip.entries()[i];
             zip.read(entry).map_err(|error| RomError::File(entry.name.clone(), error))
         })
     }
 
-    /// Reads a set from loose files, given as name and contents.
     pub fn from_files(files: &[(String, Vec<u8>)]) -> Result<Self, RomError> {
         let candidates: Vec<_> = files
             .iter()
@@ -318,19 +420,19 @@ impl RomSet {
                 crc: crc32(data),
             })
             .collect();
-        Self::assemble(find_variant(&candidates), &candidates, |i| Ok(files[i].1.clone()))
+        Self::assemble(Kind::find(&candidates), &candidates, |i| Ok(files[i].1.clone()))
     }
 
     fn assemble(
-        variant: Variant,
+        kind: Kind,
         candidates: &[Candidate],
         read: impl Fn(usize) -> Result<Vec<u8>, RomError>,
     ) -> Result<Self, RomError> {
-        Self::combine(variant, variant.chips(), candidates, read)
+        Self::combine(kind, kind.chips(), candidates, read)
     }
 
     fn combine(
-        variant: Variant,
+        kind: Kind,
         chips: &[Chip],
         candidates: &[Candidate],
         read: impl Fn(usize) -> Result<Vec<u8>, RomError>,
@@ -338,13 +440,14 @@ impl RomSet {
         let find = |chip: &Chip| candidates.iter().position(|one| one.is(chip));
         // The older sets bring the program also without encrypting, more or less, and the newer ones the key.
         let is_cipher = |chip: &&Chip| chip.region == Region::Cipher;
-        let has_ciphers = chips.iter().filter(is_cipher).all(|chip| find(chip).is_some());
-        let key = if has_ciphers { None } else { find(&SUPER_KEY) };
+        let has_ciphers = kind.key().is_none()
+            || chips.iter().any(|chip| is_cipher(&chip))
+                && chips.iter().filter(is_cipher).all(|chip| find(chip).is_some());
+        let needed_key = kind.key().filter(|_| !has_ciphers);
         // Without either of them, the key is what is missing.
         let needed = chips.iter().filter(|chip| has_ciphers || !is_cipher(chip));
-        let no_key = (!has_ciphers && key.is_none()).then_some(&SUPER_KEY);
         let missing: Vec<_> = needed
-            .chain(no_key)
+            .chain(needed_key)
             .filter(|chip| find(chip).is_none())
             .map(|chip| MissingChip {
                 name: chip.name,
@@ -359,7 +462,7 @@ impl RomSet {
             })
             .collect();
         if !missing.is_empty() {
-            return Err(RomError::Missing(variant, missing));
+            return Err(RomError::Missing(kind, missing));
         }
 
         let region = |region| -> Result<Vec<u8>, RomError> {
@@ -378,23 +481,47 @@ impl RomSet {
             Ok(out)
         };
         let data = region(Region::Program)?;
-        let code = match key {
+        let code = match needed_key.and_then(find) {
             Some(i) => cipher::decrypt(&data, &read(i)?.try_into().expect("its size is known")),
             None => {
                 region(Region::Cipher)?.iter().zip(&data).map(|(one, other)| one ^ other).collect()
             }
         };
         let mut graphics = region(Region::Graphics)?;
-        if variant == Variant::Super {
+        if kind.key().is_some() {
             unshuffle(&mut graphics);
         }
         Ok(Self {
-            program: Program { data, code, variant },
+            kind,
+            memory: Memory { data, code },
             graphics,
             sound_program: region(Region::SoundProgram)?,
             samples: region(Region::Samples)?,
-            tracks: Vec::new(),
         })
+    }
+}
+
+impl RomSet {
+    /// Reads a set from the bytes of a zip file.
+    pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
+        Self::new(Contents::from_zip(data))
+    }
+
+    /// Reads a set from loose files, given as name and contents.
+    pub fn from_files(files: &[(String, Vec<u8>)]) -> Result<Self, RomError> {
+        Self::new(Contents::from_files(files))
+    }
+
+    fn new(contents: Result<Contents, RomError>) -> Result<Self, RomError> {
+        let contents = contents.map_err(|error| match error {
+            // What it lacks does not matter.
+            RomError::Missing(kind @ Kind::Alpha(_), _) => RomError::Another(kind),
+            _ => error,
+        })?;
+        let Contents { kind, memory, graphics, sound_program, samples } = contents;
+        let Kind::Street(variant) = kind else { return Err(RomError::Another(kind)) };
+        let program = Program { memory, variant };
+        Ok(Self { program, graphics, sound_program, samples, tracks: Vec::new() })
     }
 }
 
@@ -429,38 +556,52 @@ impl Table {
     }
 }
 
-/// The 68000 program ROM: code and all the game data tables.
+/// The ROM of the 68000: code and all the game data tables.
 ///
 /// Addresses are the ones the 68000 uses. Reads outside of the ROM return `None`.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Program {
+pub struct Memory {
     data: Vec<u8>,
     /// The same after decrypting it, which only has a meaning in the code and what is among it.
     code: Vec<u8>,
+}
+
+/// The program of one of the [variants](Variant) of *Street Fighter II*.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Program {
+    memory: Memory,
     variant: Variant,
+}
+
+impl Deref for Program {
+    type Target = Memory;
+
+    fn deref(&self) -> &Memory {
+        &self.memory
+    }
 }
 
 impl Program {
     /// Wraps an already combined program image.
     pub fn new(data: Vec<u8>) -> Self {
-        Self { data, code: Vec::new(), variant: Variant::WorldWarrior }
+        Self { memory: Memory { data, code: Vec::new() }, variant: Variant::WorldWarrior }
     }
 
     /// The same as if it were *Champion Edition*.
     #[cfg(test)]
     pub(crate) fn champion(data: Vec<u8>) -> Self {
-        Self { data, code: Vec::new(), variant: Variant::ChampionEdition }
+        Self { variant: Variant::ChampionEdition, ..Self::new(data) }
     }
 
     /// The same as if it were *Super Street Fighter II*, with nothing encrypted.
     #[cfg(test)]
     pub(crate) fn super_game(data: Vec<u8>) -> Self {
-        Self { code: data.clone(), data, variant: Variant::Super }
+        Self { memory: Memory { code: data.clone(), data }, variant: Variant::Super }
     }
 
     /// All of it, to change it.
     pub(crate) fn all_mut(&mut self) -> &mut [u8] {
-        &mut self.data
+        &mut self.memory.data
     }
 
     /// The variant of the game that it is.
@@ -504,6 +645,19 @@ impl Program {
         // Only the word can be encrypted, because the rest is read through a register.
         Some((table & !ENCRYPTED) + u32::from(self.u16(table + offset)?))
     }
+}
+
+impl Memory {
+    /// One without anything encrypted.
+    #[cfg(test)]
+    pub(crate) fn plain(data: Vec<u8>) -> Self {
+        Self { code: data.clone(), data }
+    }
+
+    /// The address of something that is read as a part of the program, and so is encrypted.
+    pub(crate) const fn encrypted(address: u32) -> u32 {
+        ENCRYPTED | address
+    }
 
     /// `N` consecutive bytes.
     pub fn bytes<const N: usize>(&self, address: u32) -> Option<[u8; N]> {
@@ -542,7 +696,7 @@ mod tests {
         Chip { size: data.len() as u32, ..chip(name, crc32(data), region, offset) }
     }
 
-    fn from_test_files(chips: &[Chip], files: &[(&str, &[u8])]) -> Result<RomSet, RomError> {
+    fn from_test_files(chips: &[Chip], files: &[(&str, &[u8])]) -> Result<Contents, RomError> {
         let candidates: Vec<_> = files
             .iter()
             .map(|(name, data)| Candidate {
@@ -551,7 +705,7 @@ mod tests {
                 crc: crc32(data),
             })
             .collect();
-        RomSet::combine(Variant::WorldWarrior, chips, &candidates, |i| Ok(files[i].1.to_vec()))
+        Contents::combine(Kind::default(), chips, &candidates, |i| Ok(files[i].1.to_vec()))
     }
 
     #[test]
@@ -577,9 +731,9 @@ mod tests {
             ],
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(set.program.u32(0), Some(0x1234_5678));
-        assert_eq!(set.program.i16(2), Some(0x5678));
-        assert_eq!(set.program.u16(3), None);
+        assert_eq!(set.memory.u32(0), Some(0x1234_5678));
+        assert_eq!(set.memory.i16(2), Some(0x5678));
+        assert_eq!(set.memory.u16(3), None);
         assert_eq!(set.graphics, (0..16).collect::<Vec<u8>>());
     }
 
@@ -588,20 +742,23 @@ mod tests {
         let data = [0x34, 0x12, 0x78, 0x56];
         let half = Chip { stride: 1, swapped: true, ..test_chip("p", &data, Region::Program, 0) };
         let set = from_test_files(&[half], &[("p", &data)]).unwrap();
-        assert_eq!(set.program.u32(0), Some(0x1234_5678));
+        assert_eq!(set.memory.u32(0), Some(0x1234_5678));
     }
 
     #[test]
     fn the_files_tell_the_variant() {
         let like = |chips: &[Chip]| {
             let own = |c: &Chip| Candidate { name: String::new(), size: c.size, crc: c.crc };
-            find_variant(&chips.iter().map(own).collect::<Vec<_>>())
+            Kind::find(&chips.iter().map(own).collect::<Vec<_>>())
         };
-        assert_eq!(like(&WORLD_WARRIOR[..3]), Variant::WorldWarrior);
-        assert_eq!(like(&CHAMPION_EDITION[..3]), Variant::ChampionEdition);
-        assert_eq!(like(&[]), Variant::WorldWarrior);
+        assert_eq!(like(&WORLD_WARRIOR[..3]), Kind::Street(Variant::WorldWarrior));
+        assert_eq!(like(&CHAMPION_EDITION[..3]), Kind::Street(Variant::ChampionEdition));
+        assert_eq!(like(&[]), Kind::Street(Variant::WorldWarrior));
+        assert_eq!(like(&ALPHA_USA[..2]), Kind::Alpha(Version::Usa));
+        // Both have the rest.
+        assert_eq!(like(&ALPHA_USA[2..]), Kind::Alpha(Version::World));
         // The samples are the same in both.
-        assert_eq!(like(&CHAMPION_EDITION[16..]), Variant::WorldWarrior);
+        assert_eq!(like(&CHAMPION_EDITION[16..]), Kind::Street(Variant::WorldWarrior));
     }
 
     #[test]
@@ -619,7 +776,7 @@ mod tests {
     #[test]
     fn super_has_tables_that_are_encrypted_and_tables_that_are_not() {
         let mut program = Program::new(vec![0, 2, 0, 4, 0, 6]);
-        program.code = vec![0, 1, 0, 3, 0, 5];
+        program.memory.code = vec![0, 1, 0, 3, 0, 5];
         program.variant = Variant::Super;
         let (plain, encrypted) = (Table::only_super(2), Table::encrypted(2));
         assert_eq!(program.u16(program.at(plain)), Some(4));

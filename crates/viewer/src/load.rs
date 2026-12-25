@@ -1,19 +1,38 @@
 //! Reads the user's ROM set from disk.
 
-use fightnow_core::rom::RomSet;
+use fightnow_core::{alpha::AlphaSet, rom::RomSet, zip::Zip};
 use std::{fs, path::Path};
 
 /// No file of the set is larger than this, so larger ones are not read.
-const LARGEST_CHIP: u64 = 0x8_0000;
+const LARGEST_CHIP: u64 = 0x40_0000;
 
 /// Loads a ROM set from a zip file or from a folder with loose files.
 pub fn load_rom(path: &Path) -> Result<RomSet, String> {
+    RomSet::from_files(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Loads a set of *Street Fighter Alpha 3*, in the same way.
+pub fn load_alpha(path: &Path) -> Result<AlphaSet, String> {
+    AlphaSet::from_files(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The files of a zip file or folder. The key of a zip file can be next to it, with the same name.
+fn read(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let mut files = Vec::new();
     if !path.is_dir() {
         let data = fs::read(path).map_err(|e| context(&e))?;
-        return RomSet::from_zip(&data).map_err(|e| context(&e));
+        let zip = Zip::new(&data).map_err(|e| context(&e))?;
+        for entry in zip.entries().iter().filter(|one| one.size as u64 <= LARGEST_CHIP) {
+            files.push((entry.name.clone(), zip.read(entry).map_err(|e| context(&e))?));
+        }
+        let key = path.with_extension("key");
+        if key.is_file() {
+            let name = key.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            files.push((name, fs::read(&key).map_err(|e| format!("{}: {e}", key.display()))?));
+        }
+        return Ok(files);
     }
-    let mut files = Vec::new();
     for entry in fs::read_dir(path).map_err(|e| context(&e))? {
         let file = entry.map_err(|e| context(&e))?.path();
         let info = fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -23,7 +42,7 @@ pub fn load_rom(path: &Path) -> Result<RomSet, String> {
             files.push((name, data));
         }
     }
-    RomSet::from_files(&files).map_err(|e| context(&e))
+    Ok(files)
 }
 
 #[cfg(test)]

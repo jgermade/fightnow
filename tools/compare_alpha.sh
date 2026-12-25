@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Plays random fights of Street Fighter Alpha 3 in MAME, and checks that the sprites and colors that we read
+# for what each player is doing are those that the game draws.
+#
+# Usage: tools/compare_alpha.sh [SEEDS...]    (default: 1 to 8)
+# Something like 3-4 instead of a seed is a fight of those two characters, by number.
+# It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+[[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
+cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
+mkdir -p "$root/dumps"
+
+compare() {
+  local out=$root/dumps/alpha-$1.bin work result who=
+  [[ $1 != *-* ]] || who=$1
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  mkdir -p "$work/roms/sfa3" "$work/roms/qsound_hle" "$work/home"
+  ln -s "$(realpath "$root/roms/sfa3.zip")" "$work/roms/sfa3.zip"
+  ln -s "$(realpath "$root/roms/sfa3.key")" "$work/roms/sfa3/sfa3.key"
+  ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
+  cd "$work"
+  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${1%-*} FN_WHO=$who FN_OUT=$out \
+    "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
+    -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run 85 \
+    -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \
+    -cfg_directory "$work/cfg" -nvram_directory "$work/nvram" \
+    -autoboot_delay 0 -autoboot_script "$root/tools/mame/alpha.lua" > "$work/log" 2>&1 || true
+  [[ -s $out ]] || { cat "$work/log" >&2; exit 1; }
+  result=$("$root/target/release/fightnow-viewer" alpha "$root/roms/sfa3.zip" "$out") ||
+    { echo "$1: $result"; exit 1; }
+  echo "$1: $result"
+}
+
+# One MAME per processor.
+export root
+export -f compare
+printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

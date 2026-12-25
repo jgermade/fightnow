@@ -1,5 +1,6 @@
 //! Viewer for the graphics of a character, and its comparison with MAME.
 
+pub mod alpha;
 pub mod compare;
 pub mod html;
 pub mod image;

@@ -21,6 +21,9 @@ pub(crate) const SPRITE_TILE_COUNT: u16 = 0x9000;
 /// The graphics that the first board has at most.
 const FIRST_BOARD: usize = 0x60_0000;
 
+/// Those of *Super Street Fighter II*, where the position does not say anything else.
+const SECOND_BOARD_ALONE: usize = 0xC0_0000;
+
 const TILE_BYTES: usize = 128;
 
 /// Decodes a 16x16 sprite tile to pens (0-15), row by row.
@@ -52,7 +55,8 @@ pub struct Object {
     pub x: u16,
     /// Top edge.
     pub y: u16,
-    /// Code of the first tile.
+    /// Code of the first tile. In a board with more graphics, the two bits from the 13 of the position say which part
+    /// of them it is in.
     pub code: u16,
     /// Bits 0-4 palette, 5 horizontal flip, 6 vertical flip, 8-11 width in tiles minus one,
     /// 12-15 height in tiles minus one.
@@ -63,6 +67,15 @@ pub struct Object {
 pub const FLIP_X: u16 = 0x20;
 /// Vertical flip, in [`Object::attributes`].
 pub const FLIP_Y: u16 = 0x40;
+
+/// The part of the graphics whose tiles an object can have, if there are more than what a code can say.
+fn part(graphics: &[u8], y: u16) -> &[u8] {
+    if graphics.len() <= SECOND_BOARD_ALONE {
+        return graphics;
+    }
+    let start = usize::from(y >> 13 & 3) * 0x1_0000 * TILE_BYTES;
+    graphics.get(start..).unwrap_or_default()
+}
 
 impl Object {
     /// Width in tiles.
@@ -115,6 +128,7 @@ impl ObjectLayer {
     }
 
     fn draw(&mut self, graphics: &[u8], object: Object) {
+        let graphics = part(graphics, object.y);
         let (columns, rows) = (object.columns(), object.rows());
         // The second board has twice the room, and only half of it can be seen.
         let mask = if graphics.len() > FIRST_BOARD { 0x3FF } else { 0x1FF };

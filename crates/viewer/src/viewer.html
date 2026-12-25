@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ryu animation viewer</title>
+<title><!--NAME-->: animation viewer</title>
 <style>
   :root { color-scheme: dark; --line: #3a3d44; --soft: #a5a9b4; --accent: #ffc857; }
   * { box-sizing: border-box; }
@@ -53,7 +53,7 @@
 "use strict";
 // Written by the Rust side (html.rs). The pictures are the ones the comparator checks.
 const DATA = /*DATA*/null;
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/!#$%&()*,-.:;=?@[]^_`{|}~";
 const KINDS = [["Head", "#5ad1ff"], ["Body", "#4d8dff"], ["Legs", "#9a7bff"],
   ["Weak spot", "#ff9f43"], ["Attack", "#ff4d5e"], ["Push", "#5ee08a"]];
 const FRAME_MS = 1000 * 167680 / 1e7;
@@ -63,8 +63,11 @@ const canvas = $("canvas"), context = canvas.getContext("2d");
 const digit = Object.fromEntries([...ALPHABET].map((c, i) => [c, i]));
 
 // Facing left. The mirrored picture is drawn from the same pixels.
+// A picture can be empty.
 const sheets = DATA.images.map(({ width, pixels }) => {
   const sheet = document.createElement("canvas");
+  sheet.width = sheet.height = 1;
+  if (!width) return sheet;
   sheet.width = width; sheet.height = pixels.length / width;
   const target = sheet.getContext("2d"), image = target.createImageData(sheet.width, sheet.height);
   [...pixels].forEach((c, i) => {

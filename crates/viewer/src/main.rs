@@ -2,13 +2,21 @@
 //! keep it out of the repository.
 
 use fightnow_viewer::{
-    compare::compare, html, load::load_rom, picture, random, sound, steps, trace,
+    alpha,
+    compare::compare,
+    html,
+    load::{load_alpha, load_rom},
+    picture, random, sound, steps, trace,
 };
 use std::{env, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "\
 usage: fightnow-viewer html ROM OUT.html
   Writes a page with Ryu's animations and boxes, to open in a browser.
+       fightnow-viewer html ROM OUT.html CHARACTER
+  The same for a character of Street Fighter Alpha 3, by name or number.
+       fightnow-viewer alpha ROM DUMP
+  Checks the sprites and colors of a dump made with tools/compare_alpha.sh.
        fightnow-viewer compare ROM TRACE
   Checks the sprites, boxes and pictures of a trace made with tools/mame/dump.sh.
        fightnow-viewer random LIST
@@ -20,7 +28,7 @@ usage: fightnow-viewer html ROM OUT.html
   what it plays.
        fightnow-viewer tiles ROM KIND CODE COLUMNSxROWS OUT.png [COLORS]
   Writes some of the graphics as a picture that a mod can bring, as MODS.md explains.
-ROM is a zip file or a folder.";
+ROM is a zip file, which can have its key next to it, or a folder.";
 
 fn run(arguments: &[&str]) -> Result<bool, String> {
     match arguments {
@@ -28,6 +36,18 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let page = html::ryu(&load_rom(Path::new(rom))?).map_err(|e| e.to_string())?;
             fs::write(out, page).map_err(|e| format!("{out}: {e}"))?;
             println!("{out}: contains graphics from the ROM, do not share or commit it");
+            Ok(true)
+        }
+        ["html", rom, out, character] => {
+            let page = alpha::page(&load_alpha(Path::new(rom))?, character)?;
+            fs::write(out, page).map_err(|e| format!("{out}: {e}"))?;
+            println!("{out}: contains graphics from the ROM, do not share or commit it");
+            Ok(true)
+        }
+        ["alpha", rom, path] => {
+            let rom = load_alpha(Path::new(rom))?;
+            let dump = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+            println!("{}", alpha::compare(&rom, &dump).map_err(|e| format!("{path}: {e}"))?);
             Ok(true)
         }
         ["compare", rom, trace_path] => {

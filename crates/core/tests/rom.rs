@@ -9,7 +9,7 @@ use fightnow_core::{
     game::STAGES,
     hud::{Hud, Record},
     rng::Rng,
-    rom::{RomError, RomSet, Table, Variant},
+    rom::{Kind, RomError, RomSet, Table, Variant},
     scene::Scene,
     sprite::{Placement, Sprite},
     stage::{BLANKA, Depth, Stage},
@@ -171,7 +171,8 @@ fn a_key_decrypts_the_second_board() {
         .filter(|entry| is_kept(&entry.name))
         .map(|entry| (entry.name.clone(), zip.read(entry).unwrap()))
         .collect();
-    let Err(RomError::Missing(Variant::Super, missing)) = RomSet::from_files(&files) else {
+    let Err(RomError::Missing(Kind::Street(Variant::Super), missing)) = RomSet::from_files(&files)
+    else {
         panic!("it should need the key");
     };
     assert_eq!(missing.iter().map(|chip| chip.name).collect::<Vec<_>>(), ["ssf2.key"]);
