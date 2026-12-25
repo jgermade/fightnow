@@ -644,7 +644,10 @@ impl Contact {
         let strike = self.strike;
         to.last_hit = strike.number & 0x7F;
         if let Some(is_low) = self.is_avoided(by, to) {
-            to.is_low = is_low;
+            // The original says it of the wrong one (`0x234CE`).
+            if !self.source.is_shot {
+                by.is_low = is_low;
+            }
             to.harm.push = strike.push;
             to.action = Action::Dodge { is_low, is_going: false };
             return Ok(true);

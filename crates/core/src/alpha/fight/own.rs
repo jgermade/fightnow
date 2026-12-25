@@ -1382,7 +1382,7 @@ impl Player {
         }
         if let Some(to) = asked.blow().filter(|_| self.has_hit) {
             let side = Side { is_forward: asked.forward, is_back: asked.back };
-            if dhalsim_can_link(program, blow, to, side)? {
+            if self.doing.is_free || dhalsim_can_link(program, blow, to, side)? {
                 self.action = Action::start_attack(to);
             }
         }
