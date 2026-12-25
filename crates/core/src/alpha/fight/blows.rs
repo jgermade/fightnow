@@ -109,7 +109,7 @@ const NORMALS: [Normals; 32] = [
     normals(0, 0, Choice::Back, 0b111_111),
     normals(0x5_AED6, 0x5_AF4C, Choice::Back, 0),
     RYU,
-    normals(0x5_DEDE, 0x5_DFA6, Choice::Forward, 0),
+    normals(0x5_DEDE, 0x5_DF94, Choice::Forward, 0),
     normals(0x5_FFDE, 0x6_005C, Choice::Back, 0),
     normals(0x6_1FBA, 0x6_20BE, Choice::Back, 0),
     normals(0x6_5404, 0x6_552C, Choice::Distance, 0),

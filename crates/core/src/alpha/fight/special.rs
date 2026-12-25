@@ -124,7 +124,11 @@ impl Player {
         }
         let mut eye = Eye { program, random, input, style };
         let mut left = 0;
-        for one in looks(self.character.index) {
+        let answer_at = super::looks::answer_place(self.character.index);
+        for (index, one) in looks(self.character.index).iter().enumerate() {
+            if index == answer_at && self.start_answer(program, other, input)? {
+                return Ok(());
+            }
             if left > 0 {
                 left -= 1;
                 continue;
@@ -180,20 +184,12 @@ impl Player {
                 Else::GoOn | Else::Skip(_) | Else::Forget | Else::SkipInAir(_) => {}
             }
         }
-        if let Some(answer) = self.answers_guard(input) {
-            self.pay_for_answer();
-            /// For how many more steps than the other one stops.
-            const SAFE: u8 = 4;
-            self.start_special(answer.id, answer.part, false);
-            self.is_low = false;
-            self.stop = 0;
-            other.stop = answer.stop;
-            self.harm.safe = answer.stop + SAFE;
-            self.last_strength = answer.strength.unwrap_or(self.last_strength);
-            if let Some(show) = answer.show {
-                self.show_from(program, List::Third, show)?;
-            }
-        } else if input.pressed & TAUNT != 0 && (self.taunts != 0 || self.character.index == DAN) {
+        if answer_at >= looks(self.character.index).len()
+            && self.start_answer(program, other, input)?
+        {
+            return Ok(());
+        }
+        if input.pressed & TAUNT != 0 && (self.taunts != 0 || self.character.index == DAN) {
             // *Dan* can do it as much as he wants. Some can while they go up too.
             let in_air = match self.character.index {
                 DAN => Some(0x12),
@@ -212,6 +208,29 @@ impl Player {
             }
         }
         Ok(())
+    }
+
+    /// A blow right after guarding, if they ask for it. Says whether it starts.
+    fn start_answer(
+        &mut self,
+        program: &Memory,
+        other: &mut Self,
+        input: Input,
+    ) -> Result<bool, DataError> {
+        let Some(answer) = self.answers_guard(input) else { return Ok(false) };
+        self.pay_for_answer();
+        /// For how many more steps than the other one stops.
+        const SAFE: u8 = 4;
+        self.start_special(answer.id, answer.part, false);
+        self.is_low = false;
+        self.stop = 0;
+        other.stop = answer.stop;
+        self.harm.safe = answer.stop + SAFE;
+        self.last_strength = answer.strength.unwrap_or(self.last_strength);
+        if let Some(show) = answer.show {
+            self.show_from(program, List::Third, show)?;
+        }
+        Ok(true)
     }
 
     fn start_special(&mut self, id: u8, part: u8, is_super: bool) {

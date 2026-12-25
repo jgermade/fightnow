@@ -131,6 +131,7 @@ impl Fight {
     ) -> Result<(), DataError> {
         let [first, second] = &mut self.players;
         let (player, other) = if index == 0 { (first, second) } else { (second, first) };
+        let is_hurt = player.action == Action::Hurt(Hurt::Start);
         player.step(
             program,
             controls[index].stick,
@@ -142,7 +143,8 @@ impl Fight {
         if player.has_reset {
             other.escape();
         }
-        if player.has_reset || player.has_landed {
+        // Also who starts to be hurt, when both have hit each other (`0x2BCD8`).
+        if player.has_reset || player.has_landed || is_hurt {
             other.harm.cannot_recover = false;
         }
         let back = core::mem::take(&mut player.sent_back);
@@ -721,6 +723,10 @@ mod tests {
         let [first, second] = &fight.players;
         assert!(first.health < HEALTH && second.health < HEALTH);
         assert!(first.harm.is_counter && second.harm.is_counter);
+        // When each one starts to be hurt, the other one can recover in the air.
+        assert!(first.harm.cannot_recover && second.harm.cannot_recover);
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert!(fight.players.iter().all(|one| !one.harm.cannot_recover));
     }
 
     #[test]
@@ -756,9 +762,15 @@ mod tests {
 
     #[test]
     fn special_moves_start_and_do_not_fail() {
-        let program = program();
+        const HONDA: u8 = 24;
+        let memory = program();
+        let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
+        for table in [0xD_D412, 0xD_D092, 0xD_D012] {
+            data.copy_within(table..table + 4, table + 4 * usize::from(HONDA));
+        }
+        let program = Memory::plain(data);
         let mut ended = 0;
-        for index in 0..4 {
+        for index in [0, 1, 2, 3, HONDA] {
             for id in (0..0x20).step_by(2) {
                 let special = Special { id, is_super: false };
                 let mut fight = start(&program);

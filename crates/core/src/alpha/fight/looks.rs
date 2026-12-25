@@ -578,6 +578,16 @@ pub(super) fn taunt(who: u8) -> u8 {
     ALL[usize::from(who)]
 }
 
+/// How many moves are looked for before the blow right after guarding. For most of them it is after all.
+pub(super) fn answer_place(who: u8) -> usize {
+    match who {
+        3 | 24 => 4,
+        12 | 16 | 25 | 27 => 6,
+        11 => 8,
+        _ => usize::MAX,
+    }
+}
+
 /// A blow right after guarding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Answer {
@@ -725,5 +735,16 @@ pub(super) fn forgets(who: u8, id: u8, is_super: bool) -> &'static [u8] {
         (10, _) => &[0, 1, 2, 5, 6, 7, 8],
         (29, _) if matches!(id, 2 | 0x14) => &[0, 1, 3, 4, 5, 7],
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_is_in_the_middle_for_some() {
+        let is_inside = |who: &u8| answer_place(*who) < looks(*who).len();
+        assert!((0..32).filter(is_inside).eq([3, 11, 12, 16, 24, 25, 27]));
     }
 }

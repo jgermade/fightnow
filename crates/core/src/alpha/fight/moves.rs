@@ -10,6 +10,7 @@ mod chun_li;
 mod dan;
 mod dhalsim;
 mod guy;
+mod honda;
 mod ken;
 mod rose;
 mod ryu;
@@ -85,6 +86,7 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         16 => zangief::script(special.id),
         21 => balrog::script(special.id),
         22 => cammy::script(special.id),
+        24 => honda::script(special.id),
         _ => None,
     }
 }

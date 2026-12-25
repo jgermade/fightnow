@@ -40,6 +40,8 @@ pub(crate) const SUPER_FLAME: u8 = 0x1E;
 pub(crate) const PALM: u8 = 0x10;
 /// The fist of *Balrog* in his strongest move.
 pub(crate) const GLOVE: u8 = 0x1D;
+/// What is around the head of *E. Honda* in his strongest headbutt, and touches the other one for him.
+pub(crate) const HEAD: u8 = 5;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
@@ -71,6 +73,7 @@ pub(super) fn frames(kind: u8) -> u32 {
         AKUMA => 0x7_3BA4,
         CHARLIE => 0x7_4E7C,
         CHUN_LI => 0x7_5208,
+        HEAD => 0x7_53B0,
         AROUND => 0x7_91A2,
         SPARK => 0x7_60B2,
         REFLECT => 0x7_9350,
@@ -174,6 +177,10 @@ impl Shot {
             }
             GLOVE => {
                 self.boxes = 0x7_A22E;
+                self.show(program, 0)
+            }
+            HEAD => {
+                self.boxes = 0x7_53B8;
                 self.show(program, 0)
             }
             INFERNO => {
@@ -420,6 +427,18 @@ impl Shot {
             }
             return Ok(true);
         }
+        if self.kind[0] == HEAD {
+            let is_going =
+                matches!(owner.action, Action::Special { special, .. } if special.is_super);
+            if self.flight == Flight::Fly && is_going {
+                self.x = owner.x & !0xFFFF | self.x & 0xFFFF;
+                self.y = owner.y & !0xFFFF | self.y & 0xFFFF;
+                self.is_ready = owner.animation.frame.stride != 0;
+            } else {
+                self.flight = Flight::End(self.flight != Flight::Fly);
+            }
+            return Ok(true);
+        }
         if self.kind[0] == GLOVE {
             let is_going =
                 matches!(owner.action, Action::Special { special, .. } if special.is_super);
@@ -457,7 +476,7 @@ impl Shot {
 
     pub(super) fn is_gone(&self) -> bool {
         self.flight == Flight::Gone
-            || matches!(self.kind[0], PALM | GLOVE) && matches!(self.flight, Flight::End(_))
+            || matches!(self.kind[0], HEAD | PALM | GLOVE) && matches!(self.flight, Flight::End(_))
             || matches!(self.kind[0], AROUND | REFLECT | INFERNO)
                 && self.flight == Flight::End(false)
     }
