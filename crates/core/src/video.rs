@@ -121,13 +121,34 @@ impl ObjectLayer {
         layer
     }
 
+    /// Draws a list where the last ones end up in front, and the three highest bits of the column are a priority, as in the
+    /// second board.
+    pub fn with_priorities(graphics: &[u8], objects: &[Object]) -> Self {
+        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE], left: None };
+        for &object in objects {
+            layer.draw_with(graphics, object, (object.x >> 13) << 9);
+        }
+        layer
+    }
+
     /// Palette and pen of a pixel, or `None` where nothing was drawn.
     pub fn get(&self, x: usize, y: usize) -> Option<(u8, u8)> {
+        self.get_with_priority(x, y).map(|(palette, pen, _)| (palette, pen))
+    }
+
+    /// The same with the priority.
+    pub fn get_with_priority(&self, x: usize, y: usize) -> Option<(u8, u8, u8)> {
         let value = self.pixels[y * Self::SIZE + x];
-        (value != Self::EMPTY).then_some(((value >> 4) as u8, (value & 0xF) as u8))
+        let get = |bit: u16, mask: u16| (value >> bit & mask) as u8;
+        (value != Self::EMPTY).then(|| (get(4, 0x1F), get(0, 0xF), get(9, 7)))
     }
 
     fn draw(&mut self, graphics: &[u8], object: Object) {
+        self.draw_with(graphics, object, 0);
+    }
+
+    /// `mark` is added to each pixel.
+    fn draw_with(&mut self, graphics: &[u8], object: Object, mark: u16) {
         let graphics = part(graphics, object.y);
         let (columns, rows) = (object.columns(), object.rows());
         // The second board has twice the room, and only half of it can be seen.
@@ -148,13 +169,19 @@ impl ObjectLayer {
                         None => i32::from(x & mask),
                     };
                     let y = usize::from(object.y.wrapping_add(row * 16) & mask);
-                    self.draw_tile(&pens, (x, y), object.attributes);
+                    self.draw_tile(&pens, (x, y), object.attributes, mark);
                 }
             }
         }
     }
 
-    fn draw_tile(&mut self, pens: &[u8; TILE * TILE], (left, top): (i32, usize), attributes: u16) {
+    fn draw_tile(
+        &mut self,
+        pens: &[u8; TILE * TILE],
+        (left, top): (i32, usize),
+        attributes: u16,
+        mark: u16,
+    ) {
         for (i, &pen) in pens.iter().enumerate().filter(|&(_, &pen)| pen != TRANSPARENT_PEN) {
             let (mut x, mut y) = (i % TILE, i / TILE);
             if attributes & FLIP_X != 0 {
@@ -166,7 +193,7 @@ impl ObjectLayer {
             let Ok(x) = usize::try_from(left + x as i32) else { continue };
             let y = top + y;
             if x < Self::SIZE && y < Self::SIZE {
-                self.pixels[y * Self::SIZE + x] = (attributes & 0x1F) << 4 | u16::from(pen);
+                self.pixels[y * Self::SIZE + x] = mark | (attributes & 0x1F) << 4 | u16::from(pen);
             }
         }
     }

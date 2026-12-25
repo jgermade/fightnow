@@ -4,6 +4,7 @@
 
 pub mod character;
 pub mod fight;
+pub mod picture;
 pub mod sprite;
 pub mod stage;
 

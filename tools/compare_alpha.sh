@@ -5,9 +5,10 @@
 # until something happens that we do not have yet. With `holds`, one of them tries to hold the other one all the time.
 # With `moves`, they do the motions of the special moves.
 # With `stage` it is the stage that is compared: its layers, the things that there are in it, its colors and its tiles.
+# With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves] [SEEDS...]    (default: 1 to 8)
-#        tools/compare_alpha.sh stage [STAGES...]                             (default: all of them, 0 to 31)
+#        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
@@ -22,8 +23,8 @@ if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves ]
   [[ $mode != moves ]] || moves=1
   script=alpha_steps command=alpha-steps
   shift
-elif [[ ${1:-} == stage ]]; then
-  mode=stage script=alpha_stage command=alpha-stage
+elif [[ ${1:-} == stage || ${1:-} == picture ]]; then
+  mode=$1 script=alpha_$1 command=alpha-$1
   shift
   [[ $# -gt 0 ]] || set -- {0..31}
 fi
