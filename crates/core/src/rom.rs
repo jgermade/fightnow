@@ -665,6 +665,11 @@ impl Memory {
         from.get((address & !ENCRYPTED) as usize..)?.first_chunk().copied()
     }
 
+    /// The whole program, as the processor runs it and as it reads its data. The first one is empty if nothing is encrypted.
+    pub fn code_and_data(&self) -> (&[u8], &[u8]) {
+        (&self.code, &self.data)
+    }
+
     /// An unsigned byte.
     pub fn u8(&self, address: u32) -> Option<u8> {
         self.bytes::<1>(address).map(|[byte]| byte)

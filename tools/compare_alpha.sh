@@ -6,7 +6,7 @@
 # With `moves`, they do the motions of the special moves.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves] [SEEDS...]    (default: 1 to 8)
-# Something like 3-4 instead of a seed is a fight of those two characters, by number.
+# Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
 
@@ -26,8 +26,8 @@ cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-vie
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-$1.bin work result who=
-  [[ $1 != *-* ]] || who=$1
+  local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:}
+  [[ $1 != *-* ]] || who=${1%:*}
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/roms/sfa3" "$work/roms/qsound_hle" "$work/home"
@@ -35,7 +35,7 @@ compare() {
   ln -s "$(realpath "$root/roms/sfa3.key")" "$work/roms/sfa3/sfa3.key"
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
-  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${1%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_OUT=$out \
+  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run 85 \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

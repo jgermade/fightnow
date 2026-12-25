@@ -19,6 +19,8 @@ usage: fightnow-viewer html ROM OUT.html
   Checks the sprites and colors of a dump made with tools/compare_alpha.sh.
        fightnow-viewer alpha-steps ROM DUMP...
   Plays the fight of a dump made with tools/compare_alpha.sh steps, and stops at the first difference.
+       fightnow-viewer program ROM CODE DATA
+  Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
        fightnow-viewer compare ROM TRACE
   Checks the sprites, boxes and pictures of a trace made with tools/mame/dump.sh.
        fightnow-viewer random LIST
@@ -66,6 +68,15 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 }
             }
             Ok(is_equal)
+        }
+        ["program", rom, code_path, data_path] => {
+            let rom = load_alpha(Path::new(rom))?;
+            let (code, data) = rom.program.code_and_data();
+            for (path, bytes) in [(code_path, code), (data_path, data)] {
+                fs::write(path, bytes).map_err(|e| format!("{path}: {e}"))?;
+                println!("{path}: comes from the ROM, do not share or commit it");
+            }
+            Ok(true)
         }
         ["compare", rom, trace_path] => {
             let rom = load_rom(Path::new(rom))?;

@@ -74,6 +74,11 @@ With `steps` first, the players only move, and our own fight has to be the same 
 punch and kick too, until something that we do not have yet happens. With `holds`, one of them tries to hold the
 other one again and again. With `moves`, they do the motions of the special moves, with the meter full (`FN_MOTIONS` chooses some of them).
 See `RECORD/2026-12-25.alpha-3-engine`.
+`24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
+
+`tools/alpha/` has what helps to read the program of *Street Fighter Alpha 3*, and is not one of the checks. `listing.py` lists the code
+of a move, from what `fightnow-viewer program` writes, and needs Python's `capstone`. `moves_in.py` says which special moves some dumps
+have, and `player.py` what a player had in some steps. What they write comes from the ROM: it goes in `dumps/` or `.tmp/`.
 
 `compare_random.sh` checks every random number of the same scripts, from power-on.
 
