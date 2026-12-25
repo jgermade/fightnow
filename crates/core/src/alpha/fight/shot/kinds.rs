@@ -30,8 +30,17 @@ pub(crate) const TIGER: u8 = 0xB;
 pub(crate) const SMALL_WAVE: u8 = 0xC;
 /// Those of *Sakura*. The bigger they are, the less they go.
 pub(crate) const GROWING: u8 = 0xD;
+/// Those of *Dhalsim*: that of style X, and the others. What he breathes and what is around him stay with him.
+pub(crate) const FIRE: u8 = 0xF;
+pub(crate) const FIRE_X: u8 = 0x1C;
+pub(crate) const FLAME: u8 = 0x19;
+pub(crate) const INFERNO: u8 = 0x1B;
+pub(crate) const SUPER_FLAME: u8 = 0x1E;
+/// The palm of *Zangief*, while it can hit.
+pub(crate) const PALM: u8 = 0x10;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
+const FIRE_SPEEDS: u32 = 0x7_8C62;
 
 /// One of the speeds of a table, which is in the middle of the program.
 fn speed(program: &Memory, table: u32, index: u8) -> Result<i32, DataError> {
@@ -48,6 +57,11 @@ pub(super) fn goes_on(kind: u8) -> bool {
     matches!(kind, SMALL_WAVE | GROWING)
 }
 
+/// Whether its animation goes on before it moves.
+pub(super) fn is_seen_first(kind: u8) -> bool {
+    kind == FIRE
+}
+
 /// Which boxes each frame of a kind has.
 pub(super) fn frames(kind: u8) -> u32 {
     match kind {
@@ -61,6 +75,12 @@ pub(super) fn frames(kind: u8) -> u32 {
         TIGER => 0x7_6B94,
         SMALL_WAVE => 0x7_759E,
         GROWING => 0x7_7DB6,
+        FIRE => 0x7_8E3E,
+        FIRE_X => 0x7_A074,
+        FLAME => 0x7_9A9C,
+        INFERNO => 0x7_9F1C,
+        PALM => 0x7_9092,
+        SUPER_FLAME => 0x7_A456,
         _ => 0x7_2DC6,
     }
 }
@@ -136,6 +156,32 @@ impl Shot {
                 }
                 self.go_some_steps(owner);
                 self.show(program, self.number / 2)
+            }
+            FIRE => {
+                self.appear([0x7_8E46, FIRE_SPEEDS], [0x53, 0x39], program)?;
+                self.show(program, 8 + self.number / 2)
+            }
+            FIRE_X => {
+                self.appear([0x7_A07C, 0x7_9FE2], [0x53, 0x39], program)?;
+                self.show(program, 0x12 + self.number / 2)
+            }
+            PALM => {
+                self.boxes = 0x7_90A2;
+                self.show(program, self.number / 2)
+            }
+            INFERNO => {
+                self.boxes = 0x7_9F24;
+                self.show(program, 0x19 + self.number / 2)
+            }
+            FLAME => {
+                self.boxes = 0x7_9AB0;
+                self.stay_ahead(owner);
+                self.show(program, self.number / 2)
+            }
+            SUPER_FLAME => {
+                self.set_flame_boxes(program)?;
+                self.stay_ahead(owner);
+                self.show(program, self.number / 2 + if self.kind[1] == 0 { 0x15 } else { 0x1C })
             }
             SMALL_WAVE => {
                 self.boxes = 0x7_75A6;
@@ -221,8 +267,137 @@ impl Shot {
                 return Ok(true);
             }
         }
+        if self.kind[0] == FIRE {
+            self.animation.step_as_shot(program)?;
+            if self.animation.frame.mark != 0 {
+                self.animation.frame.mark = 0;
+                self.motion.x >>= 1;
+                self.motion.y >>= 1;
+            }
+            if self.animation.is_over() {
+                self.flight = Flight::End(true);
+                self.end(program)?;
+                return Ok(true);
+            }
+        }
         self.go();
         Ok(false)
+    }
+
+    /// What *Dhalsim* breathes is at his mouth, or higher or lower.
+    fn stay_ahead(&mut self, owner: &Player) {
+        let [x, y] = match self.kind {
+            [_, 0] => [0x6C, 0x40],
+            [FLAME, _] => [0x4B, 0x80],
+            _ => [0x4B, 0],
+        };
+        self.x = owner.x + (self.ahead(x) << 16);
+        self.y = owner.y + (y << 16);
+    }
+
+    fn set_flame_boxes(&mut self, program: &Memory) -> Result<(), DataError> {
+        let list = match self.number {
+            0 => 0x7_A524,
+            2 => 0x7_A728,
+            _ => 0x7_A9D8,
+        };
+        self.set_boxes_by_hits(program, list)
+    }
+
+    /// What those of *Dhalsim* do in another way. Says whether that was all.
+    pub(super) fn go_as_fire(
+        &mut self,
+        program: &Memory,
+        owner: &Player,
+    ) -> Result<bool, DataError> {
+        match self.kind[0] {
+            FIRE => self.return_fire(program),
+            FLAME | SUPER_FLAME => self.go_as_flame(program, owner),
+            _ => Ok(false),
+        }
+    }
+
+    /// It is as fast as at first when somebody sends it back.
+    fn return_fire(&mut self, program: &Memory) -> Result<bool, DataError> {
+        const HIT: u8 = 2;
+        const RISES: u32 = 0x7_8DE0;
+        match self.flight {
+            Flight::Returned(how @ (6 | 8), false) => {
+                self.flight = Flight::Returned(how, true);
+                self.looks_right ^= true;
+                self.wait = HIT;
+            }
+            Flight::Returned(how @ (6 | 8), true) => {
+                self.wait = self.wait.wrapping_sub(1);
+                if self.wait == if how == 8 { 0xFF } else { 0 } {
+                    self.is_ready = true;
+                    self.flight = Flight::Fly;
+                    let index = self.number / 2;
+                    [self.motion.x, self.motion.y] = if how == 8 {
+                        [
+                            self.ahead(speed(program, FIRE_SPEEDS, index)?),
+                            speed(program, RISES, index)?,
+                        ]
+                    } else {
+                        [-self.motion.x, 0]
+                    };
+                    self.show(program, 8 + index)?;
+                    return Ok(true);
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.animation.step_as_shot(program)?;
+        Ok(true)
+    }
+
+    /// While he breathes it, it is with him.
+    fn go_as_flame(&mut self, program: &Memory, owner: &Player) -> Result<bool, DataError> {
+        const WAIT: u8 = 0xD;
+        let is_super = self.kind[0] == SUPER_FLAME;
+        let is_there =
+            matches!(owner.action, Action::Special { special, .. } if special.is_super == is_super);
+        match self.flight {
+            Flight::Fly => {}
+            Flight::Hit(_) | Flight::Returned(..) if is_super => {}
+            _ => return Ok(false),
+        }
+        if !is_there {
+            self.flight = Flight::End(true);
+            self.end(program)?;
+            return Ok(true);
+        }
+        match self.flight {
+            Flight::Hit(false) => {
+                self.flight = Flight::Hit(true);
+                self.set_flame_boxes(program)?;
+                self.stay_ahead(owner);
+                self.wait = WAIT;
+            }
+            // It takes two steps in each one.
+            Flight::Hit(true) => {
+                self.wait -= 1;
+                if self.wait != 0 {
+                    self.wait -= 1;
+                    return Ok(true);
+                }
+                self.is_ready = true;
+                self.flight = Flight::Fly;
+                self.part = 1;
+            }
+            Flight::Fly => {
+                self.animation.step_as_shot(program)?;
+                self.stay_ahead(owner);
+                if self.animation.is_over() {
+                    self.flight = Flight::End(true);
+                    self.end(program)?;
+                }
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        }
+        self.animation.step_as_shot(program)?;
+        Ok(true)
     }
 
     /// The big one of *Chun-Li* is there while her frame has some light around. Says whether it is one of them.
@@ -232,7 +407,13 @@ impl Shot {
         owner: &Player,
     ) -> Result<bool, DataError> {
         const LIGHT: u32 = 0x12;
-        if self.kind[0] != AROUND {
+        if self.kind[0] == PALM {
+            if self.flight != Flight::Fly || owner.animation.frame.attack == 0 {
+                self.flight = Flight::End(self.flight != Flight::Fly);
+            }
+            return Ok(true);
+        }
+        if !matches!(self.kind[0], AROUND | INFERNO) {
             return Ok(false);
         }
         match self.flight {
@@ -248,12 +429,17 @@ impl Shot {
             }
             _ => {}
         }
+        if self.kind[0] == INFERNO {
+            self.animation.step_as_shot(program)?;
+        }
         Ok(true)
     }
 
     pub(super) fn is_gone(&self) -> bool {
         self.flight == Flight::Gone
-            || matches!(self.kind[0], AROUND | REFLECT) && self.flight == Flight::End(false)
+            || self.kind[0] == PALM && matches!(self.flight, Flight::End(_))
+            || matches!(self.kind[0], AROUND | REFLECT | INFERNO)
+                && self.flight == Flight::End(false)
     }
 
     /// It does nothing else in the step in which it starts.
@@ -465,6 +651,9 @@ impl Shot {
             GROWING if self.kind[1] != 0 => self.show(program, 6 + self.animation.frame.mark),
             GROWING => self.show(program, 6 + self.number / 2),
             TIGER => self.show(program, 9),
+            FIRE | FIRE_X => self.show(program, 0xB),
+            FLAME => self.show(program, if self.kind[1] == 0 { 6 } else { 7 }),
+            SUPER_FLAME => self.show(program, if self.kind[1] == 0 { 0x18 } else { 0x1F }),
             _ => self.show(program, 6),
         }
     }

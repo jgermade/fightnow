@@ -1102,7 +1102,7 @@ impl Player {
             Air::Stomp => {
                 self.go_through_air();
                 if self.motion.y < 0 && self.row() <= (FLOOR >> 16) as i16 {
-                    return self.land_ready(program, asked);
+                    return self.land_facing(program, asked);
                 }
             }
             Air::KickDown => {
@@ -1139,12 +1139,12 @@ impl Player {
             Air::Drop => {
                 const UNDER: i16 = 0x14;
                 if self.go_through_air() && self.row() <= (FLOOR >> 16) as i16 - UNDER {
-                    return self.land_ready(program, asked);
+                    return self.land_facing(program, asked);
                 }
             }
             Air::Fall(end) => {
                 if self.go_through_air() {
-                    self.land_ready(program, asked)?;
+                    self.land_facing(program, asked)?;
                     if self.action == Action::Jump(Jump::Land) {
                         return self.show_from(program, List::Third, end);
                     }
@@ -1161,7 +1161,7 @@ impl Player {
                 }
                 self.go_through_air();
                 if self.row() + i16::from(frame.rise) <= (FLOOR >> 16) as i16 {
-                    return self.land_ready(program, asked);
+                    return self.land_facing(program, asked);
                 }
             }
             Air::Steered => {
@@ -1173,7 +1173,7 @@ impl Player {
                 self.y += self.motion.y;
                 self.motion.y += self.motion.more_y;
                 if self.motion.y < 0 && self.row() <= (FLOOR >> 16) as i16 {
-                    return self.land_ready(program, asked);
+                    return self.land_facing(program, asked);
                 }
             }
             Air::Drill => match part {

@@ -2,7 +2,9 @@
 
 mod kinds;
 
-pub(super) use kinds::{GROWING, REFLECT, SMALL_WAVE, SPARK, TIGER};
+pub(super) use kinds::{
+    FIRE, FIRE_X, FLAME, GROWING, INFERNO, PALM, REFLECT, SMALL_WAVE, SPARK, SUPER_FLAME, TIGER,
+};
 
 use super::{
     Player, View,
@@ -280,6 +282,7 @@ impl Shot {
         if self.stays_around(program, owner)?
             || self.sends_back(owner)
             || self.go_as_spark(program, owner)?
+            || self.go_as_fire(program, owner)?
         {
             return Ok(());
         }
@@ -287,7 +290,9 @@ impl Shot {
             Flight::Start | Flight::Gone => {}
             Flight::Fly => {
                 if !self.fly(program)? {
-                    self.animation.step_as_shot(program)?;
+                    if !kinds::is_seen_first(self.kind[0]) {
+                        self.animation.step_as_shot(program)?;
+                    }
                     if !self.is_near(view) {
                         self.flight = Flight::Gone;
                     }

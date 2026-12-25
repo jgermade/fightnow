@@ -222,9 +222,19 @@ impl Player {
     /// Takes health from the other one, who is still held (`0x2E970`). There is no defense for it.
     pub(super) fn hurt_held(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
         let other = &mut *scene.other;
-        let strike = self.character.strike_at(scene.program, index)?;
         other.combo = (other.combo + 1).min(LARGEST_COMBO);
         scene.random.skip(2);
+        self.hurt_held_more(scene, index)
+    }
+
+    /// The same, but it is not counted (`0x2E96C`).
+    pub(super) fn hurt_held_more(
+        &mut self,
+        scene: &mut Scene<'_>,
+        index: u8,
+    ) -> Result<(), DataError> {
+        let other = &mut *scene.other;
+        let strike = self.character.strike_at(scene.program, index)?;
         if other.is_beaten() || self.is_beaten() {
             return Ok(());
         }

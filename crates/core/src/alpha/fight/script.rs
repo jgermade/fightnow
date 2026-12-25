@@ -76,6 +76,8 @@ pub(super) enum Do {
     FaceAgainst,
     /// Hurts the other one, who is still held.
     Hurt(u8),
+    /// The same together with another one, which is the one that is counted.
+    HurtMore(u8),
     /// The same, with the mark of the frame.
     HurtByMark(u8),
     /// Hurts them many times, one for each mark, until they get free or lose. The first one can be another blow.
@@ -278,6 +280,8 @@ pub(super) enum If {
     Stays,
     /// It goes through the floor.
     Sinks,
+    /// The other way round.
+    Floats,
     /// The same, only up and down.
     LandsStraight,
     TouchesStraight,
@@ -421,6 +425,7 @@ impl Player {
                 }
             }
             Do::Hurt(index) => self.hurt_held(scene, index)?,
+            Do::HurtMore(index) => self.hurt_held_more(scene, index)?,
             Do::HurtByMark(first) => {
                 self.hurt_held(scene, first.wrapping_add(self.animation.frame.mark))?;
             }
@@ -670,12 +675,12 @@ impl Player {
             If::NegativeStride => self.animation.frame.stride < 0,
             If::Flies => !self.fall(),
             If::Falls => self.fall(),
-            If::Stays | If::Sinks => {
+            If::Stays | If::Sinks | If::Floats => {
                 self.move_freely();
-                if matches!(when, If::Sinks) {
-                    self.row() < FLOOR_ROW
-                } else {
-                    self.row() > FLOOR_ROW
+                match when {
+                    If::Sinks => self.row() < FLOOR_ROW,
+                    If::Floats => self.row() >= FLOOR_ROW,
+                    _ => self.row() > FLOOR_ROW,
                 }
             }
             If::Lands => {

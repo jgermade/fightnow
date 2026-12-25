@@ -367,6 +367,10 @@ pub struct Player {
     pub(super) jabs: u8,
     /// How many projectiles *Rose* has taken for her next one (`$1E0`).
     pub(super) charge: u8,
+    /// The column where he will appear, for *Dhalsim*, with its fraction.
+    pub(super) goes_to: i32,
+    /// He has done it since he was on the floor (`$1F6`).
+    pub(super) has_teleported: bool,
     /// What some of them count, each one in their own way (`$1FD`).
     pub(super) counts: [u8; 3],
     /// What was not pressed before the last step (`$378`).
@@ -466,6 +470,8 @@ impl Default for Player {
             links: 0,
             jabs: 0,
             charge: 0,
+            goes_to: 0,
+            has_teleported: false,
             counts: [0; 3],
             pressed: 0,
             last_strength: 0,
@@ -1011,6 +1017,7 @@ impl Player {
     }
 
     pub(super) fn land(&mut self) {
+        self.has_teleported = false;
         self.y = FLOOR;
         self.is_in_air = false;
         self.goes_through = false;
@@ -1018,7 +1025,17 @@ impl Player {
         self.is_attacking = false;
     }
 
-    /// Comes to the floor, and can do something else at once (`0x2BD64`).
+    /// The same after some blows of their own: they look at the other one before that (`0x2BD64`).
+    pub(super) fn land_facing(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+    ) -> Result<(), DataError> {
+        self.looks_right = self.wants_right;
+        self.land_ready(program, asked)
+    }
+
+    /// Comes to the floor, and can do something else at once.
     pub(super) fn land_ready(
         &mut self,
         program: &Memory,

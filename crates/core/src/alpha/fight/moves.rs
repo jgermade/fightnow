@@ -6,6 +6,7 @@ mod birdie;
 mod charlie;
 mod chun_li;
 mod dan;
+mod dhalsim;
 mod guy;
 mod ken;
 mod rose;
@@ -13,6 +14,7 @@ mod ryu;
 mod sagat;
 mod sakura;
 mod sodom;
+mod zangief;
 
 use super::{
     FLOOR, Player,
@@ -77,6 +79,8 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         11 => sagat::script(special.id),
         12 => dan::script(special.id),
         13 => sakura::script(special.id),
+        15 => dhalsim::script(special.id),
+        16 => zangief::script(special.id),
         _ => None,
     }
 }

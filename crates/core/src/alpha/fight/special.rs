@@ -192,19 +192,23 @@ impl Player {
             if let Some(show) = answer.show {
                 self.show_from(program, List::Third, show)?;
             }
-        } else if input.pressed & TAUNT != 0 && self.character.index == DAN {
-            // He can do it as much as he wants, and while he goes up too.
-            const ON_FLOOR: u8 = 0xE;
-            const IN_AIR: u8 = 0x12;
-            if self.is_in_air {
-                if self.motion.y >= 0 && self.can_start_in_air() {
-                    self.start_special(IN_AIR, 0, false);
+        } else if input.pressed & TAUNT != 0 && (self.taunts != 0 || self.character.index == DAN) {
+            // *Dan* can do it as much as he wants. Some can while they go up too.
+            let in_air = match self.character.index {
+                DAN => Some(0x12),
+                DHALSIM => Some(0x16),
+                _ => None,
+            };
+            if !self.is_in_air {
+                if self.can_start(false, false) {
+                    self.start_special(super::looks::taunt(self.character.index), 0, false);
                 }
-            } else if self.can_start(false, false) {
-                self.start_special(ON_FLOOR, 0, false);
+            } else if let Some(id) = in_air
+                && self.motion.y >= 0
+                && self.can_start_in_air()
+            {
+                self.start_special(id, 0, false);
             }
-        } else if self.taunts != 0 && input.pressed & TAUNT != 0 && self.can_start(false, false) {
-            self.start_special(super::looks::taunt(self.character.index), 0, false);
         }
         Ok(())
     }
@@ -221,7 +225,10 @@ impl Player {
         if !self.is_in_air {
             self.motion.more_x = 0;
         }
-        self.combo = 0;
+        // Those that they do while they fall do not end the combo of the other one.
+        if !matches!(self.action, Action::Hurt(Hurt::End(..))) {
+            self.combo = 0;
+        }
         self.harm.is_out = false;
         self.is_attacking = start.attacks.unwrap_or(self.is_attacking);
         self.doing = Doing::default();
@@ -330,7 +337,8 @@ impl Player {
             When::Always | When::Demon | When::OrKick(_) => true,
             When::Never | When::Falling => false,
             When::AirHigh(rows) => !self.is_in_air || up >= rows,
-            When::AirNotX | When::OnceInAir => !self.is_in_air || !is_x,
+            When::AirNotX => !self.is_in_air || !is_x,
+            When::OnceInAir => !self.is_in_air || !is_x && !self.has_teleported,
             When::FallsLow(rows) => falls && up <= rows,
             When::Rises => !self.is_in_air || !falls,
             When::JumpsForward => {
@@ -413,5 +421,6 @@ pub(super) fn weakest(buttons: u16) -> u8 {
 const STANCES: u8 = 2;
 const BACK: u16 = 1;
 const DAN: u8 = 12;
+const DHALSIM: u8 = 15;
 /// The button that only provokes the other one.
 const TAUNT: u16 = 0x8000;

@@ -200,6 +200,7 @@ impl Player {
 
     /// Nothing of what happened to them counts any more (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
+        self.has_teleported = false;
         self.has_reset = true;
         self.jabs = 0;
         self.stops_for[0] = 0;
