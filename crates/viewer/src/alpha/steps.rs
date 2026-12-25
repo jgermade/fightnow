@@ -351,6 +351,7 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
         const STATE: usize = 3;
         const FRAME: usize = 7;
         const DAMAGE: usize = 11;
+        const ROW: usize = 6;
         if let Some(same) = ours.iter().find(|one| one[0] == shot[0]) {
             let is_shadow = shot[KIND] == SHADOW;
             if is_shadow {
@@ -358,6 +359,10 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
             } else if shot[STATE] == 0 && same[STATE] == 0 {
                 shot[FRAME..=FRAME + 1].copy_from_slice(&same[FRAME..=FRAME + 1]);
                 shot[DAMAGE] = same[DAMAGE];
+                // Some of them do not have a place either.
+                if shot[COLUMN] >> 16 == 0 && shot[ROW] == 0 {
+                    [shot[COLUMN], shot[ROW]] = [same[COLUMN], same[ROW]];
+                }
             }
         }
         const KIND: usize = 2;

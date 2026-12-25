@@ -111,11 +111,6 @@ impl Strike {
         })
     }
 
-    /// Which one of those of a move it is.
-    pub(super) fn number(&self) -> u8 {
-        self.number
-    }
-
     /// With it nobody loses.
     pub(super) fn cannot_win(&self) -> bool {
         self.damage & 0x80 != 0

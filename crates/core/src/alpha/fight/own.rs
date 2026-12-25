@@ -617,7 +617,10 @@ impl Player {
 
     /// Starts one of these, before its animation.
     pub(super) fn start_own(&mut self, own: &Own) {
-        self.motion = own.motion;
+        // That of *Rolento* keeps what was left of the last one, which his moves look at.
+        if own.course != Course::Leap(Leap::Hop) {
+            self.motion = own.motion;
+        }
         self.go_on(own.step);
         match own.course {
             Course::ByChange => self.harm.timer = u16::MAX,

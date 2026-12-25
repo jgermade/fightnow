@@ -9,9 +9,8 @@ pub(super) use kinds::{
 };
 
 use super::{
-    Player, Random, View,
+    Action, Player, Random, View,
     hits::{Source, Strike},
-    hold::Link,
     player::Animation,
 };
 use crate::{
@@ -214,7 +213,7 @@ impl Shot {
     }
 
     /// One of its lists of boxes. Some share those that are before them.
-    fn list(&self, program: &Memory, kind: u32) -> Result<u32, DataError> {
+    pub(super) fn list(&self, program: &Memory, kind: u32) -> Result<u32, DataError> {
         let start = word(program, self.boxes + kind)? as i16;
         Ok(self.boxes.wrapping_add_signed(start.into()))
     }
@@ -581,7 +580,8 @@ impl Shots {
             trail.add(player);
         }
         for shot in &mut self.all {
-            if shot.delay != 0 && players[usize::from(shot.owner)].hold.link == Link::IsHeld {
+            let owner = &players[usize::from(shot.owner)];
+            if shot.delay != 0 && matches!(owner.action, Action::Hurt(_) | Action::Held { .. }) {
                 shot.delay = 0;
                 shot.flight = Flight::Gone;
             }

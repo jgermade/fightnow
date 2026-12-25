@@ -196,12 +196,13 @@ fn hit_in_air(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
 
 /// He comes down on his staff, and jumps once more.
 const JUMPS_AGAIN: Script = &[
-    &[Next, Bind, Gain(2), Call(fall_faster)],
-    &[When(Falls, &[Next, Land, StopAttack, Show(2)]), Call(come_near)],
+    &[Next, Bind, Gain(2), Call(fall_faster), All(COMES_ON_STAFF)],
+    COMES_ON_STAFF,
     &[When(Playing, &[Step]), Next, Fly, Call(bounce)],
     &[When(Flies, &[Step]), Next, Land, StopAttack, Unbind, Show(5)],
     FINISH,
 ];
+const COMES_ON_STAFF: Part = &[When(Falls, &[Next, Land, StopAttack, Show(2)]), Call(come_near)];
 fn fall_faster(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.more_y -= 0x6000;
     Ok(false)

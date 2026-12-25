@@ -4,7 +4,7 @@ use super::{Flight, SHADOW, Shot, Shots};
 use crate::{
     DataError,
     alpha::{
-        character::Frame,
+        character::{Frame, byte},
         fight::{
             Action, Player,
             shot::{Cast, Class},
@@ -131,17 +131,20 @@ impl Shot {
 
     /// Each blow can hit once (`0x7BB90`).
     fn look_for_blow(&mut self, program: &Memory) -> Result<(), DataError> {
+        const NUMBER: u32 = 0xE;
         self.is_ready = false;
-        let Some(strike) = self.strike(program)? else {
+        if self.animation.frame.attack == 0 {
             self.last_blow = 0;
             return Ok(());
-        };
-        if strike.number() == self.last_blow {
+        }
+        // It wants to tell them by their number, but it always reads that of the first one of the list.
+        let number = byte(program, self.list(program, 8)? + NUMBER)?;
+        if number == self.last_blow {
             return Ok(());
         }
         self.is_ready = !core::mem::take(&mut self.has_touched);
         if !self.is_ready {
-            self.last_blow = strike.number();
+            self.last_blow = number;
         }
         Ok(())
     }

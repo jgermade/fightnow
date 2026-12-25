@@ -1025,6 +1025,7 @@ impl Player {
     }
 
     fn crouch(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        self.is_low = true;
         if self.has_to_turn() {
             self.start_turn(program, true)
         } else if let Some(blow) = asked.blow() {
@@ -1221,16 +1222,6 @@ impl Player {
         [self.doing.hits_all, self.doing.is_bouncing] = [false; 2];
     }
 
-    /// The same after some blows of their own: they look at the other one before that (`0x2BD64`).
-    pub(super) fn land_facing(
-        &mut self,
-        program: &Memory,
-        asked: Asked<'_>,
-    ) -> Result<(), DataError> {
-        self.looks_right = self.wants_right;
-        self.land_ready(program, asked)
-    }
-
     /// Comes to the floor, and can do something else at once.
     pub(super) fn land_ready(
         &mut self,
@@ -1249,9 +1240,8 @@ impl Player {
         }
     }
 
-    /// Comes to the floor, and waits there for a blow if it is about to come.
-    /// The same after trying to hold somebody, without turning (`0x2BD64`).
-    pub(super) fn land_from_hold(
+    /// The same after trying to hold somebody and some blows of their own, without turning (`0x2BD64`).
+    pub(super) fn land_facing(
         &mut self,
         program: &Memory,
         asked: Asked<'_>,
@@ -1273,6 +1263,7 @@ impl Player {
         }
     }
 
+    /// Comes to the floor, and waits there for a blow if it is about to come.
     fn land_waiting(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         self.land();
         if self.has_to_guard(program, asked)? {

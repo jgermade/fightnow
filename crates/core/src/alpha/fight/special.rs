@@ -127,7 +127,9 @@ impl Player {
         let mut eye = Eye { program, random, input, style, has_shadows: self.shadows.is_some() };
         let mut left = 0;
         let answer_at = super::looks::answer_place(self.character.index);
-        for (index, one) in looks(self.character.index).iter().enumerate() {
+        let all = looks(self.character.index);
+        for index in 0..all.len() {
+            let one = &all[self.place_of_look(index)];
             if index == answer_at && self.start_answer(program, other, input)? {
                 return Ok(());
             }
@@ -182,6 +184,7 @@ impl Player {
                 }
                 return Ok(());
             }
+            self.try_from_floor(one);
             match one.or_else {
                 Else::Skip(next) if !one.has(style) => left = next,
                 Else::SkipInAir(next) if self.is_in_air => left = next,
@@ -357,11 +360,12 @@ impl Player {
         }
     }
 
-    /// The same, in the air (`0x2ED28`).
+    /// The same, in the air (`0x2ED28`). Some usual blows go up a bit.
     fn can_start_in_air(&self) -> bool {
         !self.stun.is_dizzy
             && match self.action {
                 Action::Jump(jump) => jump != Jump::Attack,
+                Action::Attack { .. } => self.doing.is_free || self.stops_for[0] != 0,
                 Action::Special { special, .. } => {
                     self.shadows.is_some() && !special.is_super && !self.doing.is_bound
                 }
@@ -377,6 +381,31 @@ impl Player {
             Style::V => HALF,
         };
         self.meter >= level
+    }
+
+    /// With style V active *Ryu* looks for the rising punch after the waves (`0x34700`).
+    fn place_of_look(&self, index: usize) -> usize {
+        const RYU: u8 = 0;
+        match index {
+            3 | 4 if self.character.index == RYU && self.shadows.is_some() => index + 1,
+            5 if self.character.index == RYU && self.shadows.is_some() => 3,
+            _ => index,
+        }
+    }
+
+    /// What the game does before it sees that they are not in the air, for a move that can only start there
+    /// (`0x2EDC2`).
+    fn try_from_floor(&mut self, one: &Look) {
+        if one.place == Place::Air
+            && one.has(self.character.style)
+            && !one.is_super
+            && !self.is_in_air
+            && self.can_start(false, false)
+        {
+            self.combo = 0;
+            self.is_low = false;
+            self.harm.is_out = false;
+        }
     }
 
     /// The number of a special move, if it can start.

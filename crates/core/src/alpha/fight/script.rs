@@ -502,7 +502,7 @@ impl Player {
             Do::Crouch => self.start_crouch(program)?,
             Do::StandOrCrouch if self.is_low => self.start_crouch(program)?,
             Do::StandOrCrouch => self.start_standing(program)?,
-            Do::LandReady => self.land_from_hold(program, scene.asked)?,
+            Do::LandReady => self.land_facing(program, scene.asked)?,
             Do::LandAsUsual => self.start_landing(program)?,
             Do::JumpIfAlive => {
                 if !scene.other.is_beaten() && scene.asked.up {

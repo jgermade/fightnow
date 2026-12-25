@@ -34,6 +34,8 @@ for player = 1, 2 do
   local character = math.random(0, 28)
   who[player] = tonumber(who[player]) or (character > 17 and character + 3 or character)
   styles[player] = ({ 0, 1, 0xFF })[math.random(3)]
+  -- With FN_STYLE, always that one: 0 is A, 1 is V, and 255 is X.
+  styles[player] = tonumber(os.getenv("FN_STYLE") or "") or styles[player]
 end
 
 local frame = 0

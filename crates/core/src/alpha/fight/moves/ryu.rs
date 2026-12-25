@@ -49,7 +49,7 @@ const THROW_RED_WAVE: Script = &[
 
 /// The kick that turns.
 const TURNING_KICK: Script = &[
-    &[Next, Bind, GainBy(5), LandAsIs, Rise(4 << 16), Fly, Pull(FALLS), GoBy(0x3_4F22), Show(7)],
+    &[Next, Bind, GainBy(5), Land, Rise(4 << 16), Fly, Pull(FALLS), GoBy(0x3_4F22), Show(7)],
     &[GoAcross, When(RisesStraight, &[Step]), Next, TimesBy(0), ShowBy(9)],
     &[When(HasRunOut, &[Next, Show(8)]), GoAcross, Step],
     &[GoAcross, When(TouchesStraight, &[Land, Next, ShowUsual(0x11)]), Step],

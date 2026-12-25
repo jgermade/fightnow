@@ -60,7 +60,8 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             for path in paths {
                 let dump = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
                 match alpha::steps::check(&rom, &dump) {
-                    Ok(report) => println!("{report}"),
+                    Ok(report) if paths.len() == 1 => println!("{report}"),
+                    Ok(report) => println!("{path}: {report}"),
                     Err(e) => {
                         is_equal = false;
                         println!("{path}: {}", e.replace('\n', ";"));
