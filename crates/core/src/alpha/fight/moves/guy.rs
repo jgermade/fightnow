@@ -7,8 +7,9 @@ use super::{
         script::{
             Do::{self, *},
             If::*,
-            Part, Scene, Script,
+            Part, Place, Scene, Script,
         },
+        special::Special,
     },
     ACROSS, FINISH, RECOVER, SLIDE, is_down, rises,
 };
@@ -16,24 +17,14 @@ use crate::{DataError, alpha::character::Style};
 
 const LEAP: Script = &[
     &[Next, Bind, Gain(5), Also(IsFreely, &[Threaten]), LaunchPairsBy(0x4_1F4C), Show(7)],
-    &[Also(NoMark, &[Next, Fly]), Step],
+    &[Also(NoMark, &[Next, Fly, Wait(0xA)]), Step],
     &[
         ACROSS,
         MoveStraight,
         When(Is(rises), &[Step]),
         When(Is(is_down), &[Part(0xE), Land, Unbind, Show(0xB)]),
-        When(
-            Is(asks_with_fist),
-            &[
-                When(Is(cannot_take), MISS),
-                GrabAs(
-                    Reach::NotLow,
-                    0x62,
-                    &[Next, Speed([2 << 16, 4 << 16, 0, -0x5800]), Gain(7), Show(8)],
-                ),
-                All(MISS),
-            ],
-        ),
+        When(Is(Player::is_alone_in), &[Call(hold_alone)]),
+        When(Is(wants_to_hold), &[When(Is(cannot_take), MISS), HOLD, All(MISS)]),
         Step,
     ],
     &[
@@ -48,8 +39,17 @@ const LEAP: Script = &[
     &[MoveStraight, When(Is(is_down), &[Next, Land, Unbind, Show(0xB)]), Step],
     &[When(Over, &[Crouch]), AllowBlows, Step],
 ];
+const HOLD: Do =
+    GrabAs(Reach::NotLow, 0x62, &[Next, Speed([2 << 16, 4 << 16, 0, -0x5800]), Gain(7), Show(8)]);
+/// The computer tries it for some steps.
+fn hold_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !cannot_take(player, scene) && player.follow_one(scene, HOLD)? {
+        return Ok(true);
+    }
+    player.follow(scene, &[When(HasWaited, MISS), Step])
+}
 const MISS: &[Do] = &[Part(0xC), Speed([0, 0, 0, -0x5800]), Attack, Show(0xA)];
-fn asks_with_fist(player: &mut Player, _: &mut Scene<'_>) -> bool {
+fn wants_to_hold(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.input().moved() & 0x700 != 0
 }
 /// The other one is at an edge.
@@ -78,7 +78,13 @@ const RUN: Script = &[
     ],
     &[When(Playing, &[Step]), SaveOther, Crouch],
 ];
-const RUN_STOPS: &[Do] = &[Part(4), Slow(-0x8000), Wait(8), Call(show_stop)];
+const RUN_STOPS: &[Do] = &[
+    Part(4),
+    When(Is(Player::is_alone_in), &[Part(6), Slow(-0x8000), Wait(8), Call(show_stop)]),
+    Slow(-0x8000),
+    Wait(8),
+    Call(show_stop),
+];
 const RUN_ENDS: &[Do] = &[
     When(IsStrength(0), &[Part(6), Slow(-0x8000), Wait(8), Call(show_stop)]),
     When(IsStrength(2), &[Part(6), Low, Call(show_sweep)]),
@@ -87,6 +93,10 @@ const RUN_ENDS: &[Do] = &[
 ];
 const STOPPING: Part = &[When(Over, &[SaveOther, Stand]), Also(NoMark, SLIDE), Step];
 fn asks_with_kick(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    if player.is_alone() {
+        // It is as near as each kick needs.
+        return player.distance as u16 <= if player.last_strength == 0 { 0x30 } else { 0x60 };
+    }
     player.input().pressed & 0x7000 != 0
 }
 fn is_near(player: &mut Player, _: &mut Scene<'_>) -> bool {
@@ -279,6 +289,22 @@ fn hurt_by_stride(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x1A)], FINISH];
 const AFTER_GUARD: Script = &[&[Next, Shine, All(FINISH)], FINISH];
 
+/// In style X the chain of punches can end with a hold (`0x417B4`). It is not one of the special moves of the game.
+pub(in crate::alpha::fight) const CHAIN_HOLD: Special = Special { id: 0x40, is_super: false };
+const HOLDS_AFTER_CHAIN: Script = &[
+    &[
+        Put(Place::Nothing),
+        GrabAs(Reach::Unguarded, 0x67, &[Next, Show(0x31)]),
+        Call(kick_after_chain),
+    ],
+    &[Put(Place::ByStride), Also(Marked, &[Next, Throw(0x67)]), Step],
+    &[Put(Place::Nothing), When(Over, &[Turn, Stand]), Step],
+];
+fn kick_after_chain(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.kick_after_chain(scene.program)?;
+    Ok(false)
+}
+
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {
         0 => LEAP,
@@ -290,6 +316,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0xE => PROVOKE,
         0x12 => ELBOW,
         0x14 => SUPER_HOLD,
+        0x40 => HOLDS_AFTER_CHAIN,
         _ => return None,
     })
 }

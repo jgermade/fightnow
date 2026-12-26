@@ -70,10 +70,15 @@ impl Player {
     pub(super) fn prepare(&mut self, computer: &mut Computer) -> bool {
         const A_LEVEL: u8 = 0x30;
         const ALL: u8 = 0x90;
+        /// The *M. Bison* of the computer is always the last one of the game.
+        const LAST_BISON: u8 = 10;
         let who = self.character.index;
         let id = computer.blow.special;
         let needs = NEEDS[usize::from(who % 32)].get(usize::from(id / 2)).copied();
         let Some(needs) = needs else { return false };
+        if who == LAST_BISON && matches!(id, 8 | 0xA) {
+            return self.meter >= ALL;
+        }
         let has = |bit: u16| needs & bit != 0;
         let style = self.character.style;
         let is_active = self.shadows.is_some();
@@ -98,20 +103,19 @@ impl Player {
         let up = self.row().wrapping_sub((super::super::FLOOR >> 16) as i16);
         let falls = self.motion.y < 0;
         let blow = &mut computer.blow;
+        blow.goes_back = false;
         match (who, id) {
             // Two ways to do it, which are told as the stick is.
             (4 | 17 | 19, 0) | (5, 0xA | 0xC) | (8, 2) if who != OTHER_GEN => {
                 blow.is_kick = blow.stick != 0;
-                blow.other = blow.stick;
             }
             (2, 8) => return up > 0x30,
             // Only while they get up, with style X.
             (4, 0xA) => return style != Style::X,
             (6, 0) => blow.strength = 2,
             (6 | 15, 0xC) | (27, 0xA) => return false,
-            (10, 6 | 0x10) | (15, 0) => {
-                let way = if computer.way != 0 { 4 } else { 0 };
-                blow.other = way + if blow.is_kick { 2 } else { 0 };
+            (2 | 10, 0x10) | (10, 6) | (15, 0) => {
+                blow.goes_back = computer.way != 0;
             }
             (11, 0) if style == Style::X => blow.special = 0x18,
             (17, 4) => return style == Style::A,
@@ -124,7 +128,6 @@ impl Player {
                 return self.way == Way::Forward && up > high;
             }
             (28, 0x1C) => return !self.character.is_bare,
-            (29, _) => blow.other = u8::from(matches!(id, 2 | 0xC)),
             _ => {}
         }
         true
@@ -155,7 +158,10 @@ impl Player {
             0 => distance <= number,
             1 => distance >= number,
             2 => random.roll() & 1 == 0,
-            3 => u16::from(self.meter) >= number,
+            3 if style == Style::A && !super::has_whole_meter(self.character.index) => {
+                u16::from(self.meter) >= number
+            }
+            3 => self.meter == 0x90,
             4 => sight.is_flying(),
             5 => other.is_low,
             6 => other.harm.has_fallen,

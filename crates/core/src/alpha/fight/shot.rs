@@ -6,6 +6,7 @@ mod shadow;
 pub(super) use kinds::{
     BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
     REFLECT, SHADOW, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
+    WHOLE_CRUSHER,
 };
 
 use super::{
@@ -338,6 +339,7 @@ impl Shot {
             || self.go_as_stone(program)?
             || self.go_as_tornado(program, owner)?
             || self.go_as_ball(program, view, owner)?
+            || self.go_as_crusher(program, view)?
             || self.go_as_staff(program, view, owner)?
         {
             return Ok(());
@@ -680,6 +682,7 @@ impl Shots {
             }
             if shot.flight == Flight::Start {
                 shot.take_aim(program, theirs)?;
+                shot.come_from_behind(view);
             }
             shot.prepare(program, owner)?;
             shot.tell(owner);

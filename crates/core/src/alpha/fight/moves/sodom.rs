@@ -311,7 +311,7 @@ fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
 
 /// From the air, he goes on running.
 const LAND_AND_RUN: Script = &[
-    &[MoveStraight, When(Is(is_down), &[Next, Lower, NotInAir]), ACROSS],
+    &[MoveStraight, When(Is(is_down), &[Next, Lower, NotInAir, Call(start_again)]), ACROSS],
     &[Next, Gain(7), Face, Show(0x22)],
     &[When(Playing, &[Step]), Next, Times(0x1F), Attack, Show(0x23)],
     &[When(IsLastTime, &[Next, Show(0x24)]), Call(run), Step],
@@ -323,6 +323,11 @@ const RUN_AGAIN: Script = &[
     &[Also(Marked, &[ClearMark, When(IsLastTime, &[Next, Show(0x24)])]), Call(run), Step],
     END,
 ];
+/// What others did to him before does not count for their combo any more.
+fn start_again(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.combo = 0;
+    Ok(false)
+}
 fn run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x += player.ahead(8 << 16);
     Ok(false)

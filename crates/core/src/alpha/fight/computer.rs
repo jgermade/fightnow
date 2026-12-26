@@ -15,7 +15,9 @@ use super::{
     hold::From,
     hurt::{End, Hurt},
     player::{Action, Jump, SAFE_FROM_HOLDS, animations},
+    script::{Do, Scene},
     shot::{Feared, Shot, Shots},
+    view::View,
 };
 use crate::{
     DataError,
@@ -138,12 +140,24 @@ pub struct Computer {
     /// The weak blow is done again if it hits (`$212`).
     repeats: bool,
     /// It has stopped falling, so the script ends when it comes to the floor (`$2C1`).
-    has_recovered: bool,
+    pub(super) has_recovered: bool,
     /// It has already thought about guarding in this jump (`$217`).
     has_doubted: bool,
     pub(super) start: Option<Start>,
+    /// What it is going to do in the middle of some moves.
+    pub(super) plan: Plan,
     /// The blow that starts (`$80` to `$82`), and where the stick would be (`$83`).
     pub(super) blow: Asks,
+}
+
+/// What the computer does in the middle of a move of *Rolento* (`$1E8` to `$1EB`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Plan {
+    /// Steps until then.
+    pub(super) wait: i16,
+    /// Which button it would press, as twice how strong it is.
+    pub(super) button: u8,
+    pub(super) is_kick: bool,
 }
 
 /// What an order says of a blow or of a special move.
@@ -156,8 +170,8 @@ pub(super) struct Asks {
     pub(super) strength: u8,
     pub(super) stick: u8,
     pub(super) special: u8,
-    /// One of the ways that some moves have.
-    pub(super) other: u8,
+    /// Backward, for the moves that can go both ways.
+    pub(super) goes_back: bool,
 }
 
 impl Asks {
@@ -283,13 +297,14 @@ impl Computer {
             has_recovered: byte(0x2C1) != 0,
             has_doubted: byte(0x217) != 0,
             start: None,
+            plan: Plan::default(),
             blow: Asks {
                 is_low: byte(0x80) != 0,
                 is_kick: byte(0x81) != 0,
                 strength: byte(0x82),
                 stick: byte(0x83),
                 special: byte(0xAA),
-                other: 0,
+                goes_back: false,
             },
         }
     }
@@ -412,14 +427,15 @@ impl Computer {
         random: &mut Random,
         who: u8,
     ) -> Result<(), DataError> {
-        const ATTACKS: u32 = 0xC_83DA;
-        let attacks = match self.after {
+        const OFTEN: u32 = 0xC_83DA;
+        // It can go on with the same one (`0x32710`).
+        let goes_on = match self.after {
             0 => true,
             2 => false,
-            _ => self.chance(program, random, ATTACKS)?,
+            _ => self.chance(program, random, OFTEN)?,
         };
-        if attacks {
-            return self.attack_next(program, random, who);
+        if goes_on {
+            return Ok(());
         }
         self.inside = [0; 2];
         self.go_back_to_waiting(program, who)?;
@@ -504,6 +520,13 @@ impl Computer {
             self.blow.is_kick = order >> 9 & 2 != 0;
             self.blow.strength = (order >> 12 & 0xE) as u8;
         }
+    }
+
+    /// Whether it still wants to press again in what it does, which has a number of times (`$83`).
+    pub(super) fn asks_again(&mut self) -> bool {
+        let left = self.blow.stick.checked_sub(1);
+        self.blow.stick = left.unwrap_or(0);
+        left.is_some()
     }
 
     /// Where it jumps, and when it does something in the air.
@@ -595,7 +618,77 @@ fn size(group: u8, which: u8) -> u32 {
     }
 }
 
+/// See [`Player::has_whole_meter`] (`0xBC76`).
+fn has_whole_meter(who: u8) -> bool {
+    const LAST_ONES: [u8; 4] = [10, 21, 30, 31];
+    LAST_ONES.contains(&who)
+}
+
 impl Player {
+    pub(super) fn is_alone(&self) -> bool {
+        self.computer.is_some()
+    }
+
+    /// The *M. Bison* of the computer is always the last one of the game, who is stronger (`$15D`).
+    pub(super) fn is_last_bison(&self) -> bool {
+        const BISON: u8 = 10;
+        self.is_alone() && self.character.index == BISON
+    }
+
+    /// The computer has some of the last ones with a meter that has to be full, whatever their style is (`$123`).
+    pub(in crate::alpha) fn has_whole_meter(&self) -> bool {
+        self.is_alone() && has_whole_meter(self.character.index)
+    }
+
+    /// Whether nobody plays with them, for the lists of what a move does.
+    pub(super) fn is_alone_in(&mut self, _: &mut Scene<'_>) -> bool {
+        self.is_alone()
+    }
+
+    /// Where the stick would be for what the computer does, by where they look: back, forward, down and up (`$83`).
+    pub(super) fn asked_stick(&self) -> u8 {
+        self.computer.as_ref().map_or(0, |computer| computer.blow.stick)
+    }
+
+    /// Something that the computer does more often the better it plays. A person does not do it.
+    pub(super) fn dares(&self, scene: &mut Scene<'_>, table: u32) -> Result<bool, DataError> {
+        match &self.computer {
+            Some(computer) => computer.chance(scene.program, scene.random, table),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether they are in the right half of what is seen.
+    pub(super) fn is_past_middle(&self, view: View) -> bool {
+        self.column() > view.x.wrapping_add(0xC0)
+    }
+
+    pub(super) fn is_past_or_in_middle(&self, view: View) -> bool {
+        self.column() >= view.x.wrapping_add(0xC0)
+    }
+
+    /// Whom the computer holds goes to where there is more room. Says whether the player has to look to the right, as
+    /// not everybody throws to where they look.
+    pub(super) fn throws_alone_to_right(&self, one: Do, view: View) -> bool {
+        const KEN: u8 = 1;
+        const CHUN_LI: u8 = 4;
+        const ADON: u8 = 5;
+        const GEN: u8 = 17;
+        const CAMMY: u8 = 22;
+        const CODY: u8 = 27;
+        const JUNI: u8 = 30;
+        const JULI: u8 = 31;
+        let is_past = self.is_past_middle(view);
+        match (self.character.index, one) {
+            (GEN, Do::Away) => self.looks_right,
+            (KEN | CHUN_LI | GEN | CAMMY | JUNI | JULI, Do::Toward)
+            | (ADON, Do::TurnUnlessBack) => !is_past,
+            (ADON, _) if !self.is_in_air => !is_past,
+            (CODY, Do::Toward) if !self.is_in_air => !is_past,
+            _ => is_past,
+        }
+    }
+
     /// The less time or health there is, the more it hurries (`0x2072E`).
     pub(super) fn see_time(&mut self, time: u8) {
         let step = |value: u16, limits: [u16; 3]| {
@@ -1083,6 +1176,12 @@ impl Player {
                 }
                 return Ok(Read::Goes);
             }
+            Style::A if has_whole_meter(self.character.index) => {
+                if self.meter != WHOLE {
+                    return Ok(Read::Next);
+                }
+                computer.blow.strength = 4;
+            }
             Style::A if self.meter < LEVEL => return Ok(Read::Next),
             Style::X if self.meter != WHOLE => return Ok(Read::Next),
             Style::X => computer.blow.strength = 4,
@@ -1125,7 +1224,7 @@ impl Player {
         self.start_special(asks.special, 0, is_super);
         self.last_strength = asks.strength;
         self.looks_right = self.wants_right;
-        self.doing.to_right = self.looks_right;
+        self.doing.to_right = self.looks_right ^ asks.goes_back;
         self.doing.is_other_way = asks.is_kick;
         self.doing.is_kick = asks.is_kick;
         self.is_low = false;

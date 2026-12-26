@@ -98,7 +98,16 @@ fn has_ended(player: &mut Player, _: &mut Scene<'_>) -> bool {
 /// The next kick is with the same button. The time that he has for it is what the last one took.
 fn kick_more(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = player.doing.times.wrapping_add(1);
-    let is_asked = player.pressed >> 12 >> level(player) & 1 != 0;
+    let is_asked = if player.is_alone() {
+        const SOON: u8 = 5;
+        const HIGHER: i16 = 0x10;
+        player.has_hit
+            && player.hold.count <= SOON
+            && scene.other.row().wrapping_sub(player.row()) < HIGHER
+            && player.dares(scene, 0x5_9610)?
+    } else {
+        player.pressed >> 12 >> level(player) & 1 != 0
+    };
     if !player.has_hit || !is_asked {
         return player.follow_one(scene, Step);
     }
@@ -176,7 +185,8 @@ fn forget_way(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 }
 /// The one behind him, unless the stick is forward.
 fn choose_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.looks_right ^= stick(player) & FORWARD != 0;
+    player.looks_right ^=
+        if player.is_alone() { scene.random.roll() & 2 != 0 } else { stick(player) & FORWARD != 0 };
     let edge = scene.asked.view.x + if player.looks_right { 0 } else { View::WIDTH };
     let away = (i32::from(edge) << 16).wrapping_sub(player.x);
     player.motion.x = away / [0x18, 0x14, 0x10][level(player)];
@@ -196,7 +206,7 @@ fn leave_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     const AHEAD: u32 = 0x5_7F92;
     const FAR_AHEAD: u32 = 0x5_7FC2;
     const STEPS: i32 = 4;
-    let stick = stick(player);
+    let stick = if player.is_alone() { stick_at_wall(player, scene)? } else { stick(player) };
     if stick & UP != 0 {
         player.motion = Motion {
             x: scene.other.x.wrapping_sub(player.x) >> STEPS,
@@ -216,8 +226,31 @@ fn leave_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
         player.follow(scene, &[LaunchPairsBy(AHEAD), ShowByLevel(0x35)])
     }
 }
+/// To where the computer wants to go from each of them.
+const DARES_TO_GO: u32 = 0x5_9690;
+fn stick_at_wall(player: &Player, scene: &mut Scene<'_>) -> Result<u16, DataError> {
+    if !player.dares(scene, DARES_TO_GO)? {
+        return Ok(BACK);
+    }
+    if scene.random.roll() & 1 == 0 {
+        return Ok(UP);
+    }
+    let is_past = scene.other.is_past_or_in_middle(scene.view);
+    Ok(if is_past == player.looks_right { FORWARD } else { 0 })
+}
+fn stick_at_ceiling(player: &Player, scene: &mut Scene<'_>) -> Result<u16, DataError> {
+    const NEAR: i16 = 0x10;
+    if !player.dares(scene, DARES_TO_GO)? {
+        return Ok(UP);
+    }
+    let away = scene.other.column().wrapping_sub(player.column());
+    if away.wrapping_add(NEAR) as u16 <= 2 * NEAR as u16 {
+        return Ok(0);
+    }
+    Ok(if (away >= 0) == player.looks_right { FORWARD } else { BACK })
+}
 fn leave_ceiling(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let stick = stick(player);
+    let stick = if player.is_alone() { stick_at_ceiling(player, scene)? } else { stick(player) };
     if stick & UP != 0 {
         player.motion.x >>= 2;
         player.motion.more_x = 0;
@@ -512,7 +545,10 @@ fn goes_on(player: &mut Player, scene: &mut Scene<'_>) -> bool {
 }
 fn leave_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const STEPS: i32 = 0x1A;
-    let asked = core::mem::take(&mut player.doing.more[ASKED]);
+    let mut asked = core::mem::take(&mut player.doing.more[ASKED]);
+    if player.is_alone() {
+        asked = any_button(scene);
+    }
     if asked != 0 {
         player.looks_right = asked & WEAK != 0;
         if asked & (WEAK | STRONG) == 0 {
@@ -543,8 +579,44 @@ fn jump_by(
     player.show_from(program, List::Third, show as u8)?;
     Ok(false)
 }
+fn any_button(scene: &mut Scene<'_>) -> i16 {
+    const ANY: [i16; 16] = [
+        WEAK, WEAK, WEAK, WEAK, MEDIUM, MEDIUM, MEDIUM, MEDIUM, STRONG, STRONG, STRONG, STRONG,
+        WEAK, MEDIUM, MEDIUM, STRONG,
+    ];
+    ANY[usize::from(scene.random.roll() & 0xF)]
+}
+/// The computer goes to where the other one is, if it dares to.
+const DARES_TO_AIM: u32 = 0x5_9710;
+fn aim_from_wall(player: &Player, scene: &mut Scene<'_>) -> Result<i16, DataError> {
+    if !player.dares(scene, DARES_TO_AIM)? {
+        return Ok(any_button(scene));
+    }
+    Ok(match scene.other.column().wrapping_sub(scene.view.x) as u16 {
+        0x100.. => STRONG,
+        0x80..0x100 => MEDIUM,
+        _ => WEAK,
+    })
+}
+fn aim_from_ceiling(player: &Player, scene: &mut Scene<'_>) -> Result<i16, DataError> {
+    const NEAR: i16 = 0x10;
+    if !player.dares(scene, DARES_TO_AIM)? {
+        return Ok(any_button(scene));
+    }
+    let away = scene.other.column().wrapping_sub(player.column());
+    Ok(if away.wrapping_add(NEAR) as u16 <= 2 * NEAR as u16 {
+        MEDIUM
+    } else if away >= 0 {
+        STRONG
+    } else {
+        WEAK
+    })
+}
 fn jump_from_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let asked = core::mem::take(&mut player.doing.more[ASKED]);
+    let mut asked = core::mem::take(&mut player.doing.more[ASKED]);
+    if player.is_alone() {
+        asked = aim_from_wall(player, scene)?;
+    }
     // The weak kick is to one side, and the strong one to the other.
     let [far, near] = if player.looks_right { [WEAK, STRONG] } else { [STRONG, WEAK] };
     let index = if asked & far != 0 {
@@ -557,7 +629,10 @@ fn jump_from_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
     jump_by(player, scene, 0x5_8C0E, [index, 3])
 }
 fn jump_from_ceiling(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let asked = core::mem::take(&mut player.doing.more[ASKED]);
+    let mut asked = core::mem::take(&mut player.doing.more[ASKED]);
+    if player.is_alone() {
+        asked = aim_from_ceiling(player, scene)?;
+    }
     let goes = asked != 0 && asked & MEDIUM == 0;
     if goes {
         player.looks_right = asked & WEAK == 0;

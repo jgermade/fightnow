@@ -191,7 +191,10 @@ fn is_running(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.x >> 16 != 0
 }
 /// Only with a kick kept and no punch.
-fn wants_kick(player: &Player) -> bool {
+fn wants_kick(player: &Player, scene: &Scene<'_>) -> bool {
+    if player.is_alone() {
+        return scene.other.is_in_air;
+    }
     let buttons = player.held >> 8;
     buttons & 7 == 0 && buttons & 0x70 != 0
 }
@@ -203,7 +206,7 @@ fn start_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     let is_kick = if player.character.style == crate::alpha::character::Style::X {
         matches!(player.action, Action::Special { special, .. } if special.id == SUPER_KICKS)
     } else {
-        wants_kick(player)
+        wants_kick(player, scene)
     };
     hit(player, scene, is_kick)
 }
@@ -211,7 +214,7 @@ fn next_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
     let blows = &mut player.doing.more[BLOWS];
     *blows -= 1;
     if *blows >= 0 {
-        let is_kick = wants_kick(player);
+        let is_kick = wants_kick(player, scene);
         return hit(player, scene, is_kick);
     }
     player.hold.count = 0xC;

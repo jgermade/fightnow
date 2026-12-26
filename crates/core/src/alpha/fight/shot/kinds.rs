@@ -60,6 +60,8 @@ pub(super) const KNIFE: [u8; 2] = [STONE, 6];
 pub(crate) const TORNADO: u8 = 0x24;
 /// That of the strongest move of *Juli*, which goes along the floor even while she stops everything.
 pub(crate) const BALL: u8 = 6;
+/// What the last *M. Bison* becomes, as high as the view, which crosses all of it.
+pub(crate) const WHOLE_CRUSHER: u8 = 0x23;
 /// The blades of *Rolento*. Those of his super combo go up, and come down on the other one.
 pub(crate) const STAFF: u8 = 0xE;
 /// What he leaves behind in the other one, and what falls when he provokes.
@@ -119,6 +121,7 @@ pub(super) fn frames(kind: u8) -> u32 {
         CHUN_LI => 0x7_5208,
         HEAD => 0x7_53B0,
         BALL => 0x7_56D2,
+        WHOLE_CRUSHER => 0x7_BE40,
         FRUIT => 0x7_B562,
         AROUND => 0x7_91A2,
         STONE => 0x7_B9A6,
@@ -245,6 +248,12 @@ impl Shot {
                 self.x += self.ahead(0x59) << 16;
                 self.y = FLOOR | self.y & 0xFFFF;
                 self.show(program, 5)
+            }
+            WHOLE_CRUSHER => {
+                self.set_crusher_boxes();
+                self.motion.x = self.ahead(0x20 << 16);
+                self.motion.more_x = self.ahead(0x1000);
+                self.show(program, 4)
             }
             INFERNO => {
                 self.boxes = 0x7_9F24;
@@ -574,7 +583,8 @@ impl Shot {
     /// It ends also while nothing else moves.
     pub(super) fn always_goes_on(&self, owner: &Player) -> bool {
         match self.flight {
-            Flight::Fly => self.kind[0] == BALL && owner.doing.is_freezing,
+            Flight::Fly => matches!(self.kind[0], BALL | WHOLE_CRUSHER) && owner.doing.is_freezing,
+            Flight::End(_) if self.kind[0] == WHOLE_CRUSHER => owner.doing.is_freezing,
             // That of *Charlie* only starts to end.
             Flight::End(has_started) => self.kind[0] != CHARLIE || !has_started,
             _ => false,
@@ -1075,6 +1085,68 @@ impl Shot {
         }
         self.animation.step_as_shot(program)?;
         if !self.is_near(view) {
+            self.flight = Flight::Gone;
+        }
+        Ok(true)
+    }
+
+    /// It starts out of the view, behind who throws it.
+    pub(super) fn come_from_behind(&mut self, view: &View) {
+        const ROW: i32 = 0x100;
+        if self.kind[0] != WHOLE_CRUSHER {
+            return;
+        }
+        let column = view.x.wrapping_add(if self.looks_right { -0x40 } else { 0x1C0 });
+        self.x = i32::from(column) << 16 | self.x & 0xFFFF;
+        self.y = ROW << 16 | self.y & 0xFFFF;
+    }
+
+    fn set_crusher_boxes(&mut self) {
+        self.boxes = match self.number {
+            0 => 0x7_BE82,
+            2 => 0x7_BECC,
+            _ => 0x7_BF16,
+        };
+    }
+
+    /// It goes on until it is far, also when it cannot hit any more (`0x7BBD4`). Says whether that was all.
+    pub(super) fn go_as_crusher(
+        &mut self,
+        program: &Memory,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        const HIT: u8 = 3;
+        const FAR: i16 = 0x840;
+        const WIDTH: u16 = 0x1200;
+        if self.kind[0] != WHOLE_CRUSHER {
+            return Ok(false);
+        }
+        match &mut self.flight {
+            Flight::Fly => {}
+            Flight::Hit(part) => {
+                if core::mem::replace(part, true) {
+                    self.wait -= 1;
+                    if self.wait == 0 {
+                        self.is_ready = true;
+                        self.flight = Flight::Fly;
+                    }
+                } else {
+                    self.wait = HIT;
+                    self.set_crusher_boxes();
+                }
+                self.animation.step_as_shot(program)?;
+                return Ok(true);
+            }
+            Flight::End(part) => {
+                *part = true;
+                self.is_ready = false;
+            }
+            _ => return Ok(false),
+        }
+        self.go();
+        self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);
+        self.animation.step_as_shot(program)?;
+        if self.column().wrapping_sub(view.x).wrapping_add(FAR) as u16 > WIDTH {
             self.flight = Flight::Gone;
         }
         Ok(true)

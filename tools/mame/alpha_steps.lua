@@ -53,7 +53,7 @@ local function press(name, from)
 end
 
 -- The motions, as in a keypad for who looks to the right. 0 is no button, P a punch, K a kick, A all of the punches, L all
--- of the kicks, B a punch and a kick, S the start button, p and h a weak and a strong punch, k a weak kick, ! a longer time,
+-- of the kicks, B a punch and a kick, S the start button, p and h a weak and a strong punch, k and j a weak and a strong kick, m a medium punch, ! a longer time,
 -- and a comma some time. With FN_MOTIONS, only those that it has, with spaces between them.
 local MOTIONS = {
   "236P", "236K", "214P", "214K", "623P", "623K", "421P", "421K", "632P", "412P", "412K", "1236P", "1239P", "2369P",
@@ -97,7 +97,7 @@ local function move(player)
       local one = math.random(3)
       local all = {
         P = { one }, K = { 3 + one }, A = { 1, 2, 3 }, L = { 4, 5, 6 }, B = { one, 3 + one }, S = { 7 },
-        p = { 1 }, h = { 3 }, k = { 4 },
+        p = { 1 }, m = { 2 }, h = { 3 }, k = { 4 }, j = { 6 },
       }
       for _, button in ipairs(all[what]) do now.held[button] = true end
     end

@@ -124,8 +124,13 @@ fn jump_to_other(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
 }
 /// He flies to where they say with the stick. It is the same for him wherever he looks.
 const DRIFTS: &[Do] = &[Call(drift), Move];
-fn drift(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn drift(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const COLUMNS: i32 = 4 << 16;
+    if player.is_alone() {
+        let is_left = scene.other.column() < player.column();
+        player.x = player.x.wrapping_add(if is_left { -COLUMNS } else { COLUMNS });
+        return Ok(false);
+    }
     player.x = player.x.wrapping_add(match player.raw & (LEFT | RIGHT) {
         0 => 0,
         sides if sides & LEFT != 0 => -COLUMNS,
@@ -176,12 +181,17 @@ const DIVE: Script = &[
     &[Next, Call(jump_to_other), Show(0x12)],
     &[
         When(
-            Is(attacks_falling),
+            Is(falls_alone),
             &[
+                When(Is(is_very_high), &[HOLD_FALLING, All(COMES_DOWN)]),
                 Next,
-                When(Is(holds_stick_not_up), &[GrabAs(Reach::Anywhere, 0x2E, HOLDS), All(CLAWS)]),
+                HOLD_FALLING,
                 All(CLAWS),
             ],
+        ),
+        When(
+            Is(attacks_falling),
+            &[Next, When(Is(holds_stick_not_up), &[HOLD_FALLING, All(CLAWS)]), All(CLAWS)],
         ),
         All(COMES_DOWN),
     ],
@@ -189,6 +199,15 @@ const DIVE: Script = &[
     LEAVES,
     LANDS,
 ];
+const HOLD_FALLING: Do = GrabAs(Reach::Anywhere, 0x2E, HOLDS);
+/// The computer tries to hold the other one all the time, and does not use the claw until it is low.
+fn falls_alone(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.is_alone() && player.motion.y < 0
+}
+fn is_very_high(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    const LOW: i16 = 0x28;
+    player.row() > (FLOOR >> 16) as i16 + LOW
+}
 fn attacks_falling(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     player.motion.y < 0 && presses_punch(player, scene)
 }
@@ -278,7 +297,7 @@ fn stop_falling(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
 fn attack_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if player.doing.more[HAS_ATTACKED] != 0 {
         player.follow_one(scene, Step)?;
-    } else if player.input().moved() >> 8 & 7 != 0 {
+    } else if player.is_alone() || player.input().moved() >> 8 & 7 != 0 {
         player.doing.more[HAS_ATTACKED] = 1;
         player.follow_one(scene, ShowBy(0x1A))?;
     }

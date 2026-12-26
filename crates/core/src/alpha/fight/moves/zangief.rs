@@ -24,8 +24,10 @@ const ANSWER: Script = &[
 const ANSWER_WITH_KICK: Script = &[&[Also(Marked, &[Next, ClearMark, Shine]), Step], END];
 
 /// He turns with his arms open, and goes to where the stick is.
-const TURN_FAST: Script = &[&[Next, Bind, Gain(6), Show(0x2F)], WAIT, TURNS_FAST, STOPS];
-const TURN_SLOWLY: Script = &[&[Next, Bind, Gain(6), Show(0x30)], WAIT, TURNS_SLOWLY, STOPS];
+const TURN_FAST: Script =
+    &[&[Next, Bind, Gain(6), Show(0x2F), Call(plan::<0x68>)], WAIT, TURNS_FAST, STOPS];
+const TURN_SLOWLY: Script =
+    &[&[Next, Bind, Gain(6), Show(0x30), Call(plan::<0x98>)], WAIT, TURNS_SLOWLY, STOPS];
 const WAIT: Part = &[When(NoMark, &[Step]), Next, ClearMark, Call(go_on_turning)];
 const TURNS_FAST: Part = &[When(Marked, STOP), Call(go_fast), Step];
 const TURNS_SLOWLY: Part = &[When(Marked, STOP), Call(go_slowly), Step];
@@ -36,6 +38,36 @@ fn go_on_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     let is_fast = matches!(player.action, super::super::Action::Special { special, .. } if special.id == FAST);
     player.follow(scene, if is_fast { TURNS_FAST } else { TURNS_SLOWLY })
 }
+/// To where the computer goes. After it, in how many steps, and for how many.
+const WAY: usize = 0;
+/// It goes to the other one if they are near or have thrown something, and if not, to anywhere.
+fn plan<const NEAR: u16>(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !player.is_alone() {
+        return Ok(false);
+    }
+    let mut any = || usize::from(scene.random.roll() & 3);
+    let plan = if any() == 0 {
+        [0; 3]
+    } else if scene.other.shots != 0 || player.distance as u16 <= NEAR {
+        [1, 0, 0x46]
+    } else {
+        [[1, 1, 0, -1][any()], [0, 4, 8, 0x10][any()], [8, 0xC, 0x10, 0x20][any()]]
+    };
+    player.doing.more[..3].copy_from_slice(&plan);
+    Ok(false)
+}
+fn go_alone(player: &mut Player, speed: i32) {
+    let [way, after, steps, ..] = &mut player.doing.more;
+    if *way == 0 {
+        return;
+    }
+    if *after != 0 {
+        *after -= 1;
+    } else if *steps != 0 {
+        *steps -= 1;
+        player.x += player.ahead(i32::from(player.doing.more[WAY]) * speed);
+    }
+}
 fn go_fast(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     go_to_stick(player, scene, 0x1_8000)
 }
@@ -45,6 +77,10 @@ fn go_slowly(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 fn go_to_stick(player: &mut Player, scene: &mut Scene<'_>, speed: i32) -> Result<bool, DataError> {
     if core::mem::take(&mut scene.other.harm.wall) != 0 {
         scene.other.harm.is_out = true;
+    }
+    if player.is_alone() {
+        go_alone(player, speed);
+        return Ok(false);
     }
     let stick = scene.asked.stick;
     if stick.left {

@@ -157,7 +157,8 @@ fn presses_fist(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 fn end_with_button(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const KICK: Special = Special { id: 2, is_super: true };
-    let is_kick = player.input().pressed & 0x7000 != 0;
+    let is_kick =
+        player.input().pressed & 0x7000 != 0 || player.is_alone() && player.doing.is_other_way;
     if presses_fist(player, scene) {
         player.follow(scene, &[Part(0xC), Show(0x18)])?;
     } else if is_kick {

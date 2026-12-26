@@ -233,6 +233,13 @@ const BISON: u8 = 10;
 /// Who can jump from the edges: *Chun-Li*, *Guy* and *Vega* (`0x2B6AC`).
 const CLIMBERS: [u8; 3] = [4, 7, 28];
 
+/// How far he goes on with a blow that follows another one.
+const GUY_STEP: i16 = 0x18;
+/// The punches that have followed each other, one bit for each strength (`$1D0`).
+const GUY_CHAIN: usize = 0;
+const WHOLE_CHAIN: u8 = 7;
+const STRONG_PUNCH: Blow = Blow { is_low: false, is_kick: false, strength: 2 };
+
 /// Where a player is in an animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Animation {
@@ -252,6 +259,11 @@ impl Animation {
     pub(super) fn new(frame: Frame) -> Self {
         let Frame { steps, flags, stride, .. } = frame;
         Self { frame, steps, flags, stride, is_new: true }
+    }
+
+    /// The animation goes to another place after this frame, or ends.
+    pub(super) fn has_flags(&self) -> bool {
+        self.flags != 0
     }
 
     /// Whether it ends, or starts again, with this frame.
@@ -297,6 +309,8 @@ pub(super) struct Doing {
     pub(super) is_threat: bool,
     /// Who guards it has to be crouched, and only the computer knows (`$ED`).
     pub(super) is_low_blow: bool,
+    /// It has followed another blow (`$257`).
+    pub(super) follows: bool,
     /// It has followed another one, so that the computer does not see it (`$247`).
     pub(super) is_chained: bool,
     /// Nobody else moves (`$AB`).
@@ -1053,6 +1067,16 @@ impl Player {
             self.stay_inside(view);
             return Ok(());
         }
+        if self.ends_chain() {
+            const DOWN: u16 = 4;
+            if self.character.style == Style::X && self.input().held_by_look & DOWN != 0 {
+                self.action = Action::Special { special: super::moves::CHAIN_HOLD, part: 0 };
+            } else {
+                self.kick_after_chain(program)?;
+                self.stay_inside(view);
+                return Ok(());
+            }
+        }
         if let Action::Special { special, part } = self.action {
             let before = other.clone();
             let asked = ask(&before);
@@ -1082,6 +1106,15 @@ impl Player {
         let asked = ask(other);
         if self.act_alone(program, asked, random)? {
             self.stay_inside(view);
+            return Ok(());
+        }
+        if let Action::Special { special, part } = self.action {
+            let before = other.clone();
+            let asked = Asked { threat: Threat { other: &before, ..asked.threat }, ..asked };
+            let view = *view;
+            let scene = Scene { program, asked, other, random, shots, place: Place::Held, view };
+            self.do_special(scene, special, part)?;
+            self.stay_inside(&view);
             return Ok(());
         }
         match self.action {
@@ -1115,7 +1148,7 @@ impl Player {
             }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
             Action::Dodge { is_low, is_going } => {
-                self.dodge(program, asked, is_low, is_going)?;
+                self.dodge(program, asked, random, is_low, is_going)?;
             }
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
@@ -1253,6 +1286,10 @@ impl Player {
         list: List,
         index: u8,
     ) -> Result<(), DataError> {
+        /// Those of the last *M. Bison* come after the usual ones.
+        const LAST_BISON: u8 = 0x1E;
+        let is_other = list == List::Fourth && index < LAST_BISON && self.is_last_bison();
+        let index = if is_other { index + LAST_BISON } else { index };
         let frame = self.character.first_frame(program, list, index)?;
         if list == List::Fourth {
             self.stops_for = self.character.stops_for(program, index)?;
@@ -1310,11 +1347,20 @@ impl Player {
     }
 
     fn start_walk(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
-        self.way = if asked.forward { Way::Forward } else { Way::Back };
-        let speed = self.character.walk(program, self.way)?;
+        self.start_walking_to(asked.forward);
+        let speed = self.character.walk(program, asked.way())?;
         self.motion.x = if self.looks_right { -speed } else { speed };
         let index = if asked.forward { animations::FORWARD } else { animations::BACK };
         self.start(program, Action::Walk, index)
+    }
+
+    /// The original has other numbers for the ways to walk, which are still there after it (`0x2A924`).
+    pub(super) fn start_walking_to(&mut self, is_forward: bool) {
+        self.way = if is_forward { Way::None } else { Way::Forward };
+    }
+
+    pub(super) fn walks_forward(&self) -> bool {
+        self.way == Way::None
     }
 
     pub(super) fn start_jump(
@@ -1432,7 +1478,7 @@ impl Player {
             return self.start_turn(program, self.is_low);
         }
         // The other side was asked for.
-        if (self.way == Way::Forward && asked.back) || (self.way == Way::Back && asked.forward) {
+        if if self.walks_forward() { asked.back } else { asked.forward } {
             self.start_walk(program, asked)?;
         }
         self.x = self.x.wrapping_add(self.motion.x);
@@ -1668,7 +1714,7 @@ impl Player {
         self.last_is_kick = blow.is_kick;
         super::moves::count_blow(self);
         let side = self.stick_side(asked);
-        let (own, mut index) = if self.takes_knife(blow) {
+        let (mut own, mut index) = if self.takes_knife(blow) {
             own::TAKES_KNIFE
         } else if self.hand == Hand::Holds && !blow.is_kick {
             const WITH_KNIFE: [u8; 2] = [0x23, 0x26];
@@ -1677,6 +1723,9 @@ impl Player {
         } else {
             own::choose(program, self.character, blow, side, self.distance)?
         };
+        if self.character.index == GUY {
+            (own, index) = self.choose_for_guy(blow, side, own, index);
+        }
         self.action = Action::Attack { blow, part: own.map_or(2, Own::part), own };
         if let Some(own) = own {
             self.start_own(own);
@@ -1712,6 +1761,71 @@ impl Player {
         self.show_from(program, List::Fourth, index)?;
         self.follow_frame(blow);
         Ok(())
+    }
+
+    /// *Guy* goes on with a strong punch and a strong kick after a weak punch, a medium one and a strong one (`0x416A2`,
+    /// `0x418BE` and `0x419E2`). Gives how it goes on and its animation.
+    fn choose_for_guy(
+        &mut self,
+        blow: Blow,
+        side: Side,
+        own: Option<&'static Own>,
+        index: u8,
+    ) -> (Option<&'static Own>, u8) {
+        const MEDIUM: u8 = 3;
+        const THIRD: u8 = 0x22;
+        const LAST: u8 = 0x23;
+        const LOW_KICK: u8 = 0x11;
+        let follows = self.doing.follows;
+        let is_alone = self.is_alone();
+        let is_asked = is_alone && side.is_forward;
+        let chain = &mut self.counts[GUY_CHAIN];
+        match (blow.is_low, blow.is_kick, blow.strength) {
+            (false, false, 0) => *chain = 1,
+            (false, false, 1) if follows => return (None, MEDIUM),
+            (false, false, 1) => {}
+            (false, false, _) if is_asked || !is_alone && *chain == WHOLE_CHAIN => {
+                return (own, THIRD);
+            }
+            (false, false, _) => {}
+            (_, _, strength) => {
+                *chain = 0;
+                if !blow.is_low && strength == 2 && is_asked {
+                    self.go_on(0x20);
+                    return (own, LAST);
+                }
+                if blow.is_low && blow.is_kick && strength == 2 && follows {
+                    return (None, LOW_KICK);
+                }
+            }
+        }
+        (own, index)
+    }
+
+    /// Whether he can end the chain with a kick, or with a hold in style X (`0x4178E`).
+    pub(super) fn ends_chain(&self) -> bool {
+        const KICK: u16 = 0x40;
+        matches!(self.action, Action::Attack { blow: STRONG_PUNCH, part: 2, .. })
+            && self.character.index == GUY
+            && !self.is_alone()
+            && !self.animation.is_over()
+            && self.counts[GUY_CHAIN] == WHOLE_CHAIN
+            && self.pressed >> 8 & KICK != 0
+            && self.has_hit
+    }
+
+    /// The kick that ends it (`0x417D2`).
+    pub(super) fn kick_after_chain(&mut self, program: &Memory) -> Result<(), DataError> {
+        const LAST: u8 = 0x23;
+        let blow = Blow { is_kick: true, ..STRONG_PUNCH };
+        let side = Side { is_forward: false, is_back: false, is_ignored: false };
+        let (own, _) = own::choose(program, self.character, blow, side, self.distance)?;
+        self.action = Action::Attack { blow, part: 4, own };
+        self.doing.weakness = 0;
+        self.doing.is_free = self.shadows.is_some();
+        self.has_hit = false;
+        self.go_on(0x20);
+        self.show_from(program, List::Fourth, LAST)
     }
 
     /// *Cody* takes the knife that is near of him with two punches, while he is crouched.
@@ -1814,6 +1928,9 @@ impl Player {
             self.go_on(STRIDE);
         }
         if self.animation.is_over() {
+            if self.character.index == GUY {
+                self.counts[GUY_CHAIN] = 0;
+            }
             return if blow.is_low {
                 self.start_crouch(program)
             } else {
@@ -1822,6 +1939,9 @@ impl Player {
         }
         if self.repeats_alone() {
             self.action = Action::start_attack(blow);
+            if self.character.index == GUY && !blow.is_low && !blow.is_kick && blow.strength != 0 {
+                self.go_on(GUY_STEP);
+            }
         } else if !self.repeat(asked, blow) {
             self.link(program, asked, blow)?;
         }
@@ -1836,17 +1956,18 @@ impl Player {
         if self.animation.frame.mark & REPEATS == 0 {
             return false;
         }
+        self.doing.is_chained = false;
         let Some(blow) = asked.buttons.repeat(blow, self.character.style, asked.down) else {
             return false;
         };
         self.looks_right = self.wants_right;
         self.action = Action::start_attack(blow);
+        [self.doing.follows, self.doing.is_chained] = [true; 2];
         true
     }
 
     /// Follows a blow that has just hit with another one.
     fn link(&mut self, program: &Memory, asked: Asked<'_>, blow: Blow) -> Result<(), DataError> {
-        const GUY_STEP: i16 = 0x18;
         let is_gen = GEN.contains(&self.character.index) && self.character.style == Style::X;
         // When *Birdie* can follow the strongest ones, it is not with style V active.
         let is_other_way =
@@ -1858,6 +1979,10 @@ impl Player {
         let side = Side { is_forward: asked.forward, is_back: asked.back, is_ignored: false };
         if self.doing.is_free || own::can_link(program, self.character, blow, to, side)? {
             self.action = Action::start_attack(to);
+            self.doing.follows = true;
+            if self.character.index == GUY && !blow.is_low && !blow.is_kick {
+                self.counts[GUY_CHAIN] |= 1 << to.strength;
+            }
             if self.character.index == GUY && self.shadows.is_none() {
                 self.go_on(GUY_STEP);
             }
@@ -1956,6 +2081,7 @@ impl Player {
         &mut self,
         program: &Memory,
         asked: Asked<'_>,
+        random: &mut Random,
         is_low: bool,
         is_going: bool,
     ) -> Result<(), DataError> {
@@ -1976,6 +2102,13 @@ impl Player {
         }
         if is_over {
             self.dodges = 0;
+        }
+        if self.is_alone() {
+            return if is_over {
+                self.recover_alone(program, asked, random)
+            } else {
+                self.animation.step(program)
+            };
         }
         if let Some(blow) = asked.blow() {
             return self.start_attack(program, asked, blow);

@@ -440,6 +440,16 @@ impl Player {
                     return Ok(true);
                 }
             }
+            Do::Toward
+            | Do::Away
+            | Do::AwayOrLeft
+            | Do::TowardOrRight
+            | Do::TurnRight
+            | Do::TurnUnlessBack
+                if self.computer.is_some() =>
+            {
+                self.looks_right = self.throws_alone_to_right(one, scene.view);
+            }
             Do::Toward | Do::Away if scene.asked.forward == scene.asked.back => {}
             Do::Toward => self.looks_right = scene.asked.stick.right,
             Do::Away => self.looks_right = scene.asked.stick.left,
@@ -793,6 +803,8 @@ impl Player {
                 self.hold.count == 0
             }
             If::IsOther => self.hold.is_other,
+            If::Forward if self.computer.is_some() => self.is_past_middle(scene.view),
+            If::NotForward if self.computer.is_some() => !self.is_past_middle(scene.view),
             If::Forward => scene.asked.forward && !scene.asked.back,
             If::NotForward => !scene.asked.forward || scene.asked.back,
             If::HasFallen => scene.other.harm.has_fallen,

@@ -90,7 +90,14 @@ const SUPER_SOMERSAULTS: Script = &[
 const THROW_SUPER_BOOM: Part = &[Step, When(NoMark, &[]), Next, Cast(&SUPER_BOOM)];
 /// It goes on if they press a punch meanwhile.
 fn has_pressed(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.pressed >> 8 & 7 != 0
+    match &mut player.computer {
+        Some(computer) => computer.asks_again(),
+        None => player.pressed >> 8 & 7 != 0,
+    }
+}
+/// The computer knows from the start how many it is going to throw.
+fn has_thrown_all(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.is_alone() && player.asked_stick() == 0
 }
 const SUPER_BOOMS: Script = &[
     &[Next, Wait(6), Spend, Threaten, ShowBy(0x12)],
@@ -100,6 +107,7 @@ const SUPER_BOOMS: Script = &[
     &[
         When(Over, &[Part(0x16), Show(0x18)]),
         When(HasSomething, &[Step]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x18)]),
         When(Is(has_pressed), &[Next, Show(0x15)]),
         Step,
     ],
@@ -108,6 +116,7 @@ const SUPER_BOOMS: Script = &[
         When(Over, &[Part(0x16), Show(0x19)]),
         When(HasSomething, &[Step]),
         When(IsStrength(0), &[Part(0x16), Show(0x19)]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x19)]),
         When(Is(has_pressed), &[Next, Show(0x16)]),
         Step,
     ],
@@ -117,6 +126,7 @@ const SUPER_BOOMS: Script = &[
         When(HasSomething, &[Step]),
         When(IsStrength(0), &[Part(0x16), Show(0x1A)]),
         When(IsStrength(2), &[Part(0x16), Show(0x1A)]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x1A)]),
         When(Is(has_pressed), &[Next, Show(0x17)]),
         Step,
     ],

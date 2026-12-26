@@ -50,6 +50,9 @@ fn go_on(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
     if player.is_beaten() || scene.other.is_beaten() {
         return player.follow(scene, END);
     }
+    if player.is_alone() {
+        return go_on_alone(player, scene, END);
+    }
     let strength = (player.input().pressed >> 8 & PUNCHES).trailing_zeros() as usize;
     if strength < SOONER.len() && SOONER[strength] < player.hold.count {
         player.hold.count = TIME;
@@ -65,6 +68,25 @@ fn go_on(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
         }
     }
     player.follow(scene, &[Weaken(0), Step])
+}
+const DARES: u32 = 0x6_199E;
+/// The computer does it for some turns of the animation, or until it does not dare to.
+fn go_on_alone(player: &mut Player, scene: &mut Scene<'_>, end: &[Do]) -> Result<bool, DataError> {
+    if player.hold.count == TIME {
+        player.hold.count = if player.doing.is_other_way { 3 } else { 0 };
+    }
+    if !player.animation.has_flags() {
+        return player.follow_one(scene, Step);
+    }
+    player.doing.weakness = 0;
+    player.doing.is_chained = true;
+    let ends = if player.doing.is_other_way {
+        player.hold.count = player.hold.count.wrapping_sub(1);
+        player.hold.count == 0
+    } else {
+        player.dares(scene, DARES)?
+    };
+    player.follow(scene, if ends { end } else { &[Step] })
 }
 /// Another animation, from the frame that matches this one, which says it with its stride and its mark.
 fn show_same(player: &mut Player, scene: &mut Scene<'_>, show: Do) -> Result<bool, DataError> {
@@ -342,7 +364,12 @@ fn throw_fruit(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
             player.doing.more[THROWN] += 1;
         }
     }
-    let is_enough = scene.other.is_beaten() || player.doing.times <= 0x7F;
+    let is_enough = scene.other.is_beaten()
+        || if player.is_alone() {
+            !player.dares(scene, DARES)?
+        } else {
+            player.doing.times <= 0x7F
+        };
     if !is_enough {
         player.hold.count = player.hold.count.wrapping_sub(1);
         if player.hold.count != 0 {

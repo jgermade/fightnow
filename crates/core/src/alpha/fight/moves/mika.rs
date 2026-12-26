@@ -501,8 +501,13 @@ fn run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
         return player.follow(scene, TURNS);
     }
     let pressed = player.pressed >> 8;
-    if pressed & 7 != 0 {
-        turn_into(player, 0xA + super::super::special::weakest(pressed & 7), 0);
+    let blow = if player.is_alone() {
+        blow_alone(player, scene.other)
+    } else {
+        (pressed & 7 != 0).then(|| 0xA + super::super::special::weakest(pressed & 7))
+    };
+    if let Some(blow) = blow {
+        turn_into(player, blow, 0);
         player.is_attacking = true;
         take_time(player, BLOW_TAKES);
         return Ok(false);
@@ -518,6 +523,18 @@ fn run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
         return player.follow(scene, TURNS);
     }
     player.follow_one(scene, Step)
+}
+/// The computer gives one when the other one is near.
+fn blow_alone(player: &Player, other: &Player) -> Option<u8> {
+    let distance = player.distance as u16;
+    if other.is_in_air || distance >= if other.is_low { 0x50 } else { 0x70 } {
+        return None;
+    }
+    Some(match (other.is_low, distance & 1) {
+        (true, _) => 0xC,
+        (false, 0) => 0xA,
+        _ => 0xE,
+    })
 }
 /// She goes on running, as she was.
 fn run_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -686,7 +703,7 @@ fn has_kicked(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 /// Neither forward nor back.
 fn has_no_stick(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.inputs[0] & 3 == 0
+    !player.is_alone() && player.inputs[0] & 3 == 0
 }
 fn is_other_lying(_: &mut Player, scene: &mut Scene<'_>) -> bool {
     scene.other.harm.is_lying
@@ -815,8 +832,8 @@ fn leave_dizzy(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
 fn choose(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const HOLD_FAILS: &[Do] = &[Part(0x16), Show(1)];
     let pressed = player.pressed >> 8;
-    let is_punch = pressed & 7 != 0;
-    if pressed & 0x77 == 0 {
+    let is_punch = pressed & 7 != 0 || player.is_alone();
+    if pressed & 0x77 == 0 && !player.is_alone() {
         return player.follow_one(scene, Step);
     }
     match (has_no_stick(player, scene), is_punch) {

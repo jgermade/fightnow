@@ -173,6 +173,10 @@ fn start_sliding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
     player.motion.more_x = -0x3000;
     Ok(false)
 }
+/// The computer does not attack since then, and blows hurt it as always.
+fn slide_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() { player.follow(scene, &[Weaken(0), StopAttack]) } else { Ok(false) }
+}
 fn go_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x += i32::from(player.animation.frame.mark as i8) << 16;
     Ok(false)
@@ -180,7 +184,7 @@ fn go_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 const SLIDES: Part =
     &[Call(slide), When(Is(has_arrived), &[Part(6), Wait(0xA), Unbind, ShowUsual(0)]), Step];
 const DISAPPEAR: Script = &[
-    &[Next, Bind, Weaken(2), Call(start_sliding), Show(0x14), Call(fade)],
+    &[Next, Bind, Weaken(2), Call(start_sliding), Call(slide_alone), Show(0x14), Call(fade)],
     &[When(Playing, &[Call(go_by_mark), Step]), Next, All(SLIDES)],
     SLIDES,
     &[When(HasWaited, &[Face, SaveOther, Stand]), AllowBlows, Step],
@@ -281,6 +285,9 @@ fn chooses(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError
     if player.motion.y >= 0 {
         return Ok(false);
     }
+    if player.is_alone() {
+        return choose_alone(player, scene);
+    }
     let is_held = player.inputs[0] & 3 != 0 && scene.other.edge.is_none();
     let pressed = player.input().moved() >> 8;
     if pressed & PUNCHES != 0
@@ -292,6 +299,35 @@ fn chooses(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError
         && !(is_held && player.follow_one(scene, GrabAs(Reach::NotLow, 0x5F, HOLD_HEAD))?)
     {
         player.follow(scene, &[Part(0x12), Attack, ShowBy(0x37)])?;
+    }
+    Ok(false)
+}
+/// The computer holds them when it falls on them, and hits after some steps (`0x39838`).
+fn choose_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const NEAR: i16 = 0x18;
+    let is_kick = player.doing.is_other_way;
+    if scene.other.edge.is_none() {
+        let away = player.column().wrapping_sub(scene.other.column()).wrapping_abs();
+        if away > NEAR {
+            return Ok(false);
+        }
+        let grab = if is_kick {
+            GrabAs(Reach::NotLow, 0x5F, HOLD_HEAD)
+        } else {
+            GrabAs(Reach::NotLow, 0x5E, HOLD_NECK)
+        };
+        if player.follow_one(scene, grab)? {
+            return Ok(false);
+        }
+    }
+    player.hold.count = player.hold.count.wrapping_sub(1);
+    if player.hold.count == 0 {
+        let blow: &[Do] = if is_kick {
+            &[Part(0x12), Attack, ShowBy(0x37)]
+        } else {
+            &[Part(0x22), Attack, ShowBy(0x3F)]
+        };
+        player.follow(scene, blow)?;
     }
     Ok(false)
 }

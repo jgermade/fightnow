@@ -89,6 +89,9 @@ fn turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     }
     Ok(false)
 }
+fn turn_faster_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.dares(scene, 0x3_7570)? { player.follow_one(scene, Hurry) } else { Ok(false) }
+}
 const SUPER_KICK: Script = &[
     &[Next, Spend, Threaten, Pull(FALLS), RiseBy(0x3_6A00), ShowBy(0x1F)],
     &[Step, When(NoMark, &[]), Next, Freeze, Call(turn)],
@@ -98,6 +101,7 @@ const SUPER_KICK: Script = &[
         When(Falling, &[Next, ShowBy(0x34)]),
         // It turns faster if they press things.
         Also(Is(|player, _| player.pressed & 0x770F != 0), &[Hurry]),
+        Call(turn_faster_alone),
         Step,
     ],
     &[When(TouchesStraight, &[Next, LandAsIs, StopAttack, Step]), When(Marked, &[]), Step],

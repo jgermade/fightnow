@@ -410,13 +410,14 @@ impl Player {
                     0 if is_marked => {
                         end.step = 2;
                         self.is_in_air = true;
+                        self.animation.frame.mark = 0;
                         self.motion = Motion { x: 0, y: 0x6_1000, more_x: 0, more_y: -0x5000 };
                     }
                     2 => {
                         self.fall();
                         if self.row() <= (FLOOR >> 16) as i16 {
                             end.step = 4;
-                            self.y = FLOOR;
+                            self.y = FLOOR | self.y & 0xFFFF;
                             self.animation.steps = 1;
                         } else {
                             goes_on = !is_marked;

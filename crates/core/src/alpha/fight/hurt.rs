@@ -243,6 +243,9 @@ impl Player {
         self.doing = Doing { is_threat, ..Doing::default() };
         self.dodges = 0;
         self.combo = 0;
+        if let Some(computer) = &mut self.computer {
+            computer.has_recovered = false;
+        }
         self.guard.blows = 0;
         self.guard.recent = 0;
         self.harm = Harm {
@@ -591,7 +594,7 @@ impl Player {
             index
         };
         self.show_own(program, index)?;
-        if self.is_in_air && self.stop == 0 {
+        if (self.is_in_air || self.is_alone()) && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::StopGuarding);
         }
         Ok(())
@@ -780,7 +783,10 @@ impl Player {
             }
             4 if self.is_beaten() => self.die(program),
             4 => {
+                // What is seen of a weak guard stays until the next step.
+                let glow = self.glow.kind;
                 self.start_recover();
+                self.glow.kind = glow;
                 Ok(())
             }
             _ if self.guard.broken != 0 => self.animation.step(program),
@@ -1167,7 +1173,7 @@ impl Player {
         if self.stun.is_dizzy || harm.cannot_recover || harm.wall != 0 && harm.is_from_wall {
             return Ok(false);
         }
-        let high = HIGH[usize::from(asked.forward != asked.back)];
+        let high = HIGH[usize::from(asked.forward || asked.back)];
         Ok((self.row() - (FLOOR >> 16) as i16) as u16 > high as u16)
     }
 
@@ -1191,7 +1197,9 @@ impl Player {
         self.harm.cannot_recover = false;
         self.harm.is_counter = false;
         let mut time = 0xC;
-        let mut side = (asked.forward != asked.back).then_some(if asked.threat.is_away {
+        let is_to_the_other = if self.wants_right { asked.stick.right } else { asked.stick.left };
+        let is_away = asked.threat.is_away && !is_to_the_other;
+        let mut side = (asked.forward || asked.back).then_some(if is_away {
             (3, 6, 0xE)
         } else {
             (1, 4, 0xA)

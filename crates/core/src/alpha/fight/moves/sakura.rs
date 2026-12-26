@@ -55,7 +55,12 @@ fn start_small(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError
     Ok(false)
 }
 fn look_at_buttons(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    if player.pressed & 0x100 << (player.last_strength / 2) != 0 {
+    let asks = if player.is_alone() {
+        player.last_strength != 0
+    } else {
+        player.pressed & 0x100 << (player.last_strength / 2) != 0
+    };
+    if asks {
         player.counts[PRESSED] = 1;
     }
     Ok(false)
@@ -64,6 +69,9 @@ fn gets_bigger(player: &mut Player, _: &mut Scene<'_>) -> bool {
     let is_asked = core::mem::take(&mut player.counts[PRESSED]) != 0;
     let is_bigger = is_asked && player.counts[BIGGER] < MOST;
     player.counts[BIGGER] += u8::from(is_bigger);
+    if is_bigger && player.is_alone() {
+        player.last_strength -= 1;
+    }
     is_bigger
 }
 fn show_bigger(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {

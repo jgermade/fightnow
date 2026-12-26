@@ -3,6 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
+        computer::Computer,
         effects::LOW_DUST,
         motion::{Eye, P236},
         player::{Action, Animation, Jump},
@@ -50,6 +51,101 @@ fn button(player: &Player) -> i16 {
     let pressed = if pressed & PUNCHES != 0 { pressed } else { pressed >> 4 };
     if pressed & PUNCHES == 0 { 0 } else { weakest(pressed & PUNCHES).into() }
 }
+/// The computer does something else in this step, by what the order says.
+fn ask_alone(player: &mut Player, scene: &mut Scene<'_>) -> bool {
+    let has_asked = player.doing.more[HAS_ASKED] != 0;
+    let stick = player.asked_stick();
+    let sinks = player.motion.y < 0;
+    let distance = player.distance as u16;
+    let Some(computer) = &mut player.computer else { return false };
+    let plan = &mut computer.plan;
+    match stick {
+        1 => false,
+        2 => true,
+        3 => sinks,
+        4 => {
+            plan.wait -= 1;
+            plan.wait < 0 && {
+                let button = match distance {
+                    ..0x58 => return false,
+                    0x58..0x90 => 0,
+                    0x90..0xC0 => 2,
+                    _ => 4,
+                };
+                plan.button = button;
+                true
+            }
+        }
+        5 if has_asked => true,
+        5 => {
+            plan.wait -= 1;
+            plan.wait < 0 && {
+                plan.button = plan.button.wrapping_sub(1);
+                (plan.button as i8) >= 0 && {
+                    wait_alone(computer, scene);
+                    true
+                }
+            }
+        }
+        _ => {
+            plan.wait -= 1;
+            plan.wait < 0
+        }
+    }
+}
+/// What it is going to do, and when.
+fn plan(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const BUTTONS: [(u8, bool); 16] = [
+        (0, false),
+        (2, false),
+        (4, false),
+        (0, true),
+        (2, true),
+        (4, true),
+        (0, false),
+        (2, false),
+        (4, false),
+        (0, true),
+        (2, true),
+        (4, true),
+        (0, false),
+        (0, true),
+        (2, false),
+        (2, true),
+    ];
+    let [stick, strength] = [player.asked_stick(), player.last_strength];
+    let Some(computer) = &mut player.computer else { return Ok(false) };
+    match stick {
+        1 => {}
+        2 | 3 => (computer.plan.button, computer.plan.is_kick) = (strength, false),
+        4 => wait_alone(computer, scene),
+        5 => {
+            (computer.plan.button, computer.plan.is_kick) = (strength / 2, false);
+            wait_alone(computer, scene);
+            computer.plan.wait += computer.plan.wait >> 1;
+        }
+        _ => {
+            wait_alone(computer, scene);
+            let index = scene.random.roll() & 0xF;
+            (computer.plan.button, computer.plan.is_kick) = BUTTONS[usize::from(index)];
+        }
+    }
+    Ok(false)
+}
+const PLAN: Do = Call(plan);
+/// The better it plays, the sooner.
+fn wait_alone(computer: &mut Computer, scene: &mut Scene<'_>) {
+    const MORE: [i16; 32] = [
+        0x1E, 0x1A, 0x18, 0x16, 0x14, 0x12, 0x10, 0xF, 0xE, 0xD, 0xC, 0xB, 0xA, 0xA, 9, 9, 8, 7, 6,
+        5, 4, 4, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1,
+    ];
+    let random = i16::from(scene.random.roll() & 0x1F);
+    computer.plan.wait = random + MORE[usize::from(computer.level & 0x1F)];
+}
+/// The button that the computer has asked for, and whether it is a kick.
+fn button_alone(player: &Player) -> (i16, bool) {
+    player.computer.as_ref().map_or((0, false), |one| (one.plan.button.into(), one.plan.is_kick))
+}
 /// The same animation, or the next ones for the other buttons.
 fn show_by_button<const SHOW: u8>(
     player: &mut Player,
@@ -61,7 +157,7 @@ fn show_by_button<const SHOW: u8>(
 
 /// He jumps, and throws a blade if he presses another button. With style V active there are two of them.
 const THROWS_IN_AIR: Script = &[
-    &[Next, Bind, Call(forget_ask), StopUp, Pull(0), Gain(3), ShowBy(0xC)],
+    &[Next, Bind, Call(forget_ask), StopUp, Pull(0), Gain(3), PLAN, ShowBy(0xC)],
     &[
         Call(ask_blade),
         Also(
@@ -92,7 +188,14 @@ fn is_low(player: &mut Player, _: &mut Scene<'_>) -> bool {
     const NEAR: i32 = 0x18 << 16;
     player.row() <= ((FLOOR + NEAR) >> 16) as i16
 }
-fn ask_blade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn ask_blade(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() {
+        if player.doing.more[HAS_ASKED] == 0 && ask_alone(player, scene) {
+            player.doing.more[HAS_ASKED] = 1;
+            player.doing.more[WHICH] = button_alone(player).0;
+        }
+        return Ok(false);
+    }
     if player.doing.more[HAS_ASKED] == 0 && player.pressed >> 8 & ALL != 0 {
         player.doing.more[HAS_ASKED] = 1;
         player.doing.more[WHICH] = button(player);
@@ -110,7 +213,7 @@ fn throw_blade(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
 
 /// He jumps back to the edge of the view, and from there to the other side. Then he can hit with any button.
 const JUMPS_FROM_WALL: Script = &[
-    &[Next, Call(forget_ask), Bind, Gain(2), Show(0x27)],
+    &[Next, Call(forget_ask), Bind, Gain(2), PLAN, Show(0x27)],
     &[
         When(Playing, &[Step]),
         Next,
@@ -169,7 +272,15 @@ fn go_far_back(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
     player.motion.more_x = 0;
     Ok(false)
 }
-fn ask_blow(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn ask_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() {
+        if player.doing.more[HAS_ASKED] == 0 && ask_alone(player, scene) {
+            player.doing.more[HAS_ASKED] = 1;
+            let (button, is_kick) = button_alone(player);
+            (player.last_strength, player.last_is_kick) = (button as u8, is_kick);
+        }
+        return Ok(false);
+    }
     let pressed = player.pressed >> 8 & ALL;
     if player.doing.more[HAS_ASKED] == 0 && pressed != 0 {
         player.doing.more[HAS_ASKED] = 1;
@@ -239,6 +350,10 @@ fn go_on_jumping(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
     Ok(false)
 }
 fn jump_high(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() {
+        // It only asks for one of two ways, and goes forward with both.
+        player.way = Way::Forward;
+    }
     if player.way == Way::Back {
         player.follow(scene, &[Speed([-0x7_8000, 0x7_4000, 0x500, -0x5A00]), Show(0xB)])
     } else {
@@ -468,7 +583,7 @@ fn end_pull(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErro
 
 /// He turns with his staff, up to three times if he does the motion again.
 const CIRCLES: Script = &[
-    &[Next, Wait(0x3C), Times(0x3C), Bind, FORGETS, Gain(4), RUNS, Show(0x13)],
+    &[Next, Wait(0x3C), Times(0x3C), Bind, FORGETS, Gain(4), PLAN, RUNS, Show(0x13)],
     &[
         When(TimeIsOut, &[Call(end_circles::<0>)]),
         When(Is(goes_again), &[Next, Wait(0x3C), Times(0x3C), FORGETS, RUNS, Show(0x14)]),
@@ -502,6 +617,13 @@ fn goes_again(player: &mut Player, scene: &mut Scene<'_>) -> bool {
 fn look_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = player.doing.times.wrapping_sub(1);
     if player.doing.times > 0x7F {
+        return Ok(false);
+    }
+    if player.is_alone() {
+        if ask_alone(player, scene) {
+            forget_motion(player, scene)?;
+            player.doing.more[HAS_ASKED] = 1;
+        }
         return Ok(false);
     }
     let input = player.input();
@@ -574,7 +696,7 @@ const ANSWER_IN_AIR: Script = &[
 
 /// He rolls back, and jumps ahead if he presses a punch.
 const ROLLS: Script = &[
-    &[Next, Bind, StopUp, Pull(0), Wait(8), SpeedAcross([-5 << 16, 0]), ShowBy(0x19)],
+    &[Next, Bind, StopUp, Pull(0), Wait(8), SpeedAcross([-5 << 16, 0]), PLAN, ShowBy(0x19)],
     &[
         When(Is(jumps_ahead), &[Next, Gain(4), Call(show_by_button::<0x1C>)]),
         Move,
@@ -587,7 +709,12 @@ const ROLLS: Script = &[
     &[When(Floats, &[Step]), Next, Land, Unbind, Show(0x1F)],
     RECOVER,
 ];
-fn jumps_ahead(player: &mut Player, _: &mut Scene<'_>) -> bool {
+fn jumps_ahead(player: &mut Player, scene: &mut Scene<'_>) -> bool {
+    if player.is_alone() {
+        // Without a button, it is the strongest one.
+        player.doing.more[WHICH] = 4;
+        return player.animation.frame.mark == 0 && ask_alone(player, scene);
+    }
     let asks = player.animation.frame.mark == 0 && player.pressed >> 8 & PUNCHES != 0;
     if asks {
         player.doing.more[WHICH] = button(player);
@@ -607,7 +734,7 @@ fn jump_ahead(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 
 /// He jumps back, and then goes ahead with his staff or jumps again.
 const SPRINGS: Script = &[
-    &[Next, Call(forget_ask), Bind, Show(0x20)],
+    &[Next, Call(forget_ask), Bind, PLAN, Show(0x20)],
     &[Also(Marked, &[Next, Fly, Speed([-5 << 16, 0x4_8000, 0x1800, -0x5000])]), Step],
     &[Call(ask_spring), When(Floats, &[Step]), Next, Land, Call(super::forget_hit), Show(0x21)],
     &[Call(ask_spring), When(Playing, &[Step]), Call(spring)],
@@ -639,8 +766,18 @@ fn has_touched(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.has_hit || player.was_guarded
 }
 /// The three punches at once do it all again.
-fn ask_spring(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn ask_spring(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const AGAIN: i16 = -1;
+    if player.is_alone() {
+        if player.animation.frame.mark == 0
+            && player.doing.more[HAS_ASKED] == 0
+            && ask_alone(player, scene)
+        {
+            player.doing.more[HAS_ASKED] = 1;
+            player.doing.more[WHICH] = button_alone(player).0;
+        }
+        return Ok(false);
+    }
     let pressed = player.pressed >> 8;
     if player.animation.frame.mark == 0
         && player.doing.more[HAS_ASKED] == 0

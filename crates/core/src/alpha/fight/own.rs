@@ -99,6 +99,8 @@ enum Air {
     Steered,
     /// *Dhalsim*.
     Drill,
+    /// *Akuma* goes down to where he looks (`0x37C62`).
+    DiveKick,
 }
 
 /// The ways of sliding that there are.
@@ -361,7 +363,9 @@ mod dhalsim {
         distance: i16,
     ) -> Result<(&'static Own, u8), DataError> {
         let is_low_kick = blow.is_low && blow.is_kick;
-        if style != Style::X && !blow.is_low && blow.number() == 0 {
+        // The computer chooses by the distance, whatever the style.
+        let is_x = style == Style::X || side.is_ignored;
+        if !is_x && !blow.is_low && blow.number() == 0 {
             const HELD: u8 = 0x37;
             return Ok(match (side.is_forward, side.is_back && style == Style::A) {
                 (true, _) => (&USUAL, 0),
@@ -369,7 +373,7 @@ mod dhalsim {
                 _ => (&OTHER, MORE),
             });
         }
-        let (is_other, is_usual) = if style == Style::X {
+        let (is_other, is_usual) = if is_x {
             let table = NEAR[usize::from(blow.is_low)][usize::from(blow.is_kick)];
             let at = Memory::encrypted(table + 2 * u32::from(blow.strength));
             let is_near = distance as u16 <= word(program, at)?;
@@ -397,7 +401,7 @@ mod dhalsim {
         const HIGH: i16 = 0x30;
         const DRILL_HEAD: u8 = 0x30;
         const DRILL_FEET: u8 = 0x31;
-        let is_x = player.character.style == Style::X;
+        let is_x = player.character.style == Style::X || side.is_ignored;
         let usual = InAir {
             list: List::Fourth,
             index: 0,
@@ -466,6 +470,7 @@ static KNEE_DROP: Own = in_air(&[16], Air::Fall(0x2B));
 static SPLASH: Own = in_air(&[16], Air::Fall(0x2C));
 static TWO_KICKS: Own = in_air(&[19], Air::Twice);
 static STEERED: Own = in_air(&[21], Air::Steered);
+static DIVE_KICK: Own = in_air(&[AKUMA], Air::DiveKick);
 static DRILL: Own = in_air(&[dhalsim::INDEX], Air::Drill);
 
 const fn in_air(who: &'static [u8], air: Air) -> Own {
@@ -480,6 +485,7 @@ pub(super) fn choose_in_air(
     side: Side,
     is_up: bool,
 ) -> Result<InAir, DataError> {
+    const DIVES_OVER: i16 = (FLOOR >> 16) as i16 + 0x50;
     let Character { index, style, .. } = player.character;
     let is_to_a_side = player.way != Way::None;
     let is_x = style == Style::X;
@@ -497,6 +503,10 @@ pub(super) fn choose_in_air(
     let with = |own, one| InAir { own: Some(own), ..one };
     let of_side = |alone, to_a_side| if is_to_a_side { to_a_side } else { alone };
     Ok(match (index, blow.is_kick, blow.strength) {
+        // Akuma
+        (AKUMA, true, 1) if is_down && player.way == Way::Forward && player.row() > DIVES_OVER => {
+            with(&DIVE_KICK, other(0x21))
+        }
         // Chun-Li
         (4, true, 1) if is_down && !side.is_forward && !side.is_back => {
             with(&STOMP, other(of_side(0x20, 0x21)))
@@ -1209,8 +1219,12 @@ impl Player {
             Air::Twice => {
                 const AGAIN: u8 = 0x1E;
                 let frame = self.animation.frame;
-                if self.has_hit && frame.stride != 0 && asked.buttons.0 & Buttons::STRONG_KICK != 0
-                {
+                let is_asked = if self.is_alone() {
+                    self.asked_stick() & 2 != 0
+                } else {
+                    asked.buttons.0 & Buttons::STRONG_KICK != 0
+                };
+                if self.has_hit && frame.stride != 0 && is_asked {
                     let index = AGAIN + u8::from(self.way != Way::None);
                     return self.show_from(program, List::Fourth, index);
                 }
@@ -1229,6 +1243,20 @@ impl Player {
                 self.motion.y += self.motion.more_y;
                 if self.motion.y < 0 && self.row() <= (FLOOR >> 16) as i16 {
                     return self.land_facing(program, asked);
+                }
+            }
+            Air::DiveKick => {
+                if part == 0 {
+                    self.motion.x = to_the_front(0x4_0000);
+                    self.motion.y = -0x4_C000;
+                    self.change_part(2);
+                }
+                self.x += self.motion.x;
+                self.y += self.motion.y;
+                if self.y >> 16 <= FLOOR >> 16 {
+                    self.y = FLOOR | self.y & 0xFFFF;
+                    self.is_in_air = false;
+                    return self.start_standing(program);
                 }
             }
             Air::Drill => match part {

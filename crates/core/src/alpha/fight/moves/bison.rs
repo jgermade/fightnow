@@ -8,7 +8,7 @@ use super::{
             If::*,
             Part, Scene, Script,
         },
-        shot::{Cast, PSYCHO},
+        shot::{Cast, Class, PSYCHO, WHOLE_CRUSHER},
     },
     forget_hit, is_at_edge,
 };
@@ -114,7 +114,8 @@ fn stop_other(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
     Ok(false)
 }
 fn leave_head(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    if stick(player) & FORWARD != 0 {
+    let stick = if player.is_alone() { player.asked_stick().into() } else { stick(player) };
+    if stick & FORWARD != 0 {
         player.follow(scene, &[Turn, Speed([-8 << 16, 6 << 16, 0x5000, -0x5000])])
     } else {
         player.follow_one(scene, Speed([-6 << 16, 6 << 16, 0x4000, -0x5000]))
@@ -129,17 +130,27 @@ fn steer<const COLUMNS: i16>(player: &mut Player, _: &mut Scene<'_>) -> Result<b
     }
     Ok(false)
 }
+/// The punch of the computer, in few of the steps.
+fn press_alone(scene: &mut Scene<'_>) -> Option<u8> {
+    if scene.random.roll() & 0xF != 0 {
+        return None;
+    }
+    Some(scene.random.roll() & 3).filter(|which| *which != 3)
+}
 /// With a punch that he is holding.
 fn hit_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const SHOW: u8 = 0x11;
     /// With style X they are others.
     const MORE: u8 = 0x26;
     let held = player.held >> 8 & PUNCHES;
-    if held == 0 {
-        return player.follow_one(scene, Step);
-    }
+    let which = if player.is_alone() {
+        press_alone(scene)
+    } else {
+        (held != 0).then(|| held.trailing_zeros() as u8)
+    };
+    let Some(which) = which else { return player.follow_one(scene, Step) };
     let more = if player.character.style == Style::X { MORE } else { 0 };
-    let show = SHOW + more + held.trailing_zeros() as u8;
+    let show = SHOW + more + which;
     player.follow(scene, &[Next, Show(show), Rise(-0x2_8000), Pull(-0x2000), Gain(2)])
 }
 
@@ -160,8 +171,10 @@ const WARP: Script = &[
     &[Next, Show(8)],
     &[Step, VANISHES, When(Playing, &[]), Next, Wait(0xC)],
     &[When(TimeIsOut, &[Next, Call(appear), Show(9)])],
-    &[Step, Also(Is(has_to_look), &[ClearStride, Face]), IS_BACK, When(Over, &[Stand])],
+    APPEARS,
 ];
+const APPEARS: Part =
+    &[Step, Also(Is(has_to_look), &[ClearStride, Face]), IS_BACK, When(Over, &[Stand])];
 fn has_to_look(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.stride == 1
 }
@@ -184,8 +197,9 @@ const GO: &[Do] = &[Unfreeze, StopOther([0, 2, 5])];
 
 /// He goes forward in flames, until he has hit some times or gets far.
 const SUPER_CRUSHER: Script = &[
-    &[Next, Spend, Threaten, Weaken(2), Call(count_super), ShowBy(0x26)],
+    &[When(Is(is_last), LEAVES), Next, Spend, Threaten, Weaken(2), Call(count_super), ShowBy(0x26)],
     &[
+        When(Is(is_last), GOES_AWAY),
         Step,
         When(
             HighMark,
@@ -202,9 +216,65 @@ const SUPER_CRUSHER: Script = &[
         When(Mark(2), &[All(GO), Safe([4, 6, 8])]),
         When(Mark(1), &[Freeze, ClearMark]),
     ],
-    &[Call(crush::<0x2C>), Next, LowerTo(0), NotInAir, ShowBy(0x2D)],
-    ENDS,
+    &[When(Is(is_last), COMES_BACK), Call(crush::<0x2C>), Next, LowerTo(0), NotInAir, ShowBy(0x2D)],
+    &[When(Is(is_last), APPEARS), All(ENDS)],
 ];
+
+fn is_last(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.is_last_bison()
+}
+/// The last one leaves the view, and comes back as something as high as it (`0x4821C`).
+const LEAVES: Part = &[
+    Next,
+    Spend,
+    Threaten,
+    Weaken(2),
+    Call(forget_hit),
+    StopUp,
+    Pull(0),
+    Call(aim_behind),
+    Show(0x31),
+];
+fn aim_behind(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const BEHIND: i16 = 0x1C0;
+    const STEPS: i32 = 4;
+    let to = if player.looks_right { 0 } else { BEHIND };
+    let away = scene.view.x.wrapping_sub(player.column()).wrapping_add(to);
+    player.motion.x = i32::from(away) << 16 >> STEPS;
+    player.motion.more_x = 0;
+    player.harm.leaves_view = true;
+    Ok(false)
+}
+const GOES_AWAY: Part = &[
+    Step,
+    Call(go_away),
+    When(
+        Over,
+        &[Next, Call(hide), Fly, SpeedAcross([9 << 16, 0]), Wait(0x60), Cast(&CRUSHER_BALL)],
+    ),
+    When(Mark(2), &[All(GO), Safe([6, 8, 0xA])]),
+    When(Mark(1), &[Freeze, ClearMark]),
+];
+const CRUSHER_BALL: Cast =
+    Cast { hits: [4, 6, 8], class: Class::Heavy, ..Cast::new(WHOLE_CRUSHER, 0, 0) };
+fn go_away(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.x += player.motion.x;
+    Ok(false)
+}
+fn hide(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.harm.leaves_view = false;
+    player.is_unseen = true;
+    Ok(false)
+}
+fn come_back(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.is_unseen = false;
+    Ok(false)
+}
+const COMES_BACK: Part = &[
+    Call(go_away),
+    When(TimeIsOut, &[Next, Face, Call(come_back), LandQuietly, Glow(0x3E), Show(9)]),
+];
+
 /// How many times it hits, and for how many steps.
 fn count_super(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[HITS] = [2, 3, 5][level(player)];
@@ -292,24 +362,22 @@ const SKULL_DIVER: Script = &[
 ];
 const DIVES: Do = When(Is(goes_under), &[Part(8), LowerTo(0), Show(0x30)]);
 fn is_fast(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    const FAST: i32 = 5;
-    (player.motion.y >> 16).abs() > FAST
+    let fast = if player.is_alone() { 4 } else { 5 };
+    (player.motion.y >> 16).abs() > fast
 }
 fn dive(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const SHOW: u8 = 0x14;
     let pressed = player.pressed >> 8 & PUNCHES;
-    if pressed == 0 {
-        return player.follow_one(scene, Step);
-    }
+    let which = if player.is_alone() {
+        press_alone(scene)
+    } else {
+        (pressed != 0).then(|| pressed.trailing_zeros() as u8)
+    };
+    let Some(which) = which else { return player.follow_one(scene, Step) };
     player.looks_right = scene.other.column() >= player.column();
     player.follow(
         scene,
-        &[
-            Next,
-            Show(SHOW + pressed.trailing_zeros() as u8),
-            Speed([-7 << 16, 0x3_8000, 0x4000, -0x4000]),
-            Gain(6),
-        ],
+        &[Next, Show(SHOW + which), Speed([-7 << 16, 0x3_8000, 0x4000, -0x4000]), Gain(6)],
     )
 }
 

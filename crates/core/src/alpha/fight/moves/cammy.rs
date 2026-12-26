@@ -151,6 +151,7 @@ pub(super) const COMBINATION: Script = &[
         When(Is(comes_down), &[Part(0xC), LandQuietly, Gain(3), Show(0x1A)]),
         When(Is(is_too_soon), &[Step]),
         When(Is(is_near_floor), &[Step]),
+        When(Is(Player::is_alone_in), &[HOLD, Step]),
         When(Is(has_not_kicked), &[Step]),
         Call(grab_by_stick),
         Part(0xE),
@@ -179,8 +180,9 @@ fn grab_by_stick(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     if !(scene.asked.stick.left || scene.asked.stick.right) {
         return Ok(false);
     }
-    player.follow_one(scene, GrabAs(Reach::Anywhere, 0x59, &[Call(choose_throw)]))
+    player.follow_one(scene, HOLD)
 }
+const HOLD: Do = GrabAs(Reach::Anywhere, 0x59, &[Call(choose_throw)]);
 /// It depends on how high the other one is.
 fn choose_throw(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const HERS: [i16; 32] = [
@@ -371,6 +373,7 @@ pub(super) const SUPER_SPIKE: Script = &[
         MoveStraight,
         When(Is(is_highest), &[Next, Pull(-0x800), Call(stop_hitting), Step]),
         Also(Is(has_pressed), &[Hurry]),
+        Call(turn_faster_alone),
         Step,
     ],
     &[
@@ -405,6 +408,9 @@ fn stop_hitting(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErro
 }
 fn has_pressed(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.pressed & 0x770F != 0
+}
+fn turn_faster_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.dares(scene, 0x5_DCB4)? { player.follow_one(scene, Hurry) } else { Ok(false) }
 }
 fn is_odd(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[COUNT] ^= 1;

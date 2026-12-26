@@ -277,6 +277,9 @@ impl Strike {
         random: &mut Random,
         is_guarded: bool,
     ) -> Result<i16, DataError> {
+        if to.is_beaten() {
+            return Ok(0);
+        }
         let by_what = (source.damage, source.is_shot);
         let mut damage = self.damage_before_defense(program, [by, to], by_what, random)?;
         if source.is_shadow {
@@ -639,7 +642,8 @@ impl Player {
         if points == 0 || self.ending.is_decided {
             return;
         }
-        let half = if self.character.style == Style::A { points } else { points + points / 2 } / 2;
+        let is_usual = self.character.style == Style::A && !self.has_whole_meter();
+        let half = if is_usual { points } else { points + points / 2 } / 2;
         let before = self.meter;
         self.meter = (before + (half + half / 2).max(1)).min(LARGEST);
         if self.meter == LARGEST && before != LARGEST {

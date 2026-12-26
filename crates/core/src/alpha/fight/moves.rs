@@ -42,6 +42,7 @@ use super::{
 
 use crate::{DataError, rom::Memory};
 
+pub(super) use guy::CHAIN_HOLD;
 pub(super) use mika::{Rope, move_rope};
 
 const CHARLIE: u8 = 3;
@@ -109,6 +110,9 @@ fn forget_hit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
     Ok(false)
 }
 
+/// For how many steps each press of a button counts.
+const TIME: u8 = 0xF;
+
 /// Many blows, for as long as they press any of three buttons. The animations are one for each strength, and after each
 /// one of them there is that of how it ends.
 fn strike_again(
@@ -119,7 +123,6 @@ fn strike_again(
 ) -> Result<bool, DataError> {
     /// The buttons have to be faster to change to a stronger one: how many steps are left at most.
     const SOONER: [u8; 3] = [0, 3, 6];
-    const TIME: u8 = 0xF;
     let end = [Next, Unbind, ShowByLevel(first + 1)];
     if player.is_beaten() || scene.other.is_beaten() {
         return player.follow(scene, &end);
@@ -128,9 +131,13 @@ fn strike_again(
         scene.other.harm.wall = 0;
         scene.other.harm.is_out = true;
     }
+    if player.is_alone() {
+        return strike_alone(player, scene, first);
+    }
     if player.animation.steps == 1 && player.animation.frame.stride != 0 {
         player.animation.frame.stride = 0;
         player.doing.weakness = 0;
+        player.doing.is_chained = true;
     }
     let strength = (buttons & 7).trailing_zeros() as usize;
     if strength < SOONER.len() && SOONER[strength] < player.hold.count {
@@ -148,6 +155,33 @@ fn strike_again(
         return Ok(true);
     }
     player.follow(scene, &end)
+}
+
+/// The computer goes on for some turns of the animation, or until it does not dare to.
+fn strike_alone(player: &mut Player, scene: &mut Scene<'_>, first: u8) -> Result<bool, DataError> {
+    const CHUN_LI: u8 = 4;
+    let end = [Next, Unbind, ShowByLevel(first + 1)];
+    let is_chun_li = player.character.index == CHUN_LI;
+    if player.hold.count == TIME {
+        player.hold.count = match (is_chun_li, player.doing.is_other_way) {
+            (_, false) => 0,
+            (true, true) => 3,
+            (false, true) => 2,
+        };
+    }
+    if player.animation.steps != 1 || player.animation.frame.stride == 0 {
+        return player.follow_one(scene, Step);
+    }
+    player.animation.frame.stride = 0;
+    player.doing.weakness = 0;
+    player.doing.is_chained = true;
+    let ends = if player.doing.is_other_way {
+        player.hold.count = player.hold.count.wrapping_sub(1);
+        player.hold.count == 0
+    } else {
+        player.dares(scene, if is_chun_li { 0x3_D9CC } else { 0x5_9590 })?
+    };
+    if ends { player.follow(scene, &end) } else { player.follow_one(scene, Step) }
 }
 
 /// Style V: from then on their shadow does what they do, some steps after them (`0x35480` and others).

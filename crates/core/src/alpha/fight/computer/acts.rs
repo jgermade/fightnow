@@ -63,7 +63,9 @@ impl Player {
         if matches!(done, Done::Leaves) {
             self.leave_script(program, random)?;
         }
-        Ok(!matches!(done, Done::No))
+        // One that starts in the air goes on in the same step.
+        let has_to_go_on = matches!(self.action, Action::Special { .. }) && self.is_in_air;
+        Ok(!matches!(done, Done::No) && !has_to_go_on)
     }
 
     fn act_with(
@@ -127,16 +129,16 @@ impl Player {
         mut starts: bool,
     ) -> Result<(), DataError> {
         starts |= self.looks_right != self.wants_right;
-        let way = if computer.walks_forward() { Way::Forward } else { Way::Back };
-        if starts || way != self.way {
+        let is_forward = computer.walks_forward();
+        if starts || is_forward != self.walks_forward() {
             self.is_low = false;
             self.looks_right = self.wants_right;
-            self.way = way;
+            self.start_walking_to(is_forward);
+            let way = if is_forward { Way::Forward } else { Way::Back };
             self.motion.x = self.character.walk(program, way)?;
             if self.looks_right {
                 self.motion.x = -self.motion.x;
             }
-            let is_forward = way == Way::Forward;
             let index = if is_forward { animations::FORWARD } else { animations::BACK };
             self.show(program, index)?;
         }
@@ -235,10 +237,13 @@ impl Player {
     /// `0x2A9D0`.
     fn hit_in_air(
         &mut self,
-        computer: &Computer,
+        computer: &mut Computer,
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
+        if !computer.frees && !computer.holds && self.starts_special_in_air(computer) {
+            return Ok(());
+        }
         if computer.frees {
             self.free_as(computer.numbers[0]);
         } else if computer.holds {
@@ -254,6 +259,37 @@ impl Player {
             self.start_attack_in_air_from(program, asked, blow, computer.blow.side())?;
         }
         Ok(())
+    }
+
+    /// Some blows in the air of *Akuma* (`0x37B48`) and *Chun-Li* (`0x3C2F4`) are special moves.
+    fn starts_special_in_air(&mut self, computer: &mut Computer) -> bool {
+        const IS_SPECIAL: u16 = 0x800;
+        const HIGH: i16 = (super::super::FLOOR >> 16) as i16 + 0x30;
+        const LEVEL: u8 = 0x30;
+        const FORWARD: u8 = 2;
+        if computer.numbers[0] & IS_SPECIAL == 0 {
+            return false;
+        }
+        let blow = computer.blow;
+        let chosen = match (self.character.index, self.character.style) {
+            (4, Style::X) => Some((4, false)),
+            (2, Style::A) if blow.stick & FORWARD != 0 => {
+                (self.meter >= LEVEL && self.shots == 0).then_some((0x12, true))
+            }
+            (2, Style::A) if blow.is_kick => Some((6, false)),
+            (2, Style::A) => (self.shots == 0 && self.row() > HIGH).then_some((8, false)),
+            _ => return false,
+        };
+        let Some((id, is_super)) = chosen else {
+            computer.numbers[0] = computer.numbers[0] & !8 | 2;
+            return false;
+        };
+        self.start_special(id, 0, is_super);
+        self.last_strength = blow.strength;
+        self.doing.is_other_way = blow.is_kick;
+        self.doing.is_kick = blow.is_kick;
+        self.is_attacking = true;
+        true
     }
 
     /// `0x309D0`.

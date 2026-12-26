@@ -153,7 +153,7 @@ fn is_x(player: &Player) -> bool {
 fn show_provoke(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_x = is_x(player);
     player.is_attacking = is_x;
-    player.is_low = scene.asked.down;
+    player.is_low = if player.is_alone() { player.doing.is_other_way } else { scene.asked.down };
     player.gain(if player.is_low { 3 } else { 4 });
     let first = if is_x { 0x23 } else { 0x1B };
     player.follow_one(scene, Show(first + u8::from(player.is_low)))

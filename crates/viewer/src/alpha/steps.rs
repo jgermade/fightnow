@@ -498,8 +498,13 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
             jabs: seen.byte(at + 0x2AC),
             charge: seen.byte(at + 0x1E0),
             counts: {
+                const GUY: u8 = 7;
                 const KARIN: u8 = 29;
-                let first = if seen.byte(at + 0x102) == KARIN { 0x1FB } else { 0x1FD };
+                let first = match seen.byte(at + 0x102) {
+                    GUY => 0x1D0,
+                    KARIN => 0x1FB,
+                    _ => 0x1FD,
+                };
                 [first, 0x1FE, 0x1FF].map(|one| seen.byte(at + one))
             },
             taunts: seen.byte(at + 0xBC),
@@ -600,7 +605,7 @@ pub fn follow(
         for (player, at) in now.players.iter_mut().zip(PLAYERS) {
             player.leave(before.word(at + 0x3A));
             // How well the computer plays changes with how the other one does.
-            player.set_level(after.byte(at + 0x127));
+            player.set_level(before.byte(at + 0x127));
         }
         now.sounds.clear();
         now.signs.news.calls = Default::default();

@@ -68,7 +68,11 @@ fn aim(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 /// It depends on the buttons that were kept.
 fn aim_kept(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    let which = player.doing.more[KEPT] as usize;
+    let which = if player.is_alone() {
+        usize::from(player.asked_stick() / 2 % 4)
+    } else {
+        player.doing.more[KEPT] as usize
+    };
     set_goal(player, [0x18, 0x60, 0x90, 0x110][which]);
     Ok(false)
 }

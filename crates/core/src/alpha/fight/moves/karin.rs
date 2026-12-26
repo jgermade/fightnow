@@ -86,7 +86,10 @@ const GOES_ON: Part = &[
     Call(slide_after),
 ];
 /// The first button says what follows.
-fn choose(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn choose(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() {
+        return choose_alone(player, scene);
+    }
     const BACK: u16 = 1;
     const FORWARD: u16 = 2;
     const DOWN: u16 = 4;
@@ -118,6 +121,63 @@ fn choose(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     Ok(false)
 }
 const LOW_AND_FORWARD: u16 = 6;
+
+/// The computer thinks about it after some steps, again and again.
+fn choose_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const ANY: [i16; 32] = [
+        SECOND,
+        SECOND,
+        SECOND,
+        SECOND,
+        SECOND,
+        SECOND,
+        SECOND,
+        SECOND,
+        LOW_PUNCH,
+        LOW_PUNCH,
+        LOW_PUNCH,
+        KICK,
+        KICK,
+        KICK,
+        SECOND,
+        SWEEP,
+        HIGH_COUNTER,
+        HIGH_COUNTER,
+        HIGH_COUNTER,
+        LOW_COUNTER,
+        LOW_COUNTER,
+        LOW_COUNTER,
+        SECOND,
+        SWEEP,
+        LONG_PUNCH,
+        LONG_PUNCH,
+        LONG_PUNCH,
+        RISING_KICK,
+        RISING_KICK,
+        RISING_KICK,
+        SECOND,
+        SWEEP,
+    ];
+    if player.doing.more[NEXT] == NOTHING && goes_on_alone(player, scene)? {
+        player.doing.more[NEXT] = ANY[usize::from(scene.random.roll() & 0x1F)];
+        press_alone(player, scene);
+    }
+    Ok(false)
+}
+/// Whether it has waited, and dares to.
+fn goes_on_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const DARES: u32 = 0x6_B65E;
+    player.hold.count = player.hold.count.wrapping_sub(1);
+    if player.hold.count != 0 {
+        return Ok(false);
+    }
+    roll(player, scene)?;
+    player.dares(scene, DARES)
+}
+fn press_alone(player: &mut Player, scene: &mut Scene<'_>) {
+    player.last_strength = [0, 2, 4, 4][usize::from(scene.random.roll() & 3)];
+    player.counts[IS_READY] = (player.animation.frame.stride != 0).into();
+}
 
 fn follow_with_another(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const LAST: u8 = 4;
@@ -205,10 +265,22 @@ const KICKS_AHEAD: Script = &[
     ],
 ];
 
+const WAITS_LOW: Part = &[Part(4), Bind, Call(gain), Call(remember::<true>), Show(0x10)];
+/// The computer says it with its order.
+fn starts_low(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.is_alone() && player.doing.is_other_way
+}
 /// She waits for a blow, high or low, and answers it.
 const WAITS_FOR_BLOW: Script = &[
-    &[Part(4), Bind, Call(gain), Call(remember::<false>), Show(0xF)],
-    &[Part(4), Bind, Call(gain), Call(remember::<true>), Show(0x10)],
+    &[
+        When(Is(starts_low), WAITS_LOW),
+        Part(4),
+        Bind,
+        Call(gain),
+        Call(remember::<false>),
+        Show(0xF),
+    ],
+    WAITS_LOW,
     &[Call(slide_after), When(Playing, &[Step]), Stand],
     &[Next, Call(stop_both), Light(0x68), Call(show_answer)],
     &[
@@ -236,11 +308,11 @@ fn stop_both(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 fn show_answer(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.follow_one(scene, Show(if player.last_is_kick { 0x40 } else { 0x3F }))
 }
-/// It takes a number at random: one of four words, or something that only the computer uses.
+/// It takes a number at random, which only the computer uses.
 const ROLL: Do = Call(roll);
-fn roll(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    // How strong, for the computer.
-    scene.random.skip(1);
+fn roll(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    // Until the computer thinks of what follows.
+    player.hold.count = scene.random.roll() & 0xF;
     Ok(false)
 }
 fn say_something(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -291,7 +363,14 @@ const LONG_PUNCHES: Script = &[
     ],
     &[Also(Marked, &[Unbind]), Call(slide), When(Playing, &[Step]), Stand],
 ];
-fn ask_again(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn ask_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() {
+        if player.doing.more[AGAIN] == 0 && goes_on_alone(player, scene)? {
+            player.doing.more[AGAIN] = 1;
+            press_alone(player, scene);
+        }
+        return Ok(false);
+    }
     if player.doing.more[AGAIN] == 0 && player.pressed >> 8 & PUNCHES != 0 {
         player.doing.more[AGAIN] = 1;
         player.counts[IS_READY] = (player.animation.frame.stride != 0).into();
