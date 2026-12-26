@@ -89,7 +89,7 @@ const HOLD_IN_AIR: Script = &[
 
 /// After guarding, she goes through the other one, unless it was a projectile.
 const GO_THROUGH: Script = &[
-    &[Next, NotLow, Show(0x17)],
+    &[Next, NotLow, Shine, Show(0x17)],
     &[
         Step,
         When(NoMark, &[]),
@@ -110,7 +110,7 @@ const GO_THROUGH: Script = &[
         Move,
     ],
     &[Move, When(NoMark, &[Step]), Next, Throw(0x3A), Call(jump_away), Show(0xB)],
-    &[When(Sinks, &[Next, Land, Call(land_somehow)])],
+    &[When(Sinks, &[Next, LandQuietly, Call(land_somehow)])],
     &[When(Playing, &[Step]), StopAttack, Stand],
     &[When(Over, &[StopAttack, Stand]), Step],
 ];
@@ -136,10 +136,12 @@ fn land_somehow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
     let show = 0x1B - (scene.random.roll() & 1);
     player.follow_one(scene, Show(show))
 }
-const LOW_AFTER_GUARD: Script = &[&[Next, NotLow, Show(0x1C)], CROUCH];
+const LOW_AFTER_GUARD: Script = &[&[Next, NotLow, Shine, Show(0x1C)], CROUCH];
 
-const PROVOKE: Script =
-    &[&[Next, NotLow, Bind, Taunt, Show(0x16)], &[When(Playing, &[Step]), Unbind, Stand]];
+const PROVOKE: Script = &[
+    &[Next, NotLow, Bind, Taunt, Voice(0x1C), Show(0x16)],
+    &[When(Playing, &[Step]), Unbind, Stand],
+];
 
 const SLIDE_AWAY: Script = &[
     &[Next, Bind, Gain(6), Call(start_to_slide), ShowBy(0x10)],
@@ -152,7 +154,7 @@ const SLIDE_AWAY: Script = &[
         Also(Marked, &[Unbind, AllowBlows]),
         Step,
     ],
-    &[When(Playing, &[Step]), LandWhole, Stand],
+    &[When(Playing, &[Step]), LandQuietlyWhole, Stand],
 ];
 fn start_to_slide(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let index = usize::from(player.last_strength / 2);

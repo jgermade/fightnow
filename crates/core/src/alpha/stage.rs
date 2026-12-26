@@ -19,6 +19,7 @@ use crate::{
 use alloc::{vec, vec::Vec};
 pub use floor::Floor;
 pub use layers::Layer;
+pub(super) use things::Animation;
 pub use things::Thing;
 
 /// How many stages there are. Some of them are another one with something changed.

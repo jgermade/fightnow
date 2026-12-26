@@ -2,7 +2,7 @@
 
 use super::{
     character::{byte, long, word},
-    fight::{FLOOR, Fight, Player, Shot},
+    fight::{Effect, FLOOR, Fight, Player, Shot},
     picture::{Picture, Seen},
     sprite::Sprite,
     stage::{Stage, Thing},
@@ -27,7 +27,7 @@ pub enum Paint {
 }
 
 /// Palettes of each player.
-const PALETTES: u8 = 5;
+pub(super) const PALETTES: u8 = 5;
 
 impl Paint {
     /// With the palettes of a player.
@@ -147,6 +147,21 @@ impl Drawn {
         })
     }
 
+    fn effect(effect: &Effect, fight: &Fight, program: &Memory) -> Result<Self, DataError> {
+        const PART: u16 = 0x6000;
+        let part = match effect.of {
+            Some(side) => fight.players[usize::from(side)].character.part(program)?,
+            None => PART,
+        };
+        let [x, y] = [effect.x, effect.y].map(|at| (at >> 16) as i16);
+        let paint = effect.palette.map_or(Paint::Own, Paint::Further);
+        Ok(Self {
+            turns: effect.turns,
+            part,
+            ..Self::new(effect.animation.content(program)?, x, y, paint)
+        })
+    }
+
     fn thing(thing: &Thing, program: &Memory) -> Result<Option<Self>, DataError> {
         let sprite = thing.sprite(program)?;
         Ok(sprite.map(|sprite| Self {
@@ -218,6 +233,10 @@ pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Draw
             .collect::<Result<Vec<_>, _>>()
     };
     let is_covered = fight.cover().is_some();
+    let effects = |row| {
+        let seen = fight.effects.iter().filter(move |one| one.row == row);
+        seen.map(|one| Drawn::effect(one, fight, program)).collect::<Result<Vec<_>, _>>()
+    };
     let seen = |player: &&Player| !player.is_unseen;
     if !is_covered {
         pieces.extend(things(true)?);
@@ -225,6 +244,8 @@ pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Draw
     for player in fight.players.iter().rev().filter(|one| !is_covered && seen(one)) {
         pieces.extend(Drawn::shadow(player, program)?);
     }
+    pieces.extend(effects(6)?);
+    pieces.extend(effects(4)?);
     for index in order(fight, program)? {
         if let Some(player) = Some(&fight.players[index]).filter(seen) {
             pieces.push(Drawn::player(player, program)?);
@@ -233,9 +254,11 @@ pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Draw
     for shot in fight.shots.iter().filter(|shot| shot.is_seen(&fight.view)) {
         pieces.push(Drawn::shot(shot, &fight.players[usize::from(shot.owner)], program)?);
     }
+    pieces.extend(effects(2)?);
     if !is_covered {
         pieces.extend(things(false)?);
     }
+    pieces.extend(effects(0)?);
     Ok(pieces)
 }
 

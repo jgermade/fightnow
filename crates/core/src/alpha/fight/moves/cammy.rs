@@ -40,7 +40,7 @@ fn stop_up(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 /// She goes up with her feet ahead, and bounces off the other one.
 pub(super) const SPIKE: Script = &[
     &[Next, NotLow, Call(forget_hit), Bind, GainBy(6), ShowBy(3)],
-    &[When(NoMark, &[Step]), Next, Fly, Wait(7), SlideBy(0x5_B634), Step],
+    &[When(NoMark, &[Step]), Next, Fly, Wait(7), SlideBy(0x5_B634), Call(only_them::<0x14>), Step],
     &[When(Is(has_touched), BOUNCE_4), ACROSS, Also(HasWaited, &[Next, Call(rise)]), Step],
     &[
         When(Is(has_touched), BOUNCE_4),
@@ -50,7 +50,7 @@ pub(super) const SPIKE: Script = &[
     ],
     &[
         Move,
-        When(Is(is_down), &[Next, Land, StopAttack, Unbind, Show(0xC), Call(stay_longer)]),
+        When(Is(is_down), &[Next, LandQuietly, StopAttack, Unbind, Show(0xC), Call(stay_longer)]),
         Step,
     ],
     RECOVER,
@@ -88,22 +88,32 @@ pub(super) const DRILL: Script = &[
         When(Is(ends_in_air), &[Part(0xC), Speed([2 << 16, 0, 0, -0x6000]), Show(0x34)]),
         When(Flies, &[Step]),
         Next,
-        Land,
+        LandQuietly,
         Call(stop_up),
         SlideBy(0x5_B910),
         Show(0x10),
     ],
     &[When(HasSlowed, &[Next, StopAcross, Unbind])],
     &[AllowBlows, When(Playing, &[Step]), SaveOther, Crouch],
-    &[When(Lands, &[Part(6), Land, Show(0x2C)]), Step],
-    &[When(Lands, &[Part(6), Land, Slow(-0x4000), Show(0x35)]), Step],
+    &[When(Lands, &[Part(6), LandQuietly, Show(0x2C)]), Step],
+    &[When(Lands, &[Part(6), LandQuietly, Slow(-0x4000), Show(0x35)]), Step],
 ];
 const BOUNCE_BACK: &[Do] = &[Speed([-0x8000, 8 << 16, 0, -0x8000]), ShowBy(9)];
 /// What she counts in some of her moves.
 const COUNT: usize = 0;
-fn start_drill(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+/// What only *Juni* and *Juli* say.
+fn only_them<const VOICE: u8>(
+    player: &mut Player,
+    scene: &mut Scene<'_>,
+) -> Result<bool, DataError> {
+    match player.character.index {
+        30 | 31 => player.follow_one(scene, Voice(VOICE)),
+        _ => Ok(false),
+    }
+}
+fn start_drill(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[COUNT] = player.is_in_air.into();
-    Ok(false)
+    only_them::<0x13>(player, scene)
 }
 fn started_in_air(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[COUNT] != 0
@@ -138,7 +148,7 @@ pub(super) const COMBINATION: Script = &[
     &[Step, When(NoMark, &[]), Next, Raise(0x28)],
     &[
         Move,
-        When(Is(comes_down), &[Part(0xC), Land, Gain(3), Show(0x1A)]),
+        When(Is(comes_down), &[Part(0xC), LandQuietly, Gain(3), Show(0x1A)]),
         When(Is(is_too_soon), &[Step]),
         When(Is(is_near_floor), &[Step]),
         When(Is(has_not_kicked), &[Step]),
@@ -230,7 +240,7 @@ fn throw_from_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, 
     if player.character.index == CAMMY {
         player.follow_one(scene, Throw(0x60))
     } else {
-        player.follow(scene, &[Spark, Throw(0x59)])
+        player.follow(scene, &[Light(0x5B), Throw(0x59)])
     }
 }
 fn hurt_with_legs(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -260,7 +270,7 @@ const THROW_WITH_LEGS: Script = &[
         Speed([4 << 16, 0x4_8000, -0x800, -0x3800]),
         Gain(5),
     ],
-    &[When(Is(has_come_down), &[MORE, Land, Hurry, Step]), Move, Also(NoMark, &[Step])],
+    &[When(Is(has_come_down), &[MORE, LandQuietly, Hurry, Step]), Move, Also(NoMark, &[Step])],
     &[MORE, Wait(0x10), Call(hurt_with_legs)],
     &[When(
         HasWaited,
@@ -293,7 +303,7 @@ fn slow_slide(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     player.follow_one(scene, Slow(slow))
 }
 const KICK_DOWN: Script =
-    &[&[Move, When(Is(is_down), &[MORE, Land, Show(0x1C)]), Step], RECOVER_LOW];
+    &[&[Move, When(Is(is_down), &[MORE, LandQuietly, Show(0x1C)]), Step], RECOVER_LOW];
 fn kick_down(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     follow_times(player, scene, KICK_DOWN)
 }
@@ -331,7 +341,7 @@ pub(super) const SUPER_DRILL: Script = &[
         Move,
         Step,
     ],
-    &[Also(NoMark, &[Step]), Move, When(Is(is_down), &[Next, Land, ShowBy(0x4A)])],
+    &[Also(NoMark, &[Step]), Move, When(Is(is_down), &[Next, LandQuietly, ShowBy(0x4A)])],
     &[When(Over, &[Stand]), Step],
 ];
 const BOUNCE_10: &[Do] = &[Part(0x10), All(BOUNCE)];
@@ -347,7 +357,7 @@ fn hits_with_mark(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 
 pub(super) const ANSWER: Script = &[
-    &[When(Over, &[Next, NotLow, Show(1)]), Also(Marked, &[ClearMark]), Step],
+    &[When(Over, &[Next, NotLow, Show(1)]), Also(Marked, &[ClearMark, Shine]), Step],
     &[When(Over, &[Stand]), Step],
 ];
 
@@ -413,11 +423,11 @@ pub(super) const DIVE: Script = &[
         When(Is(was_guarded), &[Also(Is(is_down), &[LowerTo(0)]), Part(6), All(BOUNCE_BACK)]),
         When(Flies, &[Step]),
         Part(8),
-        Land,
+        LandQuietly,
         Unbind,
         Show(0x2C),
     ],
-    &[Move, When(Is(is_down), &[Part(8), Land, Unbind, Show(0x2C)]), Step],
+    &[Move, When(Is(is_down), &[Part(8), LandQuietly, Unbind, Show(0x2C)]), Step],
     CROUCH,
 ];
 

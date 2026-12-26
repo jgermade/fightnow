@@ -7,6 +7,7 @@ pub mod fight;
 pub mod game;
 pub mod picture;
 pub mod scene;
+mod sound;
 pub mod sprite;
 pub mod stage;
 

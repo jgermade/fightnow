@@ -100,6 +100,10 @@ impl Worn {
         self.0.map(|piece| piece.loose)
     }
 
+    pub(super) fn has_claw(&self) -> bool {
+        self.0[0].loose.is_none()
+    }
+
     /// Goes on for a step.
     pub(super) fn step(
         &mut self,

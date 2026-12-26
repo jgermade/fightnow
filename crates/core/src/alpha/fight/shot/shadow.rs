@@ -15,16 +15,16 @@ use crate::{
 
 /// How a player was in a step.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Seen {
-    frame: u32,
-    looks_right: bool,
-    x: i16,
-    y: i16,
+pub(in crate::alpha::fight) struct Seen {
+    pub(in crate::alpha::fight) frame: u32,
+    pub(in crate::alpha::fight) looks_right: bool,
+    pub(in crate::alpha::fight) x: i16,
+    pub(in crate::alpha::fight) y: i16,
 }
 
 /// How they were in the last steps (`0xB220`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Trail {
+pub(in crate::alpha::fight) struct Trail {
     all: [Seen; Trail::LONG],
     /// The last one.
     at: u8,
@@ -47,6 +47,15 @@ impl Trail {
             x: player.column(),
             y: player.row(),
         };
+    }
+
+    /// The one after that, or the last one but one if it is none.
+    pub(in crate::alpha::fight) fn next(&self, at: Option<u8>) -> u8 {
+        at.map_or(self.at, Self::after)
+    }
+
+    pub(in crate::alpha::fight) fn get(&self, at: u8) -> Seen {
+        self.all[usize::from(at)]
     }
 
     fn after(at: u8) -> u8 {

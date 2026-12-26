@@ -28,7 +28,7 @@ const PROVOKE: Script =
 /// After guarding, which is another one with style V.
 const ANSWER: Script = &[
     &[
-        When(Playing, &[Also(Marked, &[ClearMark]), Step]),
+        When(Playing, &[Also(Marked, &[ClearMark, Shine]), Step]),
         Next,
         When(IsStyle(Style::V), &[Show(0xD)]),
         Show(0xC),
@@ -74,7 +74,7 @@ const SUMO_DROP: Script = &[
     JUMPS,
     &[Move, When(GoesBack, &[Next, Speed([0, -4 << 16, 0, -0x4C00]), Step]), All(TO_MARK)],
     FALLS,
-    &[Move, Also(Is(is_down), &[Next, Land, Unbind]), All(TO_MARK)],
+    &[Move, Also(Is(is_down), &[Next, LandQuietly, Unbind]), All(TO_MARK)],
     CROUCH,
 ];
 const JUMPS: Part = &[Also(NoMark, &[Next, Fly]), Step];
@@ -192,7 +192,7 @@ fn sit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.y = (FLOOR + ROWS) | player.y & 0xFFFF;
     Ok(false)
 }
-const COMES_BACK: Part = &[Put(Place::Nothing), Move, When(IsUp, &[Step]), Land, Stand];
+const COMES_BACK: Part = &[Put(Place::Nothing), Move, When(IsUp, &[Step]), LandQuietly, Stand];
 /// Under the floor, while he comes down on the other one.
 fn is_high(player: &mut Player, _: &mut Scene<'_>) -> bool {
     const UNDER: i16 = -8;
@@ -283,7 +283,7 @@ const SUPER_DROP: Script = &[
     &[All(START), WholeRow, Call(forget_hit), NotInAir, ShowBy(0x19)],
     FREEZE,
     &[Also(NoMark, &[Next, All(GO), LaunchPairsBy(0x5_E8F2), Safe([5, 0xA, 0x11])]), Step],
-    &[When(Stays, &[Step]), Next, Land, Speed([0; 4]), Dash(0x18), Show(0x1C)],
+    &[When(Stays, &[Step]), Next, LandQuietly, Speed([0; 4]), Dash(0x18), Show(0x1C)],
     &[When(Playing, &[Step]), Next, ShowBy(0x2F)],
     &[
         When(Playing, &[Step]),
@@ -294,7 +294,7 @@ const SUPER_DROP: Script = &[
     JUMPS,
     &[Move, When(GoesBack, &[Next, Speed([0, -4 << 16, 0, -0x4000]), Step]), All(TO_MARK)],
     FALLS,
-    &[Move, Also(Is(is_down), &[Next, Land]), All(TO_MARK)],
+    &[Move, Also(Is(is_down), &[Next, LandQuietly]), All(TO_MARK)],
     CROUCH,
     &[When(HasWaited, &[Stand])],
 ];
@@ -318,7 +318,12 @@ const SUPER_HOLD: Script = &[
         Fly,
         Call(hop),
     ],
-    &[Move, When(Is(is_down), &[Next, Land, Step]), Also(NoStride, &[Step]), Call(dash_by_mark)],
+    &[
+        Move,
+        When(Is(is_down), &[Next, LandQuietly, Step]),
+        Also(NoStride, &[Step]),
+        Call(dash_by_mark),
+    ],
     &[
         When(
             Is(has_low_mark),

@@ -10,7 +10,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Character, Frame, List, Motion, Style, Way, word},
+    alpha::{
+        character::{Character, Frame, List, Motion, Style, Way, word},
+        sound::common,
+    },
     rom::Memory,
 };
 
@@ -170,6 +173,7 @@ const V: &[Style] = &[Style::V];
 const X: &[Style] = &[Style::X];
 
 const RYU: &[u8] = &[0, 18, 20, 23];
+const AKUMA: u8 = 2;
 const RYU_AND_AKUMA: &[u8] = &[0, 2, 18, 20, 23];
 
 const fn button(name: &str) -> Blow {
@@ -981,6 +985,9 @@ impl Player {
                 self.is_in_air = true;
                 if self.fly_forward() {
                     self.touch_floor(6);
+                    if self.character.index != AKUMA {
+                        self.say_on_floor(common::LAND);
+                    }
                     self.is_attacking = false;
                     return self.show_from(program, List::Fourth, 0x20);
                 }
@@ -1000,6 +1007,7 @@ impl Player {
             (Leap::Flip, 6) => {
                 if self.fly_forward() && self.motion.y < 0 {
                     self.come_down(8);
+                    self.say_on_floor(common::LAND);
                     if blow.strength == 2 {
                         self.looks_right = !self.looks_right;
                     }
@@ -1016,6 +1024,7 @@ impl Player {
             (Leap::Knee, 6) => {
                 if self.fall_forward() {
                     self.come_down(8);
+                    self.say_on_floor(common::LAND);
                     self.animation.steps = 1;
                     self.x &= !0xFFFF;
                 }
@@ -1080,6 +1089,7 @@ impl Player {
             (Leap::VegaKick, 4) => {
                 if self.fly_forward() {
                     self.come_down(6);
+                    self.say_on_floor(common::LAND);
                     self.animation.steps = 1;
                 }
                 if has_mark {
@@ -1105,6 +1115,7 @@ impl Player {
                     return Ok(());
                 }
                 self.come_down(0xC);
+                self.say_on_floor(common::LAND);
                 self.animation.steps = 1;
             }
             (Leap::Unmarked, 4) => {}
@@ -1237,6 +1248,7 @@ impl Player {
                     if self.row() <= (FLOOR >> 16) as i16 {
                         const WAIT: u16 = 8;
                         self.touch_floor(4);
+                        self.say_on_floor(common::LAND);
                         self.is_attacking = false;
                         self.harm.timer = WAIT;
                         return self.show(program, 0x10);

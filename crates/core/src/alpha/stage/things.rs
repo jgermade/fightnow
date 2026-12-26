@@ -99,17 +99,17 @@ impl Animation {
     }
 
     /// The first picture of one of a list.
-    fn of(program: &Memory, list: u32, index: u8) -> Result<Self, DataError> {
+    pub(in crate::alpha) fn of(program: &Memory, list: u32, index: u8) -> Result<Self, DataError> {
         let offset = word(program, list + 2 * u32::from(index))?;
         Self::at(program, list + u32::from(offset))
     }
 
-    fn is_over(&self) -> bool {
+    pub(in crate::alpha) fn is_over(&self) -> bool {
         self.flags & Self::JUMPS != 0
     }
 
     /// Goes on for a step (`0x1B6B6`). It says whether there is another picture.
-    fn step(&mut self, program: &Memory) -> Result<bool, DataError> {
+    pub(in crate::alpha) fn step(&mut self, program: &Memory) -> Result<bool, DataError> {
         self.left = self.left.wrapping_sub(1);
         if self.left != 0 {
             return Ok(false);
@@ -129,7 +129,7 @@ impl Animation {
     }
 
     /// What it shows: a [sprite](crate::alpha::sprite::Sprite), some tiles or a list of palettes.
-    fn content(&self, program: &Memory) -> Result<u32, DataError> {
+    pub(in crate::alpha) fn content(&self, program: &Memory) -> Result<u32, DataError> {
         long(program, self.frame + 4)
     }
 }

@@ -5,10 +5,17 @@ use crate::{
     DataError,
     alpha::{
         character::{Motion, Style, Way},
-        fight::{Action, FLOOR, Player, Random, View, knife::Hand},
+        fight::{
+            Action, FLOOR, Player, Random, View,
+            effects::{self, Middle},
+            hits::Strike,
+            knife::Hand,
+        },
+        sound::{Said, common},
     },
     rom::Memory,
 };
+use alloc::vec::Vec;
 
 /// The usual ones, of *Ryu* and others.
 pub(crate) const WAVE: u8 = 0;
@@ -803,6 +810,23 @@ impl Shot {
     }
 
     /// The fruit of *Blanka* (`0x7AE70`).
+    fn light_up(
+        &self,
+        program: &Memory,
+        players: &mut [Player; 2],
+        number: u32,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        let strike = Strike::read(program, self.list(program, 8)? + Strike::BYTES * number)?;
+        let from =
+            Middle { at: [self.column(), (self.y >> 16) as i16], looks_right: self.looks_right };
+        let [first, second] = players;
+        let (by, to) = if self.owner == 0 { (first, second) } else { (second, first) };
+        let light = effects::light_from(&strike, by, to, from, random);
+        by.made.push(light);
+        Ok(())
+    }
+
     pub(super) fn go_as_fruit(
         &mut self,
         program: &Memory,
@@ -845,7 +869,7 @@ impl Shot {
                         self.is_ready = false;
                         self.boxes = LYING;
                         self.wait = LIES;
-                        random.skip(2);
+                        self.light_up(program, players, 5, random)?;
                     } else {
                         self.end_fruit();
                     }
@@ -861,7 +885,7 @@ impl Shot {
                     self.looks_right = self.column().wrapping_sub(by.column()) >= 0;
                     self.goes = AGAIN;
                     self.launch_fruit(program, by, 0)?;
-                    random.skip(2);
+                    self.light_up(program, players, 4, random)?;
                 }
                 self.wait = self.wait.wrapping_sub(1);
                 if self.wait == 0 {
@@ -884,7 +908,7 @@ impl Shot {
                         true => 2,
                     };
                     self.launch_fruit(program, by, how)?;
-                    random.skip(2);
+                    self.light_up(program, players, 4, random)?;
                 }
                 self.x = self.x.wrapping_add(self.motion.x);
                 self.motion.x = self.motion.x.wrapping_add(self.motion.more_x);
@@ -1242,6 +1266,7 @@ impl Shot {
         program: &Memory,
         view: &View,
         random: &mut Random,
+        said: &mut Vec<Said>,
         is_frozen: bool,
     ) -> Result<bool, DataError> {
         // The parts: it falls, it is on the floor, and it explodes.
@@ -1276,6 +1301,11 @@ impl Shot {
                     }
                     self.go_and_fall();
                     self.part += 1;
+                    said.push(Said {
+                        sound: common::EXPLODES,
+                        x: (self.x >> 16) as i16,
+                        side: self.owner,
+                    });
                     // Two of the pieces that are seen take one each.
                     random.skip(2);
                     self.show(program, 0xC + self.number / 2)?;

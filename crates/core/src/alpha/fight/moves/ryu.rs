@@ -30,7 +30,7 @@ const RISING_PUNCH: Script = &[
     RECOVER,
     &[
         When(Over, &[Part(2), Speed([8 << 16, 9 << 16, -0x8000, FALLS]), Show(0x17)]),
-        Also(Marked, &[ClearMark]),
+        Also(Marked, &[ClearMark, Shine]),
         Step,
     ],
 ];
@@ -57,7 +57,7 @@ const TURNING_KICK: Script = &[
 ];
 const LAND_FROM_KICK: Part = &[Part(8), Land, StopAttack, ShowUsual(0x11)];
 const TURNING_KICK_IN_AIR: Script = &[
-    &[Next, Bind, Gain(6), SpinInAir(0x3_5068), Times(2), Show(0xD)],
+    &[Next, Bind, Gain(6), SpinInAir(0x3_5068), Voice(9), Times(2), Show(0xD)],
     &[
         GoAcross,
         When(TouchesStraight, LAND_FROM_KICK),
@@ -116,7 +116,7 @@ const PROVOKE: Script = &[
 
 /// After guarding.
 const ANSWER: Script =
-    &[&[When(Over, &[Next, Show(0x18)]), Also(Marked, &[ClearMark]), Step], FINISH];
+    &[&[When(Over, &[Next, Show(0x18)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// A wave that is not there.
 const FAKE: Script = &[&[Next, StopAttack, Bind, Weaken(2), Show(0x26)], FINISH];

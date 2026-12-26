@@ -3,6 +3,7 @@
 use super::{
     super::{
         Action, Player,
+        effects::LOW_DUST,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -13,7 +14,7 @@ use super::{
     },
     FINISH,
 };
-use crate::DataError;
+use crate::{DataError, alpha::character::word, rom::Memory};
 
 // What she remembers: that this follows another move, and what she does after it.
 const FOLLOWS: usize = 0;
@@ -52,7 +53,7 @@ fn slide(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
         }
     }
     if player.motion.x != 0 && scene.asked.view.pictures & 7 == 0 {
-        scene.random.skip(2);
+        player.raise_dust(scene.program, LOW_DUST, 0, scene.random)?;
     }
     Ok(false)
 }
@@ -209,10 +210,10 @@ const WAITS_FOR_BLOW: Script = &[
     &[Part(4), Bind, Call(gain), Call(remember::<false>), Show(0xF)],
     &[Part(4), Bind, Call(gain), Call(remember::<true>), Show(0x10)],
     &[Call(slide_after), When(Playing, &[Step]), Stand],
-    &[Next, Call(stop_both), Spark, Call(show_answer)],
+    &[Next, Call(stop_both), Light(0x68), Call(show_answer)],
     &[
         Also(Marked, &[Unbind]),
-        Also(HasStride, &[ClearStride, ROLL]),
+        Also(HasStride, &[ClearStride, Call(say_something)]),
         When(Playing, &[Step]),
         Stand,
     ],
@@ -238,8 +239,15 @@ fn show_answer(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
 /// It takes a number at random: one of four words, or something that only the computer uses.
 const ROLL: Do = Call(roll);
 fn roll(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    // How strong, for the computer.
     scene.random.skip(1);
     Ok(false)
+}
+fn say_something(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    // One of four things that she says.
+    const VOICES: u32 = Memory::encrypted(0x6_AB5A);
+    let voice = word(scene.program, VOICES + u32::from(scene.random.roll() & 6))?;
+    player.follow_one(scene, Voice(voice as u8))
 }
 
 const PROVOKE: Script = &[
@@ -250,7 +258,7 @@ const PROVOKE: Script = &[
 
 /// After guarding.
 const ANSWER: Script = &[
-    &[When(NoMark, &[Step]), Next, ClearMark, Dust, STRIDES],
+    &[When(NoMark, &[Step]), Next, ClearMark, Shine, Dust(LOW_DUST, 0), STRIDES],
     &[When(Playing, &[Step, STRIDES]), Next, Call(show_after_guard), STRIDES],
     &[When(Playing, &[Step, STRIDES]), Stand],
 ];
@@ -337,7 +345,7 @@ const SUPER_KICK: Script = &[
     FREEZES,
     &[Also(NoMark, &[Next, All(GO), Safe([4, 8, 0xC]), Fly, LaunchPairsBy(0x6_ADDC)]), Step],
     &[Move, When(Rises, &[Step]), Next, StopAcross],
-    &[When(Stays, &[Step]), Next, Land, Unbind, ShowBy(0x39)],
+    &[When(Stays, &[Step]), Next, LandQuietly, Unbind, ShowBy(0x39)],
     &[When(Over, &[Stand]), Step],
 ];
 

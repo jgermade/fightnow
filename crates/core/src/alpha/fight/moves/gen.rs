@@ -3,6 +3,7 @@
 use super::{
     super::{
         Action, Edge, FLOOR, Player, View,
+        effects::DUST,
         hits::LARGEST_COMBO,
         hold::{Link, Reach},
         player::{Curse, animations},
@@ -103,7 +104,7 @@ fn kick_more(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
     player.doing.times = 0;
     player.has_hit = false;
     let [more_x, more_y] = [player.motion.more_x, player.motion.more_y];
-    player.follow_one(scene, KICK_UP)?;
+    player.follow(scene, &[Voice(0xB), KICK_UP])?;
     [player.motion.more_x, player.motion.more_y] = [more_x, more_y];
     if player.doing.more[HITS] == player.doing.more[MOST] {
         player.follow(scene, &[Next, Slow(-0x2000), Pull(-0x5000)])?;
@@ -129,8 +130,8 @@ fn go_ahead(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.x = player.ahead(0x5_8000);
     Ok(false)
 }
-fn leave_dust(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    scene.random.skip(2);
+fn leave_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.raise_dust(scene.program, DUST, 0, scene.random)?;
     Ok(false)
 }
 
@@ -266,6 +267,7 @@ const SUPER_TOUCH: Script = &[
 ];
 fn curse(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if core::mem::take(&mut player.has_hit) && !player.was_guarded && !scene.other.is_beaten() {
+        player.follow_one(scene, Voice(0xF))?;
         scene.other.curse = Some(Curse::new(scene.other.curse, [3, 5, 7][level(player)]));
     }
     Ok(false)
@@ -372,7 +374,7 @@ fn hurt_by_mark<const FIRST: u8>(
 /// It counts as one more hit.
 fn let_go<const BLOW: u8>(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     scene.other.harm.has_fallen = true;
-    player.follow(scene, &[Spark, ThrowWith(BLOW)])?;
+    player.follow(scene, &[Light(0xC5), ThrowWith(BLOW)])?;
     scene.other.combo = (scene.other.combo + 1).min(LARGEST_COMBO);
     Ok(false)
 }

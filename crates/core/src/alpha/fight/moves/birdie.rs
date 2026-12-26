@@ -48,7 +48,7 @@ const RUN: Script = &[
 ];
 const KEPT_RUN: Script = &[
     &[Next, Bind, Gain(2), Call(aim_kept), SpeedAcross([8 << 16, -0xC000]), ShowBy(0xB)],
-    &[Also(Marked, &[Next, Call(forget_steps), Dust]), Step],
+    &[Also(Marked, &[Next, Call(forget_steps), Smoke(-0x20)]), Step],
     &[Call(raise_dust), GoAcross, When(Is(has_arrived), &[Next, Wait(8), ShowBy(0x11)]), Step],
     SLOW_DOWN,
     LAST_STEPS,
@@ -78,7 +78,7 @@ fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     if *more % EACH != 0 {
         return Ok(false);
     }
-    player.follow_one(scene, Dust)
+    player.follow_one(scene, Smoke(-0x20))
 }
 /// He goes on as fast as he can.
 fn keep_speed(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -223,7 +223,7 @@ const SUPER_RUN: Script = &[
         When(Playing, &[Step]),
         Stand,
     ],
-    &[Also(Over, &[Call(forget_hit), All(RUN_FAR), Dust]), Step],
+    &[Also(Over, &[Call(forget_hit), All(RUN_FAR), Smoke(-0x20)]), Step],
     &[GoAcross, When(Is(reaches_last), &[Next, Show(0x3F)]), Step],
     FINISH,
 ];
@@ -236,7 +236,7 @@ const START_TO_RUN: Part = &[
             SpeedAcross([9 << 16, -0x4000]),
             Call(aim_at_first),
             Call(forget_steps),
-            Dust,
+            Smoke(-0x20),
         ],
     ),
     Step,
@@ -327,7 +327,7 @@ fn choose_taunt(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
     }
     player.follow_one(scene, Show(show))
 }
-const AFTER_GUARD: Script = &[&[Next, Dust], FINISH];
+const AFTER_GUARD: Script = &[&[Next, Shine, Smoke(-0x20)], FINISH];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

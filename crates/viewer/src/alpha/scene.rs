@@ -4,12 +4,14 @@ use super::steps;
 use fightnow_core::{
     alpha::{
         AlphaSet,
-        fight::Random,
+        fight::{Fight, Random},
         scene,
         stage::{Mode, Stage},
     },
     video::Object,
 };
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 /// What `tools/mame/alpha_steps.lua` writes for each step with `FN_WHOLE`: the picture, the memory from `0xFF8000`, the list of
 /// objects and their colors.
@@ -41,6 +43,66 @@ impl Dump<'_> {
     }
 }
 
+/// The sounds that are not the same, by what the players were doing.
+#[derive(Default)]
+struct Sounds {
+    same: usize,
+    others: BTreeMap<String, usize>,
+}
+
+impl Sounds {
+    /// Where the game leaves what it asks for, 16 bytes each time, and the place for the next one.
+    const QUEUE: usize = PICTURE + 0x5E80;
+    const NEXT: usize = 0x6E80;
+    /// From the left to the right.
+    const PAN: usize = 6;
+
+    fn compare(&mut self, before: &Dump, after: &Dump, fight: &Fight) {
+        let [mut place, end] = [before, after].map(|one| one.low(Self::NEXT) as usize);
+        let mut ours: Vec<_> = fight.sounds.iter().map(|one| one.bytes()).collect();
+        let doing = |side: usize| {
+            let at = PICTURE + 0x400 * (side + 1);
+            format!(
+                "{} #{:x} {:02x?} from {:02x?}",
+                after.0[at + 0x102],
+                after.0[at + 0xAA],
+                &after.0[at + 4..at + 8],
+                &before.0[at + 4..at + 8]
+            )
+        };
+        // They may move a bit more in the same step after it has sounded.
+        let is_same = |ours: &[u8], theirs: &[u8]| {
+            let [a, b] = [ours, theirs].map(|one| (one[Self::PAN], [&one[..6], &one[7..]]));
+            a.0.abs_diff(b.0) <= 1 && a.1 == b.1
+        };
+        while place != end {
+            let theirs = &after.0[Self::QUEUE + place..][..12];
+            place = (place + 0x10) & 0xFF0;
+            if let Some(at) = ours.iter().position(|one| is_same(one, theirs)) {
+                ours.remove(at);
+                self.same += 1;
+                continue;
+            }
+            self.add("missing", theirs, doing);
+        }
+        for one in ours {
+            self.add("extra", &one, doing);
+        }
+    }
+
+    fn add(&mut self, what: &str, order: &[u8], doing: impl Fn(usize) -> String) {
+        let sound = u16::from_be_bytes([order[2], order[3]]);
+        let key = format!("{what} {sound:x} {order:02x?}: {} | {}", doing(0), doing(1));
+        *self.others.entry(key).or_default() += 1;
+    }
+
+    fn report(&self) -> String {
+        let others: Vec<_> =
+            self.others.iter().map(|(what, times)| format!("\n  {times} {what}")).collect();
+        format!(", {} sounds, and {} others:{}", self.same, others.len(), others.concat())
+    }
+}
+
 /// Follows the fight of a dump.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     /// From where the players can move.
@@ -60,6 +122,12 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let number = (first.low(0x100) / 2) as u8;
     let mut stage: Option<Stage> = None;
     let mut found = 0;
+    let mut lost = 0;
+    let mut places = BTreeMap::new();
+    let mut report = String::new();
+    /// How many effects that are not in their places are told.
+    const MOST_LOST: usize = 4;
+    let mut sounds = Sounds::default();
     let result = steps::follow(set, &parts, &mut |index, fight| {
         let seen = &records[index];
         if stage.is_none() {
@@ -73,6 +141,20 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         stage.things = Default::default();
         [stage.layers[1].x, stage.layers[1].y] = [seen.low(0x290), seen.low(0x294)];
         stage.shaken = seen.low(0x14E);
+        let before = &records[index - 1];
+        sounds.compare(before, seen, fight);
+        // The places of what is only seen for a while: which ones are taken only in the game.
+        for (place, taken) in fight.effects.taken().into_iter().enumerate() {
+            const PLACES: usize = 0x3000;
+            const SIZE: usize = 0x80;
+            let at = PLACES + SIZE * place;
+            let theirs = seen.low(at) != 0;
+            let is_new = before.low(at) == 0 || before.low(at + 2) != seen.low(at + 2);
+            if theirs != taken && (is_new || !theirs) {
+                let who = [seen.low(0x4AA), seen.low(0x8AA)];
+                *places.entry((theirs, seen.low(at + 2) as u16, who)).or_insert(0) += 1;
+            }
+        }
         let theirs = seen.objects();
         if theirs.is_empty() {
             // The game does not draw every step.
@@ -82,6 +164,25 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         for piece in scene::pieces(program, fight, stage).map_err(error)? {
             let own = piece.compose(program, stage).map_err(error)?;
             if own.is_empty() {
+                continue;
+            }
+            // What is only seen for a while may be in another place, because the game shares the places between more
+            // kinds of things and its random numbers.
+            const EFFECTS: core::ops::Range<u32> = 0x2E_50A0..0x2F_0000;
+            let is_effect = EFFECTS.contains(&piece.sprite);
+            if is_effect && !theirs[from..].windows(own.len()).any(|some| some == own) {
+                lost += 1;
+                if lost <= MOST_LOST {
+                    let near = theirs.iter().filter(|one| one.code == own[0].code);
+                    writeln!(
+                        report,
+                        "picture {}: {piece:x?}\n    it starts with {:x?}, and there is {:x?}",
+                        seen.word(2),
+                        own[0],
+                        near.collect::<Vec<_>>()
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
                 continue;
             }
             let Some(at) = theirs[from..].windows(own.len()).position(|some| some == own) else {
@@ -97,5 +198,11 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         }
         Ok(())
     })?;
-    Ok(format!("{result}, and {found} things in their places"))
+    Ok(format!(
+        "{result}, and {found} things in their places and {lost} effects that are not{}\n{report}",
+        sounds.report()
+    ) + &places
+        .iter()
+        .map(|(what, count)| format!("place {what:x?} {count}\n"))
+        .collect::<String>())
 }

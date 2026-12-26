@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        FLOOR, Player,
+        FLOOR, Player, effects,
         script::{
             Do::{self, *},
             If::*,
@@ -22,7 +22,7 @@ const JUMP_FORWARD: Script = &[
     &[Next, Weaken(3), Bind, NotLow, StopAttack, Show(2)],
     &[Step, When(NoMark, &[]), Next, Fly, Speed([7 << 16, 4 << 16, -0x1000, -0x7000])],
     &[Move, When(Rises, &[Step]), Next, Show(3)],
-    &[When(Stays, &[]), Next, Land, Hurry, Step],
+    &[When(Stays, &[]), Next, LandQuietly, Hurry, Step],
     RECOVER_LOW,
 ];
 const JUMP_BACK: Script = &[
@@ -83,7 +83,7 @@ fn bounce(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     Ok(false)
 }
 const FALLS_ROLLING: Part =
-    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, Land, ShowByLevel(7)];
+    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, LandQuietly, ShowByLevel(7)];
 
 /// He rolls forward.
 const ROLL: Script = &[
@@ -111,7 +111,7 @@ const ROLL: Script = &[
     FALLS_ROLLING,
     CROUCH,
 ];
-const ROLL_ENDS: &[Do] = &[Part(8), Land, ShowByLevel(7)];
+const ROLL_ENDS: &[Do] = &[Part(8), LandQuietly, ShowByLevel(7)];
 fn count_steps(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = [0x19, 0x19, 0x3C][usize::from(player.last_strength / 2).min(2)];
     Ok(false)
@@ -140,7 +140,7 @@ const ROLL_BACK: Script = &[
     &[When(Playing, &[Step]), When(TimeIsOut, &[Stand]), Step],
 ];
 const COMES_DOWN: Part =
-    &[Step, When(Lands, &[Part(0xC), Land, Hurry, Call(wait_on_floor), ShowByLevel(0x16)])];
+    &[Step, When(Lands, &[Part(0xC), LandQuietly, Hurry, Call(wait_on_floor), ShowByLevel(0x16)])];
 fn whole_column(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x &= !0xFFFF;
     Ok(false)
@@ -174,7 +174,7 @@ const ROLL_FALLS: Part = &[
     Also(Is(goes_forward), &[StopAcross]),
     When(IsUp, &[Step]),
     Next,
-    Land,
+    LandQuietly,
     ShowBy(0x21),
 ];
 fn launch_up(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -189,7 +189,7 @@ fn goes_forward(player: &mut Player, _: &mut Scene<'_>) -> bool {
 /// After guarding he rolls up too, with style A.
 const ANSWER: Script = &[
     &[
-        When(Playing, &[Also(Marked, &[ClearMark]), Step]),
+        When(Playing, &[Also(Marked, &[ClearMark, Shine]), Step]),
         Next,
         Bind,
         Fly,
@@ -203,7 +203,7 @@ const ANSWER: Script = &[
     CROUCH,
 ];
 const ANSWER_V: Script =
-    &[&[When(Playing, &[Also(Marked, &[ClearMark]), Step]), Next, Show(0x3D)], FINISH];
+    &[&[When(Playing, &[Also(Marked, &[ClearMark, Shine]), Step]), Next, Show(0x3D)], FINISH];
 
 const PROVOKE: Script = &[
     &[Next, Bind, Taunt, StopAttack, NotLow, Wait(2), Show(0x32)],
@@ -228,7 +228,7 @@ const SUPER_ROLL: Script = &[
         Call(roll),
         Step,
     ],
-    &[When(Stays, &[Step]), Next, Land, Wait(0), ShowByLevel(7)],
+    &[When(Stays, &[Step]), Next, LandQuietly, Wait(0), ShowByLevel(7)],
     &[When(Playing, &[Step]), When(TimeIsOut, &[Crouch]), Step],
 ];
 const SUPER_ENDS: &[Do] = &[Part(0x10), Wait(0xE), ShowByLevel(7)];
@@ -252,7 +252,7 @@ fn charge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
         if player.hold.count != 0 {
             if player.hold.count & 0xF == 0 {
                 // Dust around him.
-                player.effects += 1;
+                player.made.push(effects::other(player));
             }
             return Ok(true);
         }
@@ -311,7 +311,7 @@ const SUPER_FRUIT: Script = &[
 ];
 const FREEZE: Part = &[All(START), Wait(0x3C), Freeze, Step];
 const FALLS_AFTER_FRUIT: Part =
-    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, Land, Show(0x30)];
+    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, LandQuietly, Show(0x30)];
 const FRUIT_ENDS: &[Do] = &[Part(0x10), All(BOUNCE), Show(0x2F)];
 fn is_low(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.row() <= (FLOOR >> 16) as i16 + 0x80

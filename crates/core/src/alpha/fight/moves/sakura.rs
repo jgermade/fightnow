@@ -33,7 +33,7 @@ const THROW: Script = &[
         Threaten,
         ShowBy(0x12),
     ],
-    &[Step, When(NoMark, &[]), Next, Wait(5), Cast(&BALL)],
+    &[Step, When(NoMark, &[]), Next, Wait(5), Voice(0x18), Cast(&BALL)],
     &[
         When(Over, &[Stand]),
         When(IsWaiting, &[Also(HasWaited, &[Unbind, AllowBlows]), Step]),
@@ -76,13 +76,13 @@ fn end_growing(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError
 
 /// After guarding.
 const ANSWER: Script = &[
-    &[When(Over, &[Next, Show(0x1A)]), Also(Marked, &[ClearMark]), Step],
+    &[When(Over, &[Next, Show(0x1A)]), Also(Marked, &[ClearMark, Shine]), Step],
     &[Step, When(NoMark, &[]), Next, Fly, Speed([0x1_8000, 0x7_8000, 0, FALLS])],
     &[FALL, When(TouchesStraight, &[Next, Land, Show(0xD)]), ACROSS, Step],
     END,
 ];
 const OTHER_ANSWER: Script =
-    &[&[When(Over, &[Next, Show(0x1B)]), Also(Marked, &[ClearMark]), Step], FINISH];
+    &[&[When(Over, &[Next, Show(0x1B)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// She runs and goes up with a punch.
 const RISING_PUNCH: Script = &[
@@ -150,8 +150,8 @@ const FALLING_KICKS: Script = &[
     ],
 ];
 const LANDS_FROM_KICKS: &[Do] = &[
-    Land,
-    When(Is(has_kicked), &[Part(6), Show(0x27)]),
+    When(Is(has_kicked), &[Land, Part(6), Show(0x27)]),
+    LandQuietly,
     Part(0xC),
     Turn,
     SpeedAcross([-2 << 16, 0x2000]),

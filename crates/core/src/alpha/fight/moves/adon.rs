@@ -42,7 +42,7 @@ const TURNING_KICK: Script = &[
     &[Also(TouchesStraight, &[Next, Land, Unbind]), When(Marked, &[]), Step],
     RECOVER,
     // After one of his super combos.
-    &[Also(HighMark, &[Part(2), Speed([0xA_0000, 8 << 16, -0x8000, -0x6000])]), Step],
+    &[Also(HighMark, &[Shine, Part(2), Speed([0xA_0000, 8 << 16, -0x8000, -0x6000])]), Step],
 ];
 
 /// How far the edges of the view are.
@@ -170,7 +170,7 @@ fn end_with_button(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, D
 }
 
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x1B)], END];
-const AFTER_GUARD: Script = &[&[When(NoMark, &[Step]), Next, ClearMark, Step], END];
+const AFTER_GUARD: Script = &[&[When(NoMark, &[Step]), Next, ClearMark, Shine, Step], END];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

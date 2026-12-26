@@ -69,7 +69,7 @@ const HEAD: Script = &[
     CROUCH,
     &[When(Playing, &[Step]), Part(2), Speed([0xA_8000, 0xC << 16, 0, -0x1_2000]), Show(6)],
 ];
-const ANSWER: Script = &[&[Next, When(Over, &[Stand]), Step], &[When(Over, &[Stand]), Step]];
+const ANSWER: Script = &[&[Next, Shine, When(Over, &[Stand]), Step], &[When(Over, &[Stand]), Step]];
 
 /// He turns, and hits more strongly the longer the buttons were kept.
 const TURN: Script = &[
@@ -84,11 +84,11 @@ const TURN: Script = &[
     ],
     FINISH,
 ];
-fn start_to_turn(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn start_to_turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const DAMAGE: [u8; 10] = [0xF, 0x12, 0x15, 0x1B, 0x22, 0x2A, 0x34, 0x40, 0x4E, 0x60];
     player.has_hit = false;
     player.doing.damage = DAMAGE[usize::from(player.last_strength / 2).min(DAMAGE.len() - 1)];
-    Ok(false)
+    player.follow_one(scene, Voice(7 + player.last_strength / 2))
 }
 /// Who has been hit stays with the same frame for longer (`0x2FCF8`).
 fn stagger(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {

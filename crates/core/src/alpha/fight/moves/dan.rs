@@ -72,7 +72,8 @@ const SUPER_WAVE: Cast = Cast {
     ..Cast::new(SMALL_WAVE, 6, 0)
 };
 
-const COUNTED: Script = &[&[When(Over, &[Stand]), Also(Marked, &[ClearMark, Call(count)]), Step]];
+const COUNTED: Script =
+    &[&[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shine, Call(count)]), Step]];
 
 /// The kick that jumps.
 const JUMPING_KICK: Script = &[
@@ -118,7 +119,7 @@ const SUPER_THROW: Script = &[
 ];
 
 const LONG_WAIT: Script = &[
-    &[Also(Marked, &[Next, ClearMark, Call(count), Wait(0x40)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shine, Call(count), Wait(0x40)]), Step],
     &[When(HasWaited, &[Stand]), Step],
 ];
 

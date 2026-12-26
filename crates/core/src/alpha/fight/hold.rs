@@ -5,7 +5,7 @@
 mod scripts;
 
 use super::{
-    Action, Animation, Edge, End, FLOOR, Hurt, Player, Random, View,
+    Action, Animation, Edge, End, FLOOR, Hurt, Player, Random, View, effects,
     hits::{LARGEST_COMBO, Strike},
     player::Asked,
 };
@@ -15,7 +15,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Frame, List, Style, byte, long, word},
+    alpha::{
+        character::{Frame, List, Style, byte, long, word},
+        sound::common,
+    },
     rom::Memory,
 };
 use scripts::script;
@@ -236,6 +239,9 @@ impl Player {
         if self.reach(&strike.area, other, &body).is_none() {
             return Ok(false);
         }
+        if strike.seen.is_heard() {
+            self.say(common::HOLD);
+        }
         self.start_holding(other);
         Ok(true)
     }
@@ -290,6 +296,25 @@ impl Player {
         other.harm.has_fallen = true;
         other.is_attacking = false;
         self.is_attacking = false;
+        /// Who has super combos that hold the other one, and which ones: the other one leaves images behind.
+        const SUPERS: [(u8, u8); 10] = [
+            (6, 0),
+            (8, 6),
+            (0xF, 0x10),
+            (0x10, 0x14),
+            (0x10, 0x16),
+            (0x11, 0xC),
+            (0x13, 0xC),
+            (0x16, 0x14),
+            (0x18, 0x12),
+            (0x1C, 0x14),
+        ];
+        if let Action::Special { special, .. } = self.action
+            && special.is_super
+            && SUPERS.contains(&(self.character.index, special.id))
+        {
+            self.made.extend(effects::trail(other, true, false));
+        }
         [self.doing.is_threat, other.doing.is_threat] = [false; 2];
         self.hold = Hold { link: Link::Holds, ..Hold::default() };
         self.doing.is_free |= self.shadows.is_some();
@@ -322,7 +347,7 @@ impl Player {
     pub(super) fn hurt_held(&mut self, scene: &mut Scene<'_>, index: u8) -> Result<(), DataError> {
         let other = &mut *scene.other;
         other.combo = (other.combo + 1).min(LARGEST_COMBO);
-        scene.random.skip(2);
+        self.made.push(effects::light(scene.program, self, other, index, scene.random)?);
         self.hurt_held_more(scene, index)
     }
 

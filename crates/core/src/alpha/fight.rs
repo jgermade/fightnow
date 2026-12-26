@@ -4,6 +4,7 @@
 //! push each other.
 
 mod blows;
+mod effects;
 mod end;
 mod hits;
 mod hold;
@@ -22,6 +23,7 @@ mod view;
 mod worn;
 
 pub use blows::{Blow, Buttons};
+pub use effects::{Effect, Effects};
 pub use end::End as RoundEnd;
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
 pub use hold::From;
@@ -37,9 +39,11 @@ pub use worn::{Loose, Worn};
 
 use super::{
     character::Character,
+    sound,
     stage::{Around, Ending, Stage},
 };
-use crate::{DataError, rom::Memory};
+use crate::{DataError, rom::Memory, sound::second::Order};
+use alloc::vec::Vec;
 use hold::Link;
 pub use shot::{Flight, Shot, Shots};
 
@@ -86,6 +90,8 @@ pub struct Fight {
     pub random: Random,
     /// What they have thrown.
     pub shots: Shots,
+    /// The lights and the dust.
+    pub effects: Effects,
     /// What *Cody* can take from the floor.
     pub knife: Option<Knife>,
     /// The claw and the mask of each player who is *Vega*.
@@ -97,6 +103,8 @@ pub struct Fight {
     /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
     /// stage that are not done here. It is for comparisons.
     pub others_take: u8,
+    /// What the sound board has been asked for, until somebody takes it.
+    pub sounds: Vec<Order>,
 }
 
 impl Fight {
@@ -114,9 +122,11 @@ impl Fight {
             view: View::default(),
             random: Random::default(),
             shots: Shots::default(),
+            effects: Effects::default(),
             flash: 0,
             round: Round::default(),
             others_take: 0,
+            sounds: Vec::new(),
         })
     }
 
@@ -148,6 +158,7 @@ impl Fight {
         if !is_still {
             self.move_players(program, controls)?;
         }
+        sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
         self.view.follow(&self.players);
         if let Some((stage, turn)) = &mut place {
             let around = self.around(*turn);
@@ -161,6 +172,22 @@ impl Fight {
         {
             knife.step(program, &mut self.players, &self.view)?;
         }
+        let [first, second] = &mut self.players;
+        moves::move_rope(first, second, &self.view);
+        moves::move_rope(second, first, &self.view);
+        self.push(program)?;
+        self.shots.bounce(&self.players, stops);
+        self.collect_effects();
+        let around = effects::Around {
+            players: &self.players,
+            view: &self.view,
+            trails: self.shots.trails(),
+            is_still,
+            has_metal: self.worn.each_ref().map(|one| one.as_ref().is_some_and(Worn::has_claw)),
+        };
+        let mut said = Vec::new();
+        self.effects.step(program, &around, &mut self.random, &mut said)?;
+        sound::ask(program, said, &self.view, &mut self.sounds)?;
         for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
             if let Some(worn) = worn
                 && !stops
@@ -168,21 +195,17 @@ impl Fight {
                 worn.step(program, player, &self.view, &mut self.random)?;
             }
         }
-        let [first, second] = &mut self.players;
-        moves::move_rope(first, second, &self.view);
-        moves::move_rope(second, first, &self.view);
-        self.push(program)?;
-        self.shots.bounce(&self.players, stops);
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
         if let Some((stage, turn)) = &mut place {
             let around = self.around(*turn);
             stage.move_things(program, &around, &mut self.random)?;
         }
-        if stops || self.round.is_safe() {
-            return Ok(());
+        if !stops && !self.round.is_safe() {
+            self.hit(program)?;
+            self.collect_effects();
         }
-        self.hit(program)?;
+        sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
         for player in &mut self.players {
             if let Some(kind) = player.finish.take()
                 && self.round.finish.is_none()
@@ -192,6 +215,13 @@ impl Fight {
             }
         }
         Ok(())
+    }
+
+    /// The new effects of the players.
+    fn collect_effects(&mut self) {
+        for made in self.players.iter_mut().map(|one| &mut one.made).rev() {
+            self.effects.extend(made);
+        }
     }
 
     /// What the stage has to know.
@@ -259,9 +289,6 @@ impl Fight {
                 self.step_one(program, controls, 1 - index)?;
             }
         }
-        for player in &mut self.players {
-            self.random.skip(core::mem::take(&mut player.effects));
-        }
         self.measure(program)?;
         self.forget_hits();
         Ok(())
@@ -308,6 +335,9 @@ impl Fight {
             &mut self.random,
             &mut self.shots,
         )?;
+        for made in [&mut player.made, &mut other.made] {
+            self.effects.extend(made);
+        }
         if player.has_reset {
             other.escape();
         }
@@ -472,6 +502,14 @@ mod tests {
     use crate::alpha::character::{List, Style};
     use alloc::{vec, vec::Vec};
 
+    /// Where the animations of the effects are, and as much of the program as that takes.
+    const EFFECTS: usize = 0x2E_50A0;
+    const SIZE: usize = EFFECTS + 0x210;
+
+    fn bytes(program: &Memory) -> Vec<u8> {
+        (0..SIZE as u32).map(|at| program.u8(at).unwrap()).collect()
+    }
+
     /// A program with some characters, whose animations are all a picture of three steps, with a box to push.
     pub(super) fn program() -> Memory {
         const LISTS: usize = 0x100;
@@ -479,7 +517,7 @@ mod tests {
         const FRAME: usize = 0x300;
         const FRAME_BOXES: usize = 0x400;
         const BOXES: usize = 0x500;
-        let mut data: Vec<u8> = vec![0; 0xE_0000];
+        let mut data: Vec<u8> = vec![0; SIZE];
         let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
         for i in 0..4 {
             put(0xD_D412 + 4 * i, &(LISTS as u32).to_be_bytes());
@@ -506,6 +544,12 @@ mod tests {
             put(at + 4, &0x7_2000_i32.to_be_bytes());
             put(at + 12, &(-0x5000_i32).to_be_bytes());
         }
+        // All the effects have the same picture, which ends at once.
+        for i in 0..0x100 {
+            put(EFFECTS + 2 * i, &[2, 0]);
+        }
+        put(EFFECTS + 0x200, &[1, 0x80, 0, 0, 0, 0, 0, 0]);
+        put(EFFECTS + 0x208, &(EFFECTS as u32 + 0x200).to_be_bytes());
         // Only the players 0 and 1 matter in the orders.
         for i in 0..16 {
             put(0x2_7804 + 4 * i, &[2, (i % 2) as u8, 3, 1 - (i % 2) as u8]);
@@ -609,7 +653,7 @@ mod tests {
         const LIST: usize = 0x700;
         const FRAME: usize = 0x800;
         const BOXES: usize = 0x510;
-        let mut data = program().bytes::<0xE_0000>(0).unwrap().to_vec();
+        let mut data = bytes(&program());
         let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
         put(0x100 + 4 * List::Fourth as usize, &(LIST as u32).to_be_bytes());
         for i in 0..0x40 {
@@ -740,7 +784,7 @@ mod tests {
         const LIST: usize = 0x1600;
         const FRAME: usize = 0x1700;
         const STRIKES: usize = 0x610;
-        let mut data = program_with_blows().bytes::<0xE_0000>(0).unwrap().to_vec();
+        let mut data = bytes(&program_with_blows());
         let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
         put(STRIKES + 0x20 * 0x4D, &[0, 0, 0, 0x28, 0, 0x30, 0, 0x28, 20, 0, 0, 0, 5, 0, 1, 0, 2]);
         // The animations of who holds are always at their end.
@@ -962,7 +1006,7 @@ mod tests {
         /// Down, down and forward, forward with a punch.
         const LIST: usize = 0x2_E104;
         let memory = program_with_blows();
-        let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
+        let mut data = bytes(&memory);
         for (at, word) in [4_u16, 6, 0x12, 0x700].into_iter().enumerate() {
             data[LIST + 2 * at..][..2].copy_from_slice(&word.to_be_bytes());
         }
@@ -1004,7 +1048,7 @@ mod tests {
         const OWN: [u8; 12] =
             [HONDA, BLANKA, MIKA, CODY, VEGA, KARIN, JUNI, JULI, BISON, ROLENTO, GEN[0], GEN[1]];
         let memory = program();
-        let mut data: Vec<u8> = (0..0xE_0000).map(|at| memory.u8(at).unwrap()).collect();
+        let mut data = bytes(&memory);
         for table in [0xD_D412, 0xD_D092, 0xD_D012] {
             for index in OWN {
                 data.copy_within(table..table + 4, table + 4 * usize::from(index));

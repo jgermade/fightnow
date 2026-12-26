@@ -3,6 +3,7 @@
 use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
+    effects::{self, Effect, LOW_DUST},
     end::End,
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
@@ -17,9 +18,13 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Area, Boxes, Character, Frame, List, Motion, Style, Way, byte},
+    alpha::{
+        character::{Area, Boxes, Character, Frame, List, Motion, Style, Way, byte},
+        sound::{Said, common},
+    },
     rom::Memory,
 };
+use alloc::vec::Vec;
 
 /// What a player is doing (`$6` and `$7`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -236,11 +241,14 @@ pub struct Animation {
     flags: u8,
     /// What is left to step with this frame, for those who do it once.
     stride: i8,
+    /// What the frame has to do when it starts to be seen has not been done.
+    is_new: bool,
 }
 
 impl Animation {
     pub(super) fn new(frame: Frame) -> Self {
-        Self { frame, steps: frame.steps, flags: frame.flags, stride: frame.stride }
+        let Frame { steps, flags, stride, .. } = frame;
+        Self { frame, steps, flags, stride, is_new: true }
     }
 
     /// Whether it ends, or starts again, with this frame.
@@ -527,7 +535,11 @@ pub struct Player {
     pub(super) taunts: u8,
     /// How many random numbers the things that have just started around them take, once both players have done
     /// their step.
-    pub(super) effects: u8,
+    pub(super) made: Vec<Effect>,
+    /// They have cried because they have been beaten.
+    pub(super) has_cried: bool,
+    /// What they have made sound.
+    pub(in crate::alpha) said: Vec<Said>,
     /// How many times *Gen* has to change to his other character, when he can (`$283`).
     pub(super) stances: u8,
     /// The strength of the last blow that they started (`$82`).
@@ -656,7 +668,9 @@ impl Default for Player {
             shots: 0,
             taunts: 0,
             stances: 0,
-            effects: 0,
+            said: Vec::new(),
+            made: Vec::new(),
+            has_cried: false,
             dodges: 0,
             last_hit: 0,
             inputs: [0; 4],
@@ -700,12 +714,101 @@ impl Player {
     /// Makes them stand still, or about to, with a frame that is already seen. It is for comparisons.
     pub fn resume(&mut self, is_standing: bool, frame: Frame, steps: u8) {
         self.action = if is_standing { Action::Stand } else { Action::Start };
-        self.animation = Animation { steps, ..Animation::new(frame) };
+        self.animation = Animation { steps, is_new: false, ..Animation::new(frame) };
     }
 
     /// The column where they are, without the fraction.
     pub fn side(&self) -> u8 {
         self.side
+    }
+
+    /// Some dust, so far ahead.
+    pub(super) fn raise_dust(
+        &mut self,
+        program: &Memory,
+        show: u8,
+        ahead: i16,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.made.push(effects::dust(program, self, show, ahead, random)?);
+        Ok(())
+    }
+
+    /// They make something sound.
+    pub(super) fn say(&mut self, sound: u16) {
+        self.said.push(Said { sound, x: self.column(), side: self.side });
+    }
+
+    /// The sound of falling, landing or lying, which is not the same for the heavy ones.
+    pub(super) fn say_on_floor(&mut self, sound: u16) {
+        let is_beaten = self.is_beaten() && sound != common::LAND;
+        let beaten = if is_beaten { common::BEATEN } else { 0 };
+        self.say(sound + u16::from(self.character.is_heavy()) + beaten);
+    }
+
+    /// Something special starts.
+    pub(super) fn shine(&mut self, program: &Memory) -> Result<(), DataError> {
+        self.say(common::SHINE);
+        self.made.extend(effects::shine(program, self)?);
+        Ok(())
+    }
+
+    /// The images that some super combos leave behind them.
+    pub(super) fn leave_trail(&mut self) {
+        const AKUMA: u8 = 2;
+        const GUY: u8 = 7;
+        const ROSE: u8 = 9;
+        const DAN: u8 = 0xC;
+        let Action::Special { special, .. } = self.action else { return };
+        let who = self.character.index;
+        let has_none = special.id == super::looks::shadows(who)
+            || [(ROSE, 0xC), (DAN, 8)].contains(&(who, special.id));
+        if special.is_super && !has_none {
+            let is_close = [(AKUMA, 0x16), (GUY, 0x14)].contains(&(who, special.id));
+            self.made.extend(effects::trail(self, false, is_close));
+        }
+    }
+
+    /// The lights of a super combo.
+    pub(super) fn flash(&mut self, program: &Memory) -> Result<(), DataError> {
+        if let Action::Special { special, .. } = self.action {
+            self.made.extend(effects::flash(program, self, special.id)?);
+        }
+        Ok(())
+    }
+
+    /// All stops because of a super combo.
+    pub(super) fn say_freeze(&mut self) {
+        self.say(match self.character.style {
+            Style::X => common::FREEZE - 1,
+            Style::A => common::FREEZE,
+            Style::V => common::FREEZE + 1,
+        });
+    }
+
+    /// One of the voices that all of them have.
+    pub(super) fn say_own(&mut self, program: &Memory, number: u16) -> Result<(), DataError> {
+        self.say(self.character.own_voice(program, number)?);
+        Ok(())
+    }
+
+    /// One of the sounds of their voice list.
+    pub(super) fn say_voice(&mut self, program: &Memory, number: u8) -> Result<(), DataError> {
+        if let Some(sound) = self.character.voice(program, number)? {
+            self.say(sound);
+        }
+        Ok(())
+    }
+
+    /// What the frame has, when it has just started to be seen.
+    pub(in crate::alpha) fn say_frame(&mut self, program: &Memory) -> Result<(), DataError> {
+        if core::mem::take(&mut self.animation.is_new) {
+            let [_, _, voice, _] = self.character.action(program, &self.animation.frame)?;
+            if voice != 0 {
+                self.say_voice(program, voice)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether they are seen in front of the other one, if one of them holds the other one.
@@ -896,7 +999,7 @@ impl Player {
             Action::Attack { blow, part, own } => {
                 self.attack(program, asked, blow, part, own)?;
                 if own.is_some_and(|own| own.raises_dust(part)) && asked.view.pictures & 3 == 0 {
-                    random.skip(2);
+                    self.raise_dust(program, LOW_DUST, 0, random)?;
                 }
             }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
@@ -1260,6 +1363,7 @@ impl Player {
                 }
                 if self.can_climb(stick) {
                     self.looks_right = self.edge_before != Some(Edge::Left);
+                    self.say_on_floor(common::LAND);
                     return self.start(program, Action::Jump(Jump::Wall), animations::WALL);
                 }
                 if self.has_to_guard(program, asked)? {
@@ -1328,6 +1432,7 @@ impl Player {
         asked: Asked<'_>,
     ) -> Result<(), DataError> {
         self.land();
+        self.say_on_floor(common::LAND);
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
         } else if self.has_to_guard(program, asked)? {
@@ -1349,6 +1454,7 @@ impl Player {
         // What comes with style V active does not see that they are not attacking any more.
         let was_attacking = self.is_attacking;
         self.land();
+        self.say_on_floor(common::LAND);
         self.is_attacking = was_attacking && self.shadows.is_some();
         self.doing.is_threat &= self.faces_shadows;
         self.has_landed = true;
@@ -1365,6 +1471,7 @@ impl Player {
     /// Comes to the floor, and waits there for a blow if it is about to come.
     fn land_waiting(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         self.land();
+        self.say_on_floor(common::LAND);
         if self.has_to_guard(program, asked)? {
             self.start_guard(program, asked)
         } else {

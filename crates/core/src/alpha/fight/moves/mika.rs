@@ -114,7 +114,7 @@ const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x1F)], 
 /// After guarding. With style V she slides with a kick.
 const ANSWER: Script = &[
     &[
-        When(Playing, &[Also(Marked, &[ClearMark]), Step]),
+        When(Playing, &[Also(Marked, &[ClearMark, Shine]), Step]),
         When(
             IsStyle(crate::alpha::character::Style::V),
             &[Part(4), SpeedAcross([9 << 16, -0x8000]), Show(0x4A)],
@@ -168,7 +168,7 @@ const AIR_HOLD: Script = &[
     &[Gain(3), Bind, GrabInAir(0x2A, &[Part(4), Show(0x2A), Put(Place::Holder)]), Next, Show(0x2C)],
     &[When(Flies, &[Step]), Stand],
     &[Also(HasStride, &[Next, Speed([0, -1 << 16, 0, -0x8000])]), Step],
-    &[When(Flies, &[]), Next, Land, Step],
+    &[When(Flies, &[]), Next, LandQuietly, Step],
     &[
         When(Over, &[Stand]),
         WAITS_FOR_MARK,
@@ -201,14 +201,14 @@ const SHOULDER_HOLD: Script = &[
         GoBy(0x6_3BF8),
         Step,
     ],
-    &[When(Flies, &[Step]), Next, Land, Show(0x37)],
+    &[When(Flies, &[Step]), Next, LandQuietly, Show(0x37)],
     FINISH,
-    &[When(Playing, HOLDS_ON), Next, LandAsIs, Dash(0x30), Spark, Show(0x38)],
+    &[When(Playing, HOLDS_ON), Next, LandQuietlyAsIs, Dash(0x30), Light(0x37), Show(0x38)],
     &[WAITS_FOR_MARK, Next, Call(turn_longer)],
     &[
         When(HighMark, &[Next, Call(go_back), LowerTo(0), ThrowWith(0x51)]),
         Also(NoMark, &[GoAcross]),
-        Also(Mark(1), &[Call(second_mark), Spark]),
+        Also(Mark(1), &[Call(second_mark), Light(0x37)]),
         Step,
     ],
     &[When(Over, &[Crouch]), When(Marked, &[Step]), GoAcross, Step],
@@ -253,7 +253,7 @@ const HEADLOCK: Script = &[
     &[Call(squeeze), Next, Show(0x19)],
     RUNS_BACK,
     &[GoAcross, WAITS_FOR_MARK, Next, ClearMark, Fly, LaunchBy(0x6_43E6), Call(jump_back), Step],
-    &[FLIES_HOLDING, Next, Land, Hurt(0x5B), Show(0x1A)],
+    &[FLIES_HOLDING, Next, LandQuietly, Hurt(0x5B), Show(0x1A)],
     &[When(Over, &[Crouch]), WAITS_FOR_MARK, ClearMark, Throw(0x29), Step],
 ];
 fn squeeze(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -290,7 +290,7 @@ const SUPER_PEACH: Script = &[
         Dash(3),
         Step,
     ],
-    &[When(Flies, &[Step]), Next, Land, Show(0x3F)],
+    &[When(Flies, &[Step]), Next, LandQuietly, Show(0x3F)],
     CROUCH,
 ];
 fn dash_by_stride(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -317,8 +317,16 @@ const SUPER_HOLD: Script = &[
     ],
     FINISH,
     &[Step, Call(squeeze_many), Next, Show(0x42)],
-    &[WAITS_FOR_MARK, Part(6), Spark, Throw(0x54)],
-    &[Step, When(NoMark, &[]), Next, Spark, Put(Place::Nothing), Call(leave_them), ShowOther(3)],
+    &[WAITS_FOR_MARK, Part(6), Light(0x56), Throw(0x54)],
+    &[
+        Step,
+        When(NoMark, &[]),
+        Next,
+        Light(0x56),
+        Put(Place::Nothing),
+        Call(leave_them),
+        ShowOther(3),
+    ],
     &[Put(Place::Nothing), Also(Marked, &[ClearMark, Call(make_dizzy)]), Call(wait_dizzy)],
     RUNS_BACK,
     &[
@@ -331,7 +339,7 @@ const SUPER_HOLD: Script = &[
         Call(jump_for_long),
         Step,
     ],
-    &[FLIES_HOLDING, Next, Land, Spark, Show(0x46)],
+    &[FLIES_HOLDING, Next, LandQuietly, Light(0x37), Show(0x46)],
     &[When(Over, &[Crouch]), WAITS_FOR_MARK, ClearMark, Throw(0x57), Step],
     &[WAITS_FOR_MARK, Part(6), Throw(0x58), Step],
 ];
@@ -411,7 +419,7 @@ const CLIMB: Script = &[
     &[Call(shake_on_ropes)],
     &[When(IsWaiting, &[Tick]), Next],
     &[Step, When(NoMark, &[]), Next, Speed([-0x3_C000, 0x7_C000, 0, -0x8000]), Dash(-0x24)],
-    &[FLIES_HOLDING, Next, LowerTo(0), Spark, Show(0x2F)],
+    &[FLIES_HOLDING, Next, LowerTo(0), Light(0x33), Show(0x2F)],
     &[When(Over, &[Stand]), Also(Marked, &[ClearMark, Throw(0x32)]), Step],
 ];
 fn jump_to_ropes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -632,19 +640,19 @@ const ROPES: Script = &[
         When(NoMark, &[]),
         PutNow,
         Next,
-        Spark,
+        Light(0x37),
         Call(damage::<0x18, 0x28, 0x38>),
         Throw(0x2C),
     ],
     FINISH,
-    &[Sink(-0x2_F000), When(Falls, &[Land, Stand]), Step, Also(Marked, &[ClearMark, Turn])],
+    &[Sink(-0x2_F000), When(Falls, &[LandQuietly, Stand]), Step, Also(Marked, &[ClearMark, Turn])],
     &[
         When(NoMark, &[Put(Place::Holder), Step]),
         Next,
         Wait(2),
         Lower,
         NotInAir,
-        Spark,
+        Light(0x37),
         Call(swing),
         Step,
     ],
@@ -655,7 +663,7 @@ const ROPES: Script = &[
                 ClearMark,
                 Also(
                     HasWaited,
-                    &[Next, Wait(0x10), Spark, Call(damage::<0x14, 0x24, 0x34>), Throw(0x2D)],
+                    &[Next, Wait(0x10), Light(0x37), Call(damage::<0x14, 0x24, 0x34>), Throw(0x2D)],
                 ),
             ],
         ),
@@ -663,7 +671,7 @@ const ROPES: Script = &[
         Step,
     ],
     &[When(HasWaited, &[Part(0xA), Show(0x1D)])],
-    &[When(Marked, &[Step]), When(Flies, &[Step]), Next, Land, Show(0x48)],
+    &[When(Marked, &[Step]), When(Flies, &[Step]), Next, LandQuietly, Show(0x48)],
     CROUCH,
 ];
 fn look_for_kick(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -753,21 +761,21 @@ const LIFT: Script = &[
         Fly,
         Step,
     ],
-    &[When(Flies, &[Step]), Next, Land, Show(8)],
+    &[When(Flies, &[Step]), Next, LandQuietly, Show(8)],
     &[When(Playing, &[Step]), Next, Turn, Wait(0x1E), ShowUsual(0)],
     &[When(HasWaited, &[Stand]), Call(choose)],
     &[Also(HasSlowed, &[StopAcross]), When(Over, &[Stand]), Step],
-    &[Also(Falls, &[Next, Land]), When(NoMark, &[Step])],
+    &[Also(Falls, &[Next, LandQuietly]), When(NoMark, &[Step])],
     FINISH,
     &[
         When(Over, &[Stand]),
-        When(HighMark, &[ClearMark, Spark, Put(Place::Nothing)]),
+        When(HighMark, &[ClearMark, Light(0x35), Put(Place::Nothing)]),
         Also(Marked, &[ClearMark, Call(damage::<0x14, 0x24, 0x34>), Throw(0x2F)]),
         Step,
     ],
     RUNS_BACK,
     &[GoAcross, WAITS_FOR_MARK, Next, ClearMark, Fly, Speed([-3 << 16, 7 << 16, 0, -0x8000]), Step],
-    &[FLIES_HOLDING, Next, Land, Spark, Show(0x1A)],
+    &[FLIES_HOLDING, Next, LandQuietly, Light(0x5B), Show(0x1A)],
     &[
         When(Over, &[Crouch]),
         WAITS_FOR_MARK,

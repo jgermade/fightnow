@@ -63,7 +63,7 @@ const TAKE_UP: Script = &[
     &[
         MoveStraight,
         When(Is(changes_before_falling), &[Show(0xF)]),
-        When(Falling, &[Next, Jump([0x1_8000, -8 << 16]), Show(7)]),
+        When(Falling, &[Next, Jump([0x1_8000, -8 << 16]), Voice(0xA), Show(7)]),
         ACROSS,
         Step,
     ],

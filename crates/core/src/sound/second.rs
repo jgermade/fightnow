@@ -22,7 +22,7 @@ const RAM: u16 = 0xF000;
 const BANK_BYTES: usize = 0x4000;
 
 /// Where the game leaves each byte of an [`Order`], from the first one on.
-const PLACES: [usize; 11] = [3, 4, 0, 1, 6, 7, 8, 0xB, 0xC, 9, 0xA];
+const PLACES: [usize; 12] = [3, 4, 0, 1, 2, 6, 7, 8, 0xB, 0xC, 9, 0xA];
 /// The board leaves here that it has taken the last order, and the game that there is another one.
 const TAKEN: (usize, u8) = (0xF, 0xFF);
 /// The board leaves this when it is ready...
@@ -36,6 +36,8 @@ const ANSWER: [(usize, u8); 3] = [(0xFFF, 0xFF), (0xFFE, 0xFF), (0xFFD, 0x88)];
 pub struct Order {
     /// Two sounds, or only the second one.
     pub sounds: [u16; 2],
+    /// What this means depends on the first sound.
+    pub more: u8,
     /// Which voices it can take.
     pub group: u8,
     /// From the left, zero, to the right, 32.
@@ -47,10 +49,11 @@ pub struct Order {
 }
 
 impl Order {
-    fn bytes(self) -> [u8; 11] {
+    /// As the game leaves them.
+    pub fn bytes(self) -> [u8; 12] {
         let ([a, b], [c, d]) = (self.sounds[0].to_be_bytes(), self.sounds[1].to_be_bytes());
         let ([e, f], [g, h]) = (self.detail[0].to_be_bytes(), self.detail[1].to_be_bytes());
-        [a, b, c, d, self.group, self.pan, self.kind, e, f, g, h]
+        [a, b, c, d, self.more, self.group, self.pan, self.kind, e, f, g, h]
     }
 }
 

@@ -3,6 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
+        effects::LOW_DUST,
         hold::Reach,
         knife::Hand,
         script::{
@@ -73,9 +74,9 @@ fn dash_by_stride(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataEr
     Ok(false)
 }
 /// Some of the times, it takes random numbers.
-fn raise_dust(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if scene.asked.view.pictures & 3 == 0 {
-        scene.random.skip(2);
+        player.raise_dust(scene.program, LOW_DUST, 0, scene.random)?;
     }
     Ok(false)
 }
@@ -145,14 +146,14 @@ fn holds_start(player: &mut Player, _: &mut Scene<'_>) -> bool {
 
 /// After guarding, he goes ahead and holds the other one.
 const ANSWER: Script = &[
-    &[Also(Marked, &[Next, ClearMark, SpeedAcross([8 << 16, 0])]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shine, SpeedAcross([8 << 16, 0])]), Step],
     &[
         Step,
         Also(NoStride, &[GoAcross]),
         When(NoMark, &[]),
         Next,
         ClearMark,
-        Grab(0x24, &[Spark, Put(Place::Holder)]),
+        Grab(0x24, &[Voice(0xF), Light(0x28), Put(Place::Holder)]),
     ],
     &[Also(Marked, &[Next, Call(throw_if_held)]), Step],
     FINISH,
@@ -163,7 +164,7 @@ fn throw_if_held(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     }
     Ok(false)
 }
-const ANSWER_WITH_BLOW: Part = &[When(Over, &[Stand]), Also(Marked, &[ClearMark]), Step];
+const ANSWER_WITH_BLOW: Part = &[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shine]), Step];
 
 const START: &[Do] = &[Next, Call(keep_way), Call(forget_hit), Spend, Threaten];
 const FREEZE: Part = &[Also(HasStride, &[Next, Freeze]), Step];
@@ -216,9 +217,9 @@ fn can_follow(player: &mut Player, scene: &mut Scene<'_>) -> bool {
         !scene.other.is_in_air && !scene.other.harm.is_thrown && !scene.other.is_beaten()
     }
 }
-fn count_punches(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn count_punches(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.hold.count = 1 + player.last_strength / 2;
-    Ok(false)
+    player.follow_one(scene, Voice(0xF))
 }
 fn turn_by_stride(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.looks_right = player.doing.to_right ^ (player.animation.frame.stride & 1 != 0);

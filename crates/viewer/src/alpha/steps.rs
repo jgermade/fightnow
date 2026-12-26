@@ -559,6 +559,7 @@ pub fn follow(
         for (player, at) in now.players.iter_mut().zip(PLAYERS) {
             player.leave(before.word(at + 0x3A));
         }
+        now.sounds.clear();
         let start = now.clone();
         // The script lends some while they do a special move.
         let lend = |fight: &mut Fight| {

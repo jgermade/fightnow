@@ -19,7 +19,7 @@ const PROVOKE: Script = &[&[Next, Bind, Taunt, NotLow, Show(0x4D)], FINISH];
 
 /// She runs until the edge of the view or for some time, and stops with a blow.
 const RUN: Script = &[
-    &[Next, Bind, NotLow, Gain(6), STARTS],
+    &[Next, Bind, NotLow, Voice(0x13), Gain(6), STARTS],
     &[
         Also(NoMark, &[ACROSS]),
         When(Is(goes_on), &[Step]),
@@ -29,7 +29,7 @@ const RUN: Script = &[
     ],
     &[Also(Marked, &[ACROSS]), When(Playing, &[Step]), Stand],
     // The same after guarding.
-    &[When(Playing, &[Also(Marked, &[ClearMark]), Step]), Part(2), Bind, NotLow, STARTS],
+    &[When(Playing, &[Also(Marked, &[ClearMark, Shine]), Step]), Part(2), Bind, NotLow, STARTS],
 ];
 const STARTS: Do = All(&[Call(wait_to_run), SlideBy(0x6_D22E), Show(0x58)]);
 fn wait_to_run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -57,7 +57,7 @@ const THROW: Script = &[
                 &[
                     Next,
                     Wait(0x19),
-                    Land,
+                    LandQuietly,
                     Call(hurt),
                     Show(0x56),
                     Put(Place::SameFrame),
@@ -85,7 +85,7 @@ const THROW: Script = &[
         Put(Place::Nothing),
         StepOther,
     ],
-    &[When(Falls, &[Next, Land, Unbind, Show(0x57)]), Step],
+    &[When(Falls, &[Next, LandQuietly, Unbind, Show(0x57)]), Step],
     FINISH,
 ];
 // The numbers go two by two here.
@@ -107,7 +107,7 @@ fn throw(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
 const KICKS: Script = &[
     &[Next, Bind, NotLow, Gain(6), LaunchPairsBy(0x6_D78C), ShowBy(0x5A)],
     &[Step, Also(HasStride, &[DashByStride, ClearStride]), Also(NoMark, &[Next, Fly])],
-    &[When(Falls, &[Next, Land, Unbind, ShowBy(0x5D)]), Step],
+    &[When(Falls, &[Next, LandQuietly, Unbind, ShowBy(0x5D)]), Step],
     RECOVER,
 ];
 

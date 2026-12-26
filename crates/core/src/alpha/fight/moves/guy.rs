@@ -268,7 +268,7 @@ fn hurt_by_stride(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
 }
 
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x1A)], FINISH];
-const AFTER_GUARD: Script = &[&[Next, All(FINISH)], FINISH];
+const AFTER_GUARD: Script = &[&[Next, Shine, All(FINISH)], FINISH];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

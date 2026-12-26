@@ -121,7 +121,7 @@ fn of(speaker: Speaker, sound: u16, way: Way) -> Order {
     // The first of two groups, and the second one for who looks to the other side.
     let facing = |sounds, right: (u8, u8), left: (u8, u8), kind, detail| {
         let (group, pan) = if speaker.faces_right { right } else { left };
-        Order { sounds, group, pan, kind, detail }
+        Order { sounds, group, pan, kind, detail, ..Order::default() }
     };
     match way {
         Way::Placed => Order { sounds, pan: pan(speaker.x), ..Order::default() },
@@ -138,7 +138,14 @@ fn of(speaker: Speaker, sound: u16, way: Way) -> Order {
         Way::Special(a, b) => facing(alone, (5, 0), (6, RIGHT), 0x10, [a, b]),
         Way::Around => {
             let pan = if speaker.x < 0xC0 { 0 } else { RIGHT };
-            Order { sounds: alone, group: 2, pan, kind: 0x10, detail: [0, 0x60] }
+            Order {
+                sounds: alone,
+                group: 2,
+                pan,
+                kind: 0x10,
+                detail: [0, 0x60],
+                ..Order::default()
+            }
         }
         Way::Shared => Order { sounds: [sound; 2], pan: pan(speaker.x), ..Order::default() },
         Way::Everywhere => Order { sounds: alone, ..Order::default() },
@@ -233,6 +240,7 @@ pub fn orders(asked: Asking) -> Option<Order> {
         pan,
         kind: if group == 0 { 0 } else { 0x20 },
         detail: [0, detail],
+        ..Order::default()
     };
     let command =
         |value, number: u16| Order { sounds: [value, 0xFF00 | number], ..Order::default() };

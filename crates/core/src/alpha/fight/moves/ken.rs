@@ -8,7 +8,10 @@ use super::{
     },
     END, FALLS, FINISH, RECOVER, SLIDE, ryu,
 };
-use crate::{DataError, alpha::character::Style};
+use crate::{
+    DataError,
+    alpha::{character::Style, sound::common},
+};
 
 const WAVE: Cast = Cast { fades: [2, 8], ..Cast::new(1, 0, 0xB) };
 
@@ -32,7 +35,7 @@ const RISING_PUNCH: Script = &[
     RECOVER,
     &[
         When(Over, &[Part(2), Speed([0xB << 16, 0xA << 16, -0x8000, FALLS]), Show(0x18)]),
-        Also(Marked, &[ClearMark]),
+        Also(Marked, &[ClearMark, Shine]),
         Step,
     ],
 ];
@@ -53,7 +56,7 @@ const TURNING_KICK: Script = &[
 ];
 const LAND_FROM_KICK: Part = &[Next, Land, StopAttack, ShowUsual(0x11)];
 const TURNING_KICK_IN_AIR: Script = &[
-    &[Next, Bind, Gain(6), SpinInAir(0x3_68D8), Times(3), Show(0xE)],
+    &[Next, Bind, Gain(6), SpinInAir(0x3_68D8), Voice(9), Times(3), Show(0xE)],
     &[
         GoAcross,
         When(TouchesStraight, LAND_FROM_KICK),
@@ -149,12 +152,13 @@ const PROVOKE: Script = &[
 ];
 
 /// After guarding.
-const ANSWER: Script = &[&[When(Over, &[Next, Show(8)]), Also(Marked, &[ClearMark]), Step], FINISH];
+const ANSWER: Script =
+    &[&[When(Over, &[Next, Show(8)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// Goes over the other one.
 const LEAP: Script = &[
     &[Next, Bind, Weaken(2), WholeRow, Fly, SpeedAcross([4 << 16, 0]), Show(0x2D)],
-    &[Step, When(Marked, &[GoAcross]), Next, Dash(0x14), GoAcross],
+    &[Step, When(Marked, &[GoAcross]), Next, Dash(0x14), Say(common::FALL), GoAcross],
     &[Step, When(NoMark, &[]), Next, SpeedAcross([-0x3_8000, 0]), Rise(3 << 16), Pull(FALLS)],
     &[GoAcross, PullFirst, When(IsUp, &[Step]), Next, Land, ShowUsual(0x11)],
     FINISH,

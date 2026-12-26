@@ -270,6 +270,15 @@ impl Player {
         if let Some(show) = answer.show {
             self.show_from(program, List::Third, show)?;
         }
+        // The others do it later.
+        let is_at_once = match self.character.index {
+            CHUN_LI | SAGAT | GEN | OTHER_GEN => true,
+            BALROG => answer.id != 0xE,
+            _ => false,
+        };
+        if is_at_once {
+            self.shine(program)?;
+        }
         Ok(true)
     }
 
@@ -560,7 +569,12 @@ pub(super) fn weakest(buttons: u16) -> u8 {
 /// What changes in the number of *Gen*, who is 17 or 19.
 const STANCES: u8 = 2;
 const BACK: u16 = 1;
+const CHUN_LI: u8 = 4;
+const SAGAT: u8 = 11;
 const DAN: u8 = 12;
+const GEN: u8 = 17;
+const OTHER_GEN: u8 = GEN + STANCES;
+const BALROG: u8 = 21;
 const DHALSIM: u8 = 15;
 const ROLENTO: u8 = 14;
 /// The button that only provokes the other one.

@@ -18,10 +18,10 @@ use crate::DataError;
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x2D)], FINISH];
 
 const ANSWER: Script = &[
-    &[Also(Marked, &[Next, ClearMark]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shine]), Step],
     &[Step, When(Over, &[SaveOther, Stand]), Also(Mark(3), &[ClearMark, Dash(0x30)])],
 ];
-const ANSWER_WITH_KICK: Script = &[&[Also(Marked, &[Next, ClearMark]), Step], END];
+const ANSWER_WITH_KICK: Script = &[&[Also(Marked, &[Next, ClearMark, Shine]), Step], END];
 
 /// He turns with his arms open, and goes to where the stick is.
 const TURN_FAST: Script = &[&[Next, Bind, Gain(6), Show(0x2F)], WAIT, TURNS_FAST, STOPS];
@@ -112,7 +112,7 @@ const SPIN: Script = &[
     &[Call(hold_to_spin)],
     &[When(NotMark(1), &[Step]), Next, Fly, ClearMark, LaunchAllBy(0x5_4F26), Call(go_to_middle)],
     &[Move, Also(Falling, &[Next, Call(fall_from_spin), Steady]), Step],
-    &[When(Floats, &[Step]), Next, Land, Show(6)],
+    &[When(Floats, &[Step]), Next, LandQuietly, Show(6)],
     &[
         When(NoMark, &[Step]),
         When(Mark(0xF), &[ClearMark, Step, HurtWith(0x4A)]),
@@ -166,7 +166,7 @@ const BACK_THROW: Script = &[
     ],
     &[Step, When(NotMark(3), &[]), Next, Fly, ClearMark, Call(jump_with_other)],
     &[Move, When(Falling, &[Next, Call(fall_with_other), Show(0xB)])],
-    &[When(Floats, &[Step]), Next, Land, Show(0xC), HurtWith(0x55)],
+    &[When(Floats, &[Step]), Next, LandQuietly, Show(0xC), HurtWith(0x55)],
     &[
         Step,
         When(NotMark(1), &[]),
@@ -228,7 +228,7 @@ const RUN_AND_HOLD: Script = &[
     ],
     &[When(NotMark(1), &[Step]), Next, Fly, ClearMark, LaunchAllBy(0x5_54D2)],
     &[Move, Also(Falling, &[Next, Call(fall_after_run)]), Step],
-    &[When(Floats, &[Step]), Next, Land, Show(0xF), HurtWith(0x59)],
+    &[When(Floats, &[Step]), Next, LandQuietly, Voice(0xD), Show(0xF), HurtWith(0x59)],
     &[
         When(NoMark, &[Step]),
         Next,
@@ -253,7 +253,8 @@ fn is_slow(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 /// While he holds them the time is not looked at.
 fn hold_after_run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.follow_one(scene, GrabAs(Reach::Floor, 0x58, &[Part(6), Gain(0xC), Show(0xE)]))
+    player
+        .follow_one(scene, GrabAs(Reach::Floor, 0x58, &[Part(6), Gain(0xC), Voice(0xB), Show(0xE)]))
 }
 fn fall_after_run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     pull(player, [-0x1_2000, -0x1_8000, -0x1_8000])
@@ -276,9 +277,9 @@ const SUPER_IN_AIR: Script = &[
         Fly,
         All(FLIES),
         When(Falling, &[Next, StopAcross, Show(0x1A)]),
-        When(IsStrength(0), &[GrabInAir(0x5C, &[Part(0xC), Show(0x19)])]),
-        When(IsStrength(2), &[GrabInAir(0x5C, &[Part(0x12), Show(0x1C)])]),
-        GrabInAir(0x5C, &[Part(0x1C), Show(0x1F)]),
+        When(IsStrength(0), &[GrabInAir(0x5C, &[Part(0xC), Voice(0xA), Show(0x19)])]),
+        When(IsStrength(2), &[GrabInAir(0x5C, &[Part(0x12), Voice(0xA), Show(0x1C)])]),
+        GrabInAir(0x5C, &[Part(0x1C), Voice(0xA), Show(0x1F)]),
     ],
     MISSES,
     END,
@@ -309,7 +310,7 @@ const SUPER_IN_AIR: Script = &[
     &[When(Floats, &[Step]), Next, Land, Show(0x1E)],
     &[When(Playing, &[Step]), SaveOther, Turn, Crouch],
     &[All(FLIES), When(Is(super::rises), &[Step]), Next, Pull(-0x8000), StopAcross, Step],
-    &[When(Floats, &[Step]), Next, Land, Show(0x20), HurtMore(0x5C), Hurt(0x60)],
+    &[When(Floats, &[Step]), Next, LandQuietly, Show(0x20), HurtMore(0x5C), Hurt(0x60)],
     &[
         When(NoMark, &[Step]),
         Next,
@@ -319,7 +320,7 @@ const SUPER_IN_AIR: Script = &[
         Call(free_other_well),
         Throw(0x61),
     ],
-    &[When(Floats, &[Step]), Part(0x10), Land, Show(0x1B)],
+    &[When(Floats, &[Step]), Part(0x10), LandQuietly, Show(0x1B)],
 ];
 fn jump_to_hold(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let [x, y] = [[8 << 16, 0x7_8000], [0xC << 16, 0x7_4000], [0xE << 16, 0x7_8000]][level(player)];
@@ -357,9 +358,9 @@ const SUPER_SPIN: Script = &[
     &[Move, Also(Falling, &[Next, Call(fall_down)]), Step],
     &[
         When(Floats, &[Step]),
-        When(Is(jumps_again), &[Part(0x16), Land, Show(0x15)]),
+        When(Is(jumps_again), &[Part(0x16), LandQuietly, Show(0x15)]),
         Next,
-        Land,
+        LandQuietly,
         Show(0x16),
     ],
     &[

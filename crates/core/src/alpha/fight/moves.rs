@@ -149,7 +149,7 @@ const SHADOWS: Script = &[
 ];
 /// The same for *Charlie*, whose frames have a mark.
 const SHADOWS_BY_MARK: Script = &[SHADOWS[0], &[Also(Marked, STOPS_ALL), Step], SHADOWS_COME];
-const STOPS_ALL: &[Do] = &[Next, Freeze, Wait(0x1E), Call(forget_motions)];
+const STOPS_ALL: &[Do] = &[Next, FreezeQuietly, Wait(0x1E), Call(forget_motions)];
 /// What they had done for other moves.
 fn forget_motions(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let forgotten = super::looks::forgets_with_shadows(player.character.index);

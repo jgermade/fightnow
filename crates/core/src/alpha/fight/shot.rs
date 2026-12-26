@@ -19,7 +19,7 @@ use crate::{
     rom::Memory,
 };
 use alloc::vec::Vec;
-use shadow::Trail;
+pub(super) use shadow::Trail;
 
 /// Where the animations of each kind are.
 const ANIMATIONS: u32 = 0x3_327A;
@@ -503,6 +503,12 @@ impl Shots {
     }
 
     /// Those that there are, from the first place of the first player.
+    /// How the players were in the last steps.
+    pub(super) fn trails(&self) -> &[Trail; 2] {
+        &self.trails
+    }
+
+    /// All of them.
     pub fn iter(&self) -> impl Iterator<Item = &Shot> {
         self.all.iter()
     }
@@ -637,7 +643,8 @@ impl Shots {
                 continue;
             }
             let theirs = players[1 - usize::from(shot.owner)].x;
-            if shot.go_as_grenade(program, view, random, is_frozen)?
+            let said = &mut players[usize::from(shot.owner)].said;
+            if shot.go_as_grenade(program, view, random, said, is_frozen)?
                 || shot.go_as_whistle(program, is_frozen)?
             {
                 continue;

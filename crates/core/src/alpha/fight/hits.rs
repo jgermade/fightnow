@@ -1,9 +1,19 @@
 //! Who hits whom, and what it does to them.
 
-use super::{Fight, Player, Random, hold::Link, hurt::Hurt, player::Action, special::Special};
+use super::{
+    Fight, Player, Random,
+    effects::{self, Outcome, Seen},
+    hold::Link,
+    hurt::Hurt,
+    player::Action,
+    special::Special,
+};
 use crate::{
     DataError,
-    alpha::character::{Area, Style, byte, word},
+    alpha::{
+        character::{Area, Style, byte, word},
+        sound::common,
+    },
     rom::Memory,
 };
 
@@ -69,7 +79,7 @@ pub struct Strike {
     stop: u8,
     meter: u8,
     /// It also hurts who guards.
-    hurts_guard: bool,
+    pub(super) hurts_guard: bool,
     strength: u8,
     /// One bit is for those that cannot be guarded standing, the next one crouched, and the next one in the air.
     height: u8,
@@ -81,6 +91,7 @@ pub struct Strike {
     combo: u8,
     /// What is seen instead of the stage for a while if it is the last one, and to which side.
     finish: u8,
+    pub(super) seen: Seen,
 }
 
 impl Strike {
@@ -111,6 +122,7 @@ impl Strike {
             bounces: bytes[0x1C],
             combo: bytes[0x1D],
             finish: bytes[0x17],
+            seen: Seen::new(&bytes),
         })
     }
 
@@ -348,6 +360,8 @@ pub(super) struct Contact {
     strike: Strike,
     source: Source,
     distances: [u16; 3],
+    /// The middle of those that touch most.
+    at: [i16; 2],
 }
 
 /// The guard of a player, which breaks when it stops too much.
@@ -565,7 +579,17 @@ impl Player {
                 .unwrap_or(u16::MAX)
         });
         let is_far = distances == [u16::MAX; 3];
-        Ok((!is_far).then_some(Contact { strike, source, distances }))
+        // Their head, their body or their legs.
+        let [head, body, legs] = distances;
+        let nearest = match (head < body, head < legs, body < legs) {
+            (true, true, _) => 0,
+            (false, _, true) => 1,
+            _ => 2,
+        };
+        let theirs = weak[nearest].map_or(center, |area| other.center(&area));
+        let middle = |a: i16, b: i16| (a.wrapping_sub(b) >> 1).wrapping_add(b);
+        let at = [middle(center[0], theirs[0]), middle(center[1], theirs[1])];
+        Ok((!is_far).then_some(Contact { strike, source, distances, at }))
     }
 
     /// Whether they come down with a blow, high enough and near of the other one.
@@ -590,7 +614,11 @@ impl Player {
             return;
         }
         let half = if self.character.style == Style::A { points } else { points + points / 2 } / 2;
-        self.meter = (self.meter + (half + half / 2).max(1)).min(LARGEST);
+        let before = self.meter;
+        self.meter = (before + (half + half / 2).max(1)).min(LARGEST);
+        if self.meter == LARGEST && before != LARGEST {
+            self.say(common::FULL);
+        }
     }
 
     /// Whether they have just pressed something, or how many steps ago if it was one or two.
@@ -654,8 +682,6 @@ impl Contact {
         const LINK_WAIT: u8 = 0x5A;
         /// The last blow with style V active takes this from the meter (`0x23FA2`).
         const PRICE: u8 = 0x48;
-        /// How many random numbers it takes.
-        const SPARK: u8 = 2;
         const GUARDED_WAITS: [u8; 2] = [0x78, 0x1E];
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
@@ -764,7 +790,13 @@ impl Contact {
             by.was_guarded = is_guarded;
             by.stop = stop;
         }
-        to.effects += SPARK;
+        let outcome = Outcome {
+            is_guarded,
+            breaks,
+            is_counter: to.harm.is_counter,
+            is_strong: is_strong_counter || to.is_beaten(),
+        };
+        to.made.push(effects::hit(&strike, by, to, self.at, outcome));
         Ok(false)
     }
 

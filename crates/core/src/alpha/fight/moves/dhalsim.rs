@@ -165,9 +165,9 @@ const BREATHE_UP: Script = &[
 ];
 
 const ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(0x17)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(0x17)], FINISH];
 const ANSWER_SLIDING: Script = &[
-    &[Also(Marked, &[Next]), Step],
+    &[Also(Marked, &[Next, Shine]), Step],
     &[When(Playing, &[Step]), Next, Speed([0xC_0000, 0, -0x1_0000, 0]), Show(0x18)],
     &[Also(Marked, &[Next]), Step],
     &[Also(HasSlowed, &[]), When(Is(has_stopped), &[Next, ShowUsual(0x36)]), Step],

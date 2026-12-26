@@ -21,7 +21,15 @@ const CROUCHES: Part = &[When(Over, &[Crouch]), AllowBlows, Step];
 
 /// He goes back jumping, on his hands or not.
 const FLIP_BACK: Script = &[
-    &[Next, Bind, NotLow, StopAttack, Speed([-3 << 16, 0xA << 16, 0, -0xA000]), Show(0xB)],
+    &[
+        Next,
+        Bind,
+        NotLow,
+        StopAttack,
+        Voice(0xD),
+        Speed([-3 << 16, 0xA << 16, 0, -0xA000]),
+        Show(0xB),
+    ],
     &[Step, When(Marked, &[]), Next, Fly],
     &[Step, Also(Marked, &[Next]), When(Stays, &[]), Part(6), Land],
     &[When(Stays, &[]), Next, Land],
@@ -30,9 +38,17 @@ const FLIP_BACK: Script = &[
     STANDS,
 ];
 const HOP_BACK: Script = &[
-    &[Next, Bind, NotLow, StopAttack, Speed([-0x1_C000, 0x8_C000, 0, -0xA000]), Show(0xC)],
+    &[
+        Next,
+        Bind,
+        NotLow,
+        StopAttack,
+        Voice(0xE),
+        Speed([-0x1_C000, 0x8_C000, 0, -0xA000]),
+        Show(0xC),
+    ],
     &[Also(NoMark, &[Next, Fly]), Step],
-    &[Also(NoMark, &[Step]), When(Stays, &[]), Next, Unbind, Land, Hurry, Step],
+    &[Also(NoMark, &[Step]), When(Stays, &[]), Next, Unbind, LandQuietly, Hurry, Step],
     STANDS,
 ];
 
@@ -75,7 +91,7 @@ const LEFT: u16 = 2;
 /// Until he touches it, if he is not on the floor before.
 const COMES_TO_EDGE: Part = &[
     Move,
-    When(HasFallenDown, &[Land, Crouch]),
+    When(HasFallenDown, &[LandQuietly, Crouch]),
     When(Is(is_low), &[Step]),
     When(Is(is_not_at_edges), &[Step]),
     Next,
@@ -132,12 +148,13 @@ fn holds_stick_not_up(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.input().held_by_look & 7 != 0
 }
 /// Without anything, or after the blow, he jumps back from the other one.
-const COMES_DOWN: Part = &[All(DRIFTS), When(Is(is_high), &[Step]), Next, Land, All(JUMPS_BACK)];
+const COMES_DOWN: Part =
+    &[All(DRIFTS), When(Is(is_high), &[Step]), Next, LandQuietly, All(JUMPS_BACK)];
 const COMES_DOWN_AFTER_BLOW: Part = &[All(DRIFTS), When(Is(is_high), &[Step]), All(JUMPS_BACK)];
 const JUMPS_BACK: &[Do] = &[
     Next,
     Unbind,
-    Land,
+    LandQuietly,
     Call(face_other),
     Speed([-3 << 16, 8 << 16, 0, -2 << 16]),
     Fly,
@@ -201,13 +218,13 @@ const THROW_DOWN: Script = &[
         BY_STRIDE,
         Part(6),
         Call(look_to_side),
-        Also(Is(is_low), &[Land, Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
+        Also(Is(is_low), &[LandQuietly, Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
         Show(0x19),
     ],
     &[BY_STRIDE, When(IsLeft, &[]), Next, All(RISES)],
     &[BY_STRIDE, All(RISES)],
     &[BY_STRIDE, Step, Speed([0, 0, 0, -0x8000]), When(NoMark, &[]), Next, Raise(0x48)],
-    &[BY_STRIDE, When(IsUp, &[Move]), Next, Land, Call(keep), HurtWith(0x5C), Move],
+    &[BY_STRIDE, When(IsUp, &[Move]), Next, LandQuietly, Call(keep), HurtWith(0x5C), Move],
     &[BY_STRIDE, Also(NoMark, &[Next, Call(keep), Throw(0x2E)]), Step],
     &[BY_STRIDE, When(Over, &[Crouch]), Step],
 ];
@@ -227,6 +244,7 @@ const RUSH: Script = &[
         Call(can_attack_again),
         LaunchAllBy(0x6_880E),
         Gain(7),
+        Voice(0x14),
         Show(0x1D),
     ],
     &[
@@ -238,7 +256,7 @@ const RUSH: Script = &[
         When(Is(is_at_edge), RUSH_STOPS),
         When(Is(is_slow), &[Next, Speed([3 << 16, 0, 0, -0x4800]), Show(0x1F)]),
     ],
-    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, Land, Unbind, LandReady],
+    &[Move, When(Rises, &[Step]), When(IsUp, &[Step]), Next, LandQuietly, Unbind, LandReady],
     CROUCH,
 ];
 const RUSH_STOPS: &[Do] = &[Next, Speed([0, 0, 0, -0x4800]), Show(0x20)];
@@ -271,7 +289,7 @@ fn is_slow(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 
 /// After guarding.
-const FIRST: &[Do] = &[Also(Marked, &[ClearMark]), Step];
+const FIRST: &[Do] = &[Also(Marked, &[ClearMark, Shine]), Step];
 const ANSWER: Script = &[&[When(Playing, FIRST), Next, Show(8)], &[When(Playing, &[Step]), Stand]];
 const ANSWER_V: Script = &[
     &[When(Playing, FIRST), Next, Speed([0xE << 16, 0, -1 << 16, 0]), Show(0xA)],
@@ -297,7 +315,7 @@ const SUPER_DIVE: Script = &[
     GOES_TO_EDGE,
     &[
         Move,
-        When(Is(has_passed), &[Land, Crouch]),
+        When(Is(has_passed), &[LandQuietly, Crouch]),
         When(Is(is_low), &[Step]),
         When(Is(is_not_at_edges), &[Step]),
         Call(hold_view),
@@ -352,13 +370,13 @@ const SUPER_THROW: Script = &[
         Call(count_throws),
         SpeedAcross([-2 << 16, 0x800]),
         Part(6),
-        Also(Is(is_low), &[Part(2), Land, All(AGAIN)]),
+        Also(Is(is_low), &[Part(2), LandQuietly, All(AGAIN)]),
         Show(0x23),
     ],
     &[BY_STRIDE, Next, All(UP)],
     &[BY_STRIDE, All(UP)],
     &[BY_STRIDE, Step, When(NoMark, &[]), Next],
-    &[BY_STRIDE, When(Stays, &[]), Next, Land, Call(keep), Call(hurt_more)],
+    &[BY_STRIDE, When(Stays, &[]), Next, LandQuietly, Call(keep), Call(hurt_more)],
     &[
         BY_STRIDE,
         When(Playing, &[Step]),
@@ -372,7 +390,7 @@ const SUPER_THROW: Script = &[
     ],
     &[BY_STRIDE, All(UP)],
     &[BY_STRIDE, Move, When(NoMark, &[Step]), Next, Pull(-0x1_0400)],
-    &[BY_STRIDE, When(Stays, &[]), Next, Land, Call(keep), Call(hurt_most)],
+    &[BY_STRIDE, When(Stays, &[]), Next, LandQuietly, Call(keep), Call(hurt_most)],
     &[BY_STRIDE, Also(NoMark, &[Next, Call(keep), Throw(0x3F)]), Step],
     &[BY_STRIDE, When(Over, &[Crouch]), Step],
     &[BY_STRIDE, Next, Call(look_to_side), Freeze, Show(0x22)],

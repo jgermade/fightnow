@@ -3,6 +3,7 @@
 use super::{
     super::{
         Player,
+        effects::LOW_DUST,
         script::{
             Do::{self, *},
             If::*,
@@ -126,9 +127,9 @@ const SUPER_BOOMS: Script = &[
 
 /// After guarding.
 const ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(6)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(6)], FINISH];
 const OTHER_ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(7)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(7)], FINISH];
 
 const PROVOKE: Script = &[
     &[Next, Bind, Taunt, StopAttack, NotLow, When(GoesForward, &[Show(0x26)]), Show(0x25)],
@@ -152,7 +153,12 @@ fn leap(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 const RUN: Script = &[
     &[Next, Bind, SpeedAcross([0x8_8000, -0x4000]), Show(0x2F)],
-    &[When(Marked, &[Part(0xE), Dust, Step]), Also(HasSlowed, &[]), Call(looks_for_kick), Step],
+    &[
+        When(Marked, &[Part(0xE), Dust(LOW_DUST, 0), Step]),
+        Also(HasSlowed, &[]),
+        Call(looks_for_kick),
+        Step,
+    ],
     &[Next, Bind, Gain(6), Call(leap), Show(0x2B)],
     &[Step, When(NoMark, &[]), Next, Fly],
     &[
@@ -165,7 +171,7 @@ const RUN: Script = &[
     &[When(Playing, &[Step]), SaveOther, Crouch],
     &[
         When(Over, &[SaveOther, Stand]),
-        Also(Marked, &[ClearMark, Dust]),
+        Also(Marked, &[ClearMark, Dust(LOW_DUST, 0)]),
         Also(HasSlowed, &[]),
         AllowBlows,
         Step,

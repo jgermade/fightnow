@@ -38,7 +38,7 @@ const RECOVER: Part = &[When(Over, &[Stand]), AllowBlows, Step];
 /// Two kicks forward, turning.
 const TWO_KICKS: Script = &[
     &[Next, Gain(5), Fly, Bind, LaunchAllBy(0x4_7A3A), ShowBy(5)],
-    &[When(Marked, &[Step]), Also(Touches, &[Next, Land, Unbind]), Step],
+    &[When(Marked, &[Step]), Also(Touches, &[Next, LandQuietly, Unbind]), Step],
     RECOVER,
 ];
 
@@ -321,7 +321,7 @@ const ANSWER: Script = &[
     &[When(Playing, &[Step]), Next, Show(0x1A)],
     &[When(Playing, &[Step]), StopAttack, Stand],
 ];
-const LEAVES_DUST: Part = &[Next, Call(leave_dust)];
+const LEAVES_DUST: Part = &[Next, Shine, Call(leave_dust)];
 fn leave_dust(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     scene.random.skip(2);
     Ok(false)

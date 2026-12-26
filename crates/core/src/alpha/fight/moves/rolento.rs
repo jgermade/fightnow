@@ -3,6 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
+        effects::LOW_DUST,
         motion::{Eye, P236},
         player::{Action, Animation, Jump},
         script::{
@@ -17,7 +18,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Frame, List, Motion, Way},
+    alpha::{
+        character::{Frame, List, Motion, Way},
+        sound::common,
+    },
 };
 
 // What he remembers: that he has pressed a button, and which one.
@@ -123,6 +127,7 @@ const JUMPS_FROM_WALL: Script = &[
         Next,
         StopUp,
         Pull(0),
+        Say(common::LAND),
         Show(0x29),
     ],
     &[
@@ -202,7 +207,8 @@ const JUMPS_AGAIN: Script = &[
     &[When(Flies, &[Step]), Next, Land, StopAttack, Unbind, Show(5)],
     FINISH,
 ];
-const COMES_ON_STAFF: Part = &[When(Falls, &[Next, Land, StopAttack, Show(2)]), Call(come_near)];
+const COMES_ON_STAFF: Part =
+    &[When(Falls, &[Next, LandQuietly, StopAttack, Show(2)]), Call(come_near)];
 fn fall_faster(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.more_y -= 0x6000;
     Ok(false)
@@ -281,7 +287,7 @@ const SUPER_GRENADES: Script = &[
     ],
     &[
         Move,
-        When(Is(throws_last), &[Next, Show(0x31)]),
+        When(Is(throws_last), &[Next, Voice(0xD), Show(0x31)]),
         Also(Mark(1), &[ClearMark, THROW_GRENADE]),
         Step,
     ],
@@ -351,7 +357,7 @@ fn take_with_wire(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
     match player.grab_from(scene, blow, wire_column(player))? {
         None => player.follow_one(scene, Step),
         Some(false) => {
-            player.follow_one(scene, Spark)?;
+            player.follow_one(scene, Light(0x41))?;
             player.follow(scene, WIRE_ENDS)
         }
         Some(true) => {
@@ -369,12 +375,12 @@ fn take_with_wire(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
 }
 /// What he does while he has them in the wire has many parts of its own.
 const PULL: Script = &[
-    &[MORE, Wait(0x20), Spark],
+    &[MORE, Wait(0x20), Light(0x42)],
     &[When(TimeIsOut, &[MORE, Safe([0; 3]), Show(0x33)])],
     &[Also(NoMark, &[MORE, Fly, Call(jump_over)]), Step],
     &[SLOWS, When(Is(rises), &[Step]), MORE, Wait(6), StopAcross, StopUp, Pull(-0xC000)],
     &[When(Is(waits), &[Step]), SLOWS, MORE, Call(start_to_pull), Step],
-    &[PULLED, SLOWS, Also(Is(is_under), &[MORE, Hurry, Land]), Step],
+    &[PULLED, SLOWS, Also(Is(is_under), &[MORE, Hurry, LandQuietly]), Step],
     &[
         PULLED,
         Step,
@@ -392,7 +398,7 @@ const PULL: Script = &[
         When(Is(other_is_up), &[]),
         Next,
         Call(end_pull),
-        Spark,
+        Light(0x43),
         Throw(0x43),
     ],
 ];
@@ -520,7 +526,7 @@ fn end_circles<const TIMES: u8>(
 const GOES: Do = Call(goes);
 fn goes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const SLIDES: u8 = 0x80;
-    const DUST: u8 = 3;
+    const EVERY: u8 = 3;
     let mark = player.animation.frame.mark;
     if mark == 0 {
         return Ok(false);
@@ -528,7 +534,7 @@ fn goes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if mark & SLIDES == 0 {
         player.dash(mark.into());
         player.animation.frame.mark = 0;
-        scene.random.skip(2);
+        player.raise_dust(scene.program, LOW_DUST, 0, scene.random)?;
         return Ok(false);
     }
     if player.motion.x != 0 {
@@ -538,8 +544,8 @@ fn goes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
             [player.motion.x, player.motion.more_x] = [0; 2];
         }
     }
-    if scene.asked.view.pictures & DUST == 0 {
-        scene.random.skip(2);
+    if scene.asked.view.pictures & EVERY == 0 {
+        player.raise_dust(scene.program, LOW_DUST, 0, scene.random)?;
     }
     Ok(false)
 }
@@ -551,9 +557,10 @@ const PROVOKE: Script = &[
 ];
 const BOMB: Cast = Cast { hits: [0xFFF; 3], fades: [0; 2], ..Cast::new(WHISTLE, 0, 0) };
 
-const ANSWER: Script = &[&[Next, NotLow, Show(0x2C)], &[When(Playing, &[Step, GOES]), Crouch]];
+const ANSWER: Script =
+    &[&[Next, NotLow, Shine, Show(0x2C)], &[When(Playing, &[Step, GOES]), Crouch]];
 const ANSWER_IN_AIR: Script = &[
-    &[Next, NotLow, Show(0x2D)],
+    &[Next, NotLow, Shine, Show(0x2D)],
     &[
         Step,
         When(Playing, &[]),
@@ -655,14 +662,22 @@ fn spring(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
     player.hold.count = [0x10, 0x14, 0x18][player.doing.more[WHICH] as usize / 2];
     player.follow(
         scene,
-        &[Next, Gain(4), Speed([3 << 16, 0, 0x8000, 0]), Times(7), Call(show_by_button::<0x22>)],
+        &[
+            Next,
+            Gain(4),
+            Voice(0xC),
+            Voice(7),
+            Speed([3 << 16, 0, 0x8000, 0]),
+            Times(7),
+            Call(show_by_button::<0x22>),
+        ],
     )
 }
 fn leave_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const EVERY: u8 = 7;
     player.doing.times = player.doing.times.wrapping_add(1) & EVERY;
     if player.doing.times == 0 {
-        scene.random.skip(2);
+        player.follow_one(scene, Smoke(0))?;
     }
     Ok(false)
 }
@@ -688,7 +703,7 @@ const LANDS_ON_STAFF: Script = &[
         Crouch,
     ],
 ];
-const FALLS_ON_STAFF: Part = &[When(Flies, &[Step]), Next, Land, StopAttack, Show(2)];
+const FALLS_ON_STAFF: Part = &[When(Flies, &[Step]), Next, LandQuietly, StopAttack, Show(2)];
 fn halve_across(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.x >>= 1;
     Ok(false)

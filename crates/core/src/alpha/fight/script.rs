@@ -1,14 +1,17 @@
 //! What somebody does step by step, as lists of [things to do](Do): how they hold others, and their special moves.
 
 use super::{
-    Action, Animation, FLOOR, Player, Random, View,
+    Action, Animation, FLOOR, Player, Random, View, effects,
     hold::{Hold, Reach},
     player::{Asked, SAFE_FROM_HOLDS},
     shot::{Cast, Shots},
 };
 use crate::{
     DataError,
-    alpha::character::{Frame, List, Motion, Style, Way, long},
+    alpha::{
+        character::{Frame, List, Motion, Style, Way, long},
+        sound::common,
+    },
     rom::Memory,
 };
 
@@ -95,10 +98,18 @@ pub(super) enum Do {
     /// Throws them, with another blow if they did not ask to get free.
     Throw(u8),
     ThrowBy(u8, u8),
-    /// A light that is seen, which takes random numbers.
-    Spark,
-    /// Dust, which also takes one after all of them have moved.
-    Dust,
+    /// The light of one of their attacks.
+    Light(u8),
+    /// Dust, of a kind and so far ahead.
+    Dust(u8, i16),
+    /// They shine, as when something special starts.
+    Shine,
+    /// A sound.
+    Say(u16),
+    /// One of the sounds of their own list.
+    Voice(u8),
+    /// Smoke, so far ahead.
+    Smoke(i16),
     /// Moves forward and up from now on, with this speed and how it changes, in columns with 16 bits of fraction.
     Speed([i32; 4]),
     /// Only the first two, and it does not change forward.
@@ -133,6 +144,10 @@ pub(super) enum Do {
     LandWhole,
     /// Keeps the fraction of the row.
     LandAsIs,
+    /// The same, without any sound.
+    LandQuietly,
+    LandQuietlyWhole,
+    LandQuietlyAsIs,
     /// Only the row, with its fraction, or this much over it and without it.
     Lower,
     LowerTo(i16),
@@ -238,6 +253,8 @@ pub(super) enum Do {
     Spend,
     /// Nothing else moves, or everything does again.
     Freeze,
+    /// The same, without the sound and the lights of a super combo.
+    FreezeQuietly,
     Unfreeze,
     /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
     Cover(u16),
@@ -453,11 +470,17 @@ impl Player {
             Do::ThrowBy(index, free) => {
                 self.throw(scene, if scene.other.harm.has_fallen { index } else { free })?;
             }
-            Do::Dust => {
-                scene.random.skip(2);
-                self.effects += 1;
+            Do::Dust(show, ahead) => self.raise_dust(program, show, ahead, scene.random)?,
+            Do::Shine => self.shine(program)?,
+            Do::Say(sound) => self.say(sound),
+            Do::Voice(number) => self.say_voice(program, number)?,
+            Do::Smoke(ahead) => {
+                const SMOKE: u8 = 0xF;
+                self.made.push(effects::loose(program, self, SMOKE, 2, ahead, scene.random)?);
             }
-            Do::Spark => scene.random.skip(2),
+            Do::Light(number) => {
+                self.made.push(effects::light(program, self, scene.other, number, scene.random)?);
+            }
             Do::Speed([x, y, more_x, more_y]) => {
                 self.motion = Motion { x: self.ahead(x), y, more_x: self.ahead(more_x), more_y };
             }
@@ -489,11 +512,24 @@ impl Player {
             Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),
-            Do::Land | Do::LandWhole | Do::LandAsIs => {
-                self.y = FLOOR | if matches!(one, Do::LandAsIs) { self.y & 0xFFFF } else { 0 };
+            Do::Land
+            | Do::LandWhole
+            | Do::LandAsIs
+            | Do::LandQuietly
+            | Do::LandQuietlyWhole
+            | Do::LandQuietlyAsIs => {
+                self.y = FLOOR
+                    | if matches!(one, Do::LandAsIs | Do::LandQuietlyAsIs) {
+                        self.y & 0xFFFF
+                    } else {
+                        0
+                    };
                 self.is_in_air = false;
                 self.goes_through = false;
-                if matches!(one, Do::LandWhole) {
+                if matches!(one, Do::Land | Do::LandWhole | Do::LandAsIs) {
+                    self.say_on_floor(common::LAND);
+                }
+                if matches!(one, Do::LandWhole | Do::LandQuietlyWhole) {
                     self.x &= !0xFFFF;
                 }
             }
@@ -647,11 +683,19 @@ impl Player {
                 }
             }
             Do::Cast(cast) => scene.shots.add(self, cast),
-            Do::Threaten => self.doing.is_threat = true,
+            Do::Threaten => {
+                self.doing.is_threat = true;
+                self.leave_trail();
+            }
             Do::Spend => {
                 self.meter = self.meter.saturating_sub(0x30 * (self.last_strength / 2 + 1));
             }
-            Do::Freeze => self.doing.is_freezing = true,
+            Do::Freeze => {
+                self.doing.is_freezing = true;
+                self.say_freeze();
+                self.flash(program)?;
+            }
+            Do::FreezeQuietly => self.doing.is_freezing = true,
             Do::Unfreeze => self.doing.is_freezing = false,
             Do::Cover(color) => {
                 self.covers = Some(color);

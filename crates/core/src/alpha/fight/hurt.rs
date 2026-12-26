@@ -2,6 +2,7 @@
 
 use super::{
     FLOOR, Player, Random,
+    effects::{self, DUST, LOW_DUST},
     hits::{GUARDED, Stun},
     motion::{Eye, P632},
     player::{Action, Asked, Doing, Jump, SAFE_FROM_HOLDS},
@@ -9,7 +10,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{List, Motion, Style, Way, byte, word},
+    alpha::{
+        character::{List, Motion, Style, Way, byte, word},
+        sound::{common, voices},
+    },
     rom::Memory,
 };
 
@@ -334,13 +338,12 @@ impl Player {
         asked: Asked<'_>,
         random: &mut Random,
     ) -> Result<(), DataError> {
-        const DUST: u8 = 2;
         // They can already change how they guard (`0x2B684`).
         if self.harm.end == End::Guarding && self.stop != 0 && self.animation.frame.guard != 0 {
             self.go_on_guarding(program, asked)?;
         }
         if self.harm.timer & 1 != 0 && self.edge.is_none() && !self.is_in_air {
-            random.skip(DUST);
+            self.raise_dust(program, DUST, 0, random)?;
         }
         let away = if self.is_beaten() { 2 } else { 1 } << 16;
         let side = self.ahead(3 << 16);
@@ -466,22 +469,27 @@ impl Player {
             }
             0x13 | 0x14 | 0x16 | 0x17 => {
                 self.harm.end = End::Slide;
-                self.cry(random);
+                self.cry(program, random)?;
                 self.show_reaction(program, 0)?;
                 true
             }
             _ => {
                 self.harm.end = End::Slide;
                 self.looks_right = self.wants_right;
-                self.cry(random);
+                self.cry(program, random)?;
                 self.show_reaction(program, self.harm.is_counter.into())?;
                 if self.harm.reaction == 5 {
-                    // Which one of two things jumps from them, and from where.
-                    random.skip(3);
+                    // One of two things jumps from them.
+                    const DROPS: [u8; 2] = [0x10, 0x11];
+                    let show = DROPS[usize::from(random.roll() & 1)];
+                    self.made.push(effects::loose(program, self, show, 0, 0, random)?);
                 }
                 true
             }
         };
+        if let 0x13..=0x18 = self.harm.reaction {
+            self.say(common::BURN);
+        }
         self.action = Action::Hurt(Hurt::Stop);
         if is_still && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::Stop);
@@ -490,10 +498,28 @@ impl Player {
     }
 
     /// The voice is one of two.
-    fn cry(&self, random: &mut Random) {
-        if !self.is_beaten() {
-            random.roll();
+    fn cry(&mut self, program: &Memory, random: &mut Random) -> Result<(), DataError> {
+        if self.is_beaten() {
+            return self.cry_beaten(program);
         }
+        self.say_own(program, voices::HURT + u16::from(random.roll() & 1))
+    }
+
+    fn cry_thrown(&mut self, program: &Memory) -> Result<(), DataError> {
+        if self.is_beaten() {
+            self.cry_beaten(program)
+        } else {
+            self.say_own(program, voices::THROWN)
+        }
+    }
+
+    /// Only once in a round (`$32E`).
+    fn cry_beaten(&mut self, program: &Memory) -> Result<(), DataError> {
+        if core::mem::replace(&mut self.has_cried, true) {
+            return Ok(());
+        }
+        let is_decided = self.ending.is_decided;
+        self.say_own(program, if is_decided { voices::BEATEN } else { voices::BEATEN_BEFORE })
     }
 
     fn start_flight(&mut self) {
@@ -631,13 +657,11 @@ impl Player {
         random: &mut Random,
         is_guard: bool,
     ) -> Result<bool, DataError> {
-        let harm = &mut self.harm;
-        harm.is_sliding = false;
-        if harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
-            // The place of the dust.
-            random.skip(2);
-            self.effects += 1;
+        self.harm.is_sliding = false;
+        if self.harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
+            self.raise_dust(program, DUST, 0, random)?;
         }
+        let harm = &mut self.harm;
         let place = byte(program, SLIDES + 2 * u32::from(harm.push) + u32::from(is_guard))?;
         let lists = SLIDE_LISTS[usize::from(harm.is_counter)];
         // Some of the second ones are among the first ones, which are before them.
@@ -708,6 +732,7 @@ impl Player {
             0 if self.guard.broken != 0 => {
                 let index = if self.is_low { animations::BROKEN_LOW } else { animations::BROKEN };
                 self.end(6);
+                self.say_own(program, voices::GUARD_BREAKS)?;
                 self.show_own(program, index)?;
                 self.animation.step(program)
             }
@@ -767,6 +792,7 @@ impl Player {
                 if is_broken {
                     self.end(6);
                     self.harm.timer = 0x10;
+                    self.say_own(program, voices::GUARD_BREAKS)?;
                     return self.show_own(program, animations::BROKEN_IN_AIR);
                 }
                 self.way = Way::Back;
@@ -780,6 +806,7 @@ impl Player {
                 }
                 if self.fall() {
                     self.land();
+                    self.say_on_floor(common::LAND);
                     self.harm.safe = SAFE;
                     return self.start_landing(program);
                 }
@@ -793,6 +820,7 @@ impl Player {
                 if self.go_through_air() {
                     self.harm.end = End::Guarding;
                     self.land();
+                    self.say_on_floor(common::LAND);
                     self.end(6);
                     return self.show_own(program, animations::BROKEN_LOW);
                 }
@@ -837,6 +865,7 @@ impl Player {
     fn fly(&mut self, program: &Memory, asked: Asked<'_>, part: u8) -> Result<(), DataError> {
         if part == 0 {
             self.start_fall(program)?;
+            self.cry_thrown(program)?;
             self.animation.steps = 1;
         }
         if self.motion.y >= 0 && self.recovers_in_air(asked) {
@@ -849,6 +878,7 @@ impl Player {
         if is_on_floor {
             self.start_recover();
             self.land();
+            self.say_on_floor(common::LAND);
             return Ok(());
         }
         self.harm.is_out = true;
@@ -868,13 +898,11 @@ impl Player {
         const MORE_LYING: u8 = 8;
         const GUARD_WAIT: u8 = 0x18;
         const LESS_STUN_WAIT: u8 = 0x32;
-        const EFFECTS: u8 = 8;
-        /// And these when they start to be seen.
-        const MORE_EFFECTS: u8 = 4;
         match part {
             0 | 2 => {
                 if part == 0 {
                     self.start_fall(program)?;
+                    self.cry_thrown(program)?;
                     if self.stun.is_dizzy && !self.is_beaten() {
                         random.roll();
                     }
@@ -900,8 +928,10 @@ impl Player {
                     self.guard.longest_wait = GUARD_WAIT;
                     self.stun.wait = self.stun.wait.saturating_sub(LESS_STUN_WAIT);
                 }
-                random.skip(EFFECTS);
-                self.effects += MORE_EFFECTS;
+                self.say_on_floor(common::FALL);
+                for ahead in [-0x20, -0x10, 0, 0x10] {
+                    self.raise_dust(program, LOW_DUST, ahead, random)?;
+                }
                 self.show_own(program, animations::LAND)
             }
             4 => {
@@ -920,8 +950,10 @@ impl Player {
                     return self.animation.step(program);
                 }
                 self.end(8);
-                random.skip(EFFECTS);
-                self.effects += MORE_EFFECTS;
+                self.say_on_floor(common::LIE);
+                for ahead in [-0x18, -0xC, 0, 0xC] {
+                    self.raise_dust(program, DUST, ahead, random)?;
+                }
                 self.land();
                 self.harm.bounces = self.harm.bounces.wrapping_add(MORE_LYING);
                 self.show_own(program, animations::LIE)
@@ -958,6 +990,7 @@ impl Player {
                     wait: 0,
                 };
                 self.harm.timer = word(program, DIZZY + u32::from(random.roll() & 0x1E))?;
+                self.say(common::DIZZY);
                 self.show_own(program, animations::DIZZY)
             }
         }
@@ -1100,6 +1133,7 @@ impl Player {
         self.harm.was_held = false;
         self.harm.timer = time.into();
         self.action = Action::Jump(Jump::Recover);
+        self.say_own(program, voices::RECOVERS)?;
         self.show_own(program, animations::RECOVER_IN_AIR)
     }
 
@@ -1172,6 +1206,7 @@ impl Player {
                 self.reset();
                 self.stop = 0;
                 self.land();
+                self.say_on_floor(common::LAND);
                 self.looks_right = self.wants_right;
                 self.harm.timer = WAIT;
                 self.harm.more_roll = MORE;
