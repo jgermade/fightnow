@@ -113,7 +113,7 @@ pub extern "C" fn add_mod() -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
         let result = Mod::from_zip(&data).map_err(|e| e.to_string()).map(|new| {
-            state.about = [new.name.as_str(), &new.author, &new.about].join("\n");
+            state.about = [new.name.as_str(), &new.author, &new.about, new.game()].join("\n");
             state.mods.push(new);
         });
         finish(state, result)
@@ -126,8 +126,8 @@ pub extern "C" fn clear_mods() {
     STATE.with_borrow_mut(|state| state.mods.clear());
 }
 
-/// Where the text of the last mod is, in UTF-8: its name, its author and what it does, in three
-/// lines.
+/// Where the text of the last mod is, in UTF-8: its name, its author, what it does and the name of its
+/// game, in four lines.
 #[unsafe(no_mangle)]
 pub extern "C" fn mod_text() -> *const u8 {
     STATE.with_borrow(|state| state.about.as_ptr())
@@ -147,9 +147,7 @@ pub extern "C" fn load_rom(luck: u32) -> u32 {
         let data = std::mem::take(&mut state.upload);
         let set = AnySet::from_zip(&data, &state.keys);
         let game = set.map_err(|e| e.to_string()).and_then(|mut set| {
-            if let AnySet::Street(rom) = &mut set {
-                state.mods.iter().for_each(|one| one.apply(rom));
-            }
+            state.mods.iter().for_each(|one| one.apply(&mut set));
             let playing = state.chosen(set.kind());
             AnyGame::new(set, playing, luck as u16).map_err(|e| e.to_string())
         });

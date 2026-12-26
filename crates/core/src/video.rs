@@ -202,7 +202,7 @@ impl ObjectLayer {
 /// Graphics of the scroll layers on the `sf2` board.
 pub(crate) const LAYER_GRAPHICS: usize = 0x40_0000;
 /// The same for the tiles of 8, 16 and 32 pixels of *Super Street Fighter II*, which adds it to the codes.
-const SECOND_LAYER_GRAPHICS: [usize; 3] = [0x80_0000, 0x90_0000, 0xAC_0000];
+pub(crate) const SECOND_LAYER_GRAPHICS: [usize; 3] = [0x80_0000, 0x90_0000, 0xAC_0000];
 
 /// One tile of a [`TileLayer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

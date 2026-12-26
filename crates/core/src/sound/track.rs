@@ -1,6 +1,6 @@
 //! Music that a mod brings, instead of some of that of the board.
 
-use super::{SAMPLE_RATE, orders};
+use super::{orders, second};
 use alloc::{sync::Arc, vec::Vec};
 
 /// How loud a track is, if the mod does not say it, in 1/100. The music of the board is not as loud as
@@ -88,28 +88,70 @@ pub(super) struct Player {
     /// They take the place of these orders.
     tracks: Vec<(u8, Arc<Track>)>,
     playing: Option<Playing>,
+    /// Samples per second of the board.
+    rate: u32,
 }
 
 #[derive(Debug, Clone)]
 struct Playing {
     track: Arc<Track>,
     at: usize,
-    /// Part of the next sample, of [`SAMPLE_RATE`].
+    /// Part of the next sample.
     part: u32,
     volume: u32,
-    fade: u8,
+    /// What it loses in each frame.
+    fade: Fade,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Fade {
+    /// A part of what is left, over [`FADE`].
+    Part(u8),
+    /// Always the same.
+    Steady(u16),
 }
 
 impl Player {
-    pub fn new(tracks: Vec<(u8, Arc<Track>)>) -> Self {
-        Self { tracks, playing: None }
+    /// For a board that gives so many samples per second.
+    pub fn new(tracks: Vec<(u8, Arc<Track>)>, rate: u32) -> Self {
+        Self { tracks, playing: None, rate }
+    }
+
+    /// Starts the track of an order, if there is one.
+    fn start(&mut self, order: u16) -> bool {
+        let Some((_, track)) = self.tracks.iter().find(|(place, _)| u16::from(*place) == order)
+        else {
+            return false;
+        };
+        let fade = Fade::Part(0);
+        self.playing = Some(Playing { track: track.clone(), at: 0, part: 0, volume: FULL, fade });
+        true
+    }
+
+    /// The same as [`follow`](Self::follow) for the other board.
+    pub fn follow_second(&mut self, order: second::Order) -> second::Order {
+        let [speed, sound] = order.sounds;
+        match sound {
+            second::SILENCE | second::NO_MUSIC => self.playing = None,
+            second::FADE => {
+                if let Some(playing) = &mut self.playing {
+                    playing.fade = Fade::Steady(speed);
+                }
+            }
+            1..second::MUSIC_END if speed == 0 => {
+                if self.start(sound) {
+                    return second::STOP_MUSIC;
+                }
+                self.playing = None;
+            }
+            _ => {}
+        }
+        order
     }
 
     /// Follows an order of the game, and returns the one that the board has to follow.
     pub fn follow(&mut self, order: u8, fade: u8) -> u8 {
-        if let Some((_, track)) = self.tracks.iter().find(|(place, _)| *place == order) {
-            let track = track.clone();
-            self.playing = Some(Playing { track, at: 0, part: 0, volume: FULL, fade: 0 });
+        if self.start(order.into()) {
             return orders::NO_MUSIC as u8;
         }
         if is_music(order) || orders::SILENCE.contains(&order.into()) {
@@ -117,7 +159,7 @@ impl Player {
         } else if order == orders::FADE as u8
             && let Some(playing) = &mut self.playing
         {
-            playing.fade = fade;
+            playing.fade = Fade::Part(fade);
         }
         order
     }
@@ -125,22 +167,25 @@ impl Player {
     /// Goes on for a frame of the game.
     pub fn frame(&mut self) {
         if let Some(playing) = &mut self.playing {
-            playing.volume -= playing.volume * u32::from(playing.fade) / FADE;
+            playing.volume -= match playing.fade {
+                Fade::Part(part) => playing.volume * u32::from(part) / FADE,
+                Fade::Steady(step) => playing.volume.min(step.into()),
+            };
         }
     }
 
-    /// The next sample, of [`SAMPLE_RATE`] per second.
+    /// The next sample.
     pub fn sample(&mut self) -> i32 {
         let Some(playing) = &mut self.playing else { return 0 };
         let Track { samples, rate, again, volume } = &*playing.track;
         let after = if playing.at + 1 < samples.len() { Some(playing.at + 1) } else { *again };
         let [now, next] = [Some(playing.at), after]
             .map(|at| at.and_then(|at| samples.get(at)).map_or(0, |sample| i64::from(*sample)));
-        let between = now + (next - now) * i64::from(playing.part) / i64::from(SAMPLE_RATE);
+        let between = now + (next - now) * i64::from(playing.part) / i64::from(self.rate);
         let loud = between * i64::from(*volume) / 100 * i64::from(playing.volume) / i64::from(FULL);
         playing.part += rate;
-        while playing.part >= SAMPLE_RATE {
-            playing.part -= SAMPLE_RATE;
+        while playing.part >= self.rate {
+            playing.part -= self.rate;
             playing.at += 1;
             if playing.at >= samples.len() {
                 let Some(start) = again else {
@@ -156,7 +201,7 @@ impl Player {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use super::{super::SAMPLE_RATE, *};
     use alloc::vec;
 
     pub(crate) fn wav(channels: u16, bits: u16, rate: u32, samples: &[i16]) -> Vec<u8> {
@@ -191,7 +236,7 @@ pub(crate) mod tests {
 
     fn player(again: Option<usize>, rate: u32) -> Player {
         let samples = vec![100, 200, 300];
-        Player::new(vec![(1, Arc::new(Track { samples, rate, again, volume: 100 }))])
+        Player::new(vec![(1, Arc::new(Track { samples, rate, again, volume: 100 }))], SAMPLE_RATE)
     }
 
     fn play(player: &mut Player, samples: usize) -> Vec<i32> {
@@ -219,6 +264,31 @@ pub(crate) mod tests {
             assert_eq!(one.follow(order, 0), order);
             assert_eq!(play(&mut one, 1), [if goes_on { 100 } else { 0 }], "{order:x}");
         }
+    }
+
+    #[test]
+    fn it_follows_the_orders_of_the_other_board() {
+        let order = |sounds| second::Order { sounds, ..Default::default() };
+        for (sounds, goes_on) in [
+            ([0, 2], false),
+            ([0, 0xFF00], false),
+            ([0, 0xFF0B], false),
+            ([0xFFFF, 0xFF07], false),
+            ([0, 0x230], true),
+            ([5, 2], true),
+        ] {
+            let mut one = player(Some(0), SAMPLE_RATE);
+            assert_eq!(one.follow_second(order([0, 1])), second::STOP_MUSIC);
+            assert_eq!(one.follow_second(order(sounds)), order(sounds));
+            (0..2).for_each(|_| one.frame());
+            assert_eq!(play(&mut one, 1), [if goes_on { 100 } else { 0 }], "{sounds:x?}");
+        }
+        // Half of it in this time, as measured with the real board.
+        let mut one = player(Some(0), SAMPLE_RATE);
+        one.follow_second(order([0, 1]));
+        one.follow_second(order([0x40, 0xFF07]));
+        (0..512).for_each(|_| one.frame());
+        assert_eq!(play(&mut one, 1), [50]);
     }
 
     #[test]

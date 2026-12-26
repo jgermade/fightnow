@@ -142,7 +142,8 @@ with Ryu against Ken.)*
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and
-      the [record](../../RECORD/2026-12-23.mods.completed.md).)
+      the [record](../../RECORD/2026-12-23.mods.completed.md). Those of the other two games have
+      [another one](../../RECORD/2026-12-26.mods-other-games.completed.md).)
 
 ### 6. Content and extras
 

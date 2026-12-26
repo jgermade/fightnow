@@ -15,7 +15,7 @@ use fightnow_core::{
     fight::input,
     game::View,
     mods::Mod,
-    rom::{Kind, RomSet, is_key},
+    rom::{Kind, is_key},
     smooth::{Smoother, Smoothing},
 };
 use menu::{Menu, Press, Request, Style};
@@ -82,13 +82,11 @@ fn main() -> ExitCode {
 fn load_game(
     (path, data): (&Path, &[u8]),
     playing: impl Fn(Kind) -> AnyMatch,
-    mods: impl Fn(&mut RomSet) -> Result<(), String>,
+    mods: impl Fn(&mut AnySet) -> Result<(), String>,
 ) -> Result<AnyGame, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
     let mut set = AnySet::from_zip(data, &keys(path)).map_err(|e| context(&e))?;
-    if let AnySet::Street(rom) = &mut set {
-        mods(rom)?;
-    }
+    mods(&mut set)?;
     // Not the same order of the opponents each time.
     let luck =
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u16);
@@ -260,8 +258,8 @@ impl App {
     }
 
     fn load(&self, path: &Path, data: &[u8]) -> Result<AnyGame, String> {
-        let change = |rom: &mut RomSet| match &self.mods {
-            Some(folder) => mods::apply(folder, &self.settings.mods, rom),
+        let change = |set: &mut AnySet| match &self.mods {
+            Some(folder) => mods::apply(folder, &self.settings.mods, set),
             None => Ok(()),
         };
         let playing = |kind: Kind| {

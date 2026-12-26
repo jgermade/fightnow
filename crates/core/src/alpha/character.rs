@@ -405,7 +405,7 @@ impl Character {
     }
 
     /// Where their [palettes](Self::colors) are.
-    pub(super) fn colors_at(self, program: &Memory, with_kick: bool) -> Result<u32, DataError> {
+    pub(crate) fn colors_at(self, program: &Memory, with_kick: bool) -> Result<u32, DataError> {
         let set = 2 * self.style.colors() + u32::from(with_kick);
         let offset = word(program, COLORS + 2 * u32::from(self.index))?;
         Ok(COLORS + u32::from(offset) + COLORS_BYTES * set)

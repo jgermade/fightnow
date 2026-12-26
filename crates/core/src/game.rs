@@ -782,6 +782,7 @@ mod tests {
     extern crate std;
     use super::arcade::Screen;
     use super::*;
+    use crate::any::AnySet;
     use crate::fight::Fighter;
     use crate::fight::Outcome;
 
@@ -864,9 +865,10 @@ mod tests {
         let sound = crate::sound::track::tests::wav(1, 16, 8000, &[0; 8000]);
         let files = [("mod.txt", list.as_bytes()), ("a.wav", &sound)];
         let one = crate::mods::Mod::from_zip(&crate::zip::tests::stored_zip(&files)).unwrap();
-        let mut changed = rom.clone();
+        let mut changed = AnySet::Street(rom.clone().into());
         one.apply(&mut changed);
-        let mut games = [rom, changed].map(|rom| Game::new(rom, playing).unwrap());
+        let AnySet::Street(changed) = changed else { panic!("it is still the same game") };
+        let mut games = [rom, *changed].map(|rom| Game::new(rom, playing).unwrap());
         let mut loud = [0; 2];
         for frame in 0..600 {
             let states = games.each_mut().map(|game| {

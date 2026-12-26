@@ -6,7 +6,7 @@ use fightnow_viewer::{
     alpha,
     compare::compare,
     html,
-    load::{load_alpha, load_rom},
+    load::{load_alpha, load_any, load_rom},
     picture, random, sound, steps, trace,
 };
 use std::{env, fs, path::Path, process::ExitCode};
@@ -149,8 +149,8 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             Ok(true)
         }
         ["tiles", rom, kind, code, size, out, colors @ ..] if colors.len() < 2 => {
-            let rom = load_rom(Path::new(rom))?;
-            let file = picture::tiles(&rom, [kind, code, size], colors.first().copied())?;
+            let set = load_any(Path::new(rom))?;
+            let file = picture::tiles(&set, [kind, code, size], colors.first().copied())?;
             fs::write(out, file).map_err(|e| format!("{out}: {e}"))?;
             println!("{out}: contains graphics from the ROM, do not share or commit it");
             Ok(true)

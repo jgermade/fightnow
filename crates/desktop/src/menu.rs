@@ -10,7 +10,6 @@ use fightnow_core::{
     alpha::{self, character::Style as Fighting},
     fight::Character,
     game::{EVERYONE, HARDEST},
-    rom::Variant,
     smooth::Smoothing,
 };
 use sdl3::keyboard::Scancode;
@@ -615,8 +614,6 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Level => "How well the computer plays, from 0 to 7",
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
-        Item::AddMod if settings.is_alpha => "Mods do not change this game yet",
-        Item::AddMod if settings.variant == Variant::Super => "Mods do not change this game yet",
         Item::AddMod => "A zip file with changes to the game",
         Item::Wide if settings.is_alpha => "This game does not have it yet",
         Item::Wide => "16:9, with more of the stage at the sides",

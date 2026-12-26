@@ -267,7 +267,7 @@ const SIDES: [usize; 3] = [8, 16, 32];
 /// What is added to their codes.
 const FIRST_CODES: [u16; 3] = [0, 0x6C00, 0xB00];
 /// Where the graphics of all of them start.
-const GRAPHICS: usize = 0x80_0000;
+pub(crate) const GRAPHICS: usize = 0x80_0000;
 
 /// Reads the tiles of the layers, which are made of pages (`0x188F6`, `0x18DA4` and `0x18F56`).
 fn read_maps(program: &Memory, number: u8) -> Result<[Vec<TileLayer>; 3], DataError> {

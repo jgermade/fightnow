@@ -118,6 +118,7 @@ impl Game {
         fight.players.iter_mut().for_each(|one| one.meter = 0);
         let stage = new_stage(&set.program, playing, &mut fight, 0)?;
         let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
+        sound.set_tracks(set.tracks.clone());
         sound.send(sound::orders::START);
         let pace = Pace::default();
         Ok(Self { set, playing, fight, stage, pace, round: 0, pictures: 0, ended: 0, sound })
@@ -340,5 +341,47 @@ mod tests {
         let playing = |one, stage| Match { players: [(one, Style::A); 2], stage };
         assert!(Match::default().is_possible() && playing(31, 31).is_possible());
         assert!(!playing(18, 0).is_possible() && !playing(0, 32).is_possible());
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn a_mod_of_colors_and_music_does_not_change_the_fight() {
+        use crate::{any::AnySet, mods::Mod, sound::track::tests::wav, zip::tests::stored_zip};
+        extern crate std;
+        let read = |path| std::fs::read(path).unwrap();
+        let data = read(env!("FIGHTNOW_ALPHA_ROM_PATH"));
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let set = AlphaSet::from_zip_with(&data, &keys).unwrap_or_else(|e| panic!("{e}"));
+        let list = "fightnow-mod 1\ngame sfa3\nname One\ncolors ryu - - - - - - - - 0f0\n\
+                    music ryu a.wav";
+        let files = [("mod.txt", list.as_bytes()), ("a.wav", &wav(1, 16, 8000, &[0; 8000]))];
+        let mut changed = AnySet::Alpha(set.clone().into());
+        Mod::from_zip(&stored_zip(&files)).unwrap().apply(&mut changed);
+        let AnySet::Alpha(changed) = changed else { panic!("it is still the same game") };
+        let playing = Match { players: [(0, Style::A), (1, Style::A)], stage: 0 };
+        let mut games = [set, *changed].map(|set| Game::new(set, playing, 1).unwrap());
+        let (mut loud, mut green) = ([0; 2], [0; 2]);
+        for frame in 0..500 {
+            for (i, game) in games.iter_mut().enumerate() {
+                game.step(if frame % 50 < 25 { input::RIGHT } else { 0 }.into()).unwrap();
+                loud[i] += game.take_samples().iter().map(|one| i64::from(one.abs())).sum::<i64>();
+            }
+            let states = games
+                .each_ref()
+                .map(|game| game.fight.players.each_ref().map(|player| (player.x, player.health)));
+            assert_eq!(states[0], states[1], "{frame}");
+        }
+        for (green, game) in green.iter_mut().zip(&games) {
+            let AlphaSet { program, graphics, .. } = &game.set;
+            let picture = scene::draw(program, graphics, &game.fight, &game.stage).unwrap();
+            *green = picture.iter().filter(|one| **one == [0, 255, 0]).count();
+        }
+        // Its music is silence.
+        assert!(loud[1] < loud[0] / 2, "{loud:?}");
+        // There was already some of it.
+        assert!(green[1] > green[0] + 100, "{green:?}");
     }
 }

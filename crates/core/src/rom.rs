@@ -620,9 +620,9 @@ impl Program {
         Self { memory: Memory { code: data.clone(), data }, variant: Variant::Super }
     }
 
-    /// All of it, to change it.
-    pub(crate) fn all_mut(&mut self) -> &mut [u8] {
-        &mut self.memory.data
+    /// See [`Memory::change`].
+    pub(crate) fn change(&mut self, at: usize, bytes: &[u8]) {
+        self.memory.change(at, bytes);
     }
 
     /// The variant of the game that it is.
@@ -673,6 +673,15 @@ impl Memory {
     #[cfg(test)]
     pub(crate) fn plain(data: Vec<u8>) -> Self {
         Self { code: data.clone(), data }
+    }
+
+    /// Puts something in place of what there is, however the program reads it.
+    pub(crate) fn change(&mut self, at: usize, bytes: &[u8]) {
+        for all in [&mut self.data, &mut self.code] {
+            if let Some(place) = at.checked_add(bytes.len()).and_then(|end| all.get_mut(at..end)) {
+                place.copy_from_slice(bytes);
+            }
+        }
     }
 
     /// The address of something that is read as a part of the program, and so is encrypted.

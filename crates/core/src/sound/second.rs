@@ -4,9 +4,10 @@
 use super::{
     Write,
     qsound::{self, Qsound, Tables},
+    track::{Player, Track},
     z80::{Bus, Z80},
 };
-use alloc::{collections::VecDeque, vec, vec::Vec};
+use alloc::{collections::VecDeque, sync::Arc, vec, vec::Vec};
 
 /// Clocks per second of the processor.
 pub const CLOCK: u32 = 8_000_000;
@@ -29,6 +30,18 @@ const TAKEN: (usize, u8) = (0xF, 0xFF);
 const READY: (usize, u8) = (0xFFF, 0x77);
 /// ...and then the game leaves here that it is there too, and that there are two speakers.
 const ANSWER: [(usize, u8); 3] = [(0xFFF, 0xFF), (0xFFE, 0xFF), (0xFFD, 0x88)];
+
+/// All starts again, in silence.
+pub(super) const SILENCE: u16 = 0xFF00;
+/// The music fades. The first sound is how fast.
+pub(super) const FADE: u16 = 0xFF07;
+/// Only in *Super Street Fighter II*: there is no more music.
+pub(super) const NO_MUSIC: u16 = 0xFF0B;
+/// It stops at once, in any of the games.
+pub(super) const STOP_MUSIC: Order =
+    Order { sounds: [0xFFFF, FADE], more: 0, group: 0, pan: 0, kind: 0, detail: [0; 2] };
+/// The music is before this sound, with those of the points and little more.
+pub(super) const MUSIC_END: u16 = 0x44;
 
 /// What the game asks for. For almost everything it can ask, the sound is also in another place of the
 /// recordings, and the second player has that one, so that both can sound at once.
@@ -55,6 +68,10 @@ impl Order {
         let ([e, f], [g, h]) = (self.detail[0].to_be_bytes(), self.detail[1].to_be_bytes());
         [a, b, c, d, self.more, self.group, self.pan, self.kind, e, f, g, h]
     }
+}
+
+fn mix(sample: i16, track: i32) -> i16 {
+    (i32::from(sample) + track).clamp(i16::MIN.into(), i16::MAX.into()) as i16
 }
 
 /// All but the processor.
@@ -113,6 +130,8 @@ pub struct SecondBoard {
     next_sample: u64,
     end: u64,
     orders: VecDeque<Order>,
+    /// What plays the music that is not that of the board.
+    player: Player,
     samples: Vec<i16>,
 }
 
@@ -136,8 +155,14 @@ impl SecondBoard {
             next_sample: 0,
             end: 0,
             orders: VecDeque::new(),
+            player: Player::new(Vec::new(), SAMPLE_RATE),
             samples: Vec::new(),
         }
+    }
+
+    /// Plays these tracks instead of the music of their orders.
+    pub fn set_tracks(&mut self, tracks: Vec<(u8, Arc<Track>)>) {
+        self.player = Player::new(tracks, SAMPLE_RATE);
     }
 
     /// Asks for something, that the board gets when it has taken what was asked for before.
@@ -162,6 +187,7 @@ impl SecondBoard {
 
     /// Goes on for a frame of the game.
     pub fn frame(&mut self) {
+        self.player.frame();
         let shared = &mut self.machine.shared;
         if shared[READY.0] == READY.1 {
             ANSWER.into_iter().for_each(|(at, value)| shared[at] = value);
@@ -169,6 +195,7 @@ impl SecondBoard {
         if shared[TAKEN.0] == TAKEN.1
             && let Some(order) = self.orders.pop_front()
         {
+            let order = self.player.follow_second(order);
             for (at, value) in PLACES.into_iter().zip(order.bytes()) {
                 shared[at] = value;
             }
@@ -191,7 +218,9 @@ impl SecondBoard {
             self.machine.time += u64::from(clocks);
             while 10 * self.machine.time >= self.next_sample {
                 self.next_sample += u64::from(qsound::SAMPLE_CLOCKS);
-                self.samples.extend(self.machine.chip.sample(&self.machine.recordings));
+                let track = self.player.sample();
+                let samples = self.machine.chip.sample(&self.machine.recordings);
+                self.samples.extend(samples.map(|sample| mix(sample, track)));
             }
         }
     }

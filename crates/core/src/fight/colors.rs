@@ -4,14 +4,15 @@ use super::Fight;
 use crate::{
     DataError,
     palette::{Rgb, SPRITE_PALETTES, read},
-    rom::{Program, Table},
+    rom::{Memory, Program, Table},
 };
 
 /// The palettes of the characters: the usual ones, and the others.
 const COLORS: [Table; 2] = [Table::champion(0x9_6810), Table::champion(0x9_67F8)];
 /// In *Super Street Fighter II* everybody has eight sets, and each player has a place for theirs
 /// (`0x93C76` and `0x93CDC` there).
-const SUPER_COLORS: Table = Table::only_super(0x9_3CDC);
+const SUPER_COLORS_AT: u32 = 0x9_3CDC;
+const SUPER_COLORS: Table = Table::only_super(SUPER_COLORS_AT);
 const SUPER_PLACES: [u16; 2] = [1, 0x10];
 /// Where those of a boss are, and those of the second one.
 const BOSS: u16 = 0x10;
@@ -24,6 +25,21 @@ fn is_boss(character: u8) -> bool {
 /// Where the colors of a character are, if they are not of a boss.
 fn usual(character: u8) -> u16 {
     u16::from(character) + 1
+}
+
+/// One of the lists of a set of a character in *Super Street Fighter II*, if there are so many.
+pub(crate) fn super_colors_at(
+    program: &Memory,
+    character: u8,
+    set: u8,
+    list: u8,
+) -> Result<Option<u32>, DataError> {
+    let word = |address| program.u16(address).ok_or(DataError { address });
+    let mut at = SUPER_COLORS_AT;
+    for index in [character, set] {
+        at += u32::from(word(at + 2 * u32::from(index))?);
+    }
+    Ok((u16::from(list) < word(at)?).then_some(at + 2 + 32 * u32::from(list)))
 }
 
 impl Fight {

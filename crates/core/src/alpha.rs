@@ -13,8 +13,12 @@ mod sound;
 pub mod sprite;
 pub mod stage;
 
-use crate::rom::{Contents, Kind, Memory, RomError};
-use alloc::{string::String, vec::Vec};
+use crate::{
+    DataError,
+    rom::{Contents, Kind, Memory, RomError},
+    sound::track::Track,
+};
+use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 
 /// The versions of the game that can be read. Both of them have the same characters.
@@ -40,6 +44,12 @@ impl fmt::Display for Version {
     }
 }
 
+/// The number of the music of the stage of a character.
+pub(crate) fn music(program: &Memory, index: u8) -> Result<u16, DataError> {
+    let owner = character::Character { index, style: character::Style::A, is_bare: false };
+    Ok(sound::orders::music(program, owner)?.sounds[1])
+}
+
 /// A complete ROM set.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlphaSet {
@@ -53,6 +63,8 @@ pub struct AlphaSet {
     pub sound_program: Vec<u8>,
     /// Samples of the QSound chip, 8 MiB.
     pub samples: Vec<u8>,
+    /// Music that a [mod](crate::mods) brings, and the orders whose place it takes.
+    pub tracks: Vec<(u8, Arc<Track>)>,
 }
 
 impl AlphaSet {
@@ -74,6 +86,6 @@ impl AlphaSet {
     fn new(contents: Contents) -> Result<Self, RomError> {
         let Contents { kind, memory: program, graphics, sound_program, samples } = contents;
         let Kind::Alpha(version) = kind else { return Err(RomError::Another(kind)) };
-        Ok(Self { version, program, graphics, sound_program, samples })
+        Ok(Self { version, program, graphics, sound_program, samples, tracks: Vec::new() })
     }
 }

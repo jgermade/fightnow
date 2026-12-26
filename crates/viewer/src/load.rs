@@ -1,6 +1,11 @@
 //! Reads the user's ROM set from disk.
 
-use fightnow_core::{alpha::AlphaSet, rom::RomSet, zip::Zip};
+use fightnow_core::{
+    alpha::AlphaSet,
+    any::AnySet,
+    rom::{Kind, RomError, RomSet},
+    zip::Zip,
+};
 use std::{fs, path::Path};
 
 /// No file of the set is larger than this, so larger ones are not read.
@@ -14,6 +19,16 @@ pub fn load_rom(path: &Path) -> Result<RomSet, String> {
 /// Loads a set of *Street Fighter Alpha 3*, in the same way.
 pub fn load_alpha(path: &Path) -> Result<AlphaSet, String> {
     AlphaSet::from_files(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Loads a set of any of the games.
+pub fn load_any(path: &Path) -> Result<AnySet, String> {
+    let files = read(path)?;
+    match RomSet::from_files(&files) {
+        Ok(set) => Ok(AnySet::Street(set.into())),
+        Err(RomError::Another(Kind::Alpha(_))) => Ok(AnySet::Alpha(load_alpha(path)?.into())),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// The files of a zip file or folder. The key of a zip file can be next to it, with the same name.

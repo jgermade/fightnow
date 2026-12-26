@@ -707,7 +707,7 @@ mod tests {
         let mut program = program(&[SCENES], 2, 1);
         // The other one is not a table, but its first pose.
         let others = program.at(FLYERS[2].others) as usize & 0xFF_FFFF;
-        program.all_mut()[others..][..4].copy_from_slice(&[1, 0, 0, 1]);
+        program.change(others, &[1, 0, 0, 1]);
         let (mut one, mut rng) = (Flyer::of_the_beach(), Rng::POWER_ON);
         for _ in 0..2 {
             one.step(&program, true, &mut rng).unwrap();

@@ -821,7 +821,6 @@ const NOTES = {
   players: () => isAlpha() && alone() ? "The computer does not play this game yet." : alone() ? "Against the computer."
     : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
-  "add-mod": () => variant >= 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
 };
 function showNote() {
   const now = document.activeElement;
@@ -1091,12 +1090,14 @@ showMoves();
 
 // The page of the mods.
 let loadedMods = "";
+// Those that were kept before there were some for other games do not say it.
+const gameOf = one => one.game ?? "Street Fighter II";
 function showMods() {
   byId("mods").replaceChildren(...mods.map(one => {
     const row = document.createElement("label"), name = document.createElement("span");
     const select = document.createElement("select");
     row.className = "row option";
-    row.dataset.note = [one.about, one.author && `By ${one.author}`].filter(Boolean).join(". ");
+    row.dataset.note = [one.about, `For ${gameOf(one)}`, one.author && `By ${one.author}`].filter(Boolean).join(". ");
     name.textContent = one.name;
     select.add(new Option("Off", "", true));
     select.add(new Option("On", "on"));
@@ -1122,13 +1123,13 @@ function upload(data) {
   bytes(at, data.length).set(data);
 }
 const text = (at, length) => new TextDecoder().decode(new Uint8Array(core.memory.buffer, at, length));
-// Adds a mod, or puts it in the place of the one that had its name, and turns it on.
+// Adds a mod, or puts it in the place of the one that had its name and its game, and turns it on.
 function addMod(data) {
   upload(data);
   if (!core.add_mod()) { say(failure()); return; }
-  const [name, author, about] = text(core.mod_text(), core.mod_length()).split("\n");
-  const old = mods.findIndex(one => one.name === name);
-  const one = { id: `${Date.now()}`, name, author, about, data };
+  const [name, author, about, game] = text(core.mod_text(), core.mod_length()).split("\n");
+  const old = mods.findIndex(one => one.name === name && gameOf(one) === game);
+  const one = { id: `${Date.now()}`, name, author, about, game, data };
   mods.splice(old < 0 ? mods.length : old, old < 0 ? 0 : 1, one);
   turnMod(one.id, true);
   saveMods();
