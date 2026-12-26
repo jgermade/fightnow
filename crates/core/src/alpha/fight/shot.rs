@@ -190,6 +190,18 @@ impl Shot {
         }
     }
 
+    /// It is of fire, so it has other colors (`0x72C0E`).
+    pub(in crate::alpha) fn is_burning(&self) -> bool {
+        const WAVE: u8 = 0;
+        const FIRE: u8 = 0x16;
+        self.kind[0] == WAVE && self.number >= FIRE
+    }
+
+    /// Whether it is seen at all (`0x1B4D0`).
+    pub(in crate::alpha) fn is_seen(&self, view: &View) -> bool {
+        self.flight != Flight::Gone && self.is_near(view)
+    }
+
     /// The column where it is.
     pub fn column(&self) -> i16 {
         (self.x >> 16) as i16
@@ -567,6 +579,13 @@ impl Shots {
         true
     }
 
+    /// The second half of a step, once the players have pushed each other.
+    pub(super) fn bounce(&mut self, players: &[Player; 2], is_frozen: bool) {
+        for shot in &mut self.all {
+            shot.bounce(players, is_frozen);
+        }
+    }
+
     /// Goes on for a step (`0x32E9C`).
     pub(super) fn step(
         &mut self,
@@ -619,7 +638,7 @@ impl Shots {
             }
             let theirs = players[1 - usize::from(shot.owner)].x;
             if shot.go_as_grenade(program, view, random, is_frozen)?
-                || shot.go_as_whistle(program, players, is_frozen)?
+                || shot.go_as_whistle(program, is_frozen)?
             {
                 continue;
             }

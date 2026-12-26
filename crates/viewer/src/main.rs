@@ -23,6 +23,8 @@ usage: fightnow-viewer html ROM OUT.html
   Follows the stage of a dump made with tools/compare_alpha.sh stage, and stops at the first difference.
        fightnow-viewer alpha-picture ROM DUMP...
   Draws the pictures of a dump made with tools/compare_alpha.sh picture, and compares every pixel.
+       fightnow-viewer alpha-scene ROM DUMP...
+  Follows the fight of a dump made with tools/compare_alpha.sh scene, and looks for everything that we draw among the objects.
        fightnow-viewer program ROM CODE DATA
   Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
        fightnow-viewer compare ROM TRACE
@@ -58,11 +60,16 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             println!("{}", alpha::compare(&rom, &dump).map_err(|e| format!("{path}: {e}"))?);
             Ok(true)
         }
-        [command @ ("alpha-steps" | "alpha-stage" | "alpha-picture"), rom, paths @ ..] => {
+        [
+            command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"),
+            rom,
+            paths @ ..,
+        ] => {
             let check = match *command {
                 "alpha-steps" => alpha::steps::check,
                 "alpha-stage" => alpha::stage::check,
-                _ => alpha::picture::check,
+                "alpha-picture" => alpha::picture::check,
+                _ => alpha::scene::check,
             };
             let rom = load_alpha(Path::new(rom))?;
             let mut is_equal = true;

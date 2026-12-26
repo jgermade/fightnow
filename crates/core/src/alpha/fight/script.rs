@@ -239,6 +239,11 @@ pub(super) enum Do {
     /// Nothing else moves, or everything does again.
     Freeze,
     Unfreeze,
+    /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
+    Cover(u16),
+    CoverAll(u16),
+    /// Everything is seen again (`0xB674`).
+    Uncover,
     /// For how many steps nothing can hit them, for each strength.
     Safe([u8; 3]),
     /// For how many steps the other one stops.
@@ -481,7 +486,7 @@ impl Player {
             Do::Pull(speed) => self.motion.more_y = speed,
             Do::LookAtBoth => scene.other.hold.is_left_out = false,
             Do::Fly => self.is_in_air = true,
-            Do::NotInAir => self.is_in_air = false,
+            Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),
             Do::Land | Do::LandWhole | Do::LandAsIs => {
@@ -648,6 +653,18 @@ impl Player {
             }
             Do::Freeze => self.doing.is_freezing = true,
             Do::Unfreeze => self.doing.is_freezing = false,
+            Do::Cover(color) => {
+                self.covers = Some(color);
+                scene.other.is_unseen = true;
+            }
+            Do::CoverAll(color) => {
+                self.covers = Some(color);
+                [self.is_unseen, scene.other.is_unseen] = [true; 2];
+            }
+            Do::Uncover => {
+                self.covers = None;
+                [self.is_unseen, scene.other.is_unseen] = [false; 2];
+            }
             Do::Safe(steps) => self.harm.safe = steps[usize::from(self.last_strength / 2)],
             Do::Damage(damage) => self.doing.damage = damage,
             Do::Weaken(how) => self.doing.weakness = how,

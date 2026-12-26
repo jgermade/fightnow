@@ -14,7 +14,7 @@ use fightnow_core::{
 };
 
 /// What `tools/mame/alpha_steps.lua` writes for each step: the picture, the memory from `0xFF8000`, and the projectiles.
-const RECORD: usize = FREE + 2 * 2 * (PLACES + 1);
+pub const RECORD: usize = FREE + 2 * 2 * (PLACES + 1);
 const FREE: usize = SHOTS + 2 * PLACES * SHOT;
 const SHOTS: usize = 4 + 0x1400;
 /// Bytes of a projectile, and how many each player has.
@@ -32,6 +32,29 @@ const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
 /// Of a player: what its controls say.
 const CONTROLS: usize = 0x11B;
+
+/// What there would be of a step in a dump, from all the memory of the game from `0xFF8000`.
+pub fn part_of(picture: &[u8], memory: &[u8]) -> Vec<u8> {
+    /// Where the projectiles are, the size of each one, and what is taken of them.
+    const ALL_SHOTS: usize = 0x1400;
+    const SIZE: usize = 0x100;
+    const WORDS: [usize; SHOT / 2] =
+        [0, 2, 4, 6, 0xA, 0x10, 0x12, 0x14, 0x16, 0x1C, 0x1E, 0x32, 0x50, 0x72, 0xCC];
+    /// Where the lists of free places start, and how many each one has.
+    const LISTS: usize = 0x6E84;
+    const COUNTS: usize = LISTS + 0x32;
+    let word = |at: usize| [memory[at], memory[at + 1]];
+    let mut record = [picture, &memory[..SHOTS - 4]].concat();
+    for shot in 0..2 * PLACES {
+        record.extend(WORDS.iter().flat_map(|at| word(ALL_SHOTS + SIZE * shot + at)));
+    }
+    for player in 0..2 {
+        record.extend([0, memory[COUNTS + player]]);
+        let list = usize::from(u16::from_be_bytes(word(LISTS + 2 * player))) & 0x7FFF;
+        record.extend((0..PLACES).flat_map(|one| word(list + 2 * one)));
+    }
+    record
+}
 
 /// The memory of the game before a step.
 #[derive(Clone, Copy)]
@@ -451,6 +474,15 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
 /// Plays the fight of a dump, from its first step until its end. After what we do not have yet, it goes on from where
 /// both players stand still again.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
+    follow(set, dump, &mut |_, _| Ok(()))
+}
+
+/// The same, and shows the fight after each step that is right, with the number of the record that it is in.
+pub fn follow(
+    set: &AlphaSet,
+    dump: &[u8],
+    look: &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+) -> Result<String, String> {
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
         return Err("not a dump of steps made with tools/mame/alpha_steps.lua".into());
     }
@@ -496,6 +528,9 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         now.view.pictures = before.byte(PICTURES);
         now.view.all_pictures = before.byte(ALL_PICTURES);
         now.view.steps = before.byte(STEPS);
+        for (player, at) in now.players.iter_mut().zip(PLAYERS) {
+            player.leave(before.word(at + 0x3A));
+        }
         let start = now.clone();
         // The script lends some while they do a special move.
         let lend = |fight: &mut Fight| {
@@ -554,6 +589,9 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                     found.join("\n  ")
                 ));
             }
+        }
+        if let Some(now) = &fight {
+            look(record + 1, now)?;
         }
         before = after;
     }

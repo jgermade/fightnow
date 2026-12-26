@@ -47,6 +47,8 @@ pub(super) enum Link {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Hold {
     pub(super) link: Link,
+    /// Who is held is seen in front of the other one (`$CD` is zero).
+    pub(super) is_front: bool,
     /// Steps left of something, or how many times they have hurt the other one (`$3A`).
     pub(super) count: u8,
     /// The view does not follow them (`$263`).
@@ -604,6 +606,7 @@ impl Player {
             other.x = ((self.x & !0xFFFF) + across) | other.x & 0xFFFF;
             other.y = ((self.y & !0xFFFF) + up) | other.y & 0xFFFF;
         }
+        other.hold.is_front = byte(program, at + 4)? & 0x80 == 0;
         let turns = byte(program, at + 5)?;
         other.looks_right = self.looks_right ^ (turns & 1 != 0);
         other.is_upside_down = turns & 2 != 0;

@@ -1181,11 +1181,13 @@ impl Player {
             Air::Drop => {
                 const UNDER: i16 = 0x14;
                 if self.go_through_air() && self.row() <= (FLOOR >> 16) as i16 - UNDER {
+                    self.is_attacking = false;
                     return self.land_facing(program, asked);
                 }
             }
             Air::Fall(end) => {
                 if self.go_through_air() {
+                    self.is_attacking = false;
                     self.land_facing(program, asked)?;
                     if self.action == Action::Jump(Jump::Land) {
                         return self.show_from(program, List::Third, end);

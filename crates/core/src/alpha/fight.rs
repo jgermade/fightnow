@@ -71,6 +71,8 @@ pub struct Fight {
     pub knife: Option<Knife>,
     /// The claw and the mask of each player who is *Vega*.
     pub worn: [Option<Worn>; 2],
+    /// Steps left for which the stage is hidden because a guard has broken (`$170`).
+    pub flash: u8,
     /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
     /// stage that are not done here. It is for comparisons.
     pub others_take: u8,
@@ -91,12 +93,14 @@ impl Fight {
             view: View::default(),
             random: Random::default(),
             shots: Shots::default(),
+            flash: 0,
             others_take: 0,
         })
     }
 
     /// Goes on for a step (`0x276E2`). The game has more than one of them in some of the pictures.
     pub fn step(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
+        self.flash();
         self.face();
         for (player, controls) in self.players.iter_mut().zip(controls) {
             player.read(controls);
@@ -144,9 +148,32 @@ impl Fight {
         moves::move_rope(first, second, &self.view);
         moves::move_rope(second, first, &self.view);
         self.push(program)?;
+        self.shots.bounce(&self.players, is_frozen);
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
         if is_frozen { Ok(()) } else { self.hit(program) }
+    }
+
+    /// The stage is hidden for a while when a guard breaks (`0xB718`).
+    fn flash(&mut self) {
+        const STEPS: u8 = 16;
+        if self.flash != 0 {
+            self.flash -= 1;
+            if self.flash == 0 {
+                for player in &mut self.players {
+                    player.breaks_guard = false;
+                }
+            }
+        } else if self.cover().is_none() && self.players.iter().any(|one| one.breaks_guard) {
+            self.flash = STEPS - 1;
+        }
+    }
+
+    /// The color that hides the stage, if any.
+    pub fn cover(&self) -> Option<u16> {
+        const BLUE: u16 = 0xF00F;
+        let by_players = self.players.iter().find_map(|one| one.covers);
+        by_players.or((self.flash != 0).then_some(BLUE))
     }
 
     fn step_one(

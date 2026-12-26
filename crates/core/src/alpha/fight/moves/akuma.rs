@@ -220,6 +220,7 @@ fn hurt_sometimes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
     }
     Ok(false)
 }
+const WHITE: u16 = 0xFFFF;
 /// Holds the other one, and nothing is seen until they fall.
 const DEMON: Script = &[
     &[Next, Wait(0x32), StopAttack, Spend, Threaten, Show(0x29)],
@@ -233,8 +234,8 @@ const DEMON: Script = &[
         Grab(0x5D, &[Next, Times(0x10), Wait(4), Show(0x2A)]),
         Step,
     ],
-    &[When(IsLeft, &[]), Next, Times(0x3C), Step],
-    &[When(IsLeft, &[Call(hurt_sometimes)]), Next, Hurt(0x66), Step, Drop(0x5D)],
+    &[When(IsLeft, &[]), Next, Times(0x3C), CoverAll(WHITE), Step],
+    &[When(IsLeft, &[Call(hurt_sometimes)]), Next, Hurt(0x66), Uncover, Step, Drop(0x5D)],
     &[When(Playing, &[Step]), Stand],
     &[When(HasWaited, &[Stand]), Step],
 ];

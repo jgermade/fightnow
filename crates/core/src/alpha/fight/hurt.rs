@@ -293,6 +293,7 @@ impl Player {
                     if self.faces_shadows {
                         self.shake(program, asked, random)?;
                     }
+                    self.tremble();
                     return self.move_while_still(program);
                 }
                 self.stop = 0;
@@ -313,7 +314,17 @@ impl Player {
         }
     }
 
-    /// They tremble while the blow of somebody with style V active stops them (`0x2B626`).
+    /// They are seen at one side of where they are, in one of each two steps.
+    fn tremble(&mut self) {
+        /// The last steps, in which it is less.
+        const LESS: u8 = 8;
+        if !self.stop.is_multiple_of(2) {
+            let far = if self.stop < LESS { 1 } else { 2 };
+            self.trembles = if self.harm.to_right { far } else { -far };
+        }
+    }
+
+    /// They go to both sides while the blow of somebody with style V active stops them (`0x2B626`).
     fn shake(
         &mut self,
         program: &Memory,

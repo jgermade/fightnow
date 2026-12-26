@@ -449,6 +449,18 @@ pub struct Player {
     pub(super) stays: bool,
     /// How many blows they have taken in a row (`$5E`).
     pub combo: u8,
+    /// They were chosen with a kick, so they have other colors (`$128`).
+    pub has_kick_colors: bool,
+    /// How far from their place they are seen, because of a blow that still stops them (`$D4`).
+    pub trembles: i16,
+    /// Nothing is seen of them (`$1`).
+    pub is_unseen: bool,
+    /// They hide the stage behind a color, for as long as they want (`$124`).
+    pub covers: Option<u16>,
+    /// How many of the steps with other colors are left, for a blow that is seen like that.
+    pub(super) flashes: u8,
+    /// Their guard has just broken (`$26E`), which hides the stage for a while.
+    pub(super) breaks_guard: bool,
     /// They are crouched (`$2C8`).
     pub is_low: bool,
     /// How dizzy they are.
@@ -577,6 +589,12 @@ impl Default for Player {
             meter: METER,
             stop: 0,
             combo: 0,
+            has_kick_colors: false,
+            trembles: 0,
+            is_unseen: false,
+            covers: None,
+            flashes: 0,
+            breaks_guard: false,
             is_low: false,
             stun: Stun { amount: 0, limit: 0x40, is_dizzy: false, wait: 0 },
             guard: Guard::new(0x40),
@@ -664,6 +682,16 @@ impl Player {
     }
 
     /// The column where they are, without the fraction.
+    pub fn side(&self) -> u8 {
+        self.side
+    }
+
+    /// Whether they are seen in front of the other one, if one of them holds the other one.
+    pub(in crate::alpha) fn held_in_front(&self) -> Option<bool> {
+        (self.hold.link == Link::IsHeld).then_some(self.hold.is_front)
+    }
+
+    /// The column where they are.
     pub fn column(&self) -> i16 {
         (self.x >> 16) as i16
     }
@@ -719,6 +747,14 @@ impl Player {
         self.counts = waits.counts;
         self.taunts = waits.taunts;
         self.stops_for = waits.stops_for;
+    }
+
+    /// What the last thing that they did has left in the place of the original where a blow of somebody with style V looks at
+    /// whether there is dust (`$3A`). Each move leaves something else there, which is not done here. It is for comparisons.
+    pub fn leave(&mut self, timer: u16) {
+        if matches!(self.action, Action::Hurt(Hurt::Stop | Hurt::StopGuarding)) {
+            self.harm.timer = timer;
+        }
     }
 
     /// Goes on for a step (`0x27B3E`).
@@ -891,6 +927,7 @@ impl Player {
 
     /// What goes on whatever they do (`0x27CDA`).
     fn pass_time(&mut self, program: &Memory, has_won: bool) -> Result<(), DataError> {
+        self.trembles = 0;
         self.harm.safe = self.harm.safe.saturating_sub(1);
         if let Some(shadows) = self.shadows.filter(|_| !has_won) {
             self.shadows = shadows.step();

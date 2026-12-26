@@ -887,6 +887,7 @@ impl Contact {
         guard.recent = guard.recent.wrapping_add(worn);
         let breaks = guard.size < guard.used;
         if breaks {
+            to.breaks_guard = true;
             to.harm.safe = SAFE;
         }
         Ok(breaks)

@@ -92,7 +92,8 @@ fn rises(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     player.motion.x += player.motion.more_x;
     true
 }
-/// Goes on with the fall without him.
+/// Goes on with the fall without him. The original looks at the fraction of his row and not at the row, so it hardly ever
+/// gets to the floor (`0x532D6`).
 fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let [mut x, mut y] = [player.x, player.y];
     let mut speed = player.motion;
@@ -101,7 +102,7 @@ fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> 
         speed.x += speed.more_x;
         y += speed.y;
         speed.y += speed.more_y;
-        if y >> 16 < FLOOR >> 16 {
+        if i32::from(y as i16) < FLOOR >> 16 {
             break;
         }
     }
@@ -111,6 +112,7 @@ fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> 
 fn appear(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x = player.goes_to;
     player.y = FLOOR | player.y & 0xFFFF;
+    player.combo = 0;
     Ok(false)
 }
 fn recover(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {

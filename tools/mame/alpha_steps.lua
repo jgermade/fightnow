@@ -219,6 +219,34 @@ subscription = emu.add_machine_frame_notifier(function()
   end
 end)
 
+-- With FN_WHOLE, everything: all the memory of the game (0x8000), the list of objects that the step before has left (0x2000), and the
+-- colors of the objects (0x400). It starts before the first round does. The list is empty if that step has not drawn anything.
+if (os.getenv("FN_WHOLE") or "") ~= "" then
+  local STARTS = 1850
+  -- It is not zero from when a list is done until it is shown.
+  local DONE = 0xFF8094
+  local EMPTY = string.pack(">I4", 0x8000) .. string.rep("\0", 0x1FFC)
+  local list = EMPTY
+  local function read(from, size)
+    local parts = {}
+    for start = from, from + size - 2, 256 do
+      local words = {}
+      for address = start, start + 254, 2 do words[#words + 1] = memory:read_u16(address) end
+      parts[#parts + 1] = string.pack(">" .. string.rep("I2", #words), table.unpack(words))
+    end
+    return table.concat(parts)
+  end
+  done = memory:install_write_tap(DONE, DONE + 1, "list", function(_, data, mask)
+    if frame >= STARTS and mask & 0xFF ~= 0 and data & 0xFF ~= 0 then list = read(0x708000, 0x2000) end
+  end)
+  tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
+    if frame < STARTS then return end
+    out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), list, read(0x90C000, 0x400))
+    list = EMPTY
+  end)
+  return
+end
+
 -- Of a projectile: what it does, to where it looks, its place, its frame, its steps, its speeds, how many times it can
 -- hit, its number and its damage. They are words, because the last two are next to others.
 local SHOTS, SHOT_SIZE = 0xFF9400, 0x100

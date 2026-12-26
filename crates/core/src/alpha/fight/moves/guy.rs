@@ -226,7 +226,7 @@ const SUPER_HOLD: Script = &[
     &[Also(Marked, &[Next, Freeze]), Step],
     &[Also(NoMark, &[Next, Unfreeze]), Step],
     &[When(NoMark, &[Step]), Grab(0x63, &[Next, Show(0x2A)]), Part(0xE)],
-    &[Step, When(NoMark, &[]), Next, All(BEAT)],
+    &[Step, When(NoMark, &[]), Next, Cover(BLACK), All(BEAT)],
     &[Step, All(BEAT)],
     &[
         ACROSS,
@@ -236,15 +236,34 @@ const SUPER_HOLD: Script = &[
     ],
     FINISH,
 ];
+/// The colors that the stage has behind him.
+const BLACK: u16 = 0xF000;
+const RED: u16 = 0xFF00;
+const WHITE: u16 = 0xFFFF;
 const BEAT: &[Do] = &[
-    When(HighMark, &[Next, Hurt(0x69), Throw(0x63), Speed([-0x2_8000, 0x5_8000, 0, -0x5000]), Fly]),
-    When(NoMark, &[]),
-    When(NoStride, &[]),
-    Call(hurt_by_stride),
+    When(
+        HighMark,
+        &[Next, Uncover, Hurt(0x69), Throw(0x63), Speed([-0x2_8000, 0x5_8000, 0, -0x5000]), Fly],
+    ),
+    Also(Marked, &[Also(HasStride, &[Call(hurt_by_stride)])]),
+    Call(flash),
 ];
+/// He is only seen in some of the frames, and the color behind him changes after each blow (`0x42BAA`).
+fn flash(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.is_unseen = player.animation.frame.mark == 0;
+    player.flashes = player.flashes.saturating_sub(1);
+    player.covers = Some(match player.flashes {
+        0 => BLACK,
+        1 => RED,
+        _ => WHITE,
+    });
+    Ok(false)
+}
 /// The stride of these frames is the number of a blow.
 fn hurt_by_stride(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const FLASHES: u8 = 5;
     let index = player.animation.frame.stride as u8;
+    player.flashes = FLASHES;
     player.follow(scene, &[Hurt(index), ClearStride])
 }
 

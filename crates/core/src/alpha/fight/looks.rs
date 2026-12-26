@@ -674,7 +674,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         (10, false) => matches!(id, 6 | 0xE | 0x10 | 0x12),
         (12, false) => matches!(id, 0xE | 0x12 | 0x14),
         (12, true) => matches!(id, 0x18 | 0x1C),
-        (15, false) => matches!(id, 0x14 | 0x16) || id == 0 && !is_in_air,
+        (15, false) => matches!(id, 0x14 | 0x16),
         (15, true) => id == 0x10,
         (17 | 19, false) => matches!(id, 0x10 | 0x12),
         (22, false) => id == 0x18,

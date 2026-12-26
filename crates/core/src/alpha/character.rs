@@ -404,11 +404,16 @@ impl Character {
         word(program, PARTS + 2 * u32::from(self.index))
     }
 
-    /// Their five palettes. There are two sets of them for each style: with a punch and with a kick.
-    pub fn colors(self, program: &Memory, with_kick: bool) -> Result<[[Rgb; 16]; 5], DataError> {
+    /// Where their [palettes](Self::colors) are.
+    pub(super) fn colors_at(self, program: &Memory, with_kick: bool) -> Result<u32, DataError> {
         let set = 2 * self.style.colors() + u32::from(with_kick);
         let offset = word(program, COLORS + 2 * u32::from(self.index))?;
-        let start = COLORS + u32::from(offset) + COLORS_BYTES * set;
+        Ok(COLORS + u32::from(offset) + COLORS_BYTES * set)
+    }
+
+    /// Their five palettes. There are two sets of them for each style: with a punch and with a kick.
+    pub fn colors(self, program: &Memory, with_kick: bool) -> Result<[[Rgb; 16]; 5], DataError> {
+        let start = self.colors_at(program, with_kick)?;
         let mut palettes = [[[0; 3]; 16]; 5];
         let addresses = (start..).step_by(2);
         for (color, address) in palettes.as_flattened_mut().iter_mut().zip(addresses) {

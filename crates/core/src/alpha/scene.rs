@@ -1,0 +1,310 @@
+//! What is seen of a fight: the list of objects, from back to front, as the game leaves it for the hardware (`0x20C4A`).
+
+use super::{
+    character::{byte, long, word},
+    fight::{FLOOR, Fight, Player, Shot},
+    picture::{Picture, Seen},
+    sprite::Sprite,
+    stage::{Stage, Thing},
+};
+use crate::{
+    DataError,
+    palette::Rgb,
+    rom::Memory,
+    video::{FLIP_X, FLIP_Y, Object},
+};
+use alloc::vec::Vec;
+
+/// Which palette something is drawn with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// The ones that its picture says.
+    Own,
+    /// Those, but so many further on. Each player has some palettes.
+    Further(u8),
+    /// Always this one.
+    Only(u8),
+}
+
+/// Palettes of each player.
+const PALETTES: u8 = 5;
+
+impl Paint {
+    /// With the palettes of a player.
+    pub fn of(side: u8) -> Self {
+        Self::Further(PALETTES * side)
+    }
+
+    fn and(self, more: u8) -> Self {
+        if let Self::Further(palettes) = self { Self::Further(palettes + more) } else { self }
+    }
+
+    fn apply(self, attributes: u16) -> u16 {
+        const PALETTE: u16 = 0x1F;
+        let palette = match self {
+            Self::Own => return attributes,
+            Self::Further(more) => attributes + u16::from(more),
+            Self::Only(palette) => palette.into(),
+        };
+        attributes & !PALETTE | palette & PALETTE
+    }
+}
+
+/// Something that is drawn with a sprite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawn {
+    /// The address of the sprite.
+    pub sprite: u32,
+    /// Where it is, in the layer that it moves with.
+    pub x: i16,
+    /// Upwards.
+    pub y: i16,
+    /// It looks to the right, and it is upside down.
+    pub turns: [bool; 2],
+    /// The layer that it moves with. If it is none, it counts from the corner of the picture.
+    pub layer: Option<u8>,
+    /// Which line of the floor it is on, if any (`$26`).
+    pub line: i16,
+    /// It shakes when everything does.
+    pub shakes: bool,
+    /// Its palette.
+    pub paint: Paint,
+    /// For the hardware, before or after which layers it goes.
+    pub priority: u16,
+    /// The part of the graphics where it is.
+    pub part: u16,
+}
+
+/// Usual objects are over all the layers.
+pub const OVER_ALL: u16 = 0xE000;
+/// What moves with the players.
+const FIGHT_LAYER: u8 = 1;
+
+impl Drawn {
+    /// Something that is where the players are, in the usual way.
+    pub fn new(sprite: u32, x: i16, y: i16, paint: Paint) -> Self {
+        Self {
+            sprite,
+            x,
+            y,
+            turns: [false; 2],
+            layer: Some(FIGHT_LAYER),
+            line: 0,
+            shakes: false,
+            paint,
+            priority: OVER_ALL,
+            part: 0,
+        }
+    }
+
+    fn player(player: &Player, program: &Memory) -> Result<Self, DataError> {
+        let (x, y) = (player.column() + player.trembles, player.row());
+        Ok(Self {
+            turns: [player.looks_right, player.is_upside_down],
+            part: player.character.part(program)?,
+            ..Self::new(player.animation.frame.sprite, x, y, Paint::of(player.side()))
+        })
+    }
+
+    /// The shadow of a player on the floor (`0x224E6`), if their frame has one.
+    fn shadow(player: &Player, program: &Memory) -> Result<Option<Self>, DataError> {
+        /// For each frame of each character, a picture and how far it is from them.
+        const LISTS: u32 = 0xD_F892;
+        const PICTURES: u32 = 0x2E_514C;
+        const NUMBER: u32 = 0xE;
+        const ROW: i16 = (FLOOR >> 16) as i16;
+        const PART: u16 = 0x6000;
+        let number = byte(program, player.animation.frame.address + NUMBER)?;
+        if number == 0 {
+            return Ok(None);
+        }
+        let list = long(program, LISTS + 4 * u32::from(player.character.index))?;
+        let at = list + 4 * u32::from(number);
+        let picture =
+            PICTURES + u32::from(word(program, PICTURES + 2 * u32::from(word(program, at)?))?);
+        let away = word(program, at + 2)? as i16;
+        let away = if player.looks_right { -away } else { away };
+        let x = player.column() + player.trembles + away;
+        Ok(Some(Self {
+            turns: [player.looks_right, false],
+            part: PART,
+            ..Self::new(long(program, picture + 4)?, x, ROW, Paint::Own)
+        }))
+    }
+
+    fn shot(shot: &Shot, by: &Player, program: &Memory) -> Result<Self, DataError> {
+        const ROSE: u8 = 9;
+        // Hers have palettes of their own.
+        let paint = if by.character.index == ROSE {
+            Paint::Own
+        } else {
+            Paint::of(by.side()).and(shot.is_burning().into())
+        };
+        Ok(Self {
+            turns: [shot.looks_right, false],
+            part: by.character.part(program)?,
+            ..Self::new(shot.animation.frame.sprite, shot.column(), (shot.y >> 16) as i16, paint)
+        })
+    }
+
+    fn thing(thing: &Thing, program: &Memory) -> Result<Option<Self>, DataError> {
+        let sprite = thing.sprite(program)?;
+        Ok(sprite.map(|sprite| Self {
+            layer: thing.layer,
+            line: thing.line,
+            shakes: thing.shakes,
+            priority: thing.priority,
+            part: thing.part,
+            ..Self::new(sprite, (thing.x >> 16) as i16, (thing.y >> 16) as i16, Paint::Own)
+        }))
+    }
+
+    /// The objects that draw it.
+    pub fn compose(&self, program: &Memory, stage: &Stage) -> Result<Vec<Object>, DataError> {
+        let (x, y) = self.place(program, stage)?;
+        let flip = [FLIP_X, FLIP_Y].into_iter().zip(self.turns).filter(|(_, turns)| *turns);
+        let flip = flip.fold(0, |sum, (bit, _)| sum | bit);
+        let mut objects = Sprite::read(program, self.sprite)?.compose((x, y), flip, self.part);
+        for object in &mut objects {
+            object.x |= self.priority;
+            object.attributes = self.paint.apply(object.attributes);
+        }
+        Ok(objects)
+    }
+
+    /// Where it is in what the hardware draws (`0x21B6E`).
+    fn place(&self, program: &Memory, stage: &Stage) -> Result<(i16, i16), DataError> {
+        const LEFT: i16 = 0x40;
+        const BOTTOM: i16 = 0x100;
+        let shift = if self.layer == Some(FIGHT_LAYER) && self.line != 0 {
+            stage.floor.shift(program, self.line.into())?
+        } else {
+            0
+        };
+        let from = self.layer.map(|layer| &stage.layers[usize::from(layer)]);
+        let (x, y) = from.map_or((0, 0), |layer| (layer.x, layer.y));
+        let shaken = if self.shakes { stage.shaken } else { 0 };
+        Ok((self.x - x + LEFT - shift, y - (self.y + shaken) + BOTTOM))
+    }
+}
+
+/// The players, the one in front last (`0x2F608`).
+fn order(fight: &Fight, program: &Memory) -> Result<[usize; 2], DataError> {
+    /// How far in front a frame is.
+    const FRONT: u32 = 0xF;
+    let [first, second] = &fight.players;
+    let first_is_front = match (first.held_in_front(), second.held_in_front()) {
+        (Some(is_front), _) => is_front,
+        (_, Some(is_front)) => !is_front,
+        _ => {
+            let [a, b] =
+                [first, second].map(|one| byte(program, one.animation.frame.address + FRONT));
+            a? >= b?
+        }
+    };
+    Ok(if first_is_front { [1, 0] } else { [0, 1] })
+}
+
+/// All that is seen of a fight, from back to front.
+pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
+    let mut pieces = Vec::new();
+    let things = |is_behind| {
+        stage
+            .things
+            .iter()
+            .flatten()
+            .filter(move |one| one.is_behind == is_behind)
+            .filter_map(|thing| Drawn::thing(thing, program).transpose())
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let is_covered = fight.cover().is_some();
+    let seen = |player: &&Player| !player.is_unseen;
+    if !is_covered {
+        pieces.extend(things(true)?);
+    }
+    for player in fight.players.iter().rev().filter(|one| !is_covered && seen(one)) {
+        pieces.extend(Drawn::shadow(player, program)?);
+    }
+    for index in order(fight, program)? {
+        if let Some(player) = Some(&fight.players[index]).filter(seen) {
+            pieces.push(Drawn::player(player, program)?);
+        }
+    }
+    for shot in fight.shots.iter().filter(|shot| shot.is_seen(&fight.view)) {
+        pieces.push(Drawn::shot(shot, &fight.players[usize::from(shot.owner)], program)?);
+    }
+    if !is_covered {
+        pieces.extend(things(false)?);
+    }
+    Ok(pieces)
+}
+
+/// The objects that draw it.
+pub fn list(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Object>, DataError> {
+    let mut objects = Vec::new();
+    for piece in pieces(program, fight, stage)? {
+        objects.extend(piece.compose(program, stage)?);
+    }
+    Ok(objects)
+}
+
+/// The palettes that are the same in every fight: the first one, the address, and how many there are.
+const FIXED: [(usize, u32, usize); 2] = [(21, 0x33_BB14, 9), (30, 0x33_C034, 2)];
+
+/// The colors of the hardware for a fight: those of the stage, with the players and what is always the same.
+pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>, DataError> {
+    let mut colors = stage.colors.clone();
+    let mut paint = |to: usize, from: u32, count: usize| {
+        for (color, at) in colors[16 * to..][..16 * count].iter_mut().zip((from..).step_by(2)) {
+            *color = word(program, at)? | 0xF000;
+        }
+        Ok(())
+    };
+    for (to, from, count) in FIXED {
+        paint(to, from, count)?;
+    }
+    for player in &fight.players {
+        let from = player.character.colors_at(program, player.has_kick_colors)?;
+        paint(usize::from(PALETTES * player.side()), from, PALETTES.into())?;
+    }
+    Ok(colors)
+}
+
+/// The picture of a fight.
+pub fn draw(
+    program: &Memory,
+    graphics: &[u8],
+    fight: &Fight,
+    stage: &Stage,
+) -> Result<Vec<Rgb>, DataError> {
+    let objects = list(program, fight, stage)?;
+    let mut colors = colors(program, fight, stage)?;
+    /// The part of the third layer that hides the rest (`0x17FFC`), and the order of all of them then.
+    const COVER: [i32; 2] = [0x640, 0x710];
+    const COVERED: [u16; 2] = [0x3900, 0x1111];
+    /// The color that is behind everything.
+    const BACKGROUND: usize = 0x7F0;
+    let lines = crate::video::SCREEN.1 as i32;
+    /// How far down the hardware has each layer when it is at the start.
+    const HEIGHTS: [i32; 3] = [0x100, 0x300, 0x700];
+    /// The line of the floor that is at the top, when the layer is at the start.
+    const HIGHEST: i32 = 0x3D8;
+    let mut shifts = Vec::with_capacity(lines as usize);
+    for line in 0..lines {
+        let row = HEIGHTS[1] - i32::from(stage.layers[1].place(stage.shaken).1) + 16 + line;
+        shifts.push(stage.floor.shift(program, HIGHEST - (row & 0x3FF))?);
+    }
+    let layer = |index: usize, shifts| {
+        let (x, y) = stage.layers[index].place(stage.shaken);
+        Seen { map: stage.map(index), x: x.into(), y: HEIGHTS[index] - i32::from(y) + 16, shifts }
+    };
+    let mut layers = [layer(0, Vec::new()), layer(1, shifts), layer(2, Vec::new())];
+    let mut order = stage.order(program)?;
+    if let Some(color) = fight.cover() {
+        [layers[2].x, layers[2].y] = COVER;
+        order = COVERED;
+        colors[BACKGROUND] = color;
+    }
+    let picture = Picture { layers, order, objects: &objects, colors: &colors };
+    Ok(picture.draw(graphics))
+}

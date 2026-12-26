@@ -191,6 +191,8 @@ pub struct Thing {
     pub layer: Option<u8>,
     /// How far over the floor it is, if it moves with it.
     pub line: i16,
+    /// It shakes when everything does.
+    pub shakes: bool,
     /// Before or after which layers it goes, for the hardware.
     pub priority: u16,
     /// The part of the graphics.
@@ -239,6 +241,7 @@ pub(super) fn read(program: &Memory, number: u8) -> Result<Vec<Thing>, DataError
             option,
             pace,
             layer: layer_of(layer),
+            shakes: true,
             part: word(10)?,
             priority: word(12)?,
             line: word(14)? as i16,

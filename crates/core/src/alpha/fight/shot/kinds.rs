@@ -58,6 +58,8 @@ pub(crate) const STAFF: u8 = 0xE;
 /// What he leaves behind in the other one, and what falls when he provokes.
 pub(crate) const GRENADE: u8 = 0x18;
 pub(crate) const WHISTLE: u8 = 0x1F;
+/// How many times it goes up before it can hit.
+const BOUNCES: u8 = 3;
 /// Not a projectile, but the shadow of somebody with style V active.
 pub(crate) const SHADOW: u8 = 0x22;
 /// For how many steps the usual one goes.
@@ -1315,28 +1317,21 @@ impl Shot {
     pub(super) fn go_as_whistle(
         &mut self,
         program: &Memory,
-        players: &[Player; 2],
         is_frozen: bool,
     ) -> Result<bool, DataError> {
-        const TIMES: u8 = 3;
         if self.kind[0] != WHISTLE {
             return Ok(false);
         }
-        let away = |shift: u8| {
-            let [owner, other] = [usize::from(self.place[0]), 1 - usize::from(self.place[0])];
-            players[other].x.wrapping_sub(players[owner].x) >> shift
-        };
         match self.flight {
             Flight::Start => {
                 self.flight = Flight::Fly;
                 self.is_unseen = true;
                 self.boxes = 0x7_AE16;
                 self.aim = [(self.x & !0xFFFF) + (self.ahead(0x33) << 16), FLOOR + (0x3B << 16)];
-                self.motion = Motion { x: away(7), y: 3 << 16, more_x: 0, more_y: -0xA000 };
                 self.show(program, 0x10)?;
             }
             Flight::Fly => {
-                if self.part == TIMES {
+                if self.part == BOUNCES {
                     self.is_unseen = false;
                     self.x = self.aim[0] & !0xFFFF | self.x & 0xFFFF;
                     self.y = self.aim[1] & !0xFFFF | self.y & 0xFFFF;
@@ -1351,23 +1346,6 @@ impl Shot {
                     }
                     return Ok(true);
                 }
-                if is_frozen {
-                    return Ok(true);
-                }
-                let [x, y] = &mut self.aim;
-                *x = x.wrapping_add(self.motion.x);
-                *y = y.wrapping_add(self.motion.y);
-                self.motion.y += self.motion.more_y;
-                if *y >> 16 < FLOOR >> 16 {
-                    *y = FLOOR;
-                    let motion = |x, y, more_y| Motion { x, y, more_x: 0, more_y };
-                    self.motion = match self.part {
-                        0 => motion(away(7), 4 << 16, -0x8000),
-                        1 => motion(away(8), 2 << 16, -0x4000),
-                        _ => Motion::default(),
-                    };
-                    self.part += 1;
-                }
             }
             Flight::End(_) => self.flight = Flight::Gone,
             Flight::Gone => {}
@@ -1377,6 +1355,39 @@ impl Shot {
             }
         }
         Ok(true)
+    }
+
+    /// The bomb goes on by itself until it stops (`0xA471A`), once the players have pushed each other.
+    pub(super) fn bounce(&mut self, players: &[Player; 2], is_frozen: bool) {
+        if self.kind[0] != WHISTLE || self.flight != Flight::Fly || self.part == BOUNCES {
+            return;
+        }
+        let away = |shift: u8| {
+            let [owner, other] = [usize::from(self.place[0]), 1 - usize::from(self.place[0])];
+            players[other].x.wrapping_sub(players[owner].x) >> shift
+        };
+        let motion = |x, y, more_y| Motion { x, y, more_x: 0, more_y };
+        // It has just started.
+        if self.motion == Motion::default() {
+            self.motion = motion(away(7), 3 << 16, -0xA000);
+            return;
+        }
+        if is_frozen {
+            return;
+        }
+        let [x, y] = &mut self.aim;
+        *x = x.wrapping_add(self.motion.x);
+        *y = y.wrapping_add(self.motion.y);
+        self.motion.y += self.motion.more_y;
+        if *y >> 16 < FLOOR >> 16 {
+            *y = FLOOR;
+            self.motion = match self.part {
+                0 => motion(away(7), 4 << 16, -0x8000),
+                1 => motion(away(8), 2 << 16, -0x4000),
+                _ => Motion::default(),
+            };
+            self.part += 1;
+        }
     }
 
     /// A stone goes up a bit when it ends, and the knife is on the floor again.
