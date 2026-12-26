@@ -31,6 +31,11 @@ impl<'a> Dump<'a> {
         Ok(dump.chunks_exact(RECORD).map(Self).collect())
     }
 
+    /// What the comparison of the steps needs.
+    fn part(&self) -> Vec<u8> {
+        steps::part_of(&self.0[..PICTURE], &self.0[PICTURE..][..MEMORY])
+    }
+
     pub(super) fn picture(&self) -> u16 {
         self.word(2)
     }
@@ -132,19 +137,42 @@ impl Sounds {
     }
 }
 
+/// Follows how the players come in.
+pub fn check_intros(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
+    let mut records = Dump::all(dump)?;
+    // What the first step of a round does is seen twice, once in the middle of it.
+    if records.len() > 1 {
+        records.remove(1);
+    }
+    compare(set, &records, steps::follow_intros, true)
+}
+
+/// What follows the steps of a dump, and tells each one.
+type Follow = fn(
+    &AlphaSet,
+    &[u8],
+    &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+) -> Result<String, String>;
+
 /// Follows the fight of a dump.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     /// From where the players can move.
     const STARTS: u16 = 2500;
-    let error = |e: fightnow_core::DataError| e.to_string();
-    let program = &set.program;
     let records: Vec<_> =
         Dump::all(dump)?.into_iter().skip_while(|one| one.picture() < STARTS).collect();
-    let [first, ..] = &records[..] else { return Err("it ends too soon".into()) };
-    let parts: Vec<u8> = records
-        .iter()
-        .flat_map(|one| steps::part_of(&one.0[..PICTURE], &one.0[PICTURE..][..MEMORY]))
-        .collect();
+    compare(set, &records, steps::follow, false)
+}
+
+fn compare(
+    set: &AlphaSet,
+    records: &[Dump],
+    follow: Follow,
+    comes_in: bool,
+) -> Result<String, String> {
+    let error = |e: fightnow_core::DataError| e.to_string();
+    let program = &set.program;
+    let [first, ..] = records else { return Err("it ends too soon".into()) };
+    let parts: Vec<u8> = records.iter().flat_map(Dump::part).collect();
     let number = (first.low(0x100) / 2) as u8;
     let mut stage: Option<Stage> = None;
     let mut found = 0;
@@ -158,7 +186,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     /// How many effects that are not in their places are told.
     const MOST_LOST: usize = 4;
     let mut sounds = Sounds::default();
-    let result = steps::follow(set, &parts, &mut |index, fight| {
+    let result = follow(set, &parts, &mut |index, fight| {
         let seen = &records[index];
         if stage.is_none() {
             stage = Some(
@@ -173,7 +201,10 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         stage.shaken = seen.low(0x14E);
         let before = &records[index - 1];
         sounds.compare(before, seen, fight);
-        hud::compare_seen(before, seen, &fight.hud)?;
+        // The meters are filling while they come in.
+        if !comes_in {
+            hud::compare_seen(before, seen, &fight.hud)?;
+        }
         signs::compare_calls(before, seen, fight)?;
         // The places of what is only seen for a while: which ones are taken only in the game.
         for (place, taken) in fight.effects.taken().into_iter().enumerate() {
@@ -215,7 +246,8 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             // kinds of things and its random numbers.
             const EFFECTS: core::ops::Range<u32> = 0x2E_50A0..0x2F_0000;
             let is_effect = EFFECTS.contains(&piece.sprite);
-            if is_effect && !theirs[from..].windows(own.len()).any(|some| some == own) {
+            if (is_effect || comes_in) && !theirs[from..].windows(own.len()).any(|some| some == own)
+            {
                 lost += 1;
                 if lost <= MOST_LOST {
                     let near = theirs.iter().filter(|one| one.code == own[0].code);

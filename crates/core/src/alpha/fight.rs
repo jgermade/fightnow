@@ -12,6 +12,7 @@ mod glow;
 mod hits;
 mod hold;
 mod hurt;
+mod intro;
 mod knife;
 mod looks;
 mod motion;
@@ -123,6 +124,8 @@ pub struct Fight {
     pub hud: Hud,
     /// The texts have already said that they can fight, and who has won.
     are_called: bool,
+    /// The round that the texts have to say, once both of them have come in.
+    waits_for: Option<u8>,
     is_told: bool,
     /// The buttons that they had in the last step.
     held: [u8; 2],
@@ -154,10 +157,26 @@ impl Fight {
             has_first: false,
             hud: Hud::default(),
             are_called: false,
+            waits_for: None,
             is_told: false,
             held: [0; 2],
             sounds: Vec::new(),
         })
+    }
+
+    /// Starts a round. Before the first one, they come in.
+    pub fn open(&mut self, program: &Memory, round: u8) -> Result<(), DataError> {
+        self.round.phase = Phase::Opening;
+        if round != 0 {
+            return self.signs.say(program, Says::Round(round));
+        }
+        self.waits_for = Some(round);
+        self.players.iter_mut().try_for_each(|one| one.wait_to_come(program))
+    }
+
+    /// The players are still coming in, or have just done it.
+    pub fn is_coming_in(&self) -> bool {
+        self.waits_for.is_some()
     }
 
     /// Goes on for a step (`0x276E2`). The game has more than one of them in some of the pictures.
@@ -194,7 +213,9 @@ impl Fight {
             self.collect_calls();
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
-        self.view.follow(&self.players);
+        if self.round.phase != Phase::Opening {
+            self.view.follow(&self.players);
+        }
         if let Some((stage, turn)) = &mut place {
             let around = self.around(*turn);
             stage.move_layers(program, &around, &mut self.random)?;
@@ -222,6 +243,9 @@ impl Fight {
         };
         let mut said = Vec::new();
         self.effects.step(program, &around, &mut self.random, &mut said)?;
+        for (player, told) in self.players.iter_mut().zip(&mut self.effects.told) {
+            player.hear(core::mem::take(told));
+        }
         sound::ask(program, said, &self.view, &mut self.sounds)?;
         for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
             if let Some(worn) = worn
@@ -234,6 +258,7 @@ impl Fight {
             let [player, other] = [&self.players[index], &self.players[1 - index]];
             wears.step(program, player, other.doing.is_freezing)?;
         }
+        self.players.iter_mut().for_each(Player::swing_in);
         self.step_hud(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
@@ -241,7 +266,7 @@ impl Fight {
             let around = self.around(*turn);
             stage.move_things(program, &around, &mut self.random)?;
         }
-        if !stops && !self.round.is_safe() {
+        if !stops && !self.round.is_safe() && self.round.phase != Phase::Opening {
             self.hit(program)?;
             self.collect_effects();
         }
@@ -380,8 +405,15 @@ impl Fight {
         let held = controls.map(|one| one.buttons.0);
         let is_pressed = held.iter().zip(self.held).any(|(now, before)| now & !before != 0);
         self.held = held;
+        if let Some(round) = self.waits_for {
+            if !self.players.iter().any(Player::is_coming) {
+                self.waits_for = None;
+                self.signs.say(program, Says::Round(round))?;
+            }
+            return Ok(());
+        }
         match (self.round.phase, self.signs.cue) {
-            (Phase::Opening, Cue::Gone) if !self.are_called => {
+            (Phase::Opening, Cue::Gone) if !self.are_called && self.signs.is_empty() => {
                 self.are_called = true;
                 self.signs.say(program, Says::Fight)
             }
@@ -428,6 +460,7 @@ impl Fight {
         self.face();
         for (player, controls) in self.players.iter_mut().zip(controls) {
             player.read(controls);
+            player.is_waiting = self.round.phase == Phase::Opening;
             player.see_time(self.round.time);
         }
         for index in self.random.order(program)? {

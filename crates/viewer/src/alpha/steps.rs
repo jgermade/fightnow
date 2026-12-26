@@ -535,6 +535,53 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     Ok(fight)
 }
 
+/// Follows how the players come in before the first round, from the first step of a dump until the round starts.
+pub fn follow_intros(
+    set: &AlphaSet,
+    dump: &[u8],
+    look: &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+) -> Result<String, String> {
+    let program: &Memory = &set.program;
+    let error = |e: DataError| e.to_string();
+    let records: Vec<_> = dump.chunks_exact(RECORD).map(Seen).collect();
+    let has_started = |seen: &Seen| PLAYERS.iter().all(|at| seen.word(at + 4) == 0x20E);
+    let Some(first) = records.get(1).filter(|seen| has_started(seen)).copied() else {
+        return Err("they do not come in".into());
+    };
+    let mut fight = Fight::new(program, PLAYERS.map(|at| first.character(at))).map_err(error)?;
+    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+        player.play_alone(first.computer(at));
+        player.has_kick_colors = first.byte(at + 0x128) != 0;
+    }
+    fight.open(program, 0).map_err(error)?;
+    let mut steps = 0;
+    for (index, pair) in records.windows(2).enumerate() {
+        let [before, after] = pair else { break };
+        fight.random = Random(before.word(RANDOM));
+        fight.view.pictures = before.byte(PICTURES);
+        fight.view.all_pictures = before.byte(ALL_PICTURES);
+        fight.view.steps = before.byte(STEPS);
+        for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+            // It fills in the first round.
+            player.meter = after.byte(at + 0x11F);
+        }
+        fight.sounds.clear();
+        fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+        steps += 1;
+        let found = differences(&fight, *after);
+        if !found.is_empty() {
+            return Err(format!(
+                "step {}, in picture {}:\n  {}",
+                index + 1,
+                after.picture(),
+                found.join("\n  ")
+            ));
+        }
+        look(index + 1, &fight)?;
+    }
+    Ok(format!("OK: {steps} steps"))
+}
+
 /// Plays the fight of a dump, from its first step until its end. After what we do not have yet, it goes on from where
 /// both players stand still again.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {

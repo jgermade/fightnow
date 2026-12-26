@@ -2,9 +2,11 @@
 //! make sounds and take random numbers.
 
 mod flash;
+mod prop;
 mod trail;
 
 pub(super) use flash::flash;
+pub(super) use prop::{carrier, rope};
 pub(super) use trail::{shadows, trail};
 
 use super::{FLOOR, Player, Random, View, hits::Strike, shot::Trail};
@@ -49,6 +51,8 @@ enum Kind {
     Still,
     Trail(trail::Image),
     Flash(flash::Flash),
+    /// Something that they come in with.
+    Prop(prop::Prop),
     /// One that is not done yet. It takes a random number.
     Other,
 }
@@ -146,6 +150,8 @@ pub struct Effects {
     free: Vec<u8>,
     /// The game leaves the fractions of where the last one was in each place, and the next one starts with them.
     left: [[i32; 2]; PLACES],
+    /// How far what brings each player is, for them.
+    pub(super) told: [i16; 2],
 }
 
 impl Default for Effects {
@@ -154,6 +160,7 @@ impl Default for Effects {
             all: [const { None }; PLACES],
             free: (0..PLACES as u8).collect(),
             left: [[0; 2]; PLACES],
+            told: [0; 2],
         }
     }
 }
@@ -220,7 +227,16 @@ impl Effects {
         for place in 0..PLACES {
             let Some(effect) = &mut self.all[place] else { continue };
             let mut more = Vec::new();
-            let goes_on = if core::mem::take(&mut effect.is_new) {
+            let is_new = core::mem::take(&mut effect.is_new);
+            let goes_on = if let Kind::Prop(prop) = effect.kind {
+                let world = prop::World { random, more: &mut more, told: &mut self.told };
+                if is_new {
+                    prop.start(effect, program, around, world)?;
+                    true
+                } else {
+                    prop.step(effect, program, around, world)?
+                }
+            } else if is_new {
                 effect.start(program, around, random, said, &mut more)?;
                 true
             } else {
@@ -254,7 +270,7 @@ impl Effect {
                 return Ok(());
             }
             Kind::Flash(flash) => return (*flash).start(self, program),
-            Kind::Still => {}
+            Kind::Still | Kind::Prop(_) => {}
             Kind::Other => {
                 random.roll();
                 return Ok(());
@@ -285,7 +301,7 @@ impl Effect {
         const MIDDLE: [i32; 2] = [0xC0, 0x80];
         let has_ended = self.animation.is_over();
         match &mut self.kind {
-            Kind::Other => return Ok(false),
+            Kind::Other | Kind::Prop(_) => return Ok(false),
             Kind::Trail(image) => return Ok((*image).step(self, around, false)),
             Kind::Flash(flash) => return (*flash).step(self, program, around),
             Kind::Still => {

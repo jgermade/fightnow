@@ -226,6 +226,11 @@ impl Default for Signs {
 }
 
 impl Signs {
+    /// There are none, so all of the places are free.
+    pub fn is_empty(&self) -> bool {
+        self.places.iter().all(Option::is_none)
+    }
+
     /// Puts some of them (`0x7CC1A`).
     pub fn say(&mut self, program: &Memory, says: Says) -> Result<(), DataError> {
         let mut put = |kind, row| {

@@ -298,6 +298,8 @@ pub(super) enum If {
     /// About the stride of it.
     NoStride,
     NegativeStride,
+    /// Has something from 1 to 0x7F.
+    HasPositiveMark,
     /// Falls, and has not come to the floor, or has.
     Flies,
     Falls,
@@ -763,6 +765,7 @@ impl Player {
             If::HasSomething => mark != 0 || self.animation.frame.stride != 0,
             If::NoStride => self.animation.frame.stride == 0,
             If::NegativeStride => self.animation.frame.stride < 0,
+            If::HasPositiveMark => mark != 0 && mark & HIGH == 0,
             If::Flies => !self.fall(),
             If::Falls => self.fall(),
             If::Stays | If::Sinks | If::Floats => {
@@ -873,7 +876,9 @@ impl Player {
     }
 
     pub(super) fn set_part(&mut self, change: impl FnOnce(u8) -> u8) {
-        if let Action::Throw { part, .. } | Action::Special { part, .. } = &mut self.action {
+        if let Action::Throw { part, .. } | Action::Special { part, .. } | Action::Intro { part } =
+            &mut self.action
+        {
             *part = change(*part);
         }
     }

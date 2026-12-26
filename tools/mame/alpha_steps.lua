@@ -250,6 +250,18 @@ end)
 -- colors of the objects (0x400). It starts before the first round does. The list is empty if that step has not drawn anything.
 if (os.getenv("FN_WHOLE") or "") ~= "" then
   local STARTS = 1850
+  -- With FN_INTROS, only from when the players come in until the first round starts.
+  local intros = (os.getenv("FN_INTROS") or "") ~= ""
+  local FIGHT, OPENING, GOES = 0xFF8008, 4, 6
+  local after = 0
+  local function is_out()
+    if not intros then return frame < STARTS end
+    local phase = memory:read_u16(FIGHT + 4)
+    if memory:read_u32(FIGHT) ~= 0x00060000 or phase < OPENING then return true end
+    if phase >= GOES then after = after + 1 end
+    if after > 8 then machine:exit() end
+    return false
+  end
   -- It is not zero from when a list is done until it is shown.
   local DONE = 0xFF8094
   local EMPTY = string.pack(">I4", 0x8000) .. string.rep("\0", 0x1FFC)
@@ -264,10 +276,10 @@ if (os.getenv("FN_WHOLE") or "") ~= "" then
     return table.concat(parts)
   end
   done = memory:install_write_tap(DONE, DONE + 1, "list", function(_, data, mask)
-    if frame >= STARTS and mask & 0xFF ~= 0 and data & 0xFF ~= 0 then list = read(0x708000, 0x2000) end
+    if (intros or frame >= STARTS) and mask & 0xFF ~= 0 and data & 0xFF ~= 0 then list = read(0x708000, 0x2000) end
   end)
   tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
-    if frame < STARTS then return end
+    if is_out() then return end
     out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), list, read(0x90C000, 0x400))
     list = EMPTY
   end)

@@ -26,6 +26,8 @@ usage: fightnow-viewer html ROM OUT.html
   Draws the pictures of a dump made with tools/compare_alpha.sh picture, and compares every pixel.
        fightnow-viewer alpha-scene ROM DUMP...
   Follows the fight of a dump made with tools/compare_alpha.sh scene, and looks for everything that we draw among the objects.
+       fightnow-viewer alpha-intros ROM DUMP...
+  Follows how the players come in, in a dump made with tools/compare_alpha.sh intros, and stops at the first difference.
        fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm|OUT.wav
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
@@ -77,7 +79,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
         }
         [
             command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
-            | "alpha-signs" | "alpha-hud"),
+            | "alpha-signs" | "alpha-hud" | "alpha-intros"),
             rom,
             paths @ ..,
         ] => {
@@ -86,6 +88,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 "alpha-stage" => alpha::stage::check,
                 "alpha-picture" => alpha::picture::check,
                 "alpha-hud" => alpha::hud::check,
+                "alpha-intros" => alpha::scene::check_intros,
                 "alpha-signs" => alpha::signs::check,
                 _ => alpha::scene::check,
             };

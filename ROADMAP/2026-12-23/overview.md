@@ -210,7 +210,8 @@ although the file is called `ssf2.zip`.
 - [x] The computer as a player, one fight or the ten opponents one after another. (See the
   [record](../../RECORD/2026-12-26.alpha-3-computer.WIP.md).)
 - [ ] Its screens, from the title to the endings: choosing, versus, what the winner says, the points and going on.
-- [ ] The intros of the characters, and the effects and voices that are still missing in the fights.
+- [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
+- [ ] The effects and voices that are still missing in the intros and in the fights.
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
 - [x] Play it in the desktop and the web, also with mods.
 - [ ] The wide view, and the list of moves in the web page.
@@ -252,5 +253,5 @@ Added on 2026-12-22 from the first research pass
 The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
 in the web, where the game is chosen from those whose ROMs the browser keeps.
 
-Next, in phase 9: the intros and the screens of *Street Fighter Alpha 3*, which can already be played against the computer or another player. The end of the
+Next, in phase 9: the screens of *Street Fighter Alpha 3*, which can already be played against the computer or another player. The end of the
 [record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.

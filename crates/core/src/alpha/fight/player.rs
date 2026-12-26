@@ -104,6 +104,11 @@ pub enum Action {
     },
     /// Glad because they have won the round, or ashamed.
     End(End),
+    /// Coming in before the first round.
+    Intro {
+        /// How much they have done.
+        part: u8,
+    },
 }
 
 /// The parts of a jump.
@@ -139,6 +144,7 @@ impl Action {
             Self::Hurt(_) => 2,
             Self::Throw { .. } => 4,
             Self::Held { .. } => 6,
+            Self::Intro { .. } => 0xE,
             Self::End(End { has_won, .. }) => {
                 if has_won {
                     8
@@ -154,6 +160,7 @@ impl Action {
     pub fn numbers(self, character: u8) -> [u8; 2] {
         match self {
             Self::End(end) => end.numbers(character),
+            Self::Intro { part } => super::intro::numbers(character, part),
             Self::Start => [0, 0],
             Self::Stand => [0, 2],
             Self::Crouch => [0, 4],
@@ -564,6 +571,8 @@ pub struct Player {
     pub(super) held: u16,
     /// How far the motion of the roll of *Sodom* is (`$320`).
     pub(super) roll_motion: Progress,
+    /// What they ask for is looked at, but they cannot do it yet.
+    pub(super) is_waiting: bool,
     /// How far the motions of the special moves are (`$180`).
     pub(super) motions: [Progress; SLOTS],
     /// For how many steps the blow that has just started can be stopped by a special move, and by one that needs the
@@ -720,6 +729,7 @@ impl Default for Player {
             raw: 0,
             held: 0,
             roll_motion: Progress::default(),
+            is_waiting: false,
             motions: [Progress::default(); SLOTS],
             stops_for: [0; 2],
             shots: 0,
@@ -1024,7 +1034,7 @@ impl Player {
         self.faces_shadows = other.shadows.is_some();
         if self.computer.is_some() {
             self.defend(program, other, shots, random)?;
-        } else {
+        } else if !self.waits_to_come() {
             self.look_for_specials(program, other, random)?;
             if self.asks_to_roll(program, random)? {
                 self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
@@ -1120,14 +1130,27 @@ impl Player {
             self.stay_inside(&view);
             return Ok(());
         }
+        if let Action::Intro { part } = self.action {
+            let before = other.clone();
+            let asked = Asked { threat: Threat { other: &before, ..asked.threat }, ..asked };
+            let view = *view;
+            let scene = Scene { program, asked, other, random, shots, place: Place::Held, view };
+            return self.come_in(scene, part);
+        }
         match self.action {
             Action::Start => {
                 // *M. Bison* comes down from floating.
                 let is_bison = self.character.index == BISON;
                 self.show(program, if is_bison { animations::WALL } else { animations::STAND })?;
                 self.action = Action::Stand;
-                self.stand(program, asked)?;
+                if self.is_waiting {
+                    self.animation.step(program)?;
+                } else {
+                    self.stand(program, asked)?;
+                }
             }
+            // The round has not started (`$10E`).
+            Action::Stand if self.is_waiting => self.animation.step(program)?,
             Action::Stand => self.stand(program, asked)?,
             Action::Crouch => self.crouch(program, asked)?,
             Action::StartGoDown => {
@@ -1158,6 +1181,7 @@ impl Player {
             Action::Special { .. }
             | Action::Throw { .. }
             | Action::Held { .. }
+            | Action::Intro { .. }
             | Action::End(_) => {}
         }
         self.stay_inside(view);
@@ -1170,6 +1194,7 @@ impl Player {
         const DHALSIM: u8 = 15;
         const FALLS: Special = Special { id: 0xC, is_super: false };
         !self.ending.is_near()
+            && !self.is_waiting
             && !(matches!(self.character.index, SODOM | DHALSIM)
                 && matches!(self.action, Action::Special { special: FALLS, .. }))
     }

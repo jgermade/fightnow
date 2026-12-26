@@ -6,9 +6,7 @@ use super::{
     fight::{Buttons, Computer, Controls, Fight, Phase, Random, Stick, Turn, Winner},
     ladder::Ladder,
     rank::{HARDEST, Rank},
-    scene,
-    signs::Says,
-    sound,
+    scene, sound,
     stage::{Mode, STAGES, Stage},
 };
 use crate::{
@@ -91,8 +89,7 @@ impl Match {
             self.players.map(|(index, style)| Character { index, style, is_bare: false });
         let mut fight = Fight::new(program, [first, second])?;
         fight.random = random;
-        fight.round.phase = Phase::Opening;
-        fight.signs.say(program, Says::Round(round))?;
+        fight.open(program, round)?;
         if self.computer.is_some() {
             // The level comes with the first step.
             fight.players[1].play_alone(Some(Computer::new(0)));
@@ -280,11 +277,8 @@ impl Game {
             }
             self.ended += 1;
         }
-        let controls = if self.fight.round.phase == Phase::Opening {
-            [Controls::default(); 2]
-        } else {
-            [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| controls(inputs as u16))
-        };
+        let controls =
+            [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| controls(inputs as u16));
         let view = &mut self.fight.view;
         view.pictures = view.pictures.wrapping_add(1);
         view.all_pictures = view.all_pictures.wrapping_add(1);
@@ -292,7 +286,10 @@ impl Game {
             let was_opening = self.fight.round.phase == Phase::Opening;
             let was_fight = self.fight.round.phase == Phase::Fight;
             let turn = self.pace.step(self.fight.round.phase == Phase::Fight);
-            if self.fight.round.phase == Phase::Opening && self.round == 0 {
+            if self.fight.round.phase == Phase::Opening
+                && self.round == 0
+                && !self.fight.is_coming_in()
+            {
                 for player in &mut self.fight.players {
                     player.meter = (player.meter + FILLS).min(FULL_METER);
                 }
@@ -461,6 +458,40 @@ mod tests {
         not(all(has_alpha, has_alpha_key)),
         ignore = "needs the user's ROM set in roms/sfa3.zip"
     )]
+    fn everyone_comes_in_and_fights() {
+        extern crate std;
+        /// The longest one takes less than ten seconds.
+        const LONGEST: u32 = 600;
+        let read = |path| std::fs::read(path).unwrap();
+        let data = read(env!("FIGHTNOW_ALPHA_ROM_PATH"));
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let set = AlphaSet::from_zip_with(&data, &keys).unwrap_or_else(|e| panic!("{e}"));
+        let next = CHARACTERS.iter().cycle().skip(1);
+        for (computer, (one, other)) in [None, Some(3)]
+            .into_iter()
+            .flat_map(|one| CHARACTERS.iter().zip(next.clone()).map(move |two| (one, two)))
+        {
+            let players = [(*one, Style::V), (*other, Style::A)];
+            let playing = Match { players, computer, ..Match::default() };
+            let mut random = Random(u16::from(*one));
+            let mut fight = playing.start(&set.program, random, 0).unwrap();
+            let mut stage = new_stage(&set.program, playing, &mut fight, 0).unwrap();
+            assert!(fight.is_coming_in());
+            let pictures = (0..LONGEST).take_while(|_| {
+                let controls = [0; 2].map(|_| controls(random.roll().into()));
+                fight.step_in(&set.program, controls, &mut stage, Turn::default()).unwrap();
+                fight.round.phase == Phase::Opening
+            });
+            assert!(pictures.count() < LONGEST as usize - 1, "{one} and {other}");
+            assert!(!fight.is_coming_in());
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
     fn a_mod_of_colors_and_music_does_not_change_the_fight() {
         use crate::{any::AnySet, mods::Mod, sound::track::tests::wav, zip::tests::stored_zip};
         extern crate std;
@@ -492,8 +523,8 @@ mod tests {
             let picture = scene::draw(program, graphics, &game.fight, &game.stage).unwrap();
             *green = picture.iter().filter(|one| **one == [0, 255, 0]).count();
         }
-        // Its music is silence.
-        assert!(loud[1] < loud[0] / 2, "{loud:?}");
+        // Its music is silence, so only what they do is heard.
+        assert!(loud[1] < loud[0] / 4 * 3, "{loud:?}");
         // There was already some of it.
         assert!(green[1] > green[0] + 100, "{green:?}");
     }
