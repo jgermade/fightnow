@@ -1086,8 +1086,117 @@ const SUPER_MOVES = {
     "Balrog, headbutt": "hold ↓, then ↑ punch", "Vega, dive ahead": "hold ↓, then ↑ punch",
     "M. Bison, reverse": "hold ↓, then ↑ punch" },
 };
-const showMoves = () => byId("moves-page").replaceChildren(...Object.entries({ ...MOVES,
-  ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) }).map(([who, list]) => {
+// Those of Alpha 3. The digits are directions, as in a keypad, and those between brackets are held for a while. After the line,
+// the styles that have it, if not all of them do, and "!" if it takes the whole meter.
+const ALPHA_MOVES = {
+  Everyone: { Block: "hold away from the opponent, also in the air",
+    Throw: "close, ← or → and two punches or two kicks", "Roll when thrown down": "two kicks|AV",
+    "Blow after a block": "→ punch and kick of the same strength|AV",
+    "Shadows of style V": "punch and kick of the same strength|V" },
+  Ryu: { Hadoken: "236P", "Red hadoken": "41236P", Shoryuken: "623P", "Tatsumaki, also in the air": "214K",
+    "Fake hadoken": "236 start|AV", "Shinku hadoken": "236236P|AX", "Shinku tatsumaki": "21421K|A",
+    "Metsu shoryuken": "23623K|A!" },
+  Ken: { Hadoken: "236P", Shoryuken: "623P", "Tatsumaki, also in the air": "214K", Roll: "214P|AV",
+    Leap: "236 start|AV", Shoryureppa: "23623P|AX", Shinryuken: "23623K|A", "Shippu jinraikyaku": "21421K|A!" },
+  Akuma: { "Gohadoken, also in the air": "236P", "Red gohadoken": "63214P", Goshoryuken: "623P",
+    "Tatsumaki, also in the air": "214K", Roll: "214P|AV", "Demon flip": "2369P|AV",
+    "Ashura senku": "623PPP or KKK, or 421", "Messatsu gohado": "632143214P|A",
+    "Messatsu gohado in the air": "236236P|A", "Messatsu goshoryu": "23623P|A",
+    "Shun goku satsu": "weak punch, weak punch, →, weak kick, strong punch|AX!" },
+  Charlie: { "Sonic boom": "[4]6P", "Somersault shell": "[2]8K", Run: "→ → kick|AV", "Sonic break": "[4]646P|A",
+    "Somersault justice": "[1]319K|AX", "Crossfire blitz": "[4]646K|A" },
+  "Chun-Li": { Kikoken: "1236P|AV", "Kikoken with a charge": "[4]6P|X", Hyakuretsukyaku: "a kick, many times",
+    Hazanshu: "63214K|AV", "Tensho kyaku": "[2]8K", "Spinning bird kick, also in the air": "[4]6K|X",
+    Kikosho: "236236P|A", "Senretsu kyaku": "[4]646K|AX", "Hazan tensho kyaku": "[1]319K|A" },
+  Adon: { "Jaguar kick": "421K|AV", "Rising jaguar": "623K", "Jaguar tooth": "63214K",
+    "Jaguar revolver": "23623K|A", "Jaguar varied assault": "23623P|AX" },
+  Sodom: { "Jigoku scrape": "236P", "Butsumetsu buster": "close, 360P", "Daikyo burning": "close, 360K",
+    "Sit down and get up": "623K", Slide: "421K", "Run on getting up": "412K", "Run when falling": "412K",
+    "Meido no miyage": "236236P|AX", "Tenchusatsu": "close, 720P|A" },
+  Guy: { "Bushin izuna otoshi": "236P, and a punch when near", Hayagake: "236K, and a kick",
+    "Bushin senpukyaku": "214K", "Kubikari and hozanto": "214P", "Bushin hasso ken": "23623P|A",
+    "Bushin goraikyaku": "23623K|A", "Bushin muso renge": "close, 632143214P|AX!" },
+  Birdie: { "Bull head": "[4]6P", "Bull horn": "hold two punches or two kicks, and let them go",
+    "Murderer chain": "close, 360P", "Bandit chain": "close, 360K", "Bull revenge": "[4]646P|AX",
+    "The birdie": "23623P or K|A" },
+  Rose: { "Soul spark": "41236P", "Soul reflect": "214P", "Soul throw": "623P", "Soul spiral": "236K",
+    "Aura soul spark": "214214P|A", "Aura soul throw": "23623P|AX", "Soul illusion": "23623K|A" },
+  "M. Bison": { "Psycho shot": "[4]6P|AV", "Psycho crusher": "[4]6P|X", "Double knee press": "[4]6K",
+    "Head press": "[2]8K, and punch", "Somersault skull diver": "[2]8P", Warp: "623 or 421 PPP or KKK|AV",
+    "Psycho crusher, the big one": "[4]646P|A", "Knee press nightmare": "[4]646K|AX" },
+  Sagat: { "Tiger shot": "236P", "Ground tiger shot": "236K", "Tiger blow": "623P|AV",
+    "Tiger uppercut": "623P|X", "Tiger crush": "623K|AV", "Tiger knee": "2369K|X",
+    "Tiger cannon": "236236P|A", "Tiger genocide": "23623K|AX", "Tiger raid": "21421K|A",
+    "Angry charge": "236 start|A" },
+  Dan: { Gadoken: "236P", Koryuken: "623P", "Dankukyaku, also in the air with A and V": "214K",
+    "Rolling taunts": "236 or 214 start", "Shinku gadoken": "236236P|A", "Koryu rekka": "23623K|A",
+    "Hissho buraiken": "21421K|AX", "Chohatsu shinwa": "236236 start|A", "Otoko michi": "214214 start|A!" },
+  Sakura: { Hadoken: "236P, and the same punch again", Shouoken: "623P", "Shunpukyaku, also in the air": "214K",
+    "Sakura otoshi": "623K, and punches|AV", "Shinku hadoken": "236236P|A", "Midare zakura": "23623K|AX",
+    "Haru ichiban": "21421K|A" },
+  Rolento: { "Patriot circle": "236P, up to three times", "Stinger": "623K, and punch or kick",
+    "Mekong delta attack": "PPP, and punch", "Mekong delta air raid": "214P, and punch",
+    "Mekong delta escape": "214K", "High jump": "↓ ↑|AV", "Trick landing": "KKK, on landing",
+    "Staff jump": "in the air, ↓ and medium kick|AV",
+    "Steel rain": "214214P|A", "Take no prisoners": "23623K|A", "Mine sweeper": "236236P|AX" },
+  Dhalsim: { "Yoga fire": "236P", "Yoga flame": "63214P, or 41236 with X", "Yoga blast": "63214K, or 41236 with X",
+    "Yoga teleport, also in the air": "623 or 421 PPP or KKK", "Fall elsewhere when thrown up": "412K|AV",
+    "Yoga inferno": "236236P|A", "Yoga legend": "214214P|A", "Yoga stream": "23623K|A",
+    "Yoga inferno of style X": "412361236P|X" },
+  Zangief: { "Screw piledriver": "close, 360P", "Flying powerbomb": "360K", "Banishing flat": "623P, or 632 with X",
+    "Double lariat": "PPP", "Quick lariat": "KKK", "Final atomic buster": "close, 720P|AX", "Aerial russian slam": "23623K|A" },
+  Gen: { "Change of hands": "PPP or KKK|AV", Hyakurenko: "a punch, many times", Gekiro: "623K, and kicks",
+    "Jyasen, the other hands": "[4]6P", "Ouga, the other hands": "[2]8K", Zanei: "23623P|AX",
+    "Shitenketsu": "21421P|A", Jyakoha: "the other hands, 23623K|AX",
+    "Koga": "the other hands, in the air, 21421K|A" },
+  Balrog: { "Dash straight": "[4]6P", "Dash upper": "[4]6K", "Dash ground": "[4]3P|AV", "Dash ground upper": "[4]3K|AV",
+    "Buffalo head": "[2]8P|AV", "Turn punch": "hold PPP or KKK, and let them go",
+    "Crazy buffalo": "[4]646P|AX", "Gigaton blow": "[4]646K|A!" },
+  Cammy: { "Cannon spike": "623K", "Spiral arrow": "236K", "Axel spin knuckle": "63214P|AX",
+    "Hooligan combination": "1239P, and ← or → and punch", "Dive": "in the air, 214K|V", "Spiral knuckle": "214P|V",
+    "Spin drive smasher": "23623K|AX", "Reverse shaft breaker": "21421K|A", "Killer bee assault": "[1]319K|A!" },
+  "E. Honda": { "Super headbutt": "[4]6P", "Sumo drop": "[2]8K", "Hundred slaps": "a punch, many times",
+    "Oicho throw": "close, 360P", "Oni muso": "[4]646P|AX", "Fuji drop": "[4]646K|A", "Orochi crush": "close, 720P|A!" },
+  Blanka: { Electricity: "a punch, many times", "Rolling attack": "[4]6P", "Backstep rolling": "[4]6K",
+    "Vertical rolling": "[2]8K", "Hop forward or back": "KKK, with ← for going back",
+    "Ground shave rolling": "[4]646P|AX", "Tropical hazard": "[1]319K|A" },
+  "R. Mika": { "Flying peach": "214P", "Shooting peach": "214K", "Paradise hold": "close, 360P",
+    "Daydream headlock": "close, 360K", "Wingless airplane": "in the air, 63214K",
+    "Sardine's beach special": "23623K|AX", "Heavenly dynamite": "23623P|A", "Rainbow hip rush": "close, 720P|A" },
+  Cody: { "Bad stone": "236P", "Fake stone": "236 start|AV", "Criminal upper": "214P", "Ruffian kick": "236K",
+    "Get up attacking": "falling, 412P|AV", "Dead end irony": "23623K|A", "Final destruction": "236236P|AX",
+    "Pick up the knife": "↓ and two punches" },
+  Vega: { "Rolling crystal flash": "[4]6P", "Sky high claw": "[2]8P", "Flying Barcelona": "[2]8K, and punch",
+    "Scarlet terror": "[1]6K|V", "Back slash": "PPP", "Short back slash": "KKK",
+    "Rolling Izuna drop": "[1]319K|AX", "Scarlet mirage": "[4]646K|A", "Red impact": "[4]646P with the claw|A!" },
+  Karin: { "Guren ken": "236P, and more punches or kicks", "Mujin kyaku": "2369K", "Shoko ken": "623P",
+    "Ressenha": "623K", "Hokojin": "421P", "Arakuma, against high or low blows": "214P or K", "Yasha gaeshi": "close, 360K",
+    "Kanzuki kobu": "236236P|AX", "Kanzuki shinpi kaibyaku": "23623K|A" },
+  Juni: { "Cannon spike": "623K", "Spin knuckle": "63214P", "Earth direct": "236K",
+    "Spin drive smasher": "23623K|A", "Reverse shaft breaker": "21421K|AX" },
+  Juli: { "Cannon spike": "[2]8K", "Sniping arrow, also in the air": "[4]6K", "Hooligan combination": "1239P",
+    "Run, or dive in the air": "236K", "Throw with a jump": "close, 360P", "Psycho rolling": "[4]646P|AX",
+    "Spin drive smasher": "[1]319K|A" },
+};
+const WAYS_OF_STICK = { 1: "↙", 2: "↓", 3: "↘", 4: "←", 6: "→", 7: "↖", 8: "↑", 9: "↗" };
+const STYLES = { A: "style A", V: "style V", X: "style X", AV: "styles A and V", AX: "styles A and X" };
+// What has to be done for one of those, in words and arrows.
+function alphaMove(text) {
+  const [how, only = ""] = text.split("|");
+  const words = how.replace(/720/g, "turn the stick around twice, ").replace(/360/g, "turn the stick around, ")
+    .replace(/\[(\d)\](\d+)/g, (_, held, rest) => `hold ${WAYS_OF_STICK[held]}, then ${[...rest].map(way => WAYS_OF_STICK[way]).join(" ")} `)
+    .replace(/\d\d+/g, ways => [...ways].map(way => WAYS_OF_STICK[way]).join(" ") + " ")
+    .replace(/PPP/g, "three punches").replace(/KKK/g, "three kicks")
+    .replace(/P(?![a-z])/g, "punch").replace(/K(?![a-z])/g, "kick").replace(/ +/g, " ").trim();
+  const style = STYLES[only.replace("!", "")];
+  return words + (style ? ` (${style}${only.endsWith("!") ? ", the whole meter" : ""})` : "");
+}
+const allAlphaMoves = () => Object.fromEntries(Object.entries(ALPHA_MOVES).map(([who, list]) =>
+  [who, Object.fromEntries(Object.entries(list).map(([move, how]) => [move, alphaMove(how)]))]));
+const usualMoves = () => ({ ...MOVES,
+  ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) });
+const showMoves = () => byId("moves-page").replaceChildren(...Object.entries(
+  isAlpha() ? allAlphaMoves() : usualMoves()).map(([who, list]) => {
   const all = document.createElement("div"), name = document.createElement("h3");
   const table = document.createElement("dl");
   all.className = "moves";
