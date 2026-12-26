@@ -374,20 +374,25 @@ pub(super) struct Curse {
     /// How many steps there are between them (`$28F`).
     every: u8,
     damage: u8,
+    /// How the other one wins with it (`$286`).
+    victory: u8,
 }
 
 impl Curse {
     const EVERY: u8 = 0x3C;
 
     /// It is faster if they already had it (`0x582CA`).
-    pub(super) fn new(before: Option<Self>, damage: u8) -> Self {
+    pub(super) fn new(before: Option<Self>, [damage, victory]: [u8; 2]) -> Self {
         const SOONER: u8 = 0xA;
         const TIMES: u8 = 9;
         match before {
-            Some(curse) => {
-                Self { every: curse.every.saturating_sub(SOONER).max(TIMES), damage, ..curse }
-            }
-            None => Self { times: TIMES, wait: Self::EVERY, every: Self::EVERY, damage },
+            Some(curse) => Self {
+                every: curse.every.saturating_sub(SOONER).max(TIMES),
+                damage,
+                victory,
+                ..curse
+            },
+            None => Self { times: TIMES, wait: Self::EVERY, every: Self::EVERY, damage, victory },
         }
     }
 
@@ -482,6 +487,10 @@ pub struct Player {
     pub(super) flashes: u8,
     /// Their guard has just broken (`$26E`), which hides the stage for a while.
     pub(super) breaks_guard: bool,
+    /// What it could take before it was less (`$296`), and whether it is because of an answer that the bars have not seen
+    /// (`$2C7`).
+    pub(super) guard_before: u8,
+    pub(super) has_paid: bool,
     /// They are crouched (`$2C8`).
     pub is_low: bool,
     /// How dizzy they are.
@@ -558,6 +567,9 @@ pub struct Player {
     pub(super) ending: Ending,
     /// What is seen for a while after their last blow (`$12B`).
     pub(super) finish: Option<u8>,
+    /// How they have won (`$B4`), as the bars say it, and whether they have just started to do what they do then.
+    pub(super) victory: u8,
+    pub(super) has_posed: bool,
     /// They have done what they do at the end of the round.
     pub(super) is_done: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
@@ -623,9 +635,13 @@ impl Default for Player {
             has_kick_colors: false,
             trembles: 0,
             is_unseen: false,
+            victory: 0,
+            has_posed: false,
             covers: None,
             flashes: 0,
             breaks_guard: false,
+            guard_before: 0,
+            has_paid: false,
             is_low: false,
             stun: Stun { amount: 0, limit: 0x40, is_dizzy: false, wait: 0 },
             guard: Guard::new(0x40),
@@ -1047,6 +1063,9 @@ impl Player {
         self.curse = left;
         if hurts {
             self.health -= i16::from(curse.damage);
+            if self.is_beaten() {
+                other.victory = curse.victory;
+            }
         }
         if !self.is_beaten() {
             if left.is_none() {
@@ -1529,7 +1548,7 @@ impl Player {
         self.is_low = false;
         self.doing.weakness = 0;
         self.doing.is_free = self.shadows.is_some();
-        self.last_strength = blow.strength;
+        self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;
         let side = Side { is_forward: asked.forward, is_back: asked.back };
         let (own, mut index) = if self.takes_knife(blow) {
@@ -1612,7 +1631,7 @@ impl Player {
         }
         self.doing.weakness = 0;
         self.doing.is_free = self.shadows.is_some();
-        self.last_strength = blow.strength;
+        self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;
         self.is_attacking = true;
         self.has_hit = false;
@@ -2006,7 +2025,7 @@ mod tests {
 
     #[test]
     fn a_curse_hurts_nine_times_and_then_ends() {
-        let mut left = Some(Curse::new(None, 1));
+        let mut left = Some(Curse::new(None, [1, 0]));
         let [mut steps, mut hurts] = [0, 0];
         while let Some(curse) = left {
             let hurt;
@@ -2021,8 +2040,8 @@ mod tests {
 
     #[test]
     fn a_curse_on_another_one_is_faster() {
-        let first = Curse::new(None, 1);
-        let again = Curse::new(Some(first), 2);
+        let first = Curse::new(None, [1, 0]);
+        let again = Curse::new(Some(first), [2, 0]);
         assert!(again.every < first.every && again.damage == 2);
         assert_eq!((again.times, again.wait), (first.times, first.wait));
     }

@@ -371,6 +371,7 @@ impl Player {
         other.lose(strike, damage.into());
         if other.is_beaten() {
             self.finish = strike.covers(self.doing.is_free, self.looks_right);
+            self.victory = strike.wins(self, self.doing.is_free);
             other.harm.has_fallen = true;
         }
         Ok(())
@@ -398,6 +399,7 @@ impl Player {
             other.lose(strike, damage);
             if other.is_beaten() {
                 self.finish = strike.covers(self.doing.is_free, self.looks_right);
+                self.victory = strike.wins(self, self.doing.is_free);
                 strike.finish(other, false);
             }
         }

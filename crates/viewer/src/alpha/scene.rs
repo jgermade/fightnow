@@ -1,6 +1,6 @@
 //! Compares what is seen of a fight of *Street Fighter Alpha 3* with the objects that the game leaves for the hardware.
 
-use super::steps;
+use super::{hud, steps};
 use fightnow_core::{
     alpha::{
         AlphaSet,
@@ -56,6 +56,12 @@ impl<'a> Dump<'a> {
 
     pub(super) fn low(&self, at: usize) -> i16 {
         self.word(PICTURE + at) as i16
+    }
+
+    /// The colors that the game has left for one of the palettes of the hardware.
+    pub(super) fn palette(&self, number: usize) -> [u16; 16] {
+        let from = OWN_LIST + LIST + 32 * number;
+        core::array::from_fn(|color| self.word(from + 2 * color))
     }
 
     pub(super) fn objects(&self) -> Vec<Object> {
@@ -163,6 +169,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         stage.shaken = seen.low(0x14E);
         let before = &records[index - 1];
         sounds.compare(before, seen, fight);
+        hud::compare_seen(before, seen, &fight.hud)?;
         // The places of what is only seen for a while: which ones are taken only in the game.
         for (place, taken) in fight.effects.taken().into_iter().enumerate() {
             const PLACES: usize = 0x3000;

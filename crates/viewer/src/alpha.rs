@@ -1,5 +1,6 @@
 //! *Street Fighter Alpha 3*: its characters in the viewer, and their comparison with MAME.
 
+pub mod hud;
 pub mod picture;
 pub mod play;
 pub mod scene;

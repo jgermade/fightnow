@@ -529,6 +529,7 @@ impl Player {
         const SMALLEST: u8 = 0x10;
         let price = if self.character.style == Style::A { LEVEL } else { HALF };
         self.meter = self.meter.saturating_sub(price);
+        (self.guard_before, self.has_paid) = (self.guard.size, true);
         let guard = &mut self.guard;
         guard.size = guard.size.wrapping_sub(SMALLER).max(SMALLEST);
         guard.used = guard.used.min(guard.size);

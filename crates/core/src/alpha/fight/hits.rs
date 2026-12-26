@@ -12,6 +12,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Area, Style, byte, word},
+        hud::won,
         sound::common,
     },
     rom::Memory,
@@ -91,6 +92,8 @@ pub struct Strike {
     combo: u8,
     /// What is seen instead of the stage for a while if it is the last one, and to which side.
     finish: u8,
+    /// Which kind of victory it is.
+    victory: u8,
     pub(super) seen: Seen,
 }
 
@@ -122,6 +125,7 @@ impl Strike {
             bounces: bytes[0x1C],
             combo: bytes[0x1D],
             finish: bytes[0x17],
+            victory: bytes[0x16],
             seen: Seen::new(&bytes),
         })
     }
@@ -139,6 +143,20 @@ impl Strike {
             }
             kind => Some(kind - 1),
         }
+    }
+
+    /// How somebody has won with it, for the bars (`0x23FB6`).
+    pub(super) fn wins(&self, by: &Player, is_free: bool) -> u8 {
+        /// A super combo, and what is more than all of them.
+        const SUPER: u8 = 7;
+        const MOST: u8 = 9;
+        let kind = match (self.victory, by.character.style) {
+            _ if is_free => won::FREE,
+            (SUPER | MOST.., Style::X) => won::SUPER_X,
+            (SUPER, _) => won::SUPER + by.last_strength / 2,
+            (kind, _) => kind,
+        };
+        if by.health == HEALTH { kind | won::PERFECT } else { kind }
     }
 
     /// With it nobody loses.
@@ -763,6 +781,7 @@ impl Contact {
             breaks = false;
             strike.finish(to, is_guarded);
             by.finish = strike.covers(self.source.is_free, self.source.looks_right);
+            by.victory = strike.wins(by, self.source.is_free);
             if self.source.is_free {
                 by.meter = by.meter.saturating_sub(PRICE);
             }

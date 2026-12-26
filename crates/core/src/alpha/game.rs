@@ -142,7 +142,9 @@ impl Game {
 
     fn start_match(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
+        let streaks = self.fight.round.streaks;
         self.fight = self.playing.start(program, self.fight.random, 0)?;
+        self.fight.round.streaks = streaks;
         self.fight.players.iter_mut().for_each(|one| one.meter = 0);
         self.stage = new_stage(program, self.playing, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
@@ -158,6 +160,8 @@ impl Game {
             player.meter = before.meter;
         }
         next.round.wins = self.fight.round.wins;
+        next.round.marks = self.fight.round.marks;
+        next.round.streaks = self.fight.round.streaks;
         self.fight = next;
         self.round = round;
         self.stage = new_stage(program, self.playing, &mut self.fight, self.round)?;

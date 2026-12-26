@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{List, Motion, long},
+    alpha::{
+        character::{List, Motion, long},
+        hud::won,
+    },
     rom::Memory,
 };
 
@@ -268,7 +271,8 @@ const SUPER_TOUCH: Script = &[
 fn curse(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if core::mem::take(&mut player.has_hit) && !player.was_guarded && !scene.other.is_beaten() {
         player.follow_one(scene, Voice(0xF))?;
-        scene.other.curse = Some(Curse::new(scene.other.curse, [3, 5, 7][level(player)]));
+        const KINDS: [[u8; 2]; 3] = [[3, won::SUPER], [5, won::SUPER + 1], [7, won::SUPER + 2]];
+        scene.other.curse = Some(Curse::new(scene.other.curse, KINDS[level(player)]));
     }
     Ok(false)
 }

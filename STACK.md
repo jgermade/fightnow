@@ -76,7 +76,7 @@ punch and kick too, until something that we do not have yet happens. With `holds
 other one again and again. With `moves`, they do the motions of the special moves, with the meter full (`FN_MOTIONS` chooses some of them).
 See `RECORD/2026-12-25.alpha-3-engine`.
 With `scene`, the objects that our fight would leave for the hardware have to be in the list of the game. With `signs`, whole matches are
-compared: the big texts, and what the announcer says (`RECORD/2026-12-25.alpha-3-engine`).
+compared: the big texts, what the announcer says, and the bars (`RECORD/2026-12-25.alpha-3-engine`).
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 

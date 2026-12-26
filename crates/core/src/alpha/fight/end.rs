@@ -2,12 +2,15 @@
 //! (`0xDCE12`), or the shame of losing without falling (`0xDCE92`).
 
 use super::{
-    FLOOR, Random, View,
+    FLOOR, HEALTH, Random, View,
     player::{Action, Player, animations},
 };
 use crate::{
     DataError,
-    alpha::character::{Motion, Style, word},
+    alpha::{
+        character::{Motion, Style, word},
+        hud::won,
+    },
     rom::Memory,
 };
 
@@ -183,6 +186,12 @@ impl Player {
             return Ok(false);
         };
         self.shadows = None;
+        if self.ending.is_time_over {
+            self.victory = won::BY_TIME;
+        } else if self.health != HEALTH {
+            self.victory &= !won::PERFECT;
+        }
+        self.has_posed = has_won;
         let button = if self.ending.is_time_over { 0 } else { self.held_button() };
         self.looks_right = self.wants_right;
         self.start(

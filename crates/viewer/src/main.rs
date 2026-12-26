@@ -77,7 +77,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
         }
         [
             command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
-            | "alpha-signs"),
+            | "alpha-signs" | "alpha-hud"),
             rom,
             paths @ ..,
         ] => {
@@ -85,6 +85,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 "alpha-steps" => alpha::steps::check,
                 "alpha-stage" => alpha::stage::check,
                 "alpha-picture" => alpha::picture::check,
+                "alpha-hud" => alpha::hud::check,
                 "alpha-signs" => alpha::signs::check,
                 _ => alpha::scene::check,
             };

@@ -598,6 +598,7 @@ impl Player {
     ) -> Result<(), DataError> {
         const STRONG: u8 = 0x10;
         const SMALLEST: u8 = 0x10;
+        self.guard_before = self.guard.size;
         let guard = &mut self.guard;
         guard.used = 0;
         guard.wait = 0;

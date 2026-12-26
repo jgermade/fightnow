@@ -39,6 +39,7 @@ pub use worn::{Loose, Worn};
 
 use super::{
     character::Character,
+    hud::{self, Hud, Shown},
     signs::{Cue, End as Ended, Says, Signs},
     sound,
     stage::{Around, Ending, Stage},
@@ -106,6 +107,8 @@ pub struct Fight {
     pub others_take: u8,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
+    /// The bars.
+    pub hud: Hud,
     /// The texts have already said that they can fight, and who has won.
     are_called: bool,
     is_told: bool,
@@ -135,6 +138,7 @@ impl Fight {
             round: Round::default(),
             others_take: 0,
             signs: Signs::default(),
+            hud: Hud::default(),
             are_called: false,
             is_told: false,
             held: [0; 2],
@@ -209,6 +213,7 @@ impl Fight {
                 worn.step(program, player, &self.view, &mut self.random)?;
             }
         }
+        self.step_hud(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
         if let Some((stage, turn)) = &mut place {
@@ -229,6 +234,47 @@ impl Fight {
             }
         }
         Ok(())
+    }
+
+    /// The bars see how the players are before the blows of this step.
+    fn step_hud(&mut self, program: &Memory) -> Result<(), DataError> {
+        for (side, player) in self.players.iter_mut().enumerate() {
+            if core::mem::take(&mut player.has_posed) {
+                self.round.mark(side, player.victory);
+            }
+        }
+        let shown = self.shown();
+        let breaking = |one: &Player| u8::from(one.breaks_guard) << one.side;
+        let around = hud::Around {
+            steps: self.view.steps,
+            pictures: self.view.pictures,
+            time: self.round.time,
+            breaking: if self.flash == 0 { 0 } else { self.players.iter().map(breaking).sum() },
+        };
+        self.hud.step(program, &shown, around)?;
+        self.players.iter_mut().for_each(|one| one.has_paid = false);
+        Ok(())
+    }
+
+    /// What the bars see of each player now.
+    pub fn shown(&self) -> [Shown; 2] {
+        [0, 1].map(|side| {
+            let player = &self.players[side];
+            Shown {
+                character: player.character,
+                health: player.health,
+                meter: player.meter,
+                is_free: player.doing.is_free,
+                is_freezing: player.doing.is_freezing,
+                strength: player.last_strength,
+                guard: [player.guard.size, player.guard.used],
+                guard_before: player.guard_before,
+                has_broken: player.has_paid,
+                is_lying: player.harm.is_lying,
+                marks: self.round.marks[side],
+                streak: self.round.streaks[side],
+            }
+        })
     }
 
     /// The new effects of the players.
@@ -376,6 +422,11 @@ impl Fight {
         } else if self.cover().is_none() && self.players.iter().any(|one| one.breaks_guard) {
             self.flash = STEPS - 1;
         }
+    }
+
+    /// The bars are not seen while something hides the stage, unless it is a guard that breaks (`0x2187C`).
+    pub fn shows_hud(&self) -> bool {
+        self.cover().is_none() || self.flash != 0
     }
 
     /// The color that hides the stage, if any.
@@ -568,14 +619,18 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alpha::character::{List, Style};
+    use crate::alpha::{
+        character::{List, Style},
+        hud::won,
+    };
     use alloc::{vec, vec::Vec};
 
     /// Where the animations of the effects are, and as much of the program as that takes.
     const EFFECTS: usize = 0x2E_50A0;
     /// The lists of the big texts.
     const SIGNS: [usize; 3] = [0x7_CDD2, 0x7_E0E6, 0x2F_3B20];
-    const SIZE: usize = SIGNS[2] + 0x80;
+    /// The bars have their colors after all that.
+    const SIZE: usize = 0x36_0000;
 
     fn bytes(program: &Memory) -> Vec<u8> {
         (0..SIZE as u32).map(|at| program.u8(at).unwrap()).collect()
@@ -1007,6 +1062,9 @@ mod tests {
         assert_eq!(fight.round.winner, Some(Winner::Player(0)));
         assert!(matches!(first.action, Action::End(RoundEnd { has_won: true, .. })));
         assert!(fight.round.is_safe());
+        // The bars say how it was, without having lost any health.
+        let marks = fight.hud.seen.unwrap().map(|one| one.marks);
+        assert_eq!((marks[0][0] & won::PERFECT, marks[0][1], marks[1]), (won::PERFECT, 0, [0; 2]));
         // The texts say who has won, and then it is over.
         let mut steps = 0;
         while fight.round.phase != Phase::Over {
@@ -1035,6 +1093,28 @@ mod tests {
         assert!(steps > 150, "{steps}");
         fight.step(&program, sticks([NONE; 2])).unwrap();
         assert_eq!(fight.signs.cue, Cue::Nothing);
+    }
+
+    #[test]
+    fn the_winner_of_a_match_has_one_more_and_the_other_one_none() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        (fight.round.wins, fight.round.streaks) = ([1, 1], [2, 5]);
+        fight.players[1].health = -1;
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert_eq!((fight.round.wins, fight.round.streaks), ([2, 1], [3, 0]));
+    }
+
+    #[test]
+    fn the_bars_are_only_seen_over_the_stage_or_while_a_guard_breaks() {
+        let program = program();
+        let mut fight = start(&program);
+        assert!(fight.shows_hud());
+        fight.round.finish = Some(Finish::new(0));
+        assert!(!fight.shows_hud());
+        fight.round.finish = None;
+        fight.flash = 3;
+        assert!(fight.cover().is_some() && fight.shows_hud());
     }
 
     #[test]
@@ -1076,6 +1156,7 @@ mod tests {
             _ => panic!("they go on fighting"),
         });
         assert_eq!(has_won, [false, true]);
+        assert_eq!(fight.round.marks, [[0; 2], [won::BY_TIME, 0]]);
     }
 
     #[test]

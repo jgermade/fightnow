@@ -158,8 +158,8 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         if list.is_empty() || steps(after, next) != 1 || signs.cue >= Cue::Last {
             continue;
         }
-        for are_front in [true, false] {
-            let own = signs.list(&set.program, are_front).map_err(error)?;
+        for are_behind in [true, false] {
+            let own = signs.list(&set.program, are_behind).map_err(error)?;
             for object in own.iter().filter(|one| one.x & 0x3FF < 0x1C0) {
                 objects += 1;
                 if !list.contains(object) {

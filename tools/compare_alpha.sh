@@ -70,6 +70,11 @@ compare() {
   result=$("$root/target/release/fightnow-viewer" "$command" "$root/roms/sfa3.zip" "$out") ||
     { echo "$1: $result"; exit 1; }
   echo "$1: $result"
+  # The bars are in the same dump.
+  [[ $mode == signs ]] || return 0
+  result=$("$root/target/release/fightnow-viewer" alpha-hud "$root/roms/sfa3.zip" "$out") ||
+    { echo "$1, bars: $result"; exit 1; }
+  echo "$1, bars: $result"
 }
 
 # One MAME per processor.

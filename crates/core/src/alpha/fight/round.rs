@@ -1,6 +1,9 @@
 //! A round: its clock, who wins it, and what happens until it is over (`0x9BBE` and `0xA04E`).
 
-use super::{super::signs::Cue, Player};
+use super::{
+    super::{hud::Marks, signs::Cue},
+    Player,
+};
 
 /// Who has won a round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,10 @@ pub struct Round {
     pub is_time_over: bool,
     /// How many rounds each one has won, this one included (`$126`).
     pub wins: [u8; 2],
+    /// How they won each of them (`$12A`).
+    pub marks: [Marks; 2],
+    /// How many matches in a row (`$130`).
+    pub streaks: [u8; 2],
     /// What is seen instead of the stage after some of the last blows.
     pub finish: Option<Finish>,
     /// After the last blow the players only move in some of the steps: how many times they still move, how many steps are
@@ -92,6 +99,8 @@ impl Default for Round {
             winner: None,
             is_time_over: false,
             wins: [0; 2],
+            marks: [Marks::default(); 2],
+            streaks: [0; 2],
             finish: None,
             slow: [0; 3],
             is_still: false,
@@ -162,6 +171,7 @@ impl Round {
                     }
                     if let Some(Winner::Player(side)) = self.winner {
                         self.wins[usize::from(side)] += 1;
+                        self.count_match(side.into());
                     }
                     Phase::Decided
                 }
@@ -209,6 +219,23 @@ impl Round {
             core::cmp::Ordering::Greater => Winner::Player(0),
             core::cmp::Ordering::Less => Winner::Player(1),
         });
+    }
+
+    /// The winner of a match has one more, and the other one starts again (`0x9D12`).
+    fn count_match(&mut self, side: usize) {
+        const MOST: u8 = 99;
+        if self.is_last() {
+            self.streaks[side] = (self.streaks[side] + 1).min(MOST);
+            self.streaks[1 - side] = 0;
+        }
+    }
+
+    /// Who wins starts what they do then, and the bars say how it was (`0x2B08E`).
+    pub(super) fn mark(&mut self, side: usize, victory: u8) {
+        let place = usize::from(self.wins[side]).checked_sub(1);
+        if let Some(mark) = place.and_then(|place| self.marks[side].get_mut(place)) {
+            *mark = victory;
+        }
     }
 
     /// Somebody has won the fight (`$105`).

@@ -161,8 +161,8 @@ const MIDDLE_ROW: i32 = 0x80;
 /// Before or after which layers they go, and their part of the graphics.
 const PRIORITY: u16 = 0xE000;
 const PART: u16 = 0x6000;
-/// The sign that goes over the players.
-pub(super) const FRONT: u8 = 0xE;
+/// The row of the signs that go behind the players.
+const BEHIND: u8 = 0xE;
 
 /// What the signs share when they move.
 struct Around<'a> {
@@ -230,7 +230,7 @@ impl Signs {
             Says::End(end) => {
                 self.colors = END_COLORS;
                 self.cue = Cue::Nothing;
-                put(Kind::End(end), if matches!(end, End::Beaten { .. }) { FRONT } else { 8 })?;
+                put(Kind::End(end), if matches!(end, End::Beaten { .. }) { BEHIND } else { 8 })?;
                 if matches!(end, End::Beaten { .. }) {
                     put(Kind::FirstLetter, 8)?;
                     put(Kind::SecondLetter, 0xA)?;
@@ -301,14 +301,14 @@ impl Signs {
         }
     }
 
-    /// The objects of those that are over the players or behind them, from back to front.
-    pub fn list(&self, program: &Memory, are_front: bool) -> Result<Vec<Object>, DataError> {
+    /// The objects of those that are behind the players or over everything, from back to front.
+    pub fn list(&self, program: &Memory, are_behind: bool) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
-        for row in 0..=FRONT {
+        for row in (0..=BEHIND).rev() {
             // Each row only has the last one that was put in it.
             let seen = |sign: &&Sign| sign.is_seen && sign.row == row;
             let one = self.places.iter().flatten().rev().find(seen);
-            if let Some(sign) = one.filter(|_| (row == FRONT) == are_front) {
+            if let Some(sign) = one.filter(|_| (row == BEHIND) == are_behind) {
                 objects.extend(sign.list(program)?);
             }
         }

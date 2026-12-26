@@ -5,6 +5,7 @@
 pub mod character;
 pub mod fight;
 pub mod game;
+pub mod hud;
 pub mod picture;
 pub mod scene;
 pub mod signs;

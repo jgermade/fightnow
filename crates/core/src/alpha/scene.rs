@@ -229,6 +229,7 @@ fn things(program: &Memory, stage: &Stage, is_behind: bool) -> Result<Vec<Drawn>
 /// All that is seen of a fight but the texts, from back to front.
 pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
     let mut pieces = backs(program, fight, stage)?;
+    pieces.extend(floor(program, fight)?);
     pieces.extend(fronts(program, fight, stage)?);
     Ok(pieces)
 }
@@ -237,32 +238,40 @@ fn backs(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, D
     if fight.cover().is_some() { Ok(Vec::new()) } else { things(program, stage, true) }
 }
 
-fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
+/// The effects of one of the rows.
+fn effects(program: &Memory, fight: &Fight, row: u8) -> Result<Vec<Drawn>, DataError> {
+    let seen = fight.effects.iter().filter(|one| one.row == row);
+    seen.map(|one| Drawn::effect(one, fight, program)).collect()
+}
+
+/// What is behind the players and the bars.
+fn floor(program: &Memory, fight: &Fight) -> Result<Vec<Drawn>, DataError> {
     let mut pieces = Vec::new();
     let is_covered = fight.cover().is_some();
-    let effects = |row| {
-        let seen = fight.effects.iter().filter(move |one| one.row == row);
-        seen.map(|one| Drawn::effect(one, fight, program)).collect::<Result<Vec<_>, _>>()
-    };
     let seen = |player: &&Player| !player.is_unseen;
     for player in fight.players.iter().rev().filter(|one| !is_covered && seen(one)) {
         pieces.extend(Drawn::shadow(player, program)?);
     }
-    pieces.extend(effects(6)?);
-    pieces.extend(effects(4)?);
+    pieces.extend(effects(program, fight, 6)?);
+    pieces.extend(effects(program, fight, 4)?);
+    Ok(pieces)
+}
+
+fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
+    let mut pieces = Vec::new();
     for index in order(fight, program)? {
-        if let Some(player) = Some(&fight.players[index]).filter(seen) {
+        if let Some(player) = Some(&fight.players[index]).filter(|one| !one.is_unseen) {
             pieces.push(Drawn::player(player, program)?);
         }
     }
     for shot in fight.shots.iter().filter(|shot| shot.is_seen(&fight.view)) {
         pieces.push(Drawn::shot(shot, &fight.players[usize::from(shot.owner)], program)?);
     }
-    pieces.extend(effects(2)?);
-    if !is_covered {
+    pieces.extend(effects(program, fight, 2)?);
+    if fight.cover().is_none() {
         pieces.extend(things(program, stage, false)?);
     }
-    pieces.extend(effects(0)?);
+    pieces.extend(effects(program, fight, 0)?);
     Ok(pieces)
 }
 
@@ -276,9 +285,13 @@ pub fn list(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Object
         Ok(objects)
     };
     let mut objects = compose(backs(program, fight, stage)?)?;
-    objects.extend(fight.signs.list(program, false)?);
-    objects.extend(compose(fronts(program, fight, stage)?)?);
+    let bars = |is_front| if fight.shows_hud() { fight.hud.list(is_front) } else { Vec::new() };
     objects.extend(fight.signs.list(program, true)?);
+    objects.extend(compose(floor(program, fight)?)?);
+    objects.extend(bars(false));
+    objects.extend(compose(fronts(program, fight, stage)?)?);
+    objects.extend(bars(true));
+    objects.extend(fight.signs.list(program, false)?);
     Ok(objects)
 }
 
@@ -306,6 +319,11 @@ pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>
     for player in &fight.players {
         let from = player.character.colors_at(program, player.has_kick_colors)?;
         paint(usize::from(PALETTES * player.side()), from, PALETTES.into())?;
+    }
+    if let Some((first, palettes)) = fight.hud.colors() {
+        for (color, from) in colors[16 * first..].iter_mut().zip(palettes.as_flattened()) {
+            *color = from | 0xF000;
+        }
     }
     Ok(colors)
 }
