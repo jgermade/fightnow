@@ -28,6 +28,7 @@ mod sodom;
 mod vega;
 mod zangief;
 
+use super::glow::glows;
 use super::{
     Action, Edge, FLOOR, Jump, Player,
     player::Shadows,
@@ -46,6 +47,14 @@ pub(super) use mika::{Rope, move_rope};
 const CHARLIE: u8 = 3;
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;
+
+/// Some of them count their blows.
+pub(super) fn count_blow(player: &mut Player) {
+    const DAN: u8 = 12;
+    if player.character.index == DAN {
+        dan::count_move(player);
+    }
+}
 
 /// They stand when it ends, and the other one cannot be held at once.
 const RECOVER: Part = &[When(Playing, &[AllowBlows, Step]), SaveOther, Stand];
@@ -143,7 +152,7 @@ fn strike_again(
 
 /// Style V: from then on their shadow does what they do, some steps after them (`0x35480` and others).
 const SHADOWS: Script = &[
-    &[Next, Threaten, ShowUsual(0x2F), Also(IsOnFloor, &[ShowUsual(0x2B)])],
+    &[Next, Threaten, Glow(glows::FREE), ShowUsual(0x2F), Also(IsOnFloor, &[ShowUsual(0x2B)])],
     &[Also(HasStride, STOPS_ALL), Step],
     SHADOWS_COME,
 ];
@@ -171,11 +180,14 @@ fn call_shadow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
     scene.other.stop = stop;
     player.harm.safe = stop + MORE_SAFE[usize::from(!is_whole)];
     player.shadows = Some(shadows);
+    player.glow.kind = glows::NONE;
     player.harm.is_out = false;
     player.doing.is_freezing = false;
     player.is_low = false;
     player.last_is_kick = false;
     player.last_strength = 0;
+    let images = super::effects::shadows(player, player.images_wait);
+    player.made.extend(images);
     scene.shots.add_shadow(player, scene.program)?;
     if !player.is_in_air {
         return player.follow_one(scene, Stand);

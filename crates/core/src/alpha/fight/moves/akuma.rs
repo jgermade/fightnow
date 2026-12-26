@@ -161,6 +161,13 @@ fn has_arrived(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.stays |= player.edge == Some(edge);
     player.edge == Some(edge) || player.motion.x <= slowest
 }
+/// He is hardly seen, unless style V is active (`0x38F90`).
+fn fade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !player.doing.is_free {
+        player.glow.kind = 0x22;
+    }
+    Ok(false)
+}
 fn start_sliding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.x = if player.doing.is_other_way { 8 << 16 } else { 0xB_8000 };
     player.motion.more_x = -0x3000;
@@ -173,7 +180,7 @@ fn go_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 const SLIDES: Part =
     &[Call(slide), When(Is(has_arrived), &[Part(6), Wait(0xA), Unbind, ShowUsual(0)]), Step];
 const DISAPPEAR: Script = &[
-    &[Next, Bind, Weaken(2), Call(start_sliding), Show(0x14)],
+    &[Next, Bind, Weaken(2), Call(start_sliding), Show(0x14), Call(fade)],
     &[When(Playing, &[Call(go_by_mark), Step]), Next, All(SLIDES)],
     SLIDES,
     &[When(HasWaited, &[Face, SaveOther, Stand]), AllowBlows, Step],

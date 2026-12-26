@@ -229,10 +229,10 @@ impl Player {
     /// Style V starts, and their shadow will go after them. The weaker the buttons, the nearer (`0x2F980`).
     fn start_shadows(&mut self, input: Input) {
         self.start_special(super::looks::shadows(self.character.index), 0, true);
-        self.shadow_wait = match weakest(input.moved() >> 8) {
-            0 => 0xF,
-            2 => 0x30,
-            _ => 0x51,
+        [self.shadow_wait, self.images_wait] = match weakest(input.moved() >> 8) {
+            0 => [0xF, 5],
+            2 => [0x30, 0x10],
+            _ => [0x51, 0x1B],
         };
         self.harm.is_out = true;
     }

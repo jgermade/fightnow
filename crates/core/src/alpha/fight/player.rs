@@ -1,5 +1,6 @@
 //! A player: what they are doing, and how they move.
 
+use super::glow::{Glow, Whose, glows};
 use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
@@ -460,6 +461,8 @@ pub struct Player {
     pub(super) shadows: Option<Shadows>,
     /// How many steps after them the shadow goes (`$2A6`).
     pub(super) shadow_wait: u8,
+    /// How many steps there are between the images that go before it (`$2A8`).
+    pub(super) images_wait: u8,
     /// Style V of the other one is active.
     pub(super) faces_shadows: bool,
     /// They have started a blow that can still hit (`$A9`).
@@ -480,6 +483,8 @@ pub struct Player {
     pub has_kick_colors: bool,
     /// How far from their place they are seen, because of a blow that still stops them (`$D4`).
     pub trembles: i16,
+    /// Their colors.
+    pub glow: Glow,
     /// Nothing is seen of them (`$1`).
     pub is_unseen: bool,
     /// They hide the stage behind a color, for as long as they want (`$124`).
@@ -566,6 +571,8 @@ pub struct Player {
     pub(super) doing: Doing,
     /// *Gen* has touched them.
     pub(super) curse: Option<Curse>,
+    /// Steps for which they are still seen to burn because of it.
+    pub(super) burns: u8,
     /// The first player or the second one.
     pub(super) side: u8,
     /// How the round is.
@@ -639,6 +646,7 @@ impl Default for Player {
             combo: 0,
             has_kick_colors: false,
             trembles: 0,
+            glow: Glow::default(),
             is_unseen: false,
             victory: 0,
             has_posed: false,
@@ -673,8 +681,10 @@ impl Default for Player {
             hold: Hold::default(),
             doing: Doing::default(),
             curse: None,
+            burns: 0,
             shadows: None,
             shadow_wait: 0,
+            images_wait: 0,
             faces_shadows: false,
             side: 0,
             ending: Ending::default(),
@@ -776,19 +786,27 @@ impl Player {
         Ok(())
     }
 
+    /// The other one does a super combo with them, and there are images of that.
+    pub(in crate::alpha) fn is_followed(&self) -> bool {
+        self.hold.leaves_trail
+    }
+
     /// The images that some super combos leave behind them.
     pub(super) fn leave_trail(&mut self) {
         const AKUMA: u8 = 2;
         const GUY: u8 = 7;
         const ROSE: u8 = 9;
         const DAN: u8 = 0xC;
+        const PARTNERS: [u8; 2] = [30, 31];
         let Action::Special { special, .. } = self.action else { return };
         let who = self.character.index;
         let has_none = special.id == super::looks::shadows(who)
-            || [(ROSE, 0xC), (DAN, 8)].contains(&(who, special.id));
+            || [(ROSE, 0xC), (DAN, 8)].contains(&(who, special.id))
+            || PARTNERS.contains(&who) && special.id == 0x26;
         if special.is_super && !has_none {
             let is_close = [(AKUMA, 0x16), (GUY, 0x14)].contains(&(who, special.id));
             self.made.extend(effects::trail(self, false, is_close));
+            self.glow.kind = glows::LEAVES_TRAIL;
         }
     }
 
@@ -907,6 +925,44 @@ impl Player {
 
     /// Goes on for a step (`0x27B3E`).
     pub(super) fn step(
+        &mut self,
+        program: &Memory,
+        stick: Stick,
+        other: &mut Self,
+        view: &View,
+        random: &mut Random,
+        shots: &mut Shots,
+    ) -> Result<(), DataError> {
+        let times = self.curse.map(|curse| curse.times);
+        self.act(program, stick, other, view, random, shots)?;
+        let whose = Whose {
+            character: self.character,
+            has_kick_colors: self.has_kick_colors,
+            is_second: self.side != 0,
+            steps: view.pictures,
+        };
+        self.glow.paint(program, whose)?;
+        /// Steps for which it is seen.
+        const LONG: u8 = 0x11;
+        // They burn each time that the touch of *Gen* hurts them, and it is seen in the next step (`0x915B0`).
+        match (times, self.curse) {
+            (Some(before), Some(curse)) if before != curse.times => {
+                self.glow.kind = glows::BURNS;
+                self.burns = LONG;
+            }
+            (Some(_), None) => self.glow.kind = glows::NONE,
+            _ if self.burns != 0 => {
+                self.burns -= 1;
+                if self.burns == 0 {
+                    self.glow.kind = glows::NONE;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn act(
         &mut self,
         program: &Memory,
         stick: Stick,
@@ -1115,7 +1171,7 @@ impl Player {
 
     /// What goes on whatever they do (`0x27CDA`).
     fn pass_time(&mut self, program: &Memory, has_won: bool) -> Result<(), DataError> {
-        self.trembles = 0;
+        self.trembles = self.glow.pass_time();
         self.harm.safe = self.harm.safe.saturating_sub(1);
         if let Some(shadows) = self.shadows.filter(|_| !has_won) {
             self.shadows = shadows.step();
@@ -1124,7 +1180,12 @@ impl Player {
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);
         self.harm.just_up = self.harm.just_up.saturating_sub(1);
         if self.stop == 0 && self.guard.broken != 0 {
-            self.guard.broken = (self.guard.broken - 1).saturating_sub(self.mashes());
+            let mashed = self.mashes();
+            if mashed != 0 {
+                self.glow.flash(glows::MASHES, 2);
+                self.glow.trembles = 2;
+            }
+            self.guard.broken = (self.guard.broken - 1).saturating_sub(mashed);
         }
         if self.stun.wait != 0 {
             self.stun.wait -= 1;
@@ -1480,6 +1541,7 @@ impl Player {
         // What comes with style V active does not see that they are not attacking any more.
         let was_attacking = self.is_attacking;
         self.land();
+        self.glow.kind = glows::NONE;
         self.say_on_floor(common::LAND);
         self.is_attacking = was_attacking && self.shadows.is_some();
         self.doing.is_threat &= self.faces_shadows;
@@ -1557,6 +1619,7 @@ impl Player {
         self.doing.is_free = self.shadows.is_some();
         self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;
+        super::moves::count_blow(self);
         let side = Side { is_forward: asked.forward, is_back: asked.back };
         let (own, mut index) = if self.takes_knife(blow) {
             own::TAKES_KNIFE
@@ -1640,6 +1703,7 @@ impl Player {
         self.doing.is_free = self.shadows.is_some();
         self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;
+        super::moves::count_blow(self);
         self.is_attacking = true;
         self.has_hit = false;
         self.action = Action::Jump(Jump::Attack);

@@ -3,6 +3,7 @@
 use super::{
     super::{
         Player,
+        glow::glows,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -109,12 +110,26 @@ const GO_THROUGH: Script = &[
         ),
         Move,
     ],
-    &[Move, When(NoMark, &[Step]), Next, Throw(0x3A), Call(jump_away), Show(0xB)],
-    &[When(Sinks, &[Next, LandQuietly, Call(land_somehow)])],
-    &[When(Playing, &[Step]), StopAttack, Stand],
+    &[
+        Call(shine_other),
+        Move,
+        When(NoMark, &[Step]),
+        Next,
+        Throw(0x3A),
+        Call(jump_away),
+        Show(0xB),
+    ],
+    &[Call(shine_other), When(Sinks, &[Next, LandQuietly, Call(land_somehow)])],
+    &[When(Playing, &[Step]), GlowOther(0), StopAttack, Stand],
     &[When(Over, &[StopAttack, Stand]), Step],
 ];
 const LETS_GO: &[Do] = &[Part(0xC), Call(free_other), Show(0x19)];
+/// Two steps yes and two no (`0x45C28`).
+fn shine_other(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let shines = scene.asked.view.pictures & 2 != 0;
+    scene.other.glow.kind = if shines { glows::GUARDS_WELL } else { glows::NONE };
+    Ok(false)
+}
 fn was_shot(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.harm.is_by_shot
 }

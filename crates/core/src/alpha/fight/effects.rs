@@ -5,7 +5,7 @@ mod flash;
 mod trail;
 
 pub(super) use flash::flash;
-pub(super) use trail::trail;
+pub(super) use trail::{shadows, trail};
 
 use super::{FLOOR, Player, Random, View, hits::Strike, shot::Trail};
 use crate::{
@@ -180,14 +180,17 @@ impl Effects {
     pub(super) fn extend(&mut self, made: &mut Vec<Effect>) {
         let mut made = made.drain(..);
         while let Some(effect) = made.next() {
-            if !matches!(effect.kind, Kind::Trail(_)) {
+            let Kind::Trail(image) = effect.kind else {
                 self.add(effect);
                 continue;
-            }
-            // The three images are always from the last place to the first one, or there are none.
-            const OTHERS: usize = 2;
-            let mut images = [Some(effect), made.next(), made.next()].into_iter().flatten();
-            let Some(first) = self.free.len().checked_sub(1 + OTHERS) else { continue };
+            };
+            // The images are always from the last place to the first one, or there are none.
+            let count = image.count();
+            let mut images = core::iter::once(effect).chain(made.by_ref().take(count - 1));
+            let Some(first) = self.free.len().checked_sub(count) else {
+                images.for_each(drop);
+                continue;
+            };
             self.free[first..].sort_unstable();
             images.by_ref().for_each(|image| self.add(image));
         }

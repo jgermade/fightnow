@@ -3,6 +3,7 @@
 
 use super::{
     FLOOR, HEALTH, Random, View,
+    glow::glows,
     player::{Action, Player, animations},
 };
 use crate::{
@@ -295,6 +296,9 @@ impl Player {
         let index = self.character.index;
         let is_marked = self.animation.frame.mark != 0;
         let mut goes_on = true;
+        if index != ROSE {
+            self.glow_posing(&end, other);
+        }
         if index == ZANGIEF {
             // The original does this twice.
             self.animation.step(program)?;
@@ -367,7 +371,11 @@ impl Player {
                 const ABOVE: i32 = 0x20 << 16;
                 goes_on = false;
                 self.animation.step(program)?;
+                if self.animation.frame.mark == 1 {
+                    self.glow.kind = 0x3E;
+                }
                 if self.animation.frame.mark == 2 {
+                    self.glow.kind = glows::NONE;
                     end.step = 2;
                     end.button = 0;
                     self.y = FLOOR + ABOVE;
@@ -472,7 +480,64 @@ impl Player {
             }
         }
         self.action = Action::End(end);
-        if goes_on { self.animation.step(program) } else { Ok(()) }
+        if goes_on {
+            self.animation.step(program)?;
+        }
+        if index == ROSE {
+            self.glow_posing(&end, other);
+        }
+        Ok(())
+    }
+
+    /// The colors of some of the poses.
+    fn glow_posing(&mut self, end: &End, other: &mut Self) {
+        const HONDA: u8 = 24;
+        const PINK: u8 = 0x44;
+        if !end.has_won {
+            return;
+        }
+        let frame = &mut self.animation.frame;
+        let kind = match (self.character.index, end.pose, end.step) {
+            // The other one burns while they fall from the wire.
+            (ROLENTO, 0x24, 2) if frame.mark == 2 => 0x2E,
+            (ROLENTO, 0x24, 4) if frame.mark == 3 => {
+                other.glow.kind = glows::BURNS;
+                return;
+            }
+            (ROLENTO, 0x24, 6) if other.y.wrapping_add(self.motion.y) < FLOOR => {
+                other.glow.kind = glows::NONE;
+                glows::NONE
+            }
+            (ROLENTO, 0x24 | 0x30, _) => return,
+            (ROLENTO, ..) if frame.mark == 2 => {
+                frame.mark = 0;
+                0x2C
+            }
+            (ZANGIEF, 0x27, _) if frame.stride == 1 => {
+                frame.stride = 0;
+                0x50
+            }
+            (HONDA, ..) if frame.mark != 0 => {
+                frame.mark = 0;
+                if other.character.index == BISON {
+                    return;
+                }
+                PINK
+            }
+            (30 | 31, ..) if frame.mark == 1 && end.step != 0 => {
+                frame.mark = 0;
+                if other.character.index == BISON {
+                    return;
+                }
+                PINK
+            }
+            (ROSE, 0x27, _) if frame.mark == 2 => {
+                frame.mark = 0;
+                0x20
+            }
+            _ => return,
+        };
+        self.glow.kind = kind;
     }
 
     /// One step less to be done. For some of them it is another part then.

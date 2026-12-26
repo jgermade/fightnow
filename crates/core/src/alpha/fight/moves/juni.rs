@@ -113,7 +113,7 @@ const KICKS: Script = &[
 
 /// *Juli* stands while a ball goes ahead.
 const SUPER_BALL: Script = &[
-    &[Next, SAFE, NotLow, Spend, Threaten, Show(0x30)],
+    &[Next, SAFE, NotLow, Glow(0x44), Spend, Threaten, Show(0x30)],
     &[SAFE, Also(HighMark, &[Next, Freeze, Cast(&BALLS)]), Step],
     &[SAFE, Step, When(HighMark, &[]), Next, Times(0x5A), Unfreeze, Safe([6, 8, 0xA])],
     LASTS,

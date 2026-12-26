@@ -150,6 +150,9 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut found = 0;
     let mut lost = 0;
     let mut places = BTreeMap::new();
+    /// Those of both players.
+    const PALETTES: usize = 10;
+    let mut painted = BTreeMap::new();
     let mut report = String::new();
     /// How many effects that are not in their places are told.
     const MOST_LOST: usize = 4;
@@ -181,6 +184,17 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             if theirs != taken && (is_new || !theirs) {
                 let who = [seen.low(0x4AA), seen.low(0x8AA)];
                 *places.entry((theirs, seen.low(at + 2) as u16, who)).or_insert(0) += 1;
+            }
+        }
+        // The colors of the players change with what happens to them.
+        let ours = scene::colors(program, fight, stage).map_err(error)?;
+        for (number, palette) in ours.chunks_exact(16).take(PALETTES).enumerate() {
+            let has_same =
+                palette.iter().zip(seen.palette(number)).all(|(a, b)| (a ^ b) & 0xFFF == 0);
+            if !has_same {
+                let at = PICTURE + 0x400 * (number / 5 + 1);
+                let what = [0x102, 0x2A0, 0x2AE, 0x2AD].map(|one| seen.0[at + one]);
+                painted.entry((number, what)).or_insert((0, seen.word(2))).0 += 1;
             }
         }
         let theirs = seen.objects();
@@ -232,5 +246,11 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     ) + &places
         .iter()
         .map(|(what, count)| format!("place {what:x?} {count}\n"))
-        .collect::<String>())
+        .collect::<String>()
+        + &painted
+            .iter()
+            .map(|(what, (count, picture))| {
+                format!("palette {what:x?} {count} times, first in picture {picture}\n")
+            })
+            .collect::<String>())
 }

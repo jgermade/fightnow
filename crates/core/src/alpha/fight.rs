@@ -6,6 +6,7 @@
 mod blows;
 mod effects;
 mod end;
+mod glow;
 mod hits;
 mod hold;
 mod hurt;
@@ -286,7 +287,7 @@ impl Fight {
                 character: player.character,
                 health: player.health,
                 meter: player.meter,
-                is_free: player.doing.is_free,
+                is_free: player.shadows.is_some(),
                 is_freezing: player.doing.is_freezing,
                 strength: player.last_strength,
                 guard: [player.guard.size, player.guard.used],

@@ -36,7 +36,7 @@ const JUMP_BACK: Script = &[
 /// Electricity around him, for as long as he presses buttons for it.
 const ELECTRICITY: Script = &[
     &[Next, Bind, Gain(7), ShowBy(0xC)],
-    &[When(NoMark, &[Step]), Next, Wait(TIME), Call(go_on)],
+    &[When(NoMark, &[Step]), Next, Wait(TIME), Glow(0x3A), Call(go_on)],
     &[Call(go_on)],
     RECOVER,
 ];
@@ -46,7 +46,7 @@ fn go_on(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
     /// To change to a stronger one he has to be faster: how many steps are left at least.
     const SOONER: [u8; 3] = [0, 3, 6];
     const PUNCHES: u16 = 7;
-    const END: &[Do] = &[Part(6), Unbind, ShowBy(0x12)];
+    const END: &[Do] = &[Part(6), Glow(0), Unbind, ShowBy(0x12)];
     if player.is_beaten() || scene.other.is_beaten() {
         return player.follow(scene, END);
     }

@@ -115,6 +115,7 @@ impl Shot {
                 self.look_for_blow(program)?;
                 if owner.shadows.is_none() {
                     self.is_ready = false;
+                    self.is_unseen = true;
                     self.flight = Flight::End(false);
                     return Ok(());
                 }

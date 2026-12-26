@@ -154,7 +154,7 @@ pub struct Shot {
     turns: u8,
     /// It is not seen yet, so it does not touch anything: the fruit of *Blanka* and the ball of
     /// *M. Bison* in the step in which they start, and the bomb of *Rolento* until it has fallen.
-    is_unseen: bool,
+    pub(in crate::alpha) is_unseen: bool,
     /// Where it goes to, or what goes with it.
     aim: [i32; 2],
     /// It has hit a player, or they have guarded it.
@@ -188,6 +188,11 @@ impl Shot {
             }
             Flight::Gone => [6, 0, 0],
         }
+    }
+
+    /// It is the shadow that goes after them with style V.
+    pub(in crate::alpha) fn is_shadow(&self) -> bool {
+        self.kind[0] == SHADOW
     }
 
     /// It is of fire, so it has other colors (`0x72C0E`).

@@ -151,12 +151,16 @@ const THROW_FIRE: Script = &[
 ];
 const BALL: Cast = Cast { damage: [0xA, 0xB, 0xC], ..Cast::new(PSYCHO, 0, 0) };
 
+/// He is not seen so well while he goes.
+const VANISHES: Do = Also(Marked, &[ClearMark, Glow(0x3E)]);
+const IS_BACK: Do = Also(Marked, &[ClearMark, Glow(0)]);
+
 /// He disappears, and appears in another place.
 const WARP: Script = &[
     &[Next, Show(8)],
-    &[Step, When(Playing, &[]), Next, Wait(0xC)],
+    &[Step, VANISHES, When(Playing, &[]), Next, Wait(0xC)],
     &[When(TimeIsOut, &[Next, Call(appear), Show(9)])],
-    &[Step, Also(Is(has_to_look), &[ClearStride, Face]), When(Over, &[Stand])],
+    &[Step, Also(Is(has_to_look), &[ClearStride, Face]), IS_BACK, When(Over, &[Stand])],
 ];
 fn has_to_look(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.stride == 1
@@ -333,11 +337,12 @@ const ANSWER_BEHIND: Script = &[
         When(Playing, &[Step]),
         When(Is(is_near), &[Next, Show(0x1B)]),
         Part(6),
+        Glow(0x3E),
         Safe([8; 3]),
         Show(0x1C),
     ],
-    &[When(Playing, &[Step]), Next, Call(go_behind), Show(0x1C)],
-    ENDS,
+    &[VANISHES, When(Playing, &[Step]), Next, Call(go_behind), Show(0x1C)],
+    &[IS_BACK, When(Over, &[Stand]), Step],
 ];
 fn is_near(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     const COLUMNS: i16 = 0xA0;

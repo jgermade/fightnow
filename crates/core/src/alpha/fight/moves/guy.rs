@@ -226,7 +226,7 @@ const SUPER_HOLD: Script = &[
     &[Also(Marked, &[Next, Freeze]), Step],
     &[Also(NoMark, &[Next, Unfreeze]), Step],
     &[When(NoMark, &[Step]), Grab(0x63, &[Next, Show(0x2A)]), Part(0xE)],
-    &[Step, When(NoMark, &[]), Next, Cover(BLACK), All(BEAT)],
+    &[Step, When(NoMark, &[]), Next, Glow(0x18), GlowOther(0x18), Cover(BLACK), All(BEAT)],
     &[Step, All(BEAT)],
     &[
         ACROSS,
@@ -243,7 +243,16 @@ const WHITE: u16 = 0xFFFF;
 const BEAT: &[Do] = &[
     When(
         HighMark,
-        &[Next, Uncover, Hurt(0x69), Throw(0x63), Speed([-0x2_8000, 0x5_8000, 0, -0x5000]), Fly],
+        &[
+            Next,
+            Uncover,
+            Glow(0),
+            GlowOther(0),
+            Hurt(0x69),
+            Throw(0x63),
+            Speed([-0x2_8000, 0x5_8000, 0, -0x5000]),
+            Fly,
+        ],
     ),
     Also(Marked, &[Also(HasStride, &[Call(hurt_by_stride)])]),
     Call(flash),

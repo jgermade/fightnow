@@ -252,11 +252,19 @@ impl Seen<'_> {
             ("low", self.byte(at + 0x2C8).into()),
             ("reaction", self.byte(at + 0x55).into()),
             ("meter", self.word(at + 0x11E).into()),
+            ("colors", self.byte(at + 0x2A0).into()),
+            ("colors for some steps", flash([0x2AE, 0x2AD].map(|one| self.byte(at + one)))),
+            ("trembling", self.byte(at + 0x27B).into()),
         ]
     }
 }
 
-fn values(player: &Player) -> [i32; 22] {
+/// The colors for some steps, if there are any left.
+fn flash([kind, left]: [u8; 2]) -> i32 {
+    if left == 0 { 0 } else { i32::from(kind) << 8 | i32::from(left) }
+}
+
+fn values(player: &Player) -> [i32; 25] {
     let edge = match player.edge {
         None => 0,
         Some(Edge::Left) => 1,
@@ -286,6 +294,9 @@ fn values(player: &Player) -> [i32; 22] {
         player.is_low.into(),
         player.harm.reaction.into(),
         player.meter.into(),
+        player.glow.kind.into(),
+        flash(player.glow.flash),
+        player.glow.trembles.into(),
     ]
 }
 
@@ -451,6 +462,9 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
         player.health = seen.word(at + 0x50) as i16;
         player.harm.reaction = seen.byte(at + 0x55);
         player.meter = seen.byte(at + 0x11F);
+        player.glow.kind = seen.byte(at + 0x2A0);
+        player.glow.flash = [0x2AE, 0x2AD].map(|one| seen.byte(at + one));
+        player.glow.trembles = seen.byte(at + 0x27B);
         player.guard.size = seen.byte(at + 0x24C);
         player.guard.used = seen.byte(at + 0x24D);
         player.guard.speed = seen.byte(at + 0x26D);

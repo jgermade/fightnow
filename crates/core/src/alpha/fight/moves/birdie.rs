@@ -40,9 +40,14 @@ fn strength(player: &Player) -> usize {
 
 /// Runs with his fist or his head ahead, until the other one is near or there is nowhere to go.
 const RUN: Script = &[
-    &[Next, Bind, Gain(9), Call(aim), GoBy(0x4_3B04), Slow(-0xC000), ShowBy(5)],
+    &[Next, Bind, Gain(9), Call(aim), GoBy(0x4_3B04), Slow(-0xC000), ShowBy(5), GlowByStride],
     WAIT_TO_RUN,
-    &[GoAcross, When(Is(has_arrived), &[Next, Wait(8), Call(keep_speed), ShowBy(8)]), Step],
+    &[
+        GoAcross,
+        When(Is(has_arrived), &[Next, Wait(8), Call(keep_speed), ShowBy(8), GlowByStride]),
+        Step,
+        GlowByStride,
+    ],
     SLOW_DOWN,
     LAST_STEPS,
 ];
@@ -53,9 +58,10 @@ const KEPT_RUN: Script = &[
     SLOW_DOWN,
     LAST_STEPS,
 ];
-const WAIT_TO_RUN: Part = &[Also(Marked, &[Next, Call(forget_steps)]), Step];
-const SLOW_DOWN: Part = &[Also(HasWaited, &[Unbind]), Also(HasSlowed, &[Next]), Step];
-const LAST_STEPS: Part = &[Also(HasWaited, &[Unbind]), When(Over, &[Stand]), AllowBlows, Step];
+const WAIT_TO_RUN: Part = &[Also(Marked, &[Next, Call(forget_steps)]), Step, GlowByStride];
+const SLOW_DOWN: Part = &[Also(HasWaited, &[Unbind]), Also(HasSlowed, &[Next]), Step, GlowByStride];
+const LAST_STEPS: Part =
+    &[Also(HasWaited, &[Unbind]), When(Over, &[Stand]), AllowBlows, Step, GlowByStride];
 fn aim(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     set_goal(player, [0x18, 0x80, 0x110][strength(player)]);
     Ok(false)

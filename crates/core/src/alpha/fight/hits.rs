@@ -1,5 +1,6 @@
 //! Who hits whom, and what it does to them.
 
+use super::glow::glows;
 use super::{
     Fight, Player, Random,
     effects::{self, Outcome, Seen},
@@ -272,7 +273,7 @@ impl Strike {
         self,
         program: &Memory,
         by: &Player,
-        to: &Player,
+        to: &mut Player,
         source: Source,
         random: &mut Random,
         is_guarded: bool,
@@ -310,7 +311,7 @@ impl Strike {
         self,
         program: &Memory,
         by: &Player,
-        to: &Player,
+        to: &mut Player,
         random: &mut Random,
         damage: u8,
     ) -> Result<i16, DataError> {
@@ -343,6 +344,9 @@ impl Strike {
         // Who presses something in this very step takes less, unless the other one does it too. The last blow of
         // the fight also counts for who is thrown.
         if !to.last_was_counter && to.pressed != 0 && by.pressed == 0 {
+            if to.glow.flash[0] != glows::GUARDS_WELL {
+                to.glow.flash(glows::RESISTS, 4);
+            }
             damage = take_part(
                 damage,
                 match to.combo {
@@ -491,6 +495,11 @@ impl Fight {
             },
             _ => (true, true),
         };
+        if goes_first != goes_second {
+            let glow = &mut self.players[usize::from(goes_second)].glow;
+            glow.flash(glows::WINS, 6);
+            glow.trembles = 0xC;
+        }
         let is_free = [by_second.is_none(), by_first.is_none()];
         let Self { players: [first, second], random, view, shots, .. } = self;
         if let Some(contact) = by_first.filter(|_| goes_first) {
@@ -946,6 +955,7 @@ impl Contact {
         if by.mashed() != Some(0)
             && let Some(ago) = to.mashed()
         {
+            to.glow.flash(glows::GUARDS_WELL, 4);
             let last = to.guard.blows.saturating_add(ago);
             worn = take_part(
                 worn,

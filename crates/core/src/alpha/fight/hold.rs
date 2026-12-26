@@ -4,6 +4,7 @@
 
 mod scripts;
 
+use super::glow::glows;
 use super::{
     Action, Animation, Edge, End, FLOOR, Hurt, Player, Random, View, effects,
     hits::{LARGEST_COMBO, Strike},
@@ -67,8 +68,12 @@ pub(super) struct Hold {
     pub(super) orb: u8,
     /// Times that the orb has shaken who is held.
     pub(super) shakes: u8,
+    /// Steps since it made them shine (`$1E2`).
+    pub(super) shines: u8,
     /// How much *Guy* has done with the stick (`$1C0`), and for how long it counts.
     pub(super) secret: [u8; 2],
+    /// Who is held leaves images behind (`$25C`).
+    pub(super) leaves_trail: bool,
 }
 
 const DHALSIM: u8 = 15;
@@ -315,6 +320,8 @@ impl Player {
             && SUPERS.contains(&(self.character.index, special.id))
         {
             self.made.extend(effects::trail(other, true, false));
+            other.glow.kind = glows::LEAVES_TRAIL;
+            other.hold.leaves_trail = true;
         }
         [self.doing.is_threat, other.doing.is_threat] = [false; 2];
         self.hold = Hold { link: Link::Holds, ..Hold::default() };
@@ -329,6 +336,9 @@ impl Player {
         if !is_ready {
             self.action = Action::Held { is_ready: true };
             self.lose_shadows();
+            if !self.hold.leaves_trail {
+                self.glow.kind = glows::NONE;
+            }
             self.can_be_first = true;
             self.harm.is_out = false;
             self.harm.safe = 0;
@@ -536,6 +546,9 @@ impl Player {
 
     /// The animation goes faster with the buttons and with the stick (`0x2EA06`).
     pub(super) fn press(&mut self, program: &Memory) -> Result<(), DataError> {
+        if self.has_pressed().contains(&true) {
+            self.glow.flash(glows::MASHES, 1);
+        }
         for _ in self.has_pressed().into_iter().filter(|&is| is) {
             self.animation.step(program)?;
         }
@@ -543,8 +556,12 @@ impl Player {
     }
 
     /// The same for the held one, who takes steps from what is left. Says whether they are free (`0x2EA7A`).
-    pub(super) fn resist(&self, left: &mut i16) -> bool {
+    pub(super) fn resist(&mut self, left: &mut i16) -> bool {
         let [_, stick] = self.has_pressed();
+        if self.pressed != 0 {
+            self.glow.flash(glows::MASHES, 2);
+            self.glow.trembles = 2;
+        }
         // That of provoking does not help.
         let buttons = self.pressed >> 8 & 0x77 != 0;
         *left -= 1 + 3 * i16::from(stick) + i16::from(buttons);
@@ -569,6 +586,7 @@ impl Player {
             self.hurt_held(scene, blow)?;
             self.hold.has_hurt = true;
             if scene.other.is_beaten() {
+                scene.other.glow.kind = glows::NONE;
                 return Ok(false);
             }
         }
@@ -576,8 +594,14 @@ impl Player {
         if self.hold.has_hurt
             && (!scene.other.harm.has_fallen || scene.other.resist(&mut self.hold.left))
         {
+            scene.other.glow.kind = glows::NONE;
             return Ok(false);
         }
+        // They shine from time to time.
+        const EVERY_FEW: u8 = 3;
+        self.hold.shines = (self.hold.shines + 1) % EVERY_FEW;
+        scene.other.glow.kind =
+            if self.hold.shines == 0 { glows::GUARDS_WELL } else { glows::NONE };
         scene.other.y += if is_down { -1 << 16 } else { 1 << 16 };
         self.hold.shakes = self.hold.shakes.wrapping_add(1);
         self.animation.step(scene.program)?;

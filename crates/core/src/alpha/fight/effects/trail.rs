@@ -12,16 +12,29 @@ pub(super) struct Image {
     wait: u8,
     /// Where it is in what they have done.
     at: Option<u8>,
-    /// It stays while the other one holds them, and not while they do the super combo.
-    is_held: bool,
+    /// For how long it stays.
+    until: Until,
+}
+
+/// What the images are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// They do a super combo.
+    Super,
+    /// The other one holds them.
+    Free,
+    /// Their style V is active.
+    Used,
 }
 
 /// What they have to be doing.
-fn goes_on(player: &Player, is_held: bool) -> bool {
-    match player.action {
-        Action::Special { special, .. } => special.is_super && !is_held,
-        Action::Held { .. } => is_held,
-        _ => false,
+fn goes_on(player: &Player, until: Until) -> bool {
+    match until {
+        Until::Super => {
+            matches!(player.action, Action::Special { special, .. } if special.is_super)
+        }
+        Until::Free => matches!(player.action, Action::Held { .. }),
+        Until::Used => player.shadows.is_some(),
     }
 }
 
@@ -30,35 +43,65 @@ pub(in crate::alpha::fight) fn trail(of: &Player, is_held: bool, is_close: bool)
     const LATE: [[u8; 3]; 2] = [[8, 0x10, 0x18], [2, 4, 6]];
     /// Palettes after the first one of the player.
     const PALETTES: [u8; 3] = [3, 4, 4];
-    const ROW: u8 = 4;
+    let until = if is_held { Until::Free } else { Until::Super };
     [0, 1, 2].map(|index| {
         let image =
-            Image { who: of.side, wait: LATE[usize::from(is_close)][index], at: None, is_held };
-        Effect {
-            row: ROW,
-            palette: Some(PALETTES[index] + super::super::super::scene::PALETTES * of.side),
-            of: Some(of.side),
-            ..Effect::new(Kind::Trail(image), of)
-        }
+            Image { who: of.side, wait: LATE[usize::from(is_close)][index], at: None, until };
+        image.of(of, PALETTES[index])
     })
 }
 
+/// The two that go after them while style V is active, so many steps one after the other (`0x90266`).
+pub(in crate::alpha::fight) fn shadows(of: &Player, steps: u8) -> [Effect; 2] {
+    const PALETTE: u8 = 3;
+    [steps, 2 * steps]
+        .map(|wait| Image { who: of.side, wait, at: None, until: Until::Used }.of(of, PALETTE))
+}
+
 impl Image {
+    /// How many there are together.
+    pub(super) fn count(self) -> usize {
+        if self.until == Until::Used { 2 } else { 3 }
+    }
+
+    /// The palette is so many after the first one of the player.
+    fn of(self, player: &Player, palette: u8) -> Effect {
+        const ROW: u8 = 4;
+        Effect {
+            row: ROW,
+            palette: Some(palette + super::super::super::scene::PALETTES * player.side),
+            of: Some(player.side),
+            ..Effect::new(Kind::Trail(self), player)
+        }
+    }
+
     pub(super) fn step(mut self, effect: &mut Effect, around: &Around<'_>, starts: bool) -> bool {
         let who = usize::from(self.who);
         let trail = &around.trails[who];
         if effect.is_last {
             return false;
         }
+        let player = &around.players[who];
+        // These stay where they were while the other one does a super combo with them.
+        if !starts && self.until == Until::Used && player.is_followed() {
+            effect.is_seen = false;
+            return true;
+        }
         effect.is_seen = false;
         if !starts {
             if self.wait != 0 {
                 self.wait -= 1;
+                effect.is_seen = self.until == Until::Used && goes_on(player, self.until);
+                effect.is_last = self.until == Until::Used && !effect.is_seen;
                 effect.kind = Kind::Trail(self);
                 return true;
             }
-            effect.is_last = !goes_on(&around.players[who], self.is_held);
-            effect.is_seen = !around.players[who].is_unseen;
+            effect.is_last = !goes_on(player, self.until);
+            effect.is_seen = !player.is_unseen;
+            if effect.is_last && self.until == Until::Used {
+                effect.is_seen = false;
+                return true;
+            }
         }
         let at = trail.next(self.at);
         self.at = Some(at);

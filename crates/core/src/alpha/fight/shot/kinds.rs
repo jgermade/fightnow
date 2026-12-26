@@ -573,10 +573,12 @@ impl Shot {
 
     /// It ends also while nothing else moves.
     pub(super) fn always_goes_on(&self, owner: &Player) -> bool {
-        let is_going = matches!(self.flight, Flight::Fly | Flight::End(_));
-        self.kind[0] == BALL && is_going && owner.doing.is_freezing
-            || matches!(self.kind[0], STONE | STAFF | TORNADO)
-                && matches!(self.flight, Flight::End(_))
+        match self.flight {
+            Flight::Fly => self.kind[0] == BALL && owner.doing.is_freezing,
+            // That of *Charlie* only starts to end.
+            Flight::End(has_started) => self.kind[0] != CHARLIE || !has_started,
+            _ => false,
+        }
     }
 
     pub(super) fn is_gone(&self) -> bool {

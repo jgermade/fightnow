@@ -1,5 +1,6 @@
 //! What happens to somebody who has been hit: they stop, slide, fall, and get up.
 
+use super::glow::glows;
 use super::{
     FLOOR, Player, Random,
     effects::{self, DUST, LOW_DUST},
@@ -226,6 +227,8 @@ impl Player {
 
     /// Nothing of what happened to them counts any more (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
+        self.glow.kind = glows::NONE;
+        self.trembles = 0;
         self.has_teleported = false;
         self.has_reset = true;
         self.goes_through = false;
@@ -408,6 +411,7 @@ impl Player {
         }
         self.harm.was_counter |= self.harm.is_counter;
         self.can_be_first |= self.harm.reaction != GUARDED;
+        self.glow.start_hurt();
         let is_still = match self.harm.reaction {
             GUARDED => return self.start_guarded(program, asked, random),
             0xC => {
@@ -495,6 +499,12 @@ impl Player {
         if let 0x13..=0x18 = self.harm.reaction {
             self.say(common::BURN);
         }
+        match self.harm.reaction {
+            0x13..=0x15 => self.glow.kind = glows::BURNS,
+            0x16..=0x18 => self.glow.kind = glows::SHOCKED,
+            0x1B => self.glow.kind = glows::THROWN_FAR,
+            _ => {}
+        }
         self.action = Action::Hurt(Hurt::Stop);
         if is_still && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::Stop);
@@ -560,6 +570,11 @@ impl Player {
         if is_broken {
             self.break_guard(program, asked.threat.other, random)?;
             return self.show_own(program, index);
+        }
+        // `0x28ED8`.
+        const FEW: u8 = 0x10;
+        if self.guard.size - self.guard.used <= FEW {
+            self.glow.kind = glows::WEAK_GUARD;
         }
         if !self.is_in_air {
             self.change_guard_speed(program, random)?;
@@ -686,6 +701,7 @@ impl Player {
 
     fn start_recover(&mut self) {
         self.action = Action::Hurt(Hurt::Recover);
+        self.glow.kind = glows::NONE;
         self.harm.has_fallen = false;
         self.harm.is_sliding = false;
     }
@@ -927,6 +943,7 @@ impl Player {
                 }
                 self.end(4);
                 self.land();
+                self.glow.kind = glows::NONE;
                 self.harm.timer = ON_FLOOR;
                 self.harm.cannot_recover = false;
                 if !self.is_beaten() {
@@ -1012,6 +1029,7 @@ impl Player {
             }
             self.end(4);
             self.land();
+            self.glow.kind = glows::NONE;
             self.harm.timer = 4;
             self.harm.is_after_wall = true;
             self.harm.is_out = true;
@@ -1045,6 +1063,9 @@ impl Player {
     /// `0x299E0`. It takes less with the stick and the buttons.
     fn be_dizzy(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
         let mashed = self.mashes();
+        if mashed != 0 {
+            self.glow.flash(glows::MASHES, 1);
+        }
         let left = self.harm.timer.wrapping_sub(mashed.into());
         self.harm.timer = left;
         if asked.threat.other.is_beaten() || (left as i16) < 0 {
@@ -1113,6 +1134,8 @@ impl Player {
 
     /// `0x2B412`.
     fn start_recovery(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        self.glow.kind = glows::NONE;
+        self.glow.flash(glows::RECOVERS, 4);
         self.looks_right = self.wants_right;
         self.way = Way::Back;
         self.combo = 0;
@@ -1216,6 +1239,7 @@ impl Player {
                 self.looks_right = self.wants_right;
                 self.harm.timer = WAIT;
                 self.harm.more_roll = MORE;
+                self.glow.kind = glows::NONE;
                 let speed = match self.character.index {
                     SODOM => 5,
                     BIRDIE | ZANGIEF => 4,
@@ -1265,6 +1289,7 @@ impl Player {
         self.harm.safe_from_holds = if self.harm.was_counter { 2 } else { SAFE_FROM_HOLDS };
         self.harm.was_counter = false;
         self.harm.just_up = 2;
+        self.glow.kind = glows::NONE;
         self.looks_right = self.wants_right;
         if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
@@ -1286,7 +1311,7 @@ impl Player {
 
     /// Whether an edge that stops them sends the other one back instead (`0x2ADF4`).
     pub(super) fn sends_other_back(&self) -> bool {
-        matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_)))
+        matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_) | Hurt::Dead))
             && (!self.is_in_air || self.harm.is_sliding)
             && !self.harm.is_after_wall
             && !self.harm.is_by_shot

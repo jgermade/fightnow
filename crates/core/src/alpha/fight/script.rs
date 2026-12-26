@@ -104,6 +104,12 @@ pub(super) enum Do {
     Dust(u8, i16),
     /// They shine, as when something special starts.
     Shine,
+    /// The colors that they have from now on, as in [`glow`](super::glow).
+    Glow(u8),
+    /// The same, with the stride of the frame.
+    GlowByStride,
+    /// And those of the other one.
+    GlowOther(u8),
     /// A sound.
     Say(u16),
     /// One of the sounds of their own list.
@@ -472,6 +478,9 @@ impl Player {
             }
             Do::Dust(show, ahead) => self.raise_dust(program, show, ahead, scene.random)?,
             Do::Shine => self.shine(program)?,
+            Do::Glow(kind) => self.glow.kind = kind,
+            Do::GlowByStride => self.glow.kind = self.animation.frame.stride as u8,
+            Do::GlowOther(kind) => scene.other.glow.kind = kind,
             Do::Say(sound) => self.say(sound),
             Do::Voice(number) => self.say_voice(program, number)?,
             Do::Smoke(ahead) => {

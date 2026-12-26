@@ -59,7 +59,7 @@ impl Style {
     pub const ALL: [Self; 3] = [Self::A, Self::X, Self::V];
 
     /// The place of its colors, whose order is another one.
-    fn colors(self) -> u32 {
+    pub(super) fn colors(self) -> u32 {
         match self {
             Self::X => 0,
             Self::A => 1,

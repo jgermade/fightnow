@@ -3,6 +3,7 @@
 use super::{
     super::{
         Player,
+        glow::glows,
         script::{
             Do::{self, *},
             If::*,
@@ -22,8 +23,12 @@ use crate::{
 const IS_READY: usize = 0;
 const MOVES: usize = 1;
 const HAS_BEEN: usize = 2;
-/// Each so many moves, his next punch that goes up cannot be hit.
 fn count(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    count_move(player);
+    Ok(false)
+}
+/// Each so many moves and blows, his next punch that goes up cannot be hit (`0x4B760`).
+pub(super) fn count_move(player: &mut Player) {
     const FIRST: u8 = 0x17;
     const OTHERS: u8 = 0xF;
     let counts = &mut player.counts;
@@ -32,7 +37,6 @@ fn count(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if counts[MOVES] == if counts[HAS_BEEN] == 0 { FIRST } else { OTHERS } {
         *counts = [1, 0, 1];
     }
-    Ok(false)
 }
 const START: &[Do] = &[Next, Call(count), Bind];
 const START_SUPER: &[Do] = &[Next, Call(count), Spend, Threaten];
@@ -40,7 +44,7 @@ const FREEZE: Part = &[Also(Marked, &[Next, Freeze]), Step];
 
 const RISING_PUNCH: Script = &[
     &[All(START), Gain(9), Call(be_safe), LaunchAllBy(0x4_B682), ShowBy(4)],
-    &[Also(NoMark, &[Next, Fly, Safe([0; 3])]), Step],
+    &[Also(NoMark, &[Next, Fly, Safe([0; 3]), Glow(glows::NONE)]), Step],
     &[MoveStraight, Also(HasSlowed, &[Next]), Step],
     &[When(TouchesStraight, LANDS), When(Marked, &[]), Step],
     &[When(Over, &[Stand]), SafeFromHolds(5), AllowBlows, Step],
@@ -49,6 +53,7 @@ const LANDS: Part = &[Next, LandAsIs, StopAttack, Unbind, Step];
 fn be_safe(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if core::mem::take(&mut player.counts[IS_READY]) != 0 {
         player.harm.safe = 0xFF;
+        player.glow.kind = glows::RECOVERS;
     }
     Ok(false)
 }

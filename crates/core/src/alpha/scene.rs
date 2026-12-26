@@ -135,10 +135,12 @@ impl Drawn {
     fn shot(shot: &Shot, by: &Player, program: &Memory) -> Result<Self, DataError> {
         const ROSE: u8 = 9;
         // Hers have palettes of their own.
-        let paint = if by.character.index == ROSE {
+        let paint = if by.character.index == ROSE && !shot.is_shadow() {
             Paint::Own
         } else {
-            Paint::of(by.side()).and(shot.is_burning().into())
+            const SHADOW: u8 = 4;
+            let more = if shot.is_shadow() { SHADOW } else { shot.is_burning().into() };
+            Paint::of(by.side()).and(more)
         };
         Ok(Self {
             turns: [shot.looks_right, false],
@@ -235,7 +237,25 @@ pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Draw
 }
 
 fn backs(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
-    if fight.cover().is_some() { Ok(Vec::new()) } else { things(program, stage, true) }
+    if fight.cover().is_some() {
+        return Ok(Vec::new());
+    }
+    let mut pieces = shots(program, fight, true)?;
+    pieces.extend(things(program, stage, true)?);
+    Ok(pieces)
+}
+
+/// The projectiles, or the shadows that go after the players with style V, which are behind everything (`0x20EBE`).
+fn shots(program: &Memory, fight: &Fight, are_shadows: bool) -> Result<Vec<Drawn>, DataError> {
+    let mut pieces = Vec::new();
+    for shot in fight.shots.iter().filter(|one| one.is_shadow() == are_shadows) {
+        let by = &fight.players[usize::from(shot.owner)];
+        let is_hidden = are_shadows && (by.is_unseen || by.is_followed() || shot.is_unseen);
+        if shot.is_seen(&fight.view) && !is_hidden {
+            pieces.push(Drawn::shot(shot, by, program)?);
+        }
+    }
+    Ok(pieces)
 }
 
 /// The effects of one of the rows.
@@ -264,9 +284,7 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, 
             pieces.push(Drawn::player(player, program)?);
         }
     }
-    for shot in fight.shots.iter().filter(|shot| shot.is_seen(&fight.view)) {
-        pieces.push(Drawn::shot(shot, &fight.players[usize::from(shot.owner)], program)?);
-    }
+    pieces.extend(shots(program, fight, false)?);
     pieces.extend(effects(program, fight, 2)?);
     if fight.cover().is_none() {
         pieces.extend(things(program, stage, false)?);
@@ -318,7 +336,16 @@ pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>
     }
     for player in &fight.players {
         let from = player.character.colors_at(program, player.has_kick_colors)?;
-        paint(usize::from(PALETTES * player.side()), from, PALETTES.into())?;
+        let first = usize::from(PALETTES * player.side());
+        paint(first, from, PALETTES.into())?;
+    }
+    for player in &fight.players {
+        let first = 16 * usize::from(PALETTES * player.side());
+        if let Some(palettes) = player.glow.palettes() {
+            for (color, from) in colors[first..].iter_mut().zip(palettes.as_flattened()) {
+                *color = from | 0xF000;
+            }
+        }
     }
     if let Some((first, palettes)) = fight.hud.colors() {
         for (color, from) in colors[16 * first..].iter_mut().zip(palettes.as_flattened()) {
