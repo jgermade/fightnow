@@ -92,7 +92,7 @@ impl Animation {
     /// Bytes of a picture.
     const FRAME: u32 = 8;
 
-    fn at(program: &Memory, frame: u32) -> Result<Self, DataError> {
+    pub(in crate::alpha) fn at(program: &Memory, frame: u32) -> Result<Self, DataError> {
         let address = frame;
         let [left, flags, a, b] = program.bytes(address).ok_or(DataError { address })?;
         Ok(Self { frame, left, flags, mark: [a, b] })

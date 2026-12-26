@@ -3,6 +3,7 @@
 //! In each step the players go first, one after the other, then the view follows them, and in the end they
 //! push each other.
 
+mod accessories;
 mod blows;
 mod effects;
 mod end;
@@ -37,6 +38,10 @@ pub use round::{Finish, Phase, Round, Winner};
 pub use special::Special;
 pub use view::View;
 pub use worn::{Loose, Worn};
+
+use accessories::Accessories;
+
+pub(super) use accessories::Accessory;
 
 use super::{
     character::Character,
@@ -99,6 +104,8 @@ pub struct Fight {
     pub knife: Option<Knife>,
     /// The claw and the mask of each player who is *Vega*.
     pub worn: [Option<Worn>; 2],
+    /// What the players wear that is drawn apart from them.
+    pub(super) accessories: [Accessories; 2],
     /// Steps left for which the stage is hidden because a guard has broken (`$170`).
     pub flash: u8,
     /// The clock, and how the round ends.
@@ -131,6 +138,7 @@ impl Fight {
         ];
         Ok(Self {
             knife: Knife::new(&players),
+            accessories: Default::default(),
             worn: [Worn::new(&players[0]), Worn::new(&players[1])],
             players,
             view: View::default(),
@@ -219,6 +227,10 @@ impl Fight {
             {
                 worn.step(program, player, &self.view, &mut self.random)?;
             }
+        }
+        for (index, wears) in self.accessories.iter_mut().enumerate() {
+            let [player, other] = [&self.players[index], &self.players[1 - index]];
+            wears.step(program, player, other.doing.is_freezing)?;
         }
         self.step_hud(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);

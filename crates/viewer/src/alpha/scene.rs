@@ -153,6 +153,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     /// Those of both players.
     const PALETTES: usize = 10;
     let mut painted = BTreeMap::new();
+    let mut unseen = BTreeMap::new();
     let mut report = String::new();
     /// How many effects that are not in their places are told.
     const MOST_LOST: usize = 4;
@@ -203,11 +204,13 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             return Ok(());
         }
         let mut from = 0;
+        let mut left = theirs.clone();
         for piece in scene::pieces(program, fight, stage).map_err(error)? {
             let own = piece.compose(program, stage).map_err(error)?;
             if own.is_empty() {
                 continue;
             }
+            left.retain(|one| !own.contains(one));
             // What is only seen for a while may be in another place, because the game shares the places between more
             // kinds of things and its random numbers.
             const EFFECTS: core::ops::Range<u32> = 0x2E_50A0..0x2F_0000;
@@ -238,6 +241,17 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             from += at + own.len();
             found += 1;
         }
+        // What the original draws and we do not. The things of the stage are there too, because they are not moved here.
+        const PALETTE: u16 = 0x1F;
+        const PART: u16 = 0x6000;
+        let bars = [fight.hud.list(false), fight.hud.list(true)].concat();
+        left.retain(|one| !bars.contains(one));
+        for one in left {
+            let palette = usize::from(one.attributes & PALETTE);
+            let who = [0x502, 0x902].map(|at| seen.0[PICTURE + at]);
+            let what = (one.y & PART, palette, who);
+            unseen.entry(what).or_insert((0, seen.word(2), one)).0 += 1;
+        }
         Ok(())
     })?;
     Ok(format!(
@@ -251,6 +265,12 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             .iter()
             .map(|(what, (count, picture))| {
                 format!("palette {what:x?} {count} times, first in picture {picture}\n")
+            })
+            .collect::<String>()
+        + &unseen
+            .iter()
+            .map(|(what, (count, picture, one))| {
+                format!("unseen {what:x?} {count} times, first in picture {picture}: {one:x?}\n")
             })
             .collect::<String>())
 }

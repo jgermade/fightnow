@@ -2,7 +2,7 @@
 
 use super::{
     character::{byte, long, word},
-    fight::{Effect, FLOOR, Fight, Player, Shot},
+    fight::{Accessory, Effect, FLOOR, Fight, Player, Shot},
     picture::{Picture, Seen},
     sprite::Sprite,
     stage::{Stage, Thing},
@@ -103,6 +103,19 @@ impl Drawn {
             turns: [player.looks_right, player.is_upside_down],
             part: player.character.part(program)?,
             ..Self::new(player.animation.frame.sprite, x, y, Paint::of(player.side()))
+        })
+    }
+
+    fn accessory(
+        accessory: &Accessory,
+        player: &Player,
+        program: &Memory,
+    ) -> Result<Self, DataError> {
+        let sprite = accessory.animation.content(program)?;
+        Ok(Self {
+            turns: [accessory.looks_right, false],
+            part: player.character.part(program)?,
+            ..Self::new(sprite, accessory.x, accessory.y, accessory.paint(player))
         })
     }
 
@@ -281,7 +294,15 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, 
     let mut pieces = Vec::new();
     for index in order(fight, program)? {
         if let Some(player) = Some(&fight.players[index]).filter(|one| !one.is_unseen) {
+            let wears = fight.accessories[index].iter();
+            let (behind, front): (Vec<_>, Vec<_>) = wears.partition(|one| one.is_behind);
+            for one in behind {
+                pieces.push(Drawn::accessory(one, player, program)?);
+            }
             pieces.push(Drawn::player(player, program)?);
+            for one in front {
+                pieces.push(Drawn::accessory(one, player, program)?);
+            }
         }
     }
     pieces.extend(shots(program, fight, false)?);
