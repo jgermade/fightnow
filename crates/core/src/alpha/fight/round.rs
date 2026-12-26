@@ -1,6 +1,6 @@
 //! A round: its clock, who wins it, and what happens until it is over (`0x9BBE` and `0xA04E`).
 
-use super::Player;
+use super::{super::signs::Cue, Player};
 
 /// Who has won a round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub enum Phase {
     Falls(u8),
     /// Nobody can hit any more. It lasts until both of them have done what they do at the end.
     Poses,
+    /// The signs say who has won, if somebody has.
+    Tells,
     /// There is nothing else to see.
     Over,
 }
@@ -122,14 +124,22 @@ impl Finish {
 impl Round {
     /// Nobody can hit any more (`$107`).
     pub fn is_safe(&self) -> bool {
-        matches!(self.phase, Phase::Poses | Phase::Over)
+        matches!(self.phase, Phase::Poses | Phase::Tells | Phase::Over)
     }
 
-    /// Goes on for a step. The clock waits while the stage is hidden or somebody does a super combo.
-    pub(super) fn step(&mut self, players: &mut [Player; 2], is_covered: bool, waits: bool) {
+    /// Goes on for a step. The clock waits while the stage is hidden or somebody does a super combo, and the round also waits
+    /// for the signs.
+    pub(super) fn step(
+        &mut self,
+        players: &mut [Player; 2],
+        cue: Cue,
+        is_covered: bool,
+        waits: bool,
+    ) {
         const FALLS: u8 = 0x97;
         const SLOW: [u8; 3] = [0x3C, 3, 3];
         self.phase = match self.phase {
+            Phase::Opening if cue == Cue::Last => Phase::Fight,
             Phase::Opening => Phase::Opening,
             Phase::Fight => {
                 self.winner = match players.each_ref().map(Player::is_beaten) {
@@ -164,8 +174,10 @@ impl Round {
             Phase::Decided => Phase::Falls(FALLS),
             Phase::Falls(0) => Phase::Poses,
             Phase::Falls(left) => Phase::Falls(left - 1),
-            Phase::Poses if self.are_done == [true; 2] => Phase::Over,
+            Phase::Poses if self.are_done == [true; 2] && cue == Cue::Told => Phase::Tells,
             Phase::Poses => Phase::Poses,
+            Phase::Tells if cue == Cue::Done => Phase::Over,
+            Phase::Tells => Phase::Tells,
             Phase::Over => Phase::Over,
         };
         let [times, left, every] = &mut self.slow;

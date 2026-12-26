@@ -9,7 +9,7 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
 *Street Fighter Alpha 3* can be played by two players, with its own engine in `crates/core/src/alpha/`. It does not have yet the computer
-as a player, sound, the bars and texts, or most of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
+as a player, the bars, the accessories of the characters, the intros, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -75,6 +75,9 @@ With `steps` first, the players only move, and our own fight has to be the same 
 punch and kick too, until something that we do not have yet happens. With `holds`, one of them tries to hold the
 other one again and again. With `moves`, they do the motions of the special moves, with the meter full (`FN_MOTIONS` chooses some of them).
 See `RECORD/2026-12-25.alpha-3-engine`.
+With `scene`, the objects that our fight would leave for the hardware have to be in the list of the game. With `signs`, whole matches are
+compared: the big texts, and what the announcer says (`RECORD/2026-12-25.alpha-3-engine`).
+`fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 
 `tools/alpha/` has what helps to read the program of *Street Fighter Alpha 3*, and is not one of the checks. `listing.py` lists the code

@@ -584,7 +584,8 @@ pub fn follow(
             // Things of the stage, which are not done, may have taken some numbers before a blow.
             let left = numbers(now.random.0, after.word(RANDOM)).unwrap_or(0);
             for others_take in 1..=left {
-                let mut again = Fight { others_take, ..start.clone() };
+                let mut again = start.clone();
+                again.others_take = others_take;
                 go_on(&mut again).map_err(error)?;
                 lend(&mut again);
                 if differences(&again, after).is_empty() {

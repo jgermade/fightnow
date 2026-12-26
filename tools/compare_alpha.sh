@@ -7,18 +7,20 @@
 # With `stage` it is the stage that is compared: its layers, the things that there are in it, its colors and its tiles.
 # With `scene`, the players do special moves and the list of objects that our fight would leave for the hardware is looked for, in order,
 # in the one of the game after every step. It writes around 90 MB for each fight.
+# With `signs`, there are whole matches of three rounds, and the big texts and what the announcer says are compared. In the odd seeds,
+# the rounds end by the clock. It writes around 200 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
-#        tools/compare_alpha.sh scene [SEEDS...]                              (default: 1 to 8)
+#        tools/compare_alpha.sh scene | signs [SEEDS...]                      (default: 1 to 8)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=alpha command=alpha
-mode= blows= holds= moves= whole=
+mode= blows= holds= moves= whole= match=
 if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves ]]; then
   mode=$1
   [[ $mode != blows ]] || blows=1
@@ -33,6 +35,9 @@ elif [[ ${1:-} == stage || ${1:-} == picture ]]; then
 elif [[ ${1:-} == scene ]]; then
   mode=scene script=alpha_steps command=alpha-scene moves=1 whole=1
   shift
+elif [[ ${1:-} == signs ]]; then
+  mode=signs script=alpha_steps command=alpha-signs blows=1 whole=1 match=1
+  shift
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
@@ -41,6 +46,9 @@ mkdir -p "$root/dumps"
 compare() {
   local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:} life= seconds=85
   [[ $mode != scene ]] || seconds=62
+  [[ $mode != signs ]] || seconds=120
+  # In the odd ones, the clock ends them.
+  [[ $mode != signs || $((${seed%-*} % 2)) == 0 ]] || match=time
   [[ $1 != *-* ]] || who=${1%:*}
   # With little health, so that there is time to see how the first round ends.
   [[ $mode != stage ]] || life=1
@@ -52,7 +60,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_MATCH=$match FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \
@@ -65,6 +73,6 @@ compare() {
 }
 
 # One MAME per processor.
-export root script command mode blows holds moves whole
+export root script command mode blows holds moves whole match
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

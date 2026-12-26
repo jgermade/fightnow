@@ -27,6 +27,10 @@ local holds = (os.getenv("FN_HOLDS") or "") ~= ""
 -- With FN_MOVES, they do the motions of the special moves, with the meter full.
 local moves = (os.getenv("FN_MOVES") or "") ~= ""
 local blows = (os.getenv("FN_BLOWS") or "") ~= ""
+-- With FN_MATCH, there are whole matches. If it is "time", the rounds end by the clock.
+local match = os.getenv("FN_MATCH") or ""
+match = match ~= "" and match
+local since, round = 0, 0
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
 for player = 1, 2 do
@@ -165,6 +169,21 @@ subscription = emu.add_machine_frame_notifier(function()
   for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
   press("1 Player Start", 1400)
   press("2 Players Start", 1400)
+  -- In whole matches, who has to lose each round has little life after a while. Or there is little time.
+  if match then
+    local loser = PLAYERS[({ 2, 1, 2 })[round % 3 + 1]]
+    if memory:read_u32(0xFF8008) == 0x00060000 and memory:read_u16(0xFF800C) == 6 then
+      since = since + 1
+      if match == "time" then
+        if since == 240 then memory:write_u8(0xFF8128, 3) end
+      elseif since > 240 and memory:read_i16(loser + 0x50) > 8 then
+        memory:write_u16(loser + 0x50, 4)
+        memory:write_u16(loser + 0x52, 4)
+      end
+    elseif since > 0 then
+      since, round = 0, round + 1
+    end
+  end
   if moves and frame > FIGHTING then
     -- The other one only moves in some of the fights.
     move(1)

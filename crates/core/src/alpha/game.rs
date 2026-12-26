@@ -5,6 +5,8 @@ use super::{
     character::{Character, Style},
     fight::{Buttons, Controls, Fight, Phase, Random, Stick, Turn},
     scene,
+    signs::Says,
+    sound,
     stage::{Mode, STAGES, Stage},
 };
 use crate::{
@@ -14,6 +16,11 @@ use crate::{
     game,
     rom::Memory,
     smooth::{Canvas, Plain, Smoother, Smoothing},
+    sound::{
+        Format,
+        qsound::Tables,
+        second::{self, SecondBoard},
+    },
     video::{SCREEN, WIDE_SCREEN},
 };
 
@@ -25,10 +32,8 @@ pub const CHARACTERS: [u8; 28] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22, 24, 25, 26, 27, 28, 29,
     30, 31,
 ];
-/// Pictures from the start of a round until they can fight.
-const OPENING: u16 = 100;
 /// Pictures from the end of a round to the start of the next one.
-const PAUSE: u16 = 90;
+const PAUSE: u16 = 30;
 /// Levels of the light of the screen, and pictures that each one lasts while it fades.
 const FULL_LIGHT: u16 = 15;
 const FADE_STEP: u16 = 2;
@@ -57,12 +62,13 @@ impl Match {
         self.players.iter().all(|(number, _)| CHARACTERS.contains(number)) && self.stage < STAGES
     }
 
-    fn start(self, program: &Memory, random: Random) -> Result<Fight, DataError> {
+    fn start(self, program: &Memory, random: Random, round: u8) -> Result<Fight, DataError> {
         let [first, second] =
             self.players.map(|(index, style)| Character { index, style, is_bare: false });
         let mut fight = Fight::new(program, [first, second])?;
         fight.random = random;
         fight.round.phase = Phase::Opening;
+        fight.signs.say(program, Says::Round(round))?;
         fight.players[1].has_kick_colors = first.index == second.index;
         Ok(fight)
     }
@@ -102,21 +108,25 @@ pub struct Game {
     /// Pictures since it started, and since it ended.
     pictures: u16,
     ended: u16,
+    sound: SecondBoard,
 }
 
 impl Game {
     /// Starts with a match. The random numbers depend on the `luck`.
     pub fn new(set: AlphaSet, playing: Match, luck: u16) -> Result<Self, DataError> {
-        let mut fight = playing.start(&set.program, Random(luck))?;
+        let mut fight = playing.start(&set.program, Random(luck), 0)?;
         fight.players.iter_mut().for_each(|one| one.meter = 0);
         let stage = new_stage(&set.program, playing, &mut fight, 0)?;
+        let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
+        sound.send(sound::orders::START);
         let pace = Pace::default();
-        Ok(Self { set, playing, fight, stage, pace, round: 0, pictures: 0, ended: 0 })
+        Ok(Self { set, playing, fight, stage, pace, round: 0, pictures: 0, ended: 0, sound })
     }
 
     /// Starts another match.
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         self.playing = playing;
+        self.sound.send(sound::orders::START);
         self.start_match()
     }
 
@@ -132,7 +142,7 @@ impl Game {
 
     fn start_match(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
-        self.fight = self.playing.start(program, self.fight.random)?;
+        self.fight = self.playing.start(program, self.fight.random, 0)?;
         self.fight.players.iter_mut().for_each(|one| one.meter = 0);
         self.stage = new_stage(program, self.playing, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
@@ -142,13 +152,14 @@ impl Game {
     /// The next round of the same match (`0xA436`).
     fn start_round(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
-        let mut next = self.playing.start(program, self.fight.random)?;
+        let round = self.round.saturating_add(1);
+        let mut next = self.playing.start(program, self.fight.random, round)?;
         for (player, before) in next.players.iter_mut().zip(&self.fight.players) {
             player.meter = before.meter;
         }
         next.round.wins = self.fight.round.wins;
         self.fight = next;
-        self.round = self.round.saturating_add(1);
+        self.round = round;
         self.stage = new_stage(program, self.playing, &mut self.fight, self.round)?;
         (self.pictures, self.ended) = (0, 0);
         Ok(())
@@ -164,10 +175,12 @@ impl Game {
             }
         }
         self.pictures = self.pictures.saturating_add(1);
-        if self.pictures == OPENING {
-            self.fight.round.phase = Phase::Fight;
+        if self.fight.round.phase == Phase::Over {
+            if self.ended == 0 && self.fight.round.is_last() {
+                self.sound.send(sound::orders::FADE_MUSIC);
+            }
+            self.ended += 1;
         }
-        self.ended += u16::from(self.fight.round.phase == Phase::Over);
         let controls = if self.fight.round.phase == Phase::Opening {
             [Controls::default(); 2]
         } else {
@@ -177,6 +190,7 @@ impl Game {
         view.pictures = view.pictures.wrapping_add(1);
         view.all_pictures = view.all_pictures.wrapping_add(1);
         loop {
+            let was_opening = self.fight.round.phase == Phase::Opening;
             let turn = self.pace.step(self.fight.round.phase == Phase::Fight);
             if self.fight.round.phase == Phase::Opening && self.round == 0 {
                 for player in &mut self.fight.players {
@@ -184,10 +198,27 @@ impl Game {
                 }
             }
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
+            if was_opening && self.fight.round.phase == Phase::Fight && self.round == 0 {
+                self.sound.send(sound::orders::STOP_MUSIC);
+                let owner = self.fight.players[0].character;
+                self.sound.send(sound::orders::music(&self.set.program, owner)?);
+            }
+            self.fight.sounds.drain(..).for_each(|order| self.sound.send(order));
             if turn != Turn::Unseen {
+                self.sound.frame();
                 return Ok(());
             }
         }
+    }
+
+    /// How the samples of [`take_samples`](Self::take_samples) are.
+    pub fn sound_format(&self) -> Format {
+        Format { rate: second::SAMPLE_RATE, channels: 2 }
+    }
+
+    /// The sound since the last call.
+    pub fn take_samples(&mut self) -> Vec<i16> {
+        self.sound.take_samples()
     }
 
     /// Which set it has.
@@ -195,7 +226,7 @@ impl Game {
         self.set.version
     }
 
-    /// Checksum of the pictures of a fixed sequence of inputs, to compare the web build with the native one.
+    /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut checksums = Vec::new();
@@ -206,6 +237,9 @@ impl Game {
                 self.step(inputs)?;
                 self.draw_smooth(game::View::Original, Smoothing::Off, none, &mut picture)?;
                 checksums.extend(crc32(&picture).to_le_bytes());
+                let sound: Vec<_> =
+                    self.take_samples().iter().flat_map(|one| one.to_le_bytes()).collect();
+                checksums.extend(crc32(&sound).to_le_bytes());
             }
         }
         Ok(crc32(&checksums))

@@ -21,18 +21,44 @@ const LIST: usize = 0x2000;
 const RECORD: usize = PICTURE + MEMORY + LIST + 0x400;
 const OWN_LIST: usize = PICTURE + MEMORY;
 
-struct Dump<'a>(&'a [u8]);
+pub(super) struct Dump<'a>(&'a [u8]);
 
-impl Dump<'_> {
+impl<'a> Dump<'a> {
+    pub(super) fn all(dump: &'a [u8]) -> Result<Vec<Self>, String> {
+        if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
+            return Err("not a dump made with FN_WHOLE and tools/mame/alpha_steps.lua".into());
+        }
+        Ok(dump.chunks_exact(RECORD).map(Self).collect())
+    }
+
+    pub(super) fn picture(&self) -> u16 {
+        self.word(2)
+    }
+
+    pub(super) fn byte(&self, at: usize) -> u8 {
+        self.0[PICTURE + at]
+    }
+
+    /// What the game asks the sound board for from another dump to this one.
+    pub(super) fn asks(&self, before: &Self) -> Vec<&'a [u8]> {
+        let [mut place, end] = [before, self].map(|one| one.low(Sounds::NEXT) as usize);
+        let mut asks = Vec::new();
+        while place != end {
+            asks.push(&self.0[Sounds::QUEUE + place..][..12]);
+            place = (place + 0x10) & 0xFF0;
+        }
+        asks
+    }
+
     fn word(&self, at: usize) -> u16 {
         u16::from_be_bytes([self.0[at], self.0[at + 1]])
     }
 
-    fn low(&self, at: usize) -> i16 {
+    pub(super) fn low(&self, at: usize) -> i16 {
         self.word(PICTURE + at) as i16
     }
 
-    fn objects(&self) -> Vec<Object> {
+    pub(super) fn objects(&self) -> Vec<Object> {
         const END: u16 = 0x8000;
         (OWN_LIST..OWN_LIST + LIST)
             .step_by(8)
@@ -58,7 +84,6 @@ impl Sounds {
     const PAN: usize = 6;
 
     fn compare(&mut self, before: &Dump, after: &Dump, fight: &Fight) {
-        let [mut place, end] = [before, after].map(|one| one.low(Self::NEXT) as usize);
         let mut ours: Vec<_> = fight.sounds.iter().map(|one| one.bytes()).collect();
         let doing = |side: usize| {
             let at = PICTURE + 0x400 * (side + 1);
@@ -75,9 +100,7 @@ impl Sounds {
             let [a, b] = [ours, theirs].map(|one| (one[Self::PAN], [&one[..6], &one[7..]]));
             a.0.abs_diff(b.0) <= 1 && a.1 == b.1
         };
-        while place != end {
-            let theirs = &after.0[Self::QUEUE + place..][..12];
-            place = (place + 0x10) & 0xFF0;
+        for theirs in after.asks(before) {
             if let Some(at) = ours.iter().position(|one| is_same(one, theirs)) {
                 ours.remove(at);
                 self.same += 1;
@@ -107,13 +130,10 @@ impl Sounds {
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     /// From where the players can move.
     const STARTS: u16 = 2500;
-    if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
-        return Err("not a dump made with FN_WHOLE and tools/mame/alpha_steps.lua".into());
-    }
     let error = |e: fightnow_core::DataError| e.to_string();
     let program = &set.program;
     let records: Vec<_> =
-        dump.chunks_exact(RECORD).map(Dump).skip_while(|one| one.word(2) < STARTS).collect();
+        Dump::all(dump)?.into_iter().skip_while(|one| one.picture() < STARTS).collect();
     let [first, ..] = &records[..] else { return Err("it ends too soon".into()) };
     let parts: Vec<u8> = records
         .iter()

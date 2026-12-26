@@ -39,6 +39,7 @@ pub use worn::{Loose, Worn};
 
 use super::{
     character::Character,
+    signs::{Cue, End as Ended, Says, Signs},
     sound,
     stage::{Around, Ending, Stage},
 };
@@ -103,6 +104,13 @@ pub struct Fight {
     /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
     /// stage that are not done here. It is for comparisons.
     pub others_take: u8,
+    /// The big texts, which say how the round goes on.
+    pub signs: Signs,
+    /// The texts have already said that they can fight, and who has won.
+    are_called: bool,
+    is_told: bool,
+    /// The buttons that they had in the last step.
+    held: [u8; 2],
     /// What the sound board has been asked for, until somebody takes it.
     pub sounds: Vec<Order>,
 }
@@ -126,6 +134,10 @@ impl Fight {
             flash: 0,
             round: Round::default(),
             others_take: 0,
+            signs: Signs::default(),
+            are_called: false,
+            is_told: false,
+            held: [0; 2],
             sounds: Vec::new(),
         })
     }
@@ -152,9 +164,11 @@ impl Fight {
         controls: [Controls; 2],
         mut place: Option<(&mut Stage, Turn)>,
     ) -> Result<(), DataError> {
-        self.follow_round();
-        self.flash();
+        self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
+        let picture = self.view.all_pictures;
+        self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
+        self.flash();
         if !is_still {
             self.move_players(program, controls)?;
         }
@@ -248,21 +262,76 @@ impl Fight {
     }
 
     /// The clock goes on, and maybe somebody has won.
-    fn follow_round(&mut self) {
+    fn follow_round(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
+        let before = self.round.phase;
+        self.follow_signs(program, controls)?;
+        self.move_round();
+        if before == Phase::Opening && self.round.phase == Phase::Fight {
+            self.signs.cue = Cue::Nothing;
+        }
+        if before == Phase::Decided && self.round.phase != Phase::Decided {
+            self.signs.say(program, Says::End(self.how_it_ended()))?;
+        }
+        Ok(())
+    }
+
+    fn move_round(&mut self) {
         let is_covered = self.cover().is_some();
         let waits = is_covered || self.is_frozen();
         self.round.are_done = self.players.each_ref().map(|one| one.is_done);
-        self.round.step(&mut self.players, is_covered, waits);
+        self.round.step(&mut self.players, self.signs.cue, is_covered, waits);
         let is_covered = self.cover().is_some();
         for player in &mut self.players {
             player.ending = self.round.ending(player.side, is_covered);
         }
     }
 
+    /// What the signs have to say now, and whether somebody does not want to wait for them.
+    fn follow_signs(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
+        let held = controls.map(|one| one.buttons.0);
+        let is_pressed = held.iter().zip(self.held).any(|(now, before)| now & !before != 0);
+        self.held = held;
+        match (self.round.phase, self.signs.cue) {
+            (Phase::Opening, Cue::Gone) if !self.are_called => {
+                self.are_called = true;
+                self.signs.say(program, Says::Fight)
+            }
+            (Phase::Tells, Cue::Told) if !self.is_told => {
+                self.is_told = true;
+                if matches!(self.round.winner, Some(Winner::Player(_))) {
+                    self.signs.say(program, Says::Winner { is_last: self.round.is_last() })
+                } else {
+                    self.signs.cue = Cue::Done;
+                    Ok(())
+                }
+            }
+            (Phase::Tells, _) => {
+                if is_pressed {
+                    self.signs.hurry();
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn how_it_ended(&self) -> Ended {
+        let is_draw = self.round.winner == Some(Winner::Nobody);
+        let is_perfect = self
+            .players
+            .iter()
+            .any(|one| self.round.winner == Some(Winner::Player(one.side)) && one.health == HEALTH);
+        match (self.round.is_time_over, is_draw) {
+            (true, _) => Ended::Time { is_draw, is_perfect },
+            (false, true) => Ended::Both,
+            (false, false) => Ended::Beaten { is_perfect },
+        }
+    }
+
     /// The round when the next step starts. In some of them the players do not move, as after the last blow.
     pub fn next_round(&self) -> Round {
         let mut next = self.clone();
-        next.follow_round();
+        next.move_round();
         next.round
     }
 
@@ -504,7 +573,9 @@ mod tests {
 
     /// Where the animations of the effects are, and as much of the program as that takes.
     const EFFECTS: usize = 0x2E_50A0;
-    const SIZE: usize = EFFECTS + 0x210;
+    /// The lists of the big texts.
+    const SIGNS: [usize; 3] = [0x7_CDD2, 0x7_E0E6, 0x2F_3B20];
+    const SIZE: usize = SIGNS[2] + 0x80;
 
     fn bytes(program: &Memory) -> Vec<u8> {
         (0..SIZE as u32).map(|at| program.u8(at).unwrap()).collect()
@@ -550,6 +621,14 @@ mod tests {
         }
         put(EFFECTS + 0x200, &[1, 0x80, 0, 0, 0, 0, 0, 0]);
         put(EFFECTS + 0x208, &(EFFECTS as u32 + 0x200).to_be_bytes());
+        // And so are those of the texts.
+        for list in SIGNS {
+            for i in 0..0x20 {
+                put(list + 2 * i, &[0, 0x40]);
+            }
+            put(list + 0x40, &[1, 0x80]);
+            put(list + 0x48, &(list as u32 + 0x40).to_be_bytes());
+        }
         // Only the players 0 and 1 matter in the orders.
         for i in 0..16 {
             put(0x2_7804 + 4 * i, &[2, (i % 2) as u8, 3, 1 - (i % 2) as u8]);
@@ -928,10 +1007,34 @@ mod tests {
         assert_eq!(fight.round.winner, Some(Winner::Player(0)));
         assert!(matches!(first.action, Action::End(RoundEnd { has_won: true, .. })));
         assert!(fight.round.is_safe());
-        for _ in 0..100 {
+        // The texts say who has won, and then it is over.
+        let mut steps = 0;
+        while fight.round.phase != Phase::Over {
             fight.step(&program, sticks([NONE; 2])).unwrap();
+            steps += 1;
+            assert!(steps < 1000, "{:?} {:?}", fight.round, fight.signs);
         }
-        assert_eq!(fight.round.phase, Phase::Over);
+        assert!(steps > 200, "{steps}");
+    }
+
+    #[test]
+    fn a_round_starts_when_the_texts_have_said_so() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.round.phase = Phase::Opening;
+        fight.signs.say(&program, Says::Round(0)).unwrap();
+        let mut steps = 0;
+        while fight.round.phase == Phase::Opening {
+            fight.step(&program, sticks([RIGHT, NONE])).unwrap();
+            steps += 1;
+            assert!(steps < 1000);
+        }
+        // The announcer has said both things.
+        let said = fight.sounds.iter().filter(|one| (0x104..0x110).contains(&one.sounds[1]));
+        assert_eq!(said.count(), 2);
+        assert!(steps > 150, "{steps}");
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert_eq!(fight.signs.cue, Cue::Nothing);
     }
 
     #[test]

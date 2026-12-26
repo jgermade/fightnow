@@ -9,7 +9,7 @@ use crate::{
     smooth::{Smoother, Smoothing},
     sound::Format,
 };
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 
 /// The ROM set of a game.
 pub enum AnySet {
@@ -130,7 +130,7 @@ impl AnyGame {
     pub fn sound_format(&self) -> Format {
         match self {
             Self::Street(game) => game.sound_format(),
-            Self::Alpha(_) => SILENCE,
+            Self::Alpha(game) => game.sound_format(),
         }
     }
 
@@ -138,7 +138,7 @@ impl AnyGame {
     pub fn take_samples(&mut self) -> Vec<i16> {
         match self {
             Self::Street(game) => game.take_samples(),
-            Self::Alpha(_) => vec![0; SILENT_SAMPLES * SILENCE.channels as usize],
+            Self::Alpha(game) => game.take_samples(),
         }
     }
 
@@ -169,7 +169,3 @@ impl AnyGame {
         }
     }
 }
-
-/// *Street Fighter Alpha 3* does not have its sound yet: how it would be, and the samples of a picture.
-const SILENCE: Format = Format { rate: 24_038, channels: 2 };
-const SILENT_SAMPLES: usize = 403;

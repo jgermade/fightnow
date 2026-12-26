@@ -4,7 +4,7 @@
 
 use fightnow_core::{
     rom::RomSet,
-    sound::{Board, CLOCK, SAMPLE_RATE, Write},
+    sound::{Board, CLOCK, Format, Write},
 };
 use std::collections::VecDeque;
 
@@ -96,8 +96,9 @@ pub fn check(rom: &RomSet, list: &str) -> Result<Report, String> {
     Ok(Report { summary, samples: board.take_samples() })
 }
 
-/// A sound file with one channel.
-pub fn wav(samples: &[i16]) -> Vec<u8> {
+/// A sound file.
+pub fn wav(samples: &[i16], format: Format) -> Vec<u8> {
+    let Format { rate, channels } = format;
     let bytes = 2 * samples.len() as u32;
     let mut file = Vec::with_capacity(44 + bytes as usize);
     let mut number = |value: u32| file.extend(value.to_le_bytes());
@@ -106,10 +107,10 @@ pub fn wav(samples: &[i16]) -> Vec<u8> {
     number(u32::from_le_bytes(*b"WAVE"));
     number(u32::from_le_bytes(*b"fmt "));
     number(16);
-    number(0x1_0001); // PCM, one channel
-    number(SAMPLE_RATE);
-    number(2 * SAMPLE_RATE);
-    number(0x10_0002); // two bytes, 16 bits
+    number((channels << 16) | 1); // PCM
+    number(rate);
+    number(2 * channels * rate);
+    number(0x10_0000 | (2 * channels)); // 16 bits
     number(u32::from_le_bytes(*b"data"));
     number(bytes);
     file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
@@ -119,6 +120,7 @@ pub fn wav(samples: &[i16]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fightnow_core::sound::SAMPLE_RATE;
 
     #[test]
     fn reads_the_lines_of_the_list() {
@@ -131,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_sound_file_says_its_length() {
-        let file = wav(&[1, -2]);
+        let file = wav(&[1, -2], Format { rate: SAMPLE_RATE, channels: 1 });
         assert_eq!((file.len(), &file[..4], &file[8..16]), (48, &b"RIFF"[..], &b"WAVEfmt "[..]));
         assert_eq!(file[40..], [4, 0, 0, 0, 1, 0, 0xFE, 0xFF]);
     }

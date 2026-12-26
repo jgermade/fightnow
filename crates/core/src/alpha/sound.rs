@@ -38,6 +38,38 @@ pub(super) mod common {
     pub const FULL: u16 = 0x24C;
 }
 
+/// What is not of the fight itself: the music, the announcer, and what goes for all of the board.
+pub(super) mod orders {
+    use super::{Character, DataError, Memory, Order, byte};
+    use crate::alpha::character::Style;
+
+    /// All starts again, in silence.
+    pub const START: Order = order([0, 0xFF00]);
+    pub const STOP_MUSIC: Order = order([0xFFFF, 0xFF07]);
+    pub const FADE_MUSIC: Order = order([0xDA, 0xFF07]);
+
+    const fn order(sounds: [u16; 2]) -> Order {
+        Order { sounds, more: 0, group: 0, pan: 0, kind: 0, detail: [0; 2] }
+    }
+
+    /// The music of a character (`0x3A30`).
+    pub fn music(program: &Memory, owner: Character) -> Result<Order, DataError> {
+        const MUSIC: u32 = 0x3ABA;
+        const SODOM: u8 = 6;
+        const OLD_SODOM: u8 = 0x20;
+        let is_old = owner.index == SODOM && owner.style == Style::X;
+        let index = if is_old { OLD_SODOM } else { owner.index };
+        // It is in the program, among the code.
+        let number = byte(program, Memory::encrypted(MUSIC + u32::from(index)))?;
+        Ok(order([0, number.into()]))
+    }
+
+    /// The announcer.
+    pub const fn announcer(number: u16) -> Order {
+        Order { pan: 0x10, ..order([0, number]) }
+    }
+}
+
 impl Character {
     /// Whether it sounds when they walk or fall.
     pub(super) fn is_heavy(self) -> bool {

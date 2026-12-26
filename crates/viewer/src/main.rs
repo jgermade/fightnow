@@ -1,6 +1,7 @@
 //! Command line of the viewer. Everything it writes is derived from the user's ROM set:
 //! keep it out of the repository.
 
+use fightnow_core::sound::{Format, SAMPLE_RATE};
 use fightnow_viewer::{
     alpha,
     compare::compare,
@@ -25,7 +26,7 @@ usage: fightnow-viewer html ROM OUT.html
   Draws the pictures of a dump made with tools/compare_alpha.sh picture, and compares every pixel.
        fightnow-viewer alpha-scene ROM DUMP...
   Follows the fight of a dump made with tools/compare_alpha.sh scene, and looks for everything that we draw among the objects.
-       fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm
+       fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm|OUT.wav
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
        fightnow-viewer program ROM CODE DATA
@@ -62,8 +63,10 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let [first, second, stage] = [number(first)?, number(second)?, number(stage)?];
             let set = load_alpha(Path::new(rom))?;
             let players = [first as u8, second as u8];
-            let picture = alpha::play::play(set, players, stage as u8, number(count)?)?;
-            fs::write(path, picture).map_err(|e| format!("{path}: {e}"))?;
+            let [picture, sound] = alpha::play::play(set, players, stage as u8, number(count)?)?;
+            let is_sound = path.ends_with(".wav");
+            fs::write(path, if is_sound { sound } else { picture })
+                .map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
         ["alpha", rom, path] => {
@@ -73,7 +76,8 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             Ok(true)
         }
         [
-            command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"),
+            command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
+            | "alpha-signs"),
             rom,
             paths @ ..,
         ] => {
@@ -81,6 +85,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 "alpha-steps" => alpha::steps::check,
                 "alpha-stage" => alpha::stage::check,
                 "alpha-picture" => alpha::picture::check,
+                "alpha-signs" => alpha::signs::check,
                 _ => alpha::scene::check,
             };
             let rom = load_alpha(Path::new(rom))?;
@@ -135,7 +140,9 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let report = sound::check(&rom, &list).map_err(|e| format!("{path}: {e}"))?;
             println!("OK: {}", report.summary);
             if let [out] = out {
-                fs::write(out, sound::wav(&report.samples)).map_err(|e| format!("{out}: {e}"))?;
+                let format = Format { rate: SAMPLE_RATE, channels: 1 };
+                fs::write(out, sound::wav(&report.samples, format))
+                    .map_err(|e| format!("{out}: {e}"))?;
                 println!("{out}: contains sounds from the ROM, do not share or commit it");
             }
             Ok(true)

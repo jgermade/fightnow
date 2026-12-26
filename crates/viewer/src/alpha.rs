@@ -3,6 +3,7 @@
 pub mod picture;
 pub mod play;
 pub mod scene;
+pub mod signs;
 pub mod stage;
 pub mod steps;
 
