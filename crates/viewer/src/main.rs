@@ -25,6 +25,9 @@ usage: fightnow-viewer html ROM OUT.html
   Draws the pictures of a dump made with tools/compare_alpha.sh picture, and compares every pixel.
        fightnow-viewer alpha-scene ROM DUMP...
   Follows the fight of a dump made with tools/compare_alpha.sh scene, and looks for everything that we draw among the objects.
+       fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm
+  Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
+  style X, and with 200 more, V.
        fightnow-viewer program ROM CODE DATA
   Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
        fightnow-viewer compare ROM TRACE
@@ -52,6 +55,15 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let page = alpha::page(&load_alpha(Path::new(rom))?, character)?;
             fs::write(out, page).map_err(|e| format!("{out}: {e}"))?;
             println!("{out}: contains graphics from the ROM, do not share or commit it");
+            Ok(true)
+        }
+        ["alpha-play", rom, first, second, stage, count, path] => {
+            let number = |text: &str| text.parse::<u32>().map_err(|e| format!("{text}: {e}"));
+            let [first, second, stage] = [number(first)?, number(second)?, number(stage)?];
+            let set = load_alpha(Path::new(rom))?;
+            let players = [first as u8, second as u8];
+            let picture = alpha::play::play(set, players, stage as u8, number(count)?)?;
+            fs::write(path, picture).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
         ["alpha", rom, path] => {

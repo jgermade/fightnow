@@ -14,6 +14,8 @@ pub enum Winner {
 /// How far a round is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
+    /// It has not started. The clock waits, and nobody has to do anything.
+    Opening,
     /// They fight.
     Fight,
     /// It has a winner, but something still hides the stage.
@@ -41,8 +43,8 @@ pub struct Round {
     pub winner: Option<Winner>,
     /// It ended because of the clock (`$10D`).
     pub is_time_over: bool,
-    /// It is the one that decides the fight (`$105`).
-    pub is_last: bool,
+    /// How many rounds each one has won, this one included (`$126`).
+    pub wins: [u8; 2],
     /// What is seen instead of the stage after some of the last blows.
     pub finish: Option<Finish>,
     /// After the last blow the players only move in some of the steps: how many times they still move, how many steps are
@@ -87,7 +89,7 @@ impl Default for Round {
             second: SECOND,
             winner: None,
             is_time_over: false,
-            is_last: false,
+            wins: [0; 2],
             finish: None,
             slow: [0; 3],
             is_still: false,
@@ -128,6 +130,7 @@ impl Round {
         const FALLS: u8 = 0x97;
         const SLOW: [u8; 3] = [0x3C, 3, 3];
         self.phase = match self.phase {
+            Phase::Opening => Phase::Opening,
             Phase::Fight => {
                 self.winner = match players.each_ref().map(Player::is_beaten) {
                     [false, false] => None,
@@ -146,6 +149,9 @@ impl Round {
                     }
                     for player in players.iter_mut() {
                         player.stop_freezing();
+                    }
+                    if let Some(Winner::Player(side)) = self.winner {
+                        self.wins[usize::from(side)] += 1;
                     }
                     Phase::Decided
                 }
@@ -193,14 +199,20 @@ impl Round {
         });
     }
 
+    /// Somebody has won the fight (`$105`).
+    pub fn is_last(&self) -> bool {
+        const TO_WIN: u8 = 2;
+        self.wins.iter().any(|wins| *wins >= TO_WIN)
+    }
+
     /// What one of the players has to know.
     pub(super) fn ending(&self, side: u8, is_covered: bool) -> Ending {
         Ending {
-            is_decided: self.phase != Phase::Fight,
+            is_decided: !matches!(self.phase, Phase::Opening | Phase::Fight),
             is_time_over: self.is_time_over,
             is_draw: self.winner == Some(Winner::Nobody),
             has_won: self.winner == Some(Winner::Player(side)),
-            is_last: self.is_last,
+            is_last: self.is_last(),
             is_slow: self.slow[0] != 0,
             is_covered,
         }

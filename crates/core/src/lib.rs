@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod alpha;
 pub mod animation;
+pub mod any;
 pub mod boxes;
 pub mod checksum;
 pub mod fight;

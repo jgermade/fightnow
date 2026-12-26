@@ -122,6 +122,27 @@ impl Variant {
     }
 }
 
+/// What is played to compare builds: frames, and what each player holds in them.
+pub(crate) const CHECKED: [(u32, [u16; 2]); 17] = [
+    (170, [0, 0]),
+    (4, [input::DOWN, input::DOWN]),
+    (4, [input::DOWN | input::RIGHT, input::DOWN | input::RIGHT]),
+    (4, [input::RIGHT, input::RIGHT]),
+    (4, [input::HIGH_PUNCH, input::LOW_KICK]),
+    (120, [0, 0]),
+    (60, [input::RIGHT, 0]),
+    (60, [input::DOWN, 0]),
+    (60, [input::UP, 0]),
+    (60, [input::HIGH_KICK, 0]),
+    (60, [input::RIGHT, input::LEFT]),
+    (60, [input::RIGHT | input::MIDDLE_PUNCH, 0]),
+    (60, [0, input::LEFT]),
+    (60, [input::DOWN | input::HIGH_KICK, input::RIGHT]),
+    (60, [input::UP | input::RIGHT, input::UP]),
+    (60, [input::LOW_KICK, input::LOW_PUNCH]),
+    (60, [0, 0]),
+];
+
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match {
@@ -741,29 +762,9 @@ impl Game {
     /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with
     /// the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
-        // Frames, and what each player holds in them.
-        const SCRIPT: [(u32, [u16; 2]); 17] = [
-            (170, [0, 0]),
-            (4, [input::DOWN, input::DOWN]),
-            (4, [input::DOWN | input::RIGHT, input::DOWN | input::RIGHT]),
-            (4, [input::RIGHT, input::RIGHT]),
-            (4, [input::HIGH_PUNCH, input::LOW_KICK]),
-            (120, [0, 0]),
-            (60, [input::RIGHT, 0]),
-            (60, [input::DOWN, 0]),
-            (60, [input::UP, 0]),
-            (60, [input::HIGH_KICK, 0]),
-            (60, [input::RIGHT, input::LEFT]),
-            (60, [input::RIGHT | input::MIDDLE_PUNCH, 0]),
-            (60, [0, input::LEFT]),
-            (60, [input::DOWN | input::HIGH_KICK, input::RIGHT]),
-            (60, [input::UP | input::RIGHT, input::UP]),
-            (60, [input::LOW_KICK, input::LOW_PUNCH]),
-            (60, [0, 0]),
-        ];
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut checksums = Vec::new();
-        for (frames, [one, two]) in SCRIPT {
+        for (frames, [one, two]) in CHECKED {
             let inputs = u32::from(one) | u32::from(two) << SECOND_PLAYER;
             for _ in 0..frames {
                 self.step(inputs)?;

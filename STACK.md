@@ -8,7 +8,8 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
-*Street Fighter Alpha 3* is being started: for now, its characters can only be seen in the viewer.
+*Street Fighter Alpha 3* can be played by two players, with its own engine in `crates/core/src/alpha/`. It does not have yet the computer
+as a player, sound, the bars and texts, or most of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -126,7 +127,7 @@ mods. The examples in `examples/mods/` must not have anything from the ROM.
 ### Web
 
 ```bash
-tools/check_web.sh    # needs Node.js and the user's set
+tools/check_web.sh    # needs Node.js and the user's set. With another one: roms/sfa3.zip roms/sfa3.key
 make up               # to try it, at http://localhost:8000
 ```
 

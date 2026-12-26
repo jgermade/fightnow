@@ -7,6 +7,7 @@ use crate::{
     settings::Settings,
 };
 use fightnow_core::{
+    alpha::{self, character::Style as Fighting},
     fight::Character,
     game::{EVERYONE, HARDEST},
     rom::Variant,
@@ -88,6 +89,8 @@ enum Item {
     Players,
     /// The character of a player.
     Character(usize),
+    /// How a character fights, in *Street Fighter Alpha 3*.
+    Fighting(usize),
     /// How well the computer plays.
     Level,
     Stage,
@@ -104,6 +107,13 @@ enum Item {
 const NAMES: [&str; 16] = [
     "Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim", "M. Bison",
     "Sagat", "Balrog", "Vega", "Cammy", "T. Hawk", "Fei Long", "Dee Jay",
+];
+/// Those of *Street Fighter Alpha 3*, which are also those of the stages.
+const ALPHA_NAMES: [&str; 32] = [
+    "Ryu", "Ken", "Akuma", "Charlie", "Chun-Li", "Adon", "Sodom", "Guy", "Birdie", "Rose",
+    "M. Bison", "Sagat", "Dan", "Sakura", "Rolento", "Dhalsim", "Zangief", "Gen", "?", "?", "?",
+    "Balrog", "Cammy", "?", "E. Honda", "Blanka", "R. Mika", "Cody", "Vega", "Karin", "Juni",
+    "Juli",
 ];
 const VOLUME_STEP: u32 = 10;
 
@@ -153,6 +163,15 @@ fn next(numbers: &[u32], now: u32, back: bool) -> u32 {
     numbers[(place + step) % numbers.len()]
 }
 
+/// The characters of *Street Fighter Alpha 3*, and their stages.
+fn alpha_numbers() -> Vec<u32> {
+    alpha::game::CHARACTERS.map(u32::from).to_vec()
+}
+
+fn alpha_name(number: u8) -> &'static str {
+    ALPHA_NAMES.get(usize::from(number)).copied().unwrap_or("?")
+}
+
 impl Menu {
     /// Opens it at the start.
     pub fn open(&mut self) {
@@ -186,6 +205,14 @@ impl Menu {
                 let rom = self.has_game.then_some(Item::Rom);
                 play.iter().copied().chain(pages).chain(rom).chain([Item::Quit]).collect()
             }
+            Page::Game if settings.is_alpha => vec![
+                Item::Players,
+                Item::Character(0),
+                Item::Fighting(0),
+                Item::Character(1),
+                Item::Fighting(1),
+                Item::Stage,
+            ],
             // In the arcade the characters are chosen in the game.
             Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
             Page::Game => {
@@ -267,6 +294,19 @@ impl Menu {
             (Press::Accept, Item::Quit) => return Some(Request::Quit),
             (_, Item::Game) => settings.arcade ^= true,
             (_, Item::Players) => settings.change_players(),
+            (_, Item::Character(player)) if settings.is_alpha => {
+                let number = &mut settings.alpha.players[player].0;
+                *number = next(&alpha_numbers(), (*number).into(), press == Press::Left) as u8;
+            }
+            (_, Item::Fighting(player)) => {
+                let style = &mut settings.alpha.players[player].1;
+                let change = if press == Press::Left { Fighting::ALL.len() - 1 } else { 1 };
+                *style = Fighting::ALL[(*style as usize + change) % Fighting::ALL.len()];
+            }
+            (_, Item::Stage) if settings.is_alpha => {
+                let stage = &mut settings.alpha.stage;
+                *stage = next(&alpha_numbers(), (*stage).into(), press == Press::Left) as u8;
+            }
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
                 let number = |one: Character| u32::from(one.index);
@@ -458,7 +498,9 @@ impl Menu {
         let style = |chosen| if chosen { Style::Bright } else { Style::Normal };
         for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
             let x = 18 + 15 * i;
-            let who = if settings.arcade {
+            let who = if settings.is_alpha {
+                alpha_name(settings.alpha.players[player].0).into()
+            } else if settings.arcade {
                 format!("Player {}", player + 1)
             } else {
                 name(settings.characters[player]).into()
@@ -507,6 +549,21 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
     match item {
         Item::Game => ("Game", if settings.arcade { "arcade" } else { "single fight" }.into()),
         Item::Players => ("Players", if two { "two" } else { "one" }.into()),
+        Item::Character(player) if settings.is_alpha => {
+            let who = ["Player 1", "Player 2"][player];
+            (who, alpha_name(settings.alpha.players[player].0).into())
+        }
+        Item::Fighting(player) => {
+            let style = match settings.alpha.players[player].1 {
+                Fighting::A => "A",
+                Fighting::X => "X",
+                Fighting::V => "V",
+            };
+            ("  Style", style.into())
+        }
+        Item::Stage if settings.is_alpha => {
+            ("Stage", format!("{}'s", alpha_name(settings.alpha.stage)))
+        }
         Item::Character(player) => {
             let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
             let number = settings.characters[player];
@@ -543,12 +600,14 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
 /// What something is for.
 fn note(item: Item, settings: &Settings) -> &'static str {
     match item {
+        Item::Restart if settings.is_alpha => "From the first round",
         Item::Restart if settings.arcade => "From the title. The game of now is lost",
         Item::Restart => "From the first round",
         Item::Rom => "The zip file of the arcade game",
         Item::Game if settings.arcade => "From the title to the last opponent",
         Item::Game => "You choose here who fights, and where",
         Item::Players if settings.controls.two => "One against the other",
+        Item::Players if settings.is_alpha => "The computer does not play this game yet",
         Item::Players => "Against the computer",
         Item::Character(1) if settings.characters[1] == EVERYONE => {
             "One after another, as in the arcade"
@@ -556,8 +615,10 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Level => "How well the computer plays, from 0 to 7",
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
+        Item::AddMod if settings.is_alpha => "Mods do not change this game yet",
         Item::AddMod if settings.variant == Variant::Super => "Mods do not change this game yet",
         Item::AddMod => "A zip file with changes to the game",
+        Item::Wide if settings.is_alpha => "This game does not have it yet",
         Item::Wide => "16:9, with more of the stage at the sides",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
@@ -618,7 +679,7 @@ mod tests {
         assert_eq!(chosen(&menu, &settings), "Game arcade < >");
         menu.press(Press::Accept, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), "Game single fight < >");
-        assert!(!settings.playing().arcade);
+        assert!(!settings.street().arcade);
         assert_eq!(menu.items(&settings).len(), 6);
     }
 
@@ -701,7 +762,7 @@ mod tests {
         menu.row = 5;
         times(&mut menu, &mut settings, 1, Press::Right);
         assert_eq!(chosen(&menu, &settings), "Stage M. Bison's < >");
-        assert_eq!((settings.stage, settings.playing().stage), (0, 8));
+        assert_eq!((settings.stage, settings.street().stage), (0, 8));
         menu.row = 4;
         assert_eq!(chosen(&menu, &settings), "Level 3 < >");
         times(&mut menu, &mut settings, 4, Press::Left);

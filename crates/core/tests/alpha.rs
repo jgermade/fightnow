@@ -5,6 +5,7 @@ use fightnow_core::{
         AlphaSet, Version,
         character::*,
         fight::Random,
+        game::{Game, Match},
         sprite::Sprite,
         stage::{Around, Mode, STAGES, Stage},
     },
@@ -111,4 +112,23 @@ fn every_stage_goes_on_from_one_end_to_the_other() {
             assert!(map.width() >= 512 && map.height() >= 512, "{number}");
         }
     }
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_alpha, has_alpha_key)),
+    ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
+)]
+fn a_round_that_nobody_wins_ends_with_the_time() {
+    let mut game = Game::new(set(), Match::default(), 7).unwrap();
+    let mut ends = 0;
+    let mut was_over = false;
+    for _ in 0..12_000 {
+        game.step(0).unwrap();
+        let round = &game.fight().round;
+        ends += u32::from(round.is_time_over && !was_over);
+        was_over = round.is_time_over;
+        assert_eq!(round.wins, [0, 0]);
+    }
+    assert_eq!(ends, 2);
 }

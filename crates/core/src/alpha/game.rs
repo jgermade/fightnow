@@ -1,0 +1,306 @@
+//! The game that can be played: two characters fight until one of them has won two rounds, and then again.
+
+use super::{
+    AlphaSet, Version,
+    character::{Character, Style},
+    fight::{Buttons, Controls, Fight, Phase, Random, Stick, Turn},
+    scene,
+    stage::{Mode, STAGES, Stage},
+};
+use crate::{
+    DataError,
+    checksum::crc32,
+    fight::input,
+    game,
+    rom::Memory,
+    smooth::{Canvas, Plain, Smoother, Smoothing},
+    video::{SCREEN, WIDE_SCREEN},
+};
+
+use alloc::{vec, vec::Vec};
+
+/// The characters that can be chosen, by their numbers in the original. Those that are left out are others with another
+/// look, or only for the computer.
+pub const CHARACTERS: [u8; 28] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21, 22, 24, 25, 26, 27, 28, 29,
+    30, 31,
+];
+/// Pictures from the start of a round until they can fight.
+const OPENING: u16 = 100;
+/// Pictures from the end of a round to the start of the next one.
+const PAUSE: u16 = 90;
+/// Levels of the light of the screen, and pictures that each one lasts while it fades.
+const FULL_LIGHT: u16 = 15;
+const FADE_STEP: u16 = 2;
+/// What the meter grows in each step before the first round (`0x9B96`).
+const FILLS: u8 = 2;
+const FULL_METER: u8 = 0x90;
+
+/// Who fights, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Match {
+    /// Two of the [`CHARACTERS`], and how they fight.
+    pub players: [(u8, Style); 2],
+    /// One of the [`STAGES`].
+    pub stage: u8,
+}
+
+impl Default for Match {
+    fn default() -> Self {
+        Self { players: [(0, Style::A), (1, Style::A)], stage: 0 }
+    }
+}
+
+impl Match {
+    /// Whether the game has all of it.
+    pub fn is_possible(&self) -> bool {
+        self.players.iter().all(|(number, _)| CHARACTERS.contains(number)) && self.stage < STAGES
+    }
+
+    fn start(self, program: &Memory, random: Random) -> Result<Fight, DataError> {
+        let [first, second] =
+            self.players.map(|(index, style)| Character { index, style, is_bare: false });
+        let mut fight = Fight::new(program, [first, second])?;
+        fight.random = random;
+        fight.round.phase = Phase::Opening;
+        fight.players[1].has_kick_colors = first.index == second.index;
+        Ok(fight)
+    }
+}
+
+/// How fast the game goes. In some of the pictures there are two steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Pace {
+    steps: u8,
+    is_extra: bool,
+}
+
+impl Pace {
+    /// The steps with another one in the same picture, as a bit for each one of 32 (`0x8BE2`), with the usual speed.
+    const DOUBLE: u32 = 0x1084_1084;
+
+    /// Starts a step, and says which one of its picture it is.
+    fn step(&mut self, can_double: bool) -> Turn {
+        self.steps = self.steps.wrapping_add(1);
+        if core::mem::take(&mut self.is_extra) {
+            return Turn::Extra;
+        }
+        self.is_extra = can_double && Self::DOUBLE >> (self.steps & 0x1F) & 1 != 0;
+        if self.is_extra { Turn::Unseen } else { Turn::Only }
+    }
+}
+
+/// A match that goes on for ever.
+pub struct Game {
+    set: AlphaSet,
+    playing: Match,
+    fight: Fight,
+    stage: Stage,
+    pace: Pace,
+    /// Rounds before this one.
+    round: u8,
+    /// Pictures since it started, and since it ended.
+    pictures: u16,
+    ended: u16,
+}
+
+impl Game {
+    /// Starts with a match. The random numbers depend on the `luck`.
+    pub fn new(set: AlphaSet, playing: Match, luck: u16) -> Result<Self, DataError> {
+        let mut fight = playing.start(&set.program, Random(luck))?;
+        fight.players.iter_mut().for_each(|one| one.meter = 0);
+        let stage = new_stage(&set.program, playing, &mut fight, 0)?;
+        let pace = Pace::default();
+        Ok(Self { set, playing, fight, stage, pace, round: 0, pictures: 0, ended: 0 })
+    }
+
+    /// Starts another match.
+    pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
+        self.playing = playing;
+        self.start_match()
+    }
+
+    /// What was chosen.
+    pub fn playing(&self) -> Match {
+        self.playing
+    }
+
+    /// The round that is going on.
+    pub fn fight(&self) -> &Fight {
+        &self.fight
+    }
+
+    fn start_match(&mut self) -> Result<(), DataError> {
+        let program = &self.set.program;
+        self.fight = self.playing.start(program, self.fight.random)?;
+        self.fight.players.iter_mut().for_each(|one| one.meter = 0);
+        self.stage = new_stage(program, self.playing, &mut self.fight, 0)?;
+        (self.round, self.pictures, self.ended) = (0, 0, 0);
+        Ok(())
+    }
+
+    /// The next round of the same match (`0xA436`).
+    fn start_round(&mut self) -> Result<(), DataError> {
+        let program = &self.set.program;
+        let mut next = self.playing.start(program, self.fight.random)?;
+        for (player, before) in next.players.iter_mut().zip(&self.fight.players) {
+            player.meter = before.meter;
+        }
+        next.round.wins = self.fight.round.wins;
+        self.fight = next;
+        self.round = self.round.saturating_add(1);
+        self.stage = new_stage(program, self.playing, &mut self.fight, self.round)?;
+        (self.pictures, self.ended) = (0, 0);
+        Ok(())
+    }
+
+    /// Goes on for a picture. The inputs are those of [`crate::fight::input`], with the second player over the first one.
+    pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
+        if self.ended >= PAUSE {
+            if self.fight.round.is_last() {
+                self.start_match()?;
+            } else {
+                self.start_round()?;
+            }
+        }
+        self.pictures = self.pictures.saturating_add(1);
+        if self.pictures == OPENING {
+            self.fight.round.phase = Phase::Fight;
+        }
+        self.ended += u16::from(self.fight.round.phase == Phase::Over);
+        let controls = if self.fight.round.phase == Phase::Opening {
+            [Controls::default(); 2]
+        } else {
+            [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| controls(inputs as u16))
+        };
+        let view = &mut self.fight.view;
+        view.pictures = view.pictures.wrapping_add(1);
+        view.all_pictures = view.all_pictures.wrapping_add(1);
+        loop {
+            let turn = self.pace.step(self.fight.round.phase == Phase::Fight);
+            if self.fight.round.phase == Phase::Opening && self.round == 0 {
+                for player in &mut self.fight.players {
+                    player.meter = (player.meter + FILLS).min(FULL_METER);
+                }
+            }
+            self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
+            if turn != Turn::Unseen {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Which set it has.
+    pub fn version(&self) -> Version {
+        self.set.version
+    }
+
+    /// Checksum of the pictures of a fixed sequence of inputs, to compare the web build with the native one.
+    pub fn self_check(&mut self) -> Result<u32, DataError> {
+        let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+        let mut checksums = Vec::new();
+        let none = &mut Smoother::default();
+        for (pictures, [one, two]) in game::CHECKED {
+            let inputs = u32::from(one) | u32::from(two) << game::SECOND_PLAYER;
+            for _ in 0..pictures {
+                self.step(inputs)?;
+                self.draw_smooth(game::View::Original, Smoothing::Off, none, &mut picture)?;
+                checksums.extend(crc32(&picture).to_le_bytes());
+            }
+        }
+        Ok(crc32(&checksums))
+    }
+
+    fn light(&self) -> u16 {
+        let left = (PAUSE - self.ended.min(PAUSE)) / FADE_STEP;
+        (self.pictures / FADE_STEP).min(left).min(FULL_LIGHT)
+    }
+
+    /// Draws the picture as RGBA. It has to have the [size](crate::game::View::size) of the view.
+    pub fn draw_smooth(
+        &self,
+        view: game::View,
+        smoothing: Smoothing,
+        smoother: &mut Smoother,
+        picture: &mut [u8],
+    ) -> Result<(), DataError> {
+        if smoothing == Smoothing::Off {
+            return self.paint(view, &mut Plain(picture));
+        }
+        smoother.clear(view.size());
+        self.paint(view, smoother)?;
+        smoother.finish(smoothing, picture);
+        Ok(())
+    }
+
+    fn paint(&self, view: game::View, canvas: &mut impl Canvas) -> Result<(), DataError> {
+        let AlphaSet { program, graphics, .. } = &self.set;
+        let colors = scene::draw(program, graphics, &self.fight, &self.stage)?;
+        let light = self.light();
+        let faded = |channel: u8| (u16::from(channel) * light / FULL_LIGHT) as u8;
+        let width = view.size().0;
+        let margin = (width.min(WIDE_SCREEN.0) - SCREEN.0) / 2;
+        for (y, line) in colors.chunks_exact(SCREEN.0).enumerate() {
+            for x in 0..width {
+                let color = x.checked_sub(margin).and_then(|x| line.get(x));
+                canvas.put(y * width + x, color.copied().unwrap_or_default().map(faded));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn new_stage(
+    program: &Memory,
+    playing: Match,
+    fight: &mut Fight,
+    round: u8,
+) -> Result<Stage, DataError> {
+    let view = fight.view;
+    Stage::new(program, playing.stage, Mode::Versus, round == 0, &view, &mut fight.random)
+}
+
+/// What the inputs of a player are here.
+fn controls(inputs: u16) -> Controls {
+    let is_held = |bit| inputs & bit != 0;
+    Controls {
+        stick: Stick {
+            right: is_held(input::RIGHT),
+            left: is_held(input::LEFT),
+            down: is_held(input::DOWN),
+            up: is_held(input::UP),
+        },
+        buttons: Buttons((inputs >> 4) as u8 & 0x77),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn some_pictures_have_two_steps() {
+        let mut pace = Pace::default();
+        let turns: Vec<_> = (0..38).map(|_| pace.step(true)).collect();
+        let count = |turn| turns.iter().filter(|one| **one == turn).count();
+        // Six for each 32 steps, and each one with the next one.
+        assert_eq!((count(Turn::Unseen), count(Turn::Extra)), (7, 7));
+        assert!(turns.windows(2).all(|two| (two[0] == Turn::Unseen) == (two[1] == Turn::Extra)));
+        let mut slow = Pace::default();
+        assert!((0..64).all(|_| slow.step(false) == Turn::Only));
+    }
+
+    #[test]
+    fn the_inputs_are_those_of_the_other_game() {
+        let asked = controls(input::DOWN | input::RIGHT | input::LOW_PUNCH | input::HIGH_KICK);
+        assert_eq!(asked.stick, Stick { down: true, right: true, ..Stick::default() });
+        assert_eq!(asked.buttons, Buttons(0x41));
+    }
+
+    #[test]
+    fn only_some_of_the_numbers_are_characters() {
+        let playing = |one, stage| Match { players: [(one, Style::A); 2], stage };
+        assert!(Match::default().is_possible() && playing(31, 31).is_possible());
+        assert!(!playing(18, 0).is_possible() && !playing(0, 32).is_possible());
+    }
+}

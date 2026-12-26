@@ -4,6 +4,7 @@
 
 pub mod character;
 pub mod fight;
+pub mod game;
 pub mod picture;
 pub mod scene;
 pub mod sprite;
@@ -54,7 +55,12 @@ pub struct AlphaSet {
 impl AlphaSet {
     /// Reads a set from the bytes of a zip file.
     pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
-        Self::new(Contents::from_zip(data)?)
+        Self::from_zip_with(data, &[])
+    }
+
+    /// The same, with the keys that could be missing in the file.
+    pub fn from_zip_with(data: &[u8], keys: &[Vec<u8>]) -> Result<Self, RomError> {
+        Self::new(Contents::from_zip(data, keys)?)
     }
 
     /// Reads a set from loose files, given as name and contents.

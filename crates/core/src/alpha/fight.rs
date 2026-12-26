@@ -35,7 +35,10 @@ pub use special::Special;
 pub use view::View;
 pub use worn::{Loose, Worn};
 
-use super::character::Character;
+use super::{
+    character::Character,
+    stage::{Around, Ending, Stage},
+};
 use crate::{DataError, rom::Memory};
 use hold::Link;
 pub use shot::{Flight, Shot, Shots};
@@ -58,6 +61,18 @@ pub struct Stick {
     pub down: bool,
     /// Upwards.
     pub up: bool,
+}
+
+/// Which of the steps of a picture it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Turn {
+    /// The only one, which is what there is most times.
+    #[default]
+    Only,
+    /// The first one of two, which is not seen (`$118`).
+    Unseen,
+    /// The second one (`$134`).
+    Extra,
 }
 
 /// A fight between two players.
@@ -107,6 +122,26 @@ impl Fight {
 
     /// Goes on for a step (`0x276E2`). The game has more than one of them in some of the pictures.
     pub fn step(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
+        self.step_with(program, controls, None)
+    }
+
+    /// The same in a stage, which moves with the fight and takes some of its random numbers.
+    pub fn step_in(
+        &mut self,
+        program: &Memory,
+        controls: [Controls; 2],
+        stage: &mut Stage,
+        turn: Turn,
+    ) -> Result<(), DataError> {
+        self.step_with(program, controls, Some((stage, turn)))
+    }
+
+    fn step_with(
+        &mut self,
+        program: &Memory,
+        controls: [Controls; 2],
+        mut place: Option<(&mut Stage, Turn)>,
+    ) -> Result<(), DataError> {
         self.follow_round();
         self.flash();
         let is_still = self.round.is_still;
@@ -114,6 +149,10 @@ impl Fight {
             self.move_players(program, controls)?;
         }
         self.view.follow(&self.players);
+        if let Some((stage, turn)) = &mut place {
+            let around = self.around(*turn);
+            stage.move_layers(program, &around, &mut self.random)?;
+        }
         let is_frozen = self.is_frozen();
         let stops = is_frozen || is_still;
         self.shots.step(program, &mut self.players, &self.view, &mut self.random, stops)?;
@@ -136,6 +175,10 @@ impl Fight {
         self.shots.bounce(&self.players, stops);
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
+        if let Some((stage, turn)) = &mut place {
+            let around = self.around(*turn);
+            stage.move_things(program, &around, &mut self.random)?;
+        }
         if stops || self.round.is_safe() {
             return Ok(());
         }
@@ -149,6 +192,24 @@ impl Fight {
             }
         }
         Ok(())
+    }
+
+    /// What the stage has to know.
+    fn around(&self, turn: Turn) -> Around {
+        let round = &self.round;
+        Around {
+            view: self.view,
+            players: self.players.each_ref().map(Player::column),
+            is_frozen: self.is_frozen(),
+            is_extra: turn == Turn::Extra,
+            is_unseen: turn == Turn::Unseen,
+            is_hidden: false,
+            ending: match round.phase {
+                Phase::Opening | Phase::Fight => Ending::None,
+                _ if round.slow[0] != 0 => Ending::Slow,
+                _ => Ending::Over,
+            },
+        }
     }
 
     /// Somebody does a super combo, and nothing else moves.

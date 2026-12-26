@@ -143,7 +143,7 @@
   .value b { font-weight: inherit; white-space: nowrap; }
   #mods .option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     max-width: 100%; box-sizing: border-box; }
-  .arcade .fight { display: none; }
+  .arcade .fight, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only { display: none; }
   /* Only the chosen option, at the bottom, to see what it does to the picture. */
   .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
     background: #0b1445d8; z-index: -1; }
@@ -178,7 +178,7 @@
 
 <section id="welcome">
   <h1 class="name">fightnow</h1>
-  <p id="intro">Play <em>Street Fighter II</em> in your browser. Each game needs your own copy of its
+  <p id="intro">Play <em>Street Fighter II</em> and <em>Street Fighter Alpha 3</em> in your browser. Each game needs your own copy of its
     arcade ROM set, with the name that MAME gives it.</p>
   <div id="games"></div>
   <p id="message" role="alert"></p>
@@ -190,7 +190,7 @@
     menu. A gamepad works too.</p>
   <p class="small">The files are never sent anywhere. They are kept in this browser for the next time, and you
     can remove them from the menu.</p>
-  <input type="file" id="file" accept=".zip" multiple hidden>
+  <input type="file" id="file" accept=".zip,.key" multiple hidden>
   <input type="file" id="mod-file" accept=".zip" hidden>
 </section>
 
@@ -212,7 +212,7 @@
     <button class="row" data-page="licenses-page">Licenses</button>
   </div>
   <div class="page" id="game-page" data-title="Fight" hidden>
-    <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
+    <label class="row option street" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
     <label class="row option" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
     <!-- The values are the numbers of the original. -->
     <label class="row option fight" data-note=""><span>Player 1</span> <select id="player-1">
@@ -252,7 +252,7 @@
   <option value="14">Fei Long</option>
   <option value="15">Dee Jay</option>
 </select></label>
-    <label class="row option" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+    <label class="row option street" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
     <label class="row option fight" data-note=""><span>Stage</span> <select id="place">
   <option value="0">Ryu's</option>
   <option value="1">E. Honda's</option>
@@ -272,6 +272,11 @@
   <option value="19">Dee Jay's</option>
   <option value="64" hidden>Of each one</option>
 </select></label>
+    <label class="row option alpha-only" data-note=""><span>Player 1</span> <select id="alpha-1"><option value="0" selected>Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Their style</span> <select id="style-1"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Player 2</span> <select id="alpha-2"><option value="0">Ryu</option><option value="1" selected>Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Their style</span> <select id="style-2"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Stage</span> <select id="alpha-place"><option value="0" selected>Ryu's</option><option value="1">Ken's</option><option value="2">Akuma's</option><option value="3">Charlie's</option><option value="4">Chun-Li's</option><option value="5">Adon's</option><option value="6">Sodom's</option><option value="7">Guy's</option><option value="8">Birdie's</option><option value="9">Rose's</option><option value="10">M. Bison's</option><option value="11">Sagat's</option><option value="12">Dan's</option><option value="13">Sakura's</option><option value="14">Rolento's</option><option value="15">Dhalsim's</option><option value="16">Zangief's</option><option value="17">Gen's</option><option value="21">Balrog's</option><option value="22">Cammy's</option><option value="24">E. Honda's</option><option value="25">Blanka's</option><option value="26">R. Mika's</option><option value="27">Cody's</option><option value="28">Vega's</option><option value="29">Karin's</option><option value="30">Juni's</option><option value="31">Juli's</option></select></label>
   </div>
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
     <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Wide view</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
@@ -371,14 +376,26 @@ for (const choice of choices) {
     value => [...choice.options].some(option => option.value === value), choice.value);
 }
 const alone = () => players.value === "1";
-// The World Warrior (0), Champion Edition (1) or Super Street Fighter II (2). In the first one only the computer has the
+// The World Warrior (0), Champion Edition (1), Super Street Fighter II (2) or Street Fighter Alpha 3 (3). In the first one only the computer has the
 // bosses, and both players cannot be the same one. In any game only the computer is everyone, one after another.
-let variant = kept("variant", value => [0, 1, 2].includes(value), 0);
+let variant = kept("variant", value => [0, 1, 2, 3].includes(value), 0);
 const GAMES = [
   { name: "The World Warrior", set: "sf2" },
   { name: "Champion Edition", set: "sf2ce" },
   { name: "Super Street Fighter II", set: "ssf2" },
+  { name: "Street Fighter Alpha 3", set: "sfa3" },
 ];
+const isAlpha = () => variant === 3;
+const alphaChoices = ["alpha-1", "style-1", "alpha-2", "style-2", "alpha-place"].map(byId);
+for (const choice of alphaChoices) {
+  choice.value = kept(choice.id,
+    value => [...choice.options].some(option => option.value === value), choice.value);
+  choice.addEventListener("change", () => {
+    keep(choice.id, choice.value);
+    showControls();
+    showChanges();
+  });
+}
 const EVERYONE = "64", BOSSES = ["8", "9", "10", "11"], CHALLENGERS = ["12", "13", "14", "15"];
 const hasMirrors = () => variant > 0;
 const isUsual = value => ![EVERYONE, ...BOSSES, ...CHALLENGERS].includes(value);
@@ -400,6 +417,7 @@ function choosePlayers() {
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
   document.getElementById("level-label").hidden = !alone() && !isArcade();
   document.body.classList.toggle("arcade", isArcade());
+  document.body.classList.toggle("alpha", isAlpha());
 }
 // The stage of the opponent has their number. In The World Warrior a boss does not leave his.
 const place = choices[2];
@@ -434,6 +452,7 @@ for (const choice of choices) {
 }
 const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
+  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)));
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
@@ -442,8 +461,8 @@ const setMatch = () => {
 let mods = [], modsOn = kept("mods", Array.isArray, []);
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
-const chosenMatch = () => [game.value, players.value, ...(isArcade() ? choices.slice(3) : choices)
-  .map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
+const chosenMatch = () => [variant, game.value, players.value,
+  ...(isAlpha() ? alphaChoices : isArcade() ? choices.slice(3) : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
 const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
@@ -478,7 +497,8 @@ function showControls() {
     ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
   byId("controls").replaceChildren(...SETUPS[setup].flatMap(([player, kind, set]) => {
     const title = document.createElement("h3"), all = document.createElement("div");
-    title.textContent = (isArcade() ? `Player ${player + 1}` : fighters[player].selectedOptions[0].text) +
+    const who = isAlpha() ? alphaChoices[2 * player] : isArcade() ? undefined : fighters[player];
+    title.textContent = (who?.selectedOptions[0].text ?? `Player ${player + 1}`) +
       (kind === "pads" ? ", gamepad" : "");
     all.className = "keys";
     all.append(...COLUMNS.map((actions, i) => {
@@ -798,10 +818,10 @@ function showValues() {
 }
 const NOTES = {
   game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
-  players: () => alone() ? "Against the computer."
+  players: () => isAlpha() && alone() ? "The computer does not play this game yet." : alone() ? "Against the computer."
     : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
-  "add-mod": () => variant === 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
+  "add-mod": () => variant >= 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
 };
 function showNote() {
   const now = document.activeElement;
@@ -1151,6 +1171,7 @@ function useMods() {
 const guarded = what => {
   try { return what(); } catch (error) {
     core = new WebAssembly.Instance(program.module).exports;
+    for (const key of romKeys) { upload(Uint8Array.from(key)); core.add_key(); }
     setMatch();
     setView();
     return 0;
@@ -1265,7 +1286,10 @@ async function forgetRom(one) {
   loose.delete(one);
   try { await (await folder()).removeEntry(fileOf(one)); } catch {}
 }
+// The keys of the encrypted games, which can come apart from their files.
+const romKeys = kept("rom-keys", Array.isArray, []);
 async function findRoms() {
+  for (const key of romKeys) { upload(Uint8Array.from(key)); core.add_key(); }
   try {
     const all = await folder();
     for (const one of GAMES.keys()) {
@@ -1389,9 +1413,17 @@ async function openGame(one) {
 async function openFiles(files) {
   const asked = wanted, added = [], errors = [];
   wanted = undefined;
-  for (const file of files) {
+  // The keys go first, because the sets need them.
+  const isKey = file => file.name.toLowerCase().endsWith(".key");
+  for (const file of [...files.filter(isKey), ...files.filter(file => !isKey(file))]) {
     const data = new Uint8Array(await file.arrayBuffer());
     upload(data);
+    if (core.add_key()) {
+      romKeys.push([...data]);
+      keep("rom-keys", romKeys);
+      if (files.length === 1) fail("The key is kept. Add now the file of the game.");
+      continue;
+    }
     if (core.is_mod()) { addMod(data); continue; }
     if (!begin(data)) { errors.push(`${file.name}: ${message.textContent}`); continue; }
     added.push(variant);
