@@ -250,6 +250,9 @@ impl Player {
         other: &mut Self,
         input: Input,
     ) -> Result<bool, DataError> {
+        if self.ending.is_near() {
+            return Ok(false);
+        }
         let Some(answer) = self.answers_guard(input) else { return Ok(false) };
         self.pay_for_answer();
         /// For how many more steps than the other one stops.
@@ -336,6 +339,9 @@ impl Player {
         if is_super && (self.shadows.is_some() || !is_demon && !self.has_level()) {
             return false;
         }
+        if !self.can_still_start() || matches!(self.action, Action::End(_)) {
+            return false;
+        }
         if self.action == Action::Hurt(Hurt::Recover) {
             return true;
         }
@@ -360,9 +366,15 @@ impl Player {
         }
     }
 
+    /// Not when the round has been decided, but with style V active they can until the time is over (`0x2EDBC`).
+    fn can_still_start(&self) -> bool {
+        if self.doing.is_free { !self.ending.is_time_over } else { !self.ending.is_near() }
+    }
+
     /// The same, in the air (`0x2ED28`). Some usual blows go up a bit.
     fn can_start_in_air(&self) -> bool {
         !self.stun.is_dizzy
+            && self.can_still_start()
             && match self.action {
                 Action::Jump(jump) => jump != Jump::Attack,
                 Action::Attack { .. } => self.doing.is_free || self.stops_for[0] != 0,
@@ -431,7 +443,8 @@ impl Player {
             return None;
         }
         if one.when == When::Falling {
-            return (self.action == Action::Hurt(Hurt::End(self.harm.end, 2))
+            return (!self.ending.is_near()
+                && self.action == Action::Hurt(Hurt::End(self.harm.end, 2))
                 && !self.harm.cannot_roll
                 && self.is_in_air
                 && !self.stun.is_dizzy

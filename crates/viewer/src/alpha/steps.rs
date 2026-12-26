@@ -6,8 +6,8 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Frame, Style},
         fight::{
-            Action, Buttons, Controls, Edge, Fight, Hand, Knife, Player, Progress, Random, Special,
-            Stick, View, Waits, Worn,
+            Action, Buttons, Controls, Edge, Fight, Hand, Knife, Player, Progress, Random, Round,
+            Special, Stick, View, Waits, Winner, Worn,
         },
     },
     rom::Memory,
@@ -23,7 +23,7 @@ const PLACES: usize = 12;
 const RANDOM: usize = 0xAE;
 /// How many of them can be taken before a hit in a step.
 /// Why the comparison ends.
-const LOST: &str = "somebody loses";
+const LOST: &str = "the round is over";
 const PICTURES: usize = 0xB4;
 /// How many steps there have been.
 const ALL_PICTURES: usize = 0x80;
@@ -126,7 +126,8 @@ impl Seen<'_> {
             (0, 0xE | 0x10, _) if !self.special(player).is_some_and(|(is_done, _)| is_done) => {
                 Some("a special move")
             }
-            _ if (self.word(player + 0x50) as i16) < 0 => Some(LOST),
+            // The next round is being prepared.
+            _ if self.byte(0xD) == 0xE || self.byte(0xD) < 6 => Some(LOST),
             _ => None,
         }
     }
@@ -265,7 +266,7 @@ fn values(player: &Player) -> [i32; 22] {
         player.x,
         player.y,
         i32::from(player.action.state()) << 16
-            | i32::from(u16::from_be_bytes(player.action.numbers())),
+            | i32::from(u16::from_be_bytes(player.action.numbers(player.character.index))),
         player.animation.frame.address as i32,
         player.animation.steps.into(),
         i32::from(player.looks_right) | i32::from(player.is_upside_down) << 1,
@@ -304,6 +305,24 @@ fn starts(fight: &Fight, seen: Seen) -> Vec<String> {
     found
 }
 
+/// What is compared of the round.
+fn round(round: &Round, seen: Seen) -> [(&'static str, u8, u8); 6] {
+    let winner = match round.winner {
+        None => 0,
+        Some(Winner::Player(side)) => side + 1,
+        Some(Winner::Nobody) => 3,
+    };
+    let done = u8::from(round.are_done[0]) | u8::from(round.are_done[1]) << 1;
+    [
+        ("clock", round.time, seen.byte(0x109)),
+        ("ticks", round.ticks, seen.byte(0x10A)),
+        ("winner", winner, seen.byte(0x10C)),
+        ("end", round.is_safe().into(), u8::from(seen.byte(0x107) == 0xFF)),
+        ("poses", done, seen.byte(0x10B)),
+        ("slow steps", round.slow[0], seen.byte(0x11C)),
+    ]
+}
+
 fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     let mut found = Vec::new();
     for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
@@ -339,6 +358,11 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
                 index + 1,
                 player.hand
             ));
+        }
+    }
+    for (name, ours, theirs) in round(&fight.next_round(), seen) {
+        if ours != theirs {
+            found.push(format!("round's {name}: {ours:x}, and {theirs:x} in MAME"));
         }
     }
     let ours: Vec<_> = fight
@@ -464,6 +488,10 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     if before.is_some() {
         fight.worn = worn;
     }
+    // The game has already done this part of the next step.
+    let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
+    [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
+    fight.round.ticks += u8::from(!waits);
     let (places, rests) = seen.free_shots();
     fight.shots.resume(places, rests);
     fight.view =
@@ -540,7 +568,15 @@ pub fn follow(
                 }
             }
         };
-        now.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+        // The dumps do not have the steps in which the players do not move.
+        let go_on = |fight: &mut Fight| -> Result<(), DataError> {
+            fight.step(program, PLAYERS.map(|at| before.controls(at)))?;
+            while fight.next_round().is_still {
+                fight.step(program, Default::default())?;
+            }
+            Ok(())
+        };
+        go_on(now).map_err(error)?;
         lend(now);
         steps += 1;
         if what(after).is_none() && !differences(now, after).is_empty() {
@@ -548,7 +584,7 @@ pub fn follow(
             let left = numbers(now.random.0, after.word(RANDOM)).unwrap_or(0);
             for others_take in 1..=left {
                 let mut again = Fight { others_take, ..start.clone() };
-                again.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+                go_on(&mut again).map_err(error)?;
                 lend(&mut again);
                 if differences(&again, after).is_empty() {
                     *now = again;

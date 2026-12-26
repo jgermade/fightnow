@@ -79,6 +79,8 @@ pub struct Strike {
     /// How many times who falls can bounce.
     bounces: u8,
     combo: u8,
+    /// What is seen instead of the stage for a while if it is the last one, and to which side.
+    finish: u8,
 }
 
 impl Strike {
@@ -108,7 +110,23 @@ impl Strike {
             guard_damage: bytes[0x1A],
             bounces: bytes[0x1C],
             combo: bytes[0x1D],
+            finish: bytes[0x17],
         })
+    }
+
+    /// What is seen for a while when somebody loses with it (`0x23F74`).
+    pub(super) fn covers(&self, is_free: bool, looks_right: bool) -> Option<u8> {
+        const FREE: u8 = 10;
+        /// With this bit, it depends on where they look.
+        const TURNS: u8 = 0x80;
+        match self.finish {
+            _ if is_free => Some(FREE - 1),
+            0 => None,
+            kind if kind & TURNS != 0 => {
+                Some(((kind & !TURNS) ^ u8::from(!looks_right)).wrapping_sub(1))
+            }
+            kind => Some(kind - 1),
+        }
     }
 
     /// With it nobody loses.
@@ -568,7 +586,7 @@ impl Player {
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
     pub(super) fn gain(&mut self, points: u8) {
         const LARGEST: u8 = 0x90;
-        if points == 0 {
+        if points == 0 || self.ending.is_decided {
             return;
         }
         let half = if self.character.style == Style::A { points } else { points + points / 2 } / 2;
@@ -634,6 +652,8 @@ impl Contact {
         view: i16,
     ) -> Result<bool, DataError> {
         const LINK_WAIT: u8 = 0x5A;
+        /// The last blow with style V active takes this from the meter (`0x23FA2`).
+        const PRICE: u8 = 0x48;
         /// How many random numbers it takes.
         const SPARK: u8 = 2;
         const GUARDED_WAITS: [u8; 2] = [0x78, 0x1E];
@@ -709,10 +729,17 @@ impl Contact {
         }
 
         let damage = strike.damage(program, by, to, self.source, random, is_guarded)?;
-        to.lose(strike, damage);
-        if to.is_beaten() {
+        let was_beaten = to.is_beaten();
+        if !by.ending.is_near() {
+            to.lose(strike, damage);
+        }
+        if to.is_beaten() && !was_beaten {
             breaks = false;
             strike.finish(to, is_guarded);
+            by.finish = strike.covers(self.source.is_free, self.source.looks_right);
+            if self.source.is_free {
+                by.meter = by.meter.saturating_sub(PRICE);
+            }
         }
         const LONGER: u8 = 0x10;
         const LONGEST: u8 = 0x1E;
@@ -746,7 +773,7 @@ impl Contact {
         let strike = self.strike;
         to.combo = (to.combo + 1).min(LARGEST_COMBO);
         to.harm.cannot_recover = true;
-        if !to.harm.is_caught {
+        if !to.harm.is_caught && !to.is_beaten() {
             to.stun.take(strike, to.harm.is_counter);
         }
         if to.harm.wall == 2 {

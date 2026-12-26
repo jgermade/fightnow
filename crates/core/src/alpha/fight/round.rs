@@ -1,0 +1,208 @@
+//! A round: its clock, who wins it, and what happens until it is over (`0x9BBE` and `0xA04E`).
+
+use super::Player;
+
+/// Who has won a round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Winner {
+    /// One of the players, 0 or 1.
+    Player(u8),
+    /// Both have lost, or have the same when the time is over.
+    Nobody,
+}
+
+/// How far a round is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// They fight.
+    Fight,
+    /// It has a winner, but something still hides the stage.
+    Decided,
+    /// They can still hit each other, for as many steps more.
+    Falls(u8),
+    /// Nobody can hit any more. It lasts until both of them have done what they do at the end.
+    Poses,
+    /// There is nothing else to see.
+    Over,
+}
+
+/// The clock of a round, and its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Round {
+    /// How far it is (`$C` and `$10`).
+    pub phase: Phase,
+    /// What the clock says (`$109`).
+    pub time: u8,
+    /// Steps left of this second (`$10A`).
+    pub ticks: u8,
+    /// Steps in each second.
+    pub second: u8,
+    /// Who has won it (`$10C`).
+    pub winner: Option<Winner>,
+    /// It ended because of the clock (`$10D`).
+    pub is_time_over: bool,
+    /// It is the one that decides the fight (`$105`).
+    pub is_last: bool,
+    /// What is seen instead of the stage after some of the last blows.
+    pub finish: Option<Finish>,
+    /// After the last blow the players only move in some of the steps: how many times they still move, how many steps are
+    /// left for the next one, and how many there are between them (`$11C`).
+    pub slow: [u8; 3],
+    /// They do not move in this step (`$15C`).
+    pub is_still: bool,
+    /// Who has done what they do at the end (`$10B`).
+    pub are_done: [bool; 2],
+}
+
+/// What the players have to know of the round.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Ending {
+    /// It has a winner, or nobody can win it any more (`$10E`).
+    pub(super) is_decided: bool,
+    pub(super) is_time_over: bool,
+    pub(super) is_draw: bool,
+    pub(super) has_won: bool,
+    pub(super) is_last: bool,
+    /// They still move slowly, or something hides the stage.
+    pub(super) is_slow: bool,
+    pub(super) is_covered: bool,
+}
+
+impl Ending {
+    /// They cannot do most things any more.
+    pub(super) fn is_near(&self) -> bool {
+        self.is_decided || self.is_time_over
+    }
+}
+
+impl Default for Round {
+    fn default() -> Self {
+        const TIME: u8 = 99;
+        /// With the usual speed (`0xA8E2`).
+        const SECOND: u8 = 0x3B;
+        Self {
+            phase: Phase::Fight,
+            time: TIME,
+            ticks: SECOND,
+            second: SECOND,
+            winner: None,
+            is_time_over: false,
+            is_last: false,
+            finish: None,
+            slow: [0; 3],
+            is_still: false,
+            are_done: [false; 2],
+        }
+    }
+}
+
+/// A picture that covers the stage after the last blow (`$12B` and `$124`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finish {
+    /// Which one.
+    pub kind: u8,
+    /// For how many more steps.
+    pub left: u8,
+}
+
+impl Finish {
+    /// One that has just started.
+    pub(super) fn new(kind: u8) -> Self {
+        const STEPS: u8 = 0x90;
+        Self { kind, left: STEPS }
+    }
+
+    fn step(self) -> Option<Self> {
+        (self.left > 1).then_some(Self { left: self.left.saturating_sub(1), ..self })
+    }
+}
+
+impl Round {
+    /// Nobody can hit any more (`$107`).
+    pub fn is_safe(&self) -> bool {
+        matches!(self.phase, Phase::Poses | Phase::Over)
+    }
+
+    /// Goes on for a step. The clock waits while the stage is hidden or somebody does a super combo.
+    pub(super) fn step(&mut self, players: &mut [Player; 2], is_covered: bool, waits: bool) {
+        const FALLS: u8 = 0x97;
+        const SLOW: [u8; 3] = [0x3C, 3, 3];
+        self.phase = match self.phase {
+            Phase::Fight => {
+                self.winner = match players.each_ref().map(Player::is_beaten) {
+                    [false, false] => None,
+                    [false, true] => Some(Winner::Player(0)),
+                    [true, false] => Some(Winner::Player(1)),
+                    [true, true] => Some(Winner::Nobody),
+                };
+                if self.winner.is_none() && !waits {
+                    self.run_clock(players);
+                }
+                if self.winner.is_none() {
+                    Phase::Fight
+                } else {
+                    if !self.is_time_over {
+                        self.slow = SLOW;
+                    }
+                    for player in players.iter_mut() {
+                        player.stop_freezing();
+                    }
+                    Phase::Decided
+                }
+            }
+            Phase::Decided if self.finish.is_some() => {
+                self.finish = self.finish.and_then(|finish| finish.step());
+                Phase::Decided
+            }
+            Phase::Decided if is_covered => Phase::Decided,
+            Phase::Decided => Phase::Falls(FALLS),
+            Phase::Falls(0) => Phase::Poses,
+            Phase::Falls(left) => Phase::Falls(left - 1),
+            Phase::Poses if self.are_done == [true; 2] => Phase::Over,
+            Phase::Poses => Phase::Poses,
+            Phase::Over => Phase::Over,
+        };
+        let [times, left, every] = &mut self.slow;
+        self.is_still = *times != 0;
+        if *times != 0 {
+            *left -= 1;
+            if *left == 0 {
+                *times -= 1;
+                *left = *every;
+                self.is_still = false;
+            }
+        }
+    }
+
+    fn run_clock(&mut self, players: &[Player; 2]) {
+        self.ticks = self.ticks.wrapping_sub(1);
+        if self.ticks != 0 {
+            return;
+        }
+        self.ticks = self.second;
+        if self.time != 0 {
+            self.time -= 1;
+            return;
+        }
+        self.is_time_over = true;
+        let [first, second] = players.each_ref().map(|one| one.health);
+        self.winner = Some(match first.cmp(&second) {
+            core::cmp::Ordering::Equal => Winner::Nobody,
+            core::cmp::Ordering::Greater => Winner::Player(0),
+            core::cmp::Ordering::Less => Winner::Player(1),
+        });
+    }
+
+    /// What one of the players has to know.
+    pub(super) fn ending(&self, side: u8, is_covered: bool) -> Ending {
+        Ending {
+            is_decided: self.phase != Phase::Fight,
+            is_time_over: self.is_time_over,
+            is_draw: self.winner == Some(Winner::Nobody),
+            has_won: self.winner == Some(Winner::Player(side)),
+            is_last: self.is_last,
+            is_slow: self.slow[0] != 0,
+            is_covered,
+        }
+    }
+}

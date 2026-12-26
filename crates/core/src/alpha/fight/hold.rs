@@ -99,7 +99,11 @@ impl Player {
         const KICK: u32 = 0xED4B_E9EF;
         const LOW: [u32; 2] = [0x0501_0000, 0x0001_0000];
         const AIR: [u32; 2] = [0xF761_9FFB, 0xFE4A_602C];
-        if self.is_beaten() || asked.threat.other.is_beaten() || asked.forward == asked.back {
+        if self.ending.is_near()
+            || self.is_beaten()
+            || asked.threat.other.is_beaten()
+            || asked.forward == asked.back
+        {
             return None;
         }
         let is_kick = match asked.buttons.0 & 0x77 {
@@ -330,7 +334,7 @@ impl Player {
     ) -> Result<(), DataError> {
         let other = &mut *scene.other;
         let strike = self.character.strike_at(scene.program, index)?;
-        if other.is_beaten() || self.is_beaten() {
+        if self.ending.is_near() || other.is_beaten() || self.is_beaten() {
             return Ok(());
         }
         let damage = strike.damage_before_defense(
@@ -341,6 +345,7 @@ impl Player {
         )?;
         other.lose(strike, damage.into());
         if other.is_beaten() {
+            self.finish = strike.covers(self.doing.is_free, self.looks_right);
             other.harm.has_fallen = true;
         }
         Ok(())
@@ -354,7 +359,7 @@ impl Player {
         other.action = Action::Hurt(Hurt::Start);
         strike.throw(self, other, scene.asked.view.x);
         other.harm.was_held = true;
-        if !other.is_beaten() && !self.is_beaten() {
+        if !self.ending.is_near() && !other.is_beaten() && !self.is_beaten() {
             let mut damage = strike.damage_before_defense(
                 program,
                 [self, other],
@@ -367,6 +372,7 @@ impl Player {
             let damage = strike.after_defense(program, self, other, scene.random, damage)?;
             other.lose(strike, damage);
             if other.is_beaten() {
+                self.finish = strike.covers(self.doing.is_free, self.looks_right);
                 strike.finish(other, false);
             }
         }

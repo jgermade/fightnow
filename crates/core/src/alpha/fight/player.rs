@@ -3,12 +3,14 @@
 use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
+    end::End,
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
     hurt::{Harm, Hurt, Roll},
     knife::{CODY, Hand},
     motion::Progress,
     own::{self, InAir, Own},
+    round::Ending,
     script::{Place, Scene},
     shot::{Feared, Shots},
     special::{SLOTS, Special},
@@ -92,6 +94,8 @@ pub enum Action {
         /// It has started. If not, it does in the next step.
         is_ready: bool,
     },
+    /// Glad because they have won the round, or ashamed.
+    End(End),
 }
 
 /// The parts of a jump.
@@ -123,16 +127,25 @@ impl Action {
     pub fn state(self) -> u8 {
         match self {
             Self::Hurt(Hurt::Roll(_)) => 0x10,
+            Self::Hurt(Hurt::Dead) => 0xC,
             Self::Hurt(_) => 2,
             Self::Throw { .. } => 4,
             Self::Held { .. } => 6,
+            Self::End(End { has_won, .. }) => {
+                if has_won {
+                    8
+                } else {
+                    0xA
+                }
+            }
             _ => 0,
         }
     }
 
-    /// The numbers that the original has for it.
-    pub fn numbers(self) -> [u8; 2] {
+    /// The numbers that the original has for it, which depend on the character at the end of a round.
+    pub fn numbers(self, character: u8) -> [u8; 2] {
         match self {
+            Self::End(end) => end.numbers(character),
             Self::Start => [0, 0],
             Self::Stand => [0, 2],
             Self::Crouch => [0, 4],
@@ -153,7 +166,7 @@ impl Action {
             Self::Hurt(Hurt::StopGuarding) => [0, 4],
             Self::Hurt(Hurt::End(_, part)) => [2, part],
             Self::Hurt(Hurt::Recover) => [4, 0],
-            Self::Hurt(Hurt::Dead) => [0xC, 0],
+            Self::Hurt(Hurt::Dead) => [0, 0],
             Self::Hurt(Hurt::Roll(part)) => [part as u8, 0],
             Self::Turn { is_low: false } => [8, 0],
             Self::Turn { is_low: true } => [8, 2],
@@ -529,6 +542,12 @@ pub struct Player {
     pub(super) curse: Option<Curse>,
     /// The first player or the second one.
     pub(super) side: u8,
+    /// How the round is.
+    pub(super) ending: Ending,
+    /// What is seen for a while after their last blow (`$12B`).
+    pub(super) finish: Option<u8>,
+    /// They have done what they do at the end of the round.
+    pub(super) is_done: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
     pub(super) has_come_near: bool,
     /// The other one does not push them (`$DE`).
@@ -623,6 +642,9 @@ impl Default for Player {
             shadow_wait: 0,
             faces_shadows: false,
             side: 0,
+            ending: Ending::default(),
+            is_done: false,
+            finish: None,
             has_come_near: false,
             goes_through: false,
             is_upside_down: false,
@@ -779,12 +801,13 @@ impl Player {
         let [now, before, ..] = self.inputs;
         self.pressed = now & !before;
         let is = |bit: u16| now & bit != 0;
-        let [back, forward, down, up] = [is(1), is(2), is(4), is(8)];
+        let [back, forward, down, is_up] = [is(1), is(2), is(4), is(8)];
+        let up = is_up && !self.ending.is_near();
         let buttons = Buttons((self.pressed >> 8) as u8);
         let is_away = if self.wants_right { stick.left } else { stick.right };
         let ask = |other| {
             let threat = Threat { is_away, feared, other };
-            Asked { stick, forward, back, down, up, buttons, view: *view, threat }
+            Asked { stick, forward, back, down, up, is_up, buttons, view: *view, threat }
         };
         self.edge_before = self.edge;
         self.was_in_air = self.is_in_air;
@@ -831,6 +854,21 @@ impl Player {
             self.stay_inside(view);
             return Ok(());
         }
+        if self.can_end_round() {
+            let is_low = match self.action {
+                Action::Start => false,
+                Action::Crouch => true,
+                _ => self.is_low,
+            };
+            if self.end_round(program, other)? {
+                self.is_low = is_low;
+                self.stay_inside(view);
+                return Ok(());
+            }
+        }
+        if let Action::End(end) = self.action {
+            return self.go_on_ending(program, end, other, random, view);
+        }
         let asked = ask(other);
         match self.action {
             Action::Start => {
@@ -867,10 +905,31 @@ impl Player {
             }
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
-            Action::Special { .. } | Action::Throw { .. } | Action::Held { .. } => {}
+            Action::Special { .. }
+            | Action::Throw { .. }
+            | Action::Held { .. }
+            | Action::End(_) => {}
         }
         self.stay_inside(view);
         Ok(())
+    }
+
+    /// Whether what they do at the end of the round can stop what they are doing now.
+    fn can_end_round(&self) -> bool {
+        matches!(
+            self.action,
+            Action::Start
+                | Action::Stand
+                | Action::Crouch
+                | Action::StartGoDown
+                | Action::GoDown
+                | Action::StartGoUp
+                | Action::GoUp
+                | Action::Walk
+                | Action::Turn { .. }
+                | Action::Guard { .. }
+                | Action::Jump(Jump::Land)
+        )
     }
 
     /// Loses health since *Gen* touched them (`0x27E54`).
@@ -878,7 +937,7 @@ impl Player {
         const FALLS: u8 = 0xD;
         const FREED: u8 = 0xF;
         let Some(curse) = self.curse else { return };
-        if self.is_beaten() || other.is_beaten() {
+        if self.is_beaten() || other.is_beaten() || self.ending.is_near() {
             return;
         }
         let (hurts, left) = curse.step();
@@ -1044,6 +1103,9 @@ impl Player {
     }
 
     fn stand(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        if self.ending.is_decided {
+            return self.animation.step(program);
+        }
         if self.has_to_turn() {
             self.start_turn(program, false)
         } else if let Some(blow) = asked.blow() {
@@ -1803,6 +1865,8 @@ pub(super) struct Asked<'a> {
     pub back: bool,
     pub down: bool,
     pub up: bool,
+    /// The same, also when nobody can jump any more.
+    pub is_up: bool,
     pub buttons: Buttons,
     pub view: View,
     pub threat: Threat<'a>,
@@ -1815,7 +1879,7 @@ impl Asked<'_> {
 
     /// Only to a side, and to nowhere else.
     pub fn is_to_a_side(self) -> bool {
-        self.forward != self.back && !self.down && !self.up
+        self.forward != self.back && !self.down && !self.is_up
     }
 
     fn way(self) -> Way {

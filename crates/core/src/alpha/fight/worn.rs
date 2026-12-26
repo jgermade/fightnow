@@ -190,8 +190,8 @@ impl Loose {
             }
             State::Lies => {
                 let away = player.column().wrapping_sub((self.x >> 16) as i16);
-                let is_still =
-                    player.action.state() == 0 && matches!(player.action.numbers()[0], 0 | 4);
+                let is_still = player.action.state() == 0
+                    && matches!(player.action.numbers(player.character.index)[0], 0 | 4);
                 (-NEAR..=NEAR).contains(&away) && is_still && !player.is_low && !player.is_in_air
             }
         }

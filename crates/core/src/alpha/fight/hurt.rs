@@ -269,7 +269,7 @@ impl Player {
         }
     }
 
-    fn show_own(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
+    pub(super) fn show_own(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
         self.show_from(program, List::Own, index)
     }
 
@@ -309,7 +309,10 @@ impl Player {
             }
             Hurt::End(..) => self.finish_hurt(program, asked, random),
             Hurt::Recover => self.recover(program, asked),
-            Hurt::Dead => self.animation.step(program),
+            Hurt::Dead => {
+                self.is_done = true;
+                self.animation.step(program)
+            }
             Hurt::Roll(part) => self.roll(program, asked, part),
         }
     }
@@ -1052,7 +1055,7 @@ impl Player {
     fn recovers_in_air(&mut self, asked: Asked<'_>) -> bool {
         /// How high they have to be, and with the stick at a side.
         const HIGH: [i16; 2] = [0x30, 0x10];
-        if self.is_beaten() {
+        if self.is_beaten() || self.ending.is_near() {
             return false;
         }
         if !self.harm.asks_recovery {
@@ -1125,7 +1128,8 @@ impl Player {
         let falls = matches!(self.action, Action::Hurt(Hurt::End(_, 2)))
             && self.is_in_air
             && !self.stun.is_dizzy
-            && !self.is_beaten();
+            && !self.is_beaten()
+            && !self.ending.is_near();
         if self.character.style != Style::X
             && !self.harm.cannot_roll
             && (0..HIGH).contains(&height)

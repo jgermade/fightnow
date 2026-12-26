@@ -1,0 +1,739 @@
+//! What the players do when a round is over: a pose that depends on the button that they hold, or on their luck
+//! (`0xDCE12`), or the shame of losing without falling (`0xDCE92`).
+
+use super::{
+    FLOOR, Random, View,
+    player::{Action, Player, animations},
+};
+use crate::{
+    DataError,
+    alpha::character::{Motion, Style, word},
+    rom::Memory,
+};
+
+/// How they choose the pose, and for how long they do it.
+struct Poses {
+    /// The animations among which the luck chooses.
+    luck: [u8; 16],
+    /// Those of each button: weak, medium and strong punch, and the same for the kicks.
+    buttons: [u8; 6],
+    how: How,
+}
+
+/// The order in which they do it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// They wait until nothing is slow, and then they choose the pose.
+    Usual,
+    /// The same, in a single step.
+    Sooner,
+    /// They choose before anything else, which takes a step for the luck, and they are done at once.
+    Before,
+    /// The same, but it lasts as in the others.
+    BeforeForLong,
+    /// They choose first, and start the pose in the next step.
+    Later,
+}
+
+const fn poses(how: How, luck: [u8; 16], buttons: [u8; 6]) -> Poses {
+    Poses { luck, buttons, how }
+}
+
+const ADON: u8 = 5;
+const GUY: u8 = 7;
+const BISON: u8 = 10;
+const KARIN: u8 = 29;
+const BALROG: u8 = 21;
+const SAKURA: u8 = 13;
+const SODOM: u8 = 6;
+const ROSE: u8 = 9;
+const CHUN_LI: u8 = 4;
+const SAGAT: u8 = 11;
+const DAN: u8 = 12;
+const ROLENTO: u8 = 14;
+const DHALSIM: u8 = 15;
+const ZANGIEF: u8 = 16;
+const GEN: [u8; 2] = [17, 19];
+const CAMMY: u8 = 22;
+const BLANKA: u8 = 25;
+const MIKA: u8 = 26;
+const CODY: u8 = 27;
+const VEGA: u8 = 28;
+/// What they have at the start of a round.
+const WHOLE: i16 = 0x90;
+
+/// Those of each character, where some of them also look at something else.
+fn poses_of(character: u8) -> Poses {
+    use How::{Before, BeforeForLong, Sooner, Usual};
+    let by = |how, luck: &[u8], buttons| {
+        // The first number of each one is 0x23.
+        poses(how, core::array::from_fn(|at| 0x23 + luck[at % luck.len()]), buttons)
+    };
+    const TWO: [u8; 6] = [0x23, 0x24, 0x23, 0x24, 0x23, 0x24];
+    const THREE: [u8; 6] = [0x23, 0x24, 0x25, 0x23, 0x24, 0x25];
+    match character {
+        1 => by(Usual, &[0, 1, 2], THREE),
+        2 => by(Usual, &[0, 3, 1, 2, 0], [0x23, 0x25, 0x24, 0x26, 0x23, 0x24]),
+        3 => by(Usual, &[0, 4, 3, 2, 1], [0x24, 0x25, 0x26, 0x27, 0x23, 0x24]),
+        CHUN_LI => by(Usual, &[1, 2, 3], [0x24, 0x25, 0x26, 0x24, 0x25, 0x26]),
+        5 => by(Before, &[0, 1, 2, 3, 4, 0xF], [0x23, 0x24, 0x25, 0x26, 0x27, 0x32]),
+        SODOM => by(
+            Usual,
+            &[0, 1, 2, 3, 4, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2],
+            [0x23, 0x24, 0x25, 0x26, 0x27, 0x23],
+        ),
+        7 => by(Before, &[0, 1], [0x23, 0x24, 0x25, 0x26, 0x27, 0x25]),
+        8 => by(
+            Usual,
+            &[0, 0, 0, 3, 3, 3, 0xF, 0xF, 1, 1, 1, 1, 2, 2, 2, 2],
+            [0x32, 0x24, 0x25, 0x26, 0x27, 0x31],
+        ),
+        ROSE => by(Sooner, &[0], [0x23, 0x24, 0x25, 0x26, 0x27, 0x33]),
+        10 => by(Sooner, &[0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 0, 0, 1, 2], THREE),
+        SAGAT => by(Usual, &[0, 1, 2, 1], THREE),
+        DAN => by(Usual, &[0], [0x23, 0x24, 0x25, 0x26, 0x27, 0x23]),
+        SAKURA => by(
+            BeforeForLong,
+            &[0, 1, 2, 3, 4, 0x11, 0, 1, 2, 3, 4, 0x11, 0, 2, 4, 0x11],
+            [0x23, 0x24, 0x25, 0x26, 0x27, 0x34],
+        ),
+        ROLENTO => by(
+            Sooner,
+            &[0, 4, 3, 2, 1, 0xD, 0, 4, 3, 2, 1, 0xD, 0, 1, 1, 1],
+            [0x23, 0x24, 0x25, 0x26, 0x27, 0x30],
+        ),
+        DHALSIM => by(
+            Usual,
+            &[0, 4, 3, 2, 1, 0, 4, 3, 2, 1, 0, 4, 4, 2, 1, 0],
+            [0x23, 0x24, 0x25, 0x26, 0x27, 0x27],
+        ),
+        ZANGIEF => by(
+            Usual,
+            &[0, 0, 0, 4, 1, 1, 1, 4, 2, 2, 2, 4, 3, 3, 3, 4],
+            [0x23, 0x24, 0x25, 0x26, 0x27, 0x27],
+        ),
+        17 | 19 => by(Usual, &[0, 1], TWO),
+        21 => by(Before, &[1], [0x24, 0x24, 0x24, 0x24, 0x24, 0x23]),
+        CAMMY => by(Before, &[0, 2, 3], [0x23, 0x24, 0x25, 0x26, 0x27, 0x23]),
+        24 => by(Usual, &[0, 4, 3, 2, 1], [0x23, 0x24, 0x25, 0x26, 0x27, 0x23]),
+        BLANKA => by(
+            Before,
+            &[1, 0, 4, 1, 2, 3, 0, 2, 4, 1, 0, 4, 0, 2, 3, 0],
+            [0x24, 0x25, 0x27, 0x23, 0x23, 0x26],
+        ),
+        MIKA => by(BeforeForLong, &[1, 2, 3, 4], [0x24, 0x25, 0x26, 0x27, 0x25, 0x25]),
+        CODY => by(
+            BeforeForLong,
+            &[0, 3, 3, 3, 3, 3, 0, 3, 3, 0, 3, 0, 0, 3, 0, 0],
+            [0x26, 0x26, 0x26, 0x26, 0x23, 0x23],
+        ),
+        VEGA => by(Usual, &[0, 4, 3, 2, 2], [0x23, 0x25, 0x25, 0x26, 0x27, 0x23]),
+        29 => by(
+            Usual,
+            &[0, 0, 0, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+            [0x23, 0x24, 0x25, 0x25, 0x25, 0x25],
+        ),
+        30 | 31 => by(How::Later, &[0, 1, 2, 3], [0x23, 0x24, 0x25, 0x26, 0x23, 0x24]),
+        _ => by(Usual, &[0, 1, 0, 2, 1], THREE),
+    }
+}
+
+/// What they do at the end (`$5`, `$6` and `$C4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct End {
+    /// They have won. If not, the time is over, or nobody has.
+    pub has_won: bool,
+    /// How much of it they have done.
+    pub part: u8,
+    /// The pose that they have chosen, if they have, from 1 to 6 with a button.
+    pub(super) button: u8,
+    /// The animation of the pose, once they do it, and how far it is (`$7`).
+    pub(super) pose: u8,
+    pub(super) step: u8,
+    /// Steps left for the next round to be able to start.
+    pub(super) left: u8,
+}
+
+impl End {
+    /// The numbers that the original has for it.
+    pub(super) fn numbers(self, character: u8) -> [u8; 2] {
+        match poses_of(character).how {
+            How::Before | How::BeforeForLong if self.has_won => [
+                if character == BLANKA && self.part + self.step != 0 { 0xFF } else { 0 },
+                self.part,
+            ],
+            _ => [self.part, self.step],
+        }
+    }
+}
+
+impl Player {
+    /// Starts what they do at the end, if there is nothing else to do: the time is over, or the other one is on the floor
+    /// (`0x2ACA0` and `0x2B002`).
+    pub(super) fn end_round(&mut self, program: &Memory, other: &Self) -> Result<bool, DataError> {
+        const PRICE: u8 = 0x48;
+        let has_won = if self.ending.is_time_over {
+            if self.shadows.is_some() {
+                self.meter = self.meter.saturating_sub(PRICE);
+            }
+            self.ending.has_won && !self.ending.is_draw
+        } else if other.is_dead() {
+            true
+        } else {
+            return Ok(false);
+        };
+        self.shadows = None;
+        let button = if self.ending.is_time_over { 0 } else { self.held_button() };
+        self.looks_right = self.wants_right;
+        self.start(
+            program,
+            Action::End(End { has_won, part: 0, button, pose: 0, step: 0, left: 0 }),
+            animations::STAND,
+        )?;
+        Ok(true)
+    }
+
+    /// Which button they hold: the punches first, and the weak ones before.
+    fn held_button(&self) -> u8 {
+        let buttons = (self.inputs[0] >> 8) as u8;
+        [0, 1, 2, 4, 5, 6]
+            .iter()
+            .position(|bit| buttons >> bit & 1 != 0)
+            .map_or(0, |at| at as u8 + 1)
+    }
+
+    /// Goes on with it for a step.
+    pub(super) fn go_on_ending(
+        &mut self,
+        program: &Memory,
+        end: End,
+        other: &mut Self,
+        random: &mut Random,
+        view: &View,
+    ) -> Result<(), DataError> {
+        let mut end = end;
+        let how = if end.has_won { poses_of(self.character.index).how } else { How::Usual };
+        let chooses_first = matches!(how, How::Before | How::BeforeForLong);
+        // *Cody* only does something special after the last round.
+        let is_plain = self.character.index == CODY && !self.ending.is_last;
+        if chooses_first && end.part == 0 && end.button == 0 && !is_plain {
+            end.button = 1 + 6 + (random.roll() & 0xF);
+            end.step = 1;
+            self.action = Action::End(end);
+            return Ok(());
+        }
+        if self.character.index == CODY && end.has_won && end.part == 0 && !is_plain {
+            const LEAVES: u8 = 0x23;
+            if self.pose(&mut end, other, random, view) == LEAVES {
+                end.part = 2;
+                self.harm.holds_view = true;
+                self.looks_right = self.wants_right;
+                self.action = Action::End(end);
+                return self.show(program, LEAVES);
+            }
+        }
+        if end.pose != 0 {
+            return self.go_on_posing(program, end, other, random, view);
+        }
+        let is_waiting = self.ending.is_slow || end.has_won && self.ending.is_covered;
+        let shows = match end.part {
+            0 => {
+                end.part = 2;
+                self.looks_right = self.wants_right;
+                if self.character.index == MIKA
+                    && matches!(end.button, 3 | 4 | 9 | 10 | 13 | 14 | 17 | 18 | 21 | 22)
+                {
+                    // In two of them she looks at the middle of the view.
+                    self.looks_right = self.column().wrapping_sub(view.x) < View::WIDTH / 2;
+                }
+                Some(animations::STAND)
+            }
+            2 if is_waiting => None,
+            2 => {
+                end.part = 4;
+                (how != How::Usual && how != How::Later)
+                    .then(|| self.pose(&mut end, other, random, view))
+            }
+            4 if how == How::Usual => {
+                let pose = self.pose(&mut end, other, random, view);
+                let floats = !matches!((self.character.index, pose), (DHALSIM, 0x24 | 0x27));
+                end.part = if floats { 6 } else { 0xC };
+                Some(pose)
+            }
+            4 if how == How::Later => {
+                end.part = 8;
+                self.pose(&mut end, other, random, view);
+                None
+            }
+            _ => return self.go_on_posing(program, end, other, random, view),
+        };
+        self.action = Action::End(end);
+        match shows {
+            Some(index) => self.show(program, index),
+            None => self.animation.step(program),
+        }
+    }
+
+    /// Goes on with the pose. In some of them they move.
+    fn go_on_posing(
+        &mut self,
+        program: &Memory,
+        mut end: End,
+        other: &mut Self,
+        random: &mut Random,
+        view: &View,
+    ) -> Result<(), DataError> {
+        let index = self.character.index;
+        let is_marked = self.animation.frame.mark != 0;
+        let mut goes_on = true;
+        if index == ZANGIEF {
+            // The original does this twice.
+            self.animation.step(program)?;
+        }
+        match (index, end.pose, end.part, end.step) {
+            _ if !end.has_won => self.count_end(&mut end, false),
+            // *Adon* jumps.
+            (ADON, 0x24, 4, _) => {
+                goes_on = false;
+                self.animation.step(program)?;
+                if self.animation.frame.mark == 0 {
+                    end.part = 6;
+                    self.is_in_air = true;
+                    [self.motion.y, self.motion.more_y] = [5 << 16, -0x4000];
+                }
+            }
+            (ADON, 0x24, 6, _) => {
+                self.y = self.y.wrapping_add(self.motion.y);
+                self.motion.y += self.motion.more_y;
+                if self.motion.y < 0 && self.row() <= (FLOOR >> 16) as i16 {
+                    end.part = 8;
+                    self.y = FLOOR;
+                    self.is_in_air = false;
+                }
+                goes_on = !is_marked;
+            }
+            (ADON, 0x26, 4, _) => {
+                const FAR: i32 = 0x2A << 16;
+                goes_on = false;
+                self.animation.step(program)?;
+                if self.animation.frame.mark != 0 {
+                    end.part = 6;
+                    self.x += if self.looks_right { FAR } else { -FAR };
+                }
+            }
+            (ADON, 0x26, 6, _) => {
+                if self.animation.frame.stride != 0 {
+                    end.part = 8;
+                }
+                self.count_end(&mut end, true);
+            }
+            (ADON, 0x24 | 0x26, 10.., _) => {}
+            // For most of those of *Sodom* the next round waits until their animation ends.
+            (SODOM, 0x23, 6, _) => {
+                end.part = 8;
+                goes_on = false;
+            }
+            (SODOM, 0x24..=0x26, ..) => self.is_done |= self.animation.is_over(),
+            // *Rose* steps back, or goes on with another one.
+            (ROSE, 0x27, ..) => {
+                const STEP: i32 = 8 << 16;
+                goes_on = false;
+                self.animation.step(program)?;
+                if self.animation.frame.mark == 3 {
+                    self.animation.frame.mark = 0;
+                    self.x += if self.looks_right { STEP } else { -STEP };
+                }
+                self.count_end(&mut end, false);
+            }
+            (ROSE, 0x26, ..) => {
+                const AFTER: u8 = 0x32;
+                if self.animation.frame.mark == 3 {
+                    goes_on = false;
+                    self.show(program, AFTER)?;
+                }
+                self.count_end(&mut end, false);
+            }
+            // *M. Bison* trembles in the air.
+            (BISON, 0x25, _, 0) => {
+                const ABOVE: i32 = 0x20 << 16;
+                goes_on = false;
+                self.animation.step(program)?;
+                if self.animation.frame.mark == 2 {
+                    end.step = 2;
+                    end.button = 0;
+                    self.y = FLOOR + ABOVE;
+                    self.is_in_air = true;
+                }
+                self.count_end(&mut end, false);
+            }
+            (BISON, 0x25, _, _) => {
+                /// How much he moves, with two sets for the luck.
+                const MOVES: u32 = 0x4_71C2;
+                goes_on = false;
+                self.animation.step(program)?;
+                end.button = (end.button + 1) & 0x3F;
+                let set = if random.roll() & 1 != 0 { 0x40 } else { 0 };
+                let at = MOVES + 2 * (u32::from(end.button) + set);
+                self.y += i32::from(word(program, Memory::encrypted(at))?.cast_signed()) << 8;
+                self.count_end(&mut end, false);
+            }
+            // *Rolento* hangs the other one from a wire, and lets them fall.
+            (ROLENTO, 0x24, ..) => {
+                self.hang(program, &mut end, other)?;
+                self.count_end(&mut end, false);
+            }
+            // *Dhalsim* floats.
+            (DHALSIM, 0x23 | 0x25 | 0x26, part, _) => {
+                self.float(&mut end, part);
+                self.count_end(&mut end, false);
+            }
+            // *Vega* jumps, with this one.
+            (VEGA, 0x26, _, step) => {
+                match step {
+                    0 if is_marked => {
+                        end.step = 2;
+                        self.is_in_air = true;
+                        self.motion = Motion { x: 0, y: 0x6_1000, more_x: 0, more_y: -0x5000 };
+                    }
+                    2 => {
+                        self.fall();
+                        if self.row() <= (FLOOR >> 16) as i16 {
+                            end.step = 4;
+                            self.y = FLOOR;
+                            self.animation.steps = 1;
+                        } else {
+                            goes_on = !is_marked;
+                        }
+                    }
+                    _ => {}
+                }
+                self.count_end(&mut end, false);
+            }
+            // *Sakura* has two ways to end her first one.
+            (SAKURA, 0x23, 4, _) if self.animation.is_over() => {
+                end.part = 6;
+                let index = if random.roll() & 3 == 0 { 0x33 } else { 0x32 };
+                self.show(program, index)?;
+                self.count_end(&mut end, false);
+            }
+            // *Blanka* starts another one after it, and only then he is done.
+            (BLANKA, 0x26, 4, _) => {
+                const AFTER: [u8; 16] = [0, 1, 2, 3, 4, 5, 0, 1, 0, 1, 2, 3, 4, 5, 3, 4];
+                if self.animation.is_over() {
+                    end.part = 6;
+                    goes_on = false;
+                    self.show(program, 0x31 + AFTER[usize::from(random.roll() & 0xF)])?;
+                }
+            }
+            (BLANKA, 0x26, ..) => {
+                // They can make him go faster.
+                if self.shadows.is_none() && self.pressed != 0 {
+                    self.animation.steps = 1;
+                }
+                self.is_done = true;
+            }
+            // *R. Mika* walks away.
+            (MIKA, 0x27, part, _) => goes_on = self.walk_away(program, &mut end, part, view)?,
+            // *Cody* too.
+            (CODY, 0x23, part, _) => goes_on = self.walk_out(program, &mut end, part, view)?,
+            // The partners start in the step after they choose.
+            (30 | 31, pose, _, 0) => {
+                end.step = 2;
+                goes_on = false;
+                if pose == 0x26 {
+                    self.looks_right = false;
+                }
+                self.show(program, pose.min(0x25))?;
+            }
+            (KARIN, 0x25, _, 0) => {
+                end.step = 2;
+                self.count_end(&mut end, false);
+            }
+            _ => {
+                let counts_down = matches!(index, ADON | GUY | BLANKA | CAMMY);
+                if !counts_down
+                    || end.part <= 4
+                    || index == ADON
+                        && end.pose != 0
+                        && end.part == 8
+                        && matches!(end.pose, 0x24 | 0x26)
+                {
+                    self.count_end(&mut end, counts_down);
+                }
+            }
+        }
+        self.action = Action::End(end);
+        if goes_on { self.animation.step(program) } else { Ok(()) }
+    }
+
+    /// One step less to be done. For some of them it is another part then.
+    fn count_end(&mut self, end: &mut End, changes: bool) {
+        let is_later = changes || matches!(self.character.index, BALROG | 30 | 31);
+        if end.left != 0 {
+            end.left -= 1;
+            self.is_done |= end.left == 0 && !is_later;
+        } else if is_later {
+            self.is_done = true;
+            end.part += if changes { 2 } else { 0 };
+        }
+    }
+
+    /// `0x4F2AC`.
+    fn hang(&mut self, program: &Memory, end: &mut End, other: &mut Self) -> Result<(), DataError> {
+        const HELD: u8 = 0x13;
+        const LIES: u8 = 0x14;
+        const BOUNCES: u8 = 0x15;
+        const RESTS: u8 = 0x16;
+        /// Steps on the floor before bouncing.
+        const FLAT: u8 = 4;
+        let mark = self.animation.frame.mark;
+        match end.step {
+            0 | 2 | 4 if mark == end.step / 2 + 1 => {
+                if end.step == 4 {
+                    [self.motion.y, self.motion.more_y] = [0x5_C000, -0x5400];
+                    other.is_in_air = true;
+                    other.show_own(program, HELD)?;
+                }
+                end.step += 2;
+                self.animation.frame.mark = 0;
+            }
+            6 | 10 => {
+                other.y = other.y.wrapping_add(self.motion.y);
+                self.motion.y += self.motion.more_y;
+                if other.row() < (FLOOR >> 16) as i16 {
+                    other.is_in_air = false;
+                    other.y = FLOOR;
+                    end.button = FLAT;
+                    other.show_own(program, if end.step == 6 { LIES } else { RESTS })?;
+                    end.step += 2;
+                } else {
+                    other.animation.step(program)?;
+                }
+            }
+            8 => {
+                end.button -= 1;
+                if end.button == 0 {
+                    end.step = 10;
+                    other.is_in_air = true;
+                    [self.motion.y, self.motion.more_y] = [0x2_8000, -0x4800];
+                    other.show_own(program, BOUNCES)?;
+                } else {
+                    other.animation.step(program)?;
+                }
+            }
+            12 => other.animation.step(program)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Up and down (`0x53E7E`).
+    fn float(&mut self, end: &mut End, part: u8) {
+        const FAST: i32 = 0x1_8000;
+        const SLOWER: i32 = 0x2000;
+        match part {
+            6 if self.animation.frame.mark == 1 => {
+                end.part = 8;
+                [self.motion.y, self.motion.more_y] = [FAST, -SLOWER];
+            }
+            8 | 10 => {
+                self.y = self.y.wrapping_add(self.motion.y);
+                self.motion.y += self.motion.more_y;
+                if part == 8 && self.motion.y < 0 {
+                    end.part = 10;
+                    [self.motion.y, self.motion.more_y] = [-FAST, SLOWER];
+                } else if part == 10 && self.motion.y >= 0 {
+                    end.part = 8;
+                    [self.motion.y, self.motion.more_y] = [FAST, -SLOWER];
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `0x61C94`. Says whether the animation still has to go on.
+    fn walk_away(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        part: u8,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        const SPEED: i32 = 3 << 16;
+        const GOES: u8 = 0x40;
+        /// A friend comes from out of the view with this speed, to be as near as this, and helps her in some steps.
+        const SPEED_OF_FRIEND: i16 = 5;
+        const NEAR: i16 = 0x20;
+        const HELPS: i16 = 21;
+        /// How far from the view she stops, to the left and to the right.
+        const FAR: core::ops::Range<i16> = -0x100..0x280;
+        match part {
+            4 => {
+                let x = self.column().wrapping_sub(view.x);
+                let far = if self.looks_right { 0x240 - x } else { x + 0x60 };
+                let walks = (far - NEAR + SPEED_OF_FRIEND - 1) / SPEED_OF_FRIEND;
+                end.step += 1;
+                if i16::from(end.step) >= walks + HELPS {
+                    end.part = 6;
+                }
+            }
+            6 => {
+                end.part = 8;
+                self.harm.holds_view = true;
+                // She starts backwards.
+                self.motion.x = if self.looks_right { -SPEED } else { SPEED };
+                self.show(program, GOES)?;
+                return Ok(false);
+            }
+            8 => {
+                self.count_end(end, false);
+                self.animation.step(program)?;
+                if self.animation.frame.mark != 0 {
+                    end.part = 10;
+                    self.looks_right = !self.looks_right;
+                    self.x += self.motion.x;
+                }
+                return Ok(false);
+            }
+            _ => {
+                self.count_end(end, false);
+                self.x += self.motion.x;
+                if !FAR.contains(&self.column().wrapping_sub(view.x)) {
+                    self.motion.x = 0;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// `0x65026`. Says whether the animation still has to go on.
+    fn walk_out(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        part: u8,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        match part {
+            2 | 4 => {
+                self.animation.step(program)?;
+                if self.animation.frame.mark != 0 {
+                    end.part += 2;
+                    self.looks_right = !self.looks_right;
+                    self.animation.frame.mark = 0;
+                    if part == 4 {
+                        [self.motion.x, self.motion.more_x] = [4 << 16, 0x4000];
+                    }
+                }
+                Ok(false)
+            }
+            6 => {
+                self.x += if self.looks_right { self.motion.x } else { -self.motion.x };
+                self.motion.x += self.motion.more_x;
+                if !(-0x40..=0x1C0).contains(&self.column().wrapping_sub(view.x)) {
+                    end.part = 8;
+                    self.is_done = true;
+                }
+                Ok(true)
+            }
+            _ => {
+                let out = if self.looks_right { 0x1C0 } else { -0x40 };
+                self.x = i32::from(view.x + out) << 16;
+                Ok(true)
+            }
+        }
+    }
+
+    /// The animation of the pose.
+    fn pose(&mut self, end: &mut End, other: &Self, random: &mut Random, view: &View) -> u8 {
+        const POSE: u8 = 0x3C;
+        const SHAME: u8 = 0x78;
+        const LOST: u8 = 0x28;
+        const NOBODY_WON: u8 = 0x29;
+        const LOST_WITHOUT_MASK: u8 = 0x31;
+        let index = self.character.index;
+        if !end.has_won {
+            end.left = SHAME;
+            return if self.ending.is_draw {
+                NOBODY_WON
+            } else if index == VEGA && !self.has_mask {
+                LOST_WITHOUT_MASK
+            } else {
+                LOST
+            };
+        }
+        let poses = poses_of(index);
+        let is_whole = self.health == WHOLE;
+        let pose = match end.button {
+            _ if index == CODY && !self.ending.is_last => 0x26,
+            _ if index == CHUN_LI && is_whole => 0x23,
+            _ if index == ZANGIEF && other.character.index == BLANKA => 0x23,
+            button @ 1..=6 => poses.buttons[usize::from(button) - 1],
+            0 if index == ROSE => match self.health {
+                ..0x1C => 0x23,
+                0x1C..0x38 => 0x24,
+                0x38..0x54 => 0x25,
+                0x54..0x70 => 0x26,
+                WHOLE => 0x27,
+                _ => 0x33,
+            },
+            0 if index == DAN => self.pose_of_dan(other, random),
+            0 if index == CHUN_LI || GEN.contains(&index) => {
+                poses.luck[usize::from(view.steps & 0xF)]
+            }
+            0 if index == SODOM => {
+                let luck = random.roll() & 0x3F;
+                // The first one is much more seldom than the others.
+                poses.luck[if luck == 0 { 4 } else { usize::from(luck & 0xF) }]
+            }
+            luck => {
+                let luck = if luck == 0 { random.roll() & 0xF } else { luck - 7 };
+                poses.luck[usize::from(luck)]
+            }
+        };
+        let pose = match index {
+            ROLENTO if pose == 0x24 && self.ending.is_time_over => 0x30,
+            SODOM if self.character.style == Style::X && pose >= 0x26 => 0x26,
+            VEGA if !self.has_mask && pose == 0x25 => 0x24,
+            _ => pose,
+        };
+        end.pose = pose;
+        end.left = POSE;
+        end.step = 0;
+        pose
+    }
+
+    /// *Dan* has another one for some of the others, and a very rare one (`0x4D072`).
+    fn pose_of_dan(&self, other: &Self, random: &mut Random) -> u8 {
+        const SAD: u8 = 0x23;
+        const OTHERS: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 3, 1, 1, 3, 1, 1];
+        const WELL: [u8; 16] = [0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 3, 1, 1, 1, 1, 1];
+        const BADLY: [u8; 32] = [
+            0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+            1, 0, 1,
+        ];
+        const NEARLY_WHOLE: i16 = 0x80;
+        let is_rival = matches!(other.character.index, SAGAT | BLANKA);
+        if !is_rival && self.health >= WHOLE && random.roll() & 0x3F == 0 {
+            return SAD + 2;
+        }
+        let luck = usize::from(random.roll() & 0x1F);
+        SAD + if is_rival {
+            OTHERS[luck & 0xF]
+        } else if self.health >= NEARLY_WHOLE {
+            WELL[luck & 0xF]
+        } else {
+            BADLY[luck]
+        }
+    }
+
+    /// They cannot do anything else, as they have fallen for the last time.
+    pub(super) fn is_dead(&self) -> bool {
+        self.action == Action::Hurt(super::Hurt::Dead)
+    }
+
+    /// Nobody else waits for them (`$AB`).
+    pub(super) fn stop_freezing(&mut self) {
+        self.doing.is_freezing = false;
+    }
+}
