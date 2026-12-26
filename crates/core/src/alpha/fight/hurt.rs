@@ -192,6 +192,11 @@ impl Harm {
     }
 }
 
+/// Who has guarded.
+fn guard_animation(is_low: bool) -> u8 {
+    if is_low { animations::GUARD_LOW } else { animations::GUARD }
+}
+
 impl Player {
     /// Nobody holds them any more, and they do what they want again, or are dizzy for a while (`0x2E7A4` and `0x2E7CC`).
     pub(super) fn free_from_hold(&mut self, is_dizzy: bool) {
@@ -316,7 +321,7 @@ impl Player {
                 self.move_while_still(program)
             }
             Hurt::End(..) => self.finish_hurt(program, asked, random),
-            Hurt::Recover => self.recover(program, asked),
+            Hurt::Recover => self.recover(program, asked, random),
             Hurt::Dead => {
                 self.is_done = true;
                 self.animation.step(program)
@@ -565,7 +570,7 @@ impl Player {
         } else {
             self.harm.end = End::Guarding;
             self.harm.timer = 0;
-            if self.is_low { animations::GUARD_LOW } else { animations::GUARD }
+            guard_animation(self.is_low)
         };
         if is_broken {
             self.break_guard(program, asked.threat.other, random)?;
@@ -579,6 +584,12 @@ impl Player {
         if !self.is_in_air {
             self.change_guard_speed(program, random)?;
         }
+        let index = if self.computer().is_some() && !self.is_in_air {
+            self.is_low = asked.threat.other.is_met_low();
+            guard_animation(self.is_low)
+        } else {
+            index
+        };
         self.show_own(program, index)?;
         if self.is_in_air && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::StopGuarding);
@@ -662,11 +673,11 @@ impl Player {
             End::Slide => self.slide_back(program, random, part),
             End::Guarding => self.slide_guarding(program, asked, random, part),
             End::GuardingInAir => self.come_down_guarding(program, random, part),
-            End::Thrown => self.fly(program, asked, part),
+            End::Thrown => self.fly(program, asked, random, part),
             End::Down => self.go_to_floor(program, asked, random, part),
             End::Wall if part != 0 => self.leave_wall(program, part),
             End::Wall => self.go_to_floor(program, asked, random, part),
-            End::Dizzy => self.be_dizzy(program, asked),
+            End::Dizzy => self.be_dizzy(program, asked, random),
             End::OnFloor => self.lie(program, part),
         }
     }
@@ -781,12 +792,12 @@ impl Player {
     }
 
     fn go_on_guarding(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
-        if self.is_beaten() || self.guard.broken != 0 || !asked.back {
+        let is_alone = self.computer().is_some();
+        if self.is_beaten() || self.guard.broken != 0 || !asked.back && !is_alone {
             return self.animation.step(program);
         }
-        self.is_low = asked.down;
-        let index = if asked.down { animations::GUARD_LOW } else { animations::GUARD };
-        self.show_own(program, index)
+        self.is_low = if is_alone { asked.threat.other.is_met_low() } else { asked.down };
+        self.show_own(program, guard_animation(self.is_low))
     }
 
     fn come_down_guarding(
@@ -884,14 +895,20 @@ impl Player {
         Ok(())
     }
 
-    fn fly(&mut self, program: &Memory, asked: Asked<'_>, part: u8) -> Result<(), DataError> {
+    fn fly(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
         if part == 0 {
             self.start_fall(program)?;
             self.cry_thrown(program)?;
             self.animation.steps = 1;
         }
-        if self.motion.y >= 0 && self.recovers_in_air(asked) {
-            return self.start_recovery(program, asked);
+        if self.motion.y >= 0 && self.recovers_in_air(program, asked, random)? {
+            return self.start_recovery(program, asked, random);
         }
         let is_on_floor = self.go_through_air();
         if self.motion.y >= 0 {
@@ -929,8 +946,8 @@ impl Player {
                         random.roll();
                     }
                 }
-                if self.recovers_in_air(asked) {
-                    return self.start_recovery(program, asked);
+                if self.recovers_in_air(program, asked, random)? {
+                    return self.start_recovery(program, asked, random);
                 }
                 if !self.go_through_air() {
                     if self.faces_shadows && self.motion.y >= 0 {
@@ -954,6 +971,9 @@ impl Player {
                 self.say_on_floor(common::FALL);
                 for ahead in [-0x20, -0x10, 0, 0x10] {
                     self.raise_dust(program, LOW_DUST, ahead, random)?;
+                }
+                if self.gets_up_with_move(program, random)? {
+                    return Ok(());
                 }
                 self.show_own(program, animations::LAND)
             }
@@ -1061,8 +1081,13 @@ impl Player {
     }
 
     /// `0x299E0`. It takes less with the stick and the buttons.
-    fn be_dizzy(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
-        let mashed = self.mashes();
+    fn be_dizzy(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        let mashed = self.mashes(program, random)?;
         if mashed != 0 {
             self.glow.flash(glows::MASHES, 1);
         }
@@ -1112,28 +1137,47 @@ impl Player {
     }
 
     /// Whether they press two punches to stop falling (`0x2B330`).
-    fn recovers_in_air(&mut self, asked: Asked<'_>) -> bool {
+    fn recovers_in_air(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<bool, DataError> {
         /// How high they have to be, and with the stick at a side.
         const HIGH: [i16; 2] = [0x30, 0x10];
         if self.is_beaten() || self.ending.is_near() {
-            return false;
+            return Ok(false);
+        }
+        if self.computer().is_some() {
+            let harm = &self.harm;
+            return Ok(!self.stun.is_dizzy
+                && !harm.cannot_recover
+                && !harm.is_from_wall
+                && harm.wall == 0
+                && self.gets_free(program, random)?
+                && (self.row() - (FLOOR >> 16) as i16) as u16 >= HIGH[0] as u16);
         }
         if !self.harm.asks_recovery {
             if self.changed_buttons(0) < 2 {
-                return false;
+                return Ok(false);
             }
             self.harm.asks_recovery = true;
         }
         let harm = &self.harm;
         if self.stun.is_dizzy || harm.cannot_recover || harm.wall != 0 && harm.is_from_wall {
-            return false;
+            return Ok(false);
         }
         let high = HIGH[usize::from(asked.forward != asked.back)];
-        (self.row() - (FLOOR >> 16) as i16) as u16 > high as u16
+        Ok((self.row() - (FLOOR >> 16) as i16) as u16 > high as u16)
     }
 
     /// `0x2B412`.
-    fn start_recovery(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+    fn start_recovery(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
         self.glow.kind = glows::NONE;
         self.glow.flash(glows::RECOVERS, 4);
         self.looks_right = self.wants_right;
@@ -1147,9 +1191,22 @@ impl Player {
         self.harm.cannot_recover = false;
         self.harm.is_counter = false;
         let mut time = 0xC;
-        if asked.forward != asked.back {
-            let (x, y);
-            (x, y, time) = if asked.threat.is_away { (3, 6, 0xE) } else { (1, 4, 0xA) };
+        let mut side = (asked.forward != asked.back).then_some(if asked.threat.is_away {
+            (3, 6, 0xE)
+        } else {
+            (1, 4, 0xA)
+        });
+        if self.computer().is_some() {
+            self.plan_after_recovery(program, random)?;
+            time = 8;
+            side = match random.roll() & 3 {
+                1 => Some((1, 4, 6)),
+                3 => Some((3, 6, 6)),
+                _ => None,
+            };
+        }
+        if let Some((x, y, steps)) = side {
+            time = steps;
             self.motion = Motion {
                 x: if self.motion.x >> 16 < 0 { -x } else { x } << 16,
                 y: y << 16,
@@ -1278,7 +1335,12 @@ impl Player {
     }
 
     /// They can do things again (`0x29AC4`).
-    fn recover(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+    fn recover(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
         self.combo = 0;
         self.stop = 0;
         self.harm.case = 0;
@@ -1291,7 +1353,9 @@ impl Player {
         self.harm.just_up = 2;
         self.glow.kind = glows::NONE;
         self.looks_right = self.wants_right;
-        if let Some(blow) = asked.blow() {
+        if self.computer().is_some() {
+            self.recover_alone(program, asked, random)
+        } else if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
         } else if self.has_to_guard(program, asked)? {
             self.start_guard(program, asked)
@@ -1303,10 +1367,16 @@ impl Player {
     }
 
     /// How many of the stick and the buttons have changed in this step (`0x2B56A`).
-    pub(super) fn mashes(&self) -> u8 {
+    pub(super) fn mashes(&self, program: &Memory, random: &mut Random) -> Result<u8, DataError> {
         const STICK: u16 = 0xFF;
+        /// How often the computer does each of the two things.
+        const OFTEN: u32 = 0xC_96DA;
+        if self.computer().is_some() {
+            let first = self.has_luck(program, random, OFTEN)?;
+            return Ok(u8::from(first) + u8::from(self.has_luck(program, random, OFTEN)?));
+        }
         let [now, before, ..] = self.inputs;
-        u8::from((now ^ before) & STICK != 0) + u8::from((now & !before) >> 8 != 0)
+        Ok(u8::from((now ^ before) & STICK != 0) + u8::from((now & !before) >> 8 != 0))
     }
 
     /// Whether an edge that stops them sends the other one back instead (`0x2ADF4`).

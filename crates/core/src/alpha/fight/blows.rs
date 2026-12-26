@@ -141,6 +141,8 @@ pub(super) enum Steps {
 pub(super) struct Side {
     pub(super) is_forward: bool,
     pub(super) is_back: bool,
+    /// The computer always chooses with the distance.
+    pub(super) is_ignored: bool,
 }
 
 impl Blow {
@@ -157,7 +159,11 @@ impl Blow {
             return Ok(LOW + self.number());
         }
         let normals = &NORMALS[usize::from(character.index % 32)];
-        let choice = if character.style == Style::V { normals.choice } else { Choice::Distance };
+        let choice = if character.style == Style::V && !side.is_ignored {
+            normals.choice
+        } else {
+            Choice::Distance
+        };
         let is_near = normals.single >> self.number() & 1 != 0
             || match choice {
                 Choice::Back => side.is_back,
@@ -232,7 +238,8 @@ mod tests {
         let blow = Blow { is_low: false, is_kick: true, strength: 1 };
         let animation = |index, is_back, is_forward| {
             let character = Character { index, style: Style::V, is_bare: false };
-            blow.animation(&program, character, Side { is_forward, is_back }, 50).unwrap()
+            blow.animation(&program, character, Side { is_forward, is_back, is_ignored: false }, 50)
+                .unwrap()
         };
         assert_eq!([animation(0, true, false), animation(0, false, false)], [8, 9]);
         assert_eq!([animation(16, true, false), animation(16, false, true)], [9, 8]);

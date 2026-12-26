@@ -6,8 +6,8 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Frame, Style},
         fight::{
-            Action, Buttons, Controls, Edge, Fight, Hand, Knife, Player, Progress, Random, Round,
-            Special, Stick, View, Waits, Winner, Worn,
+            Action, Buttons, Computer, Controls, Edge, Fight, Hand, Knife, Player, Progress,
+            Random, Round, Special, Stick, View, Waits, Winner, Worn,
         },
     },
     rom::Memory,
@@ -89,6 +89,11 @@ impl Seen<'_> {
 
     fn long(self, at: usize) -> i32 {
         i32::from(self.word(at)) << 16 | i32::from(self.word(at + 2))
+    }
+
+    /// The computer, if it plays with one of them.
+    fn computer(self, player: usize) -> Option<Computer> {
+        (self.byte(player + 0x125) != 0).then(|| Computer::read(|at| self.byte(player + at)))
     }
 
     fn controls(self, player: usize) -> Controls {
@@ -343,6 +348,15 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
                     .push(format!("player {} {name}: {ours:x}, and {theirs:x} in MAME", index + 1));
             }
         }
+        if let (Some(ours), Some(theirs)) = (player.computer(), seen.computer(at)) {
+            for ((name, ours), (_, theirs)) in ours.told().into_iter().zip(theirs.told()) {
+                if ours != theirs {
+                    found.push(format!("computer's {name}: {ours:x}, and {theirs:x} in MAME"));
+                }
+            }
+            // It does not look for motions.
+            continue;
+        }
         for (slot, Progress(ours)) in player.motions() {
             let theirs = seen.motion(at, slot);
             if ours != theirs {
@@ -454,6 +468,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     let mut fight = Fight::new(program, PLAYERS.map(|at| seen.character(at)))?;
     for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
         let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
+        player.play_alone(seen.computer(at));
         player.x = seen.long(at + 0x10);
         player.looks_right = seen.byte(at + 0xB) & 1 != 0;
         player.wants_right = seen.byte(at + 0x2C9) != 0;
@@ -535,7 +550,15 @@ pub fn follow(
     let Some(mut before) = records.next() else { return Err("it is empty".into()) };
     let mut fight = Some(resume(program, before, None).map_err(error)?);
     if !PLAYERS.iter().all(|at| before.is_still(*at)) {
-        return Ok("OK: 0 steps, as they are not in their places yet".into());
+        // The computer does not wait there.
+        if !PLAYERS.iter().any(|at| before.computer(*at).is_some()) {
+            return Ok("OK: 0 steps, as they are not in their places yet".into());
+        }
+        fight = None;
+    }
+    // The dumps with the computer start before the fight.
+    if PLAYERS.iter().any(|at| before.missing(*at) == Some(LOST)) {
+        fight = None;
     }
     let mut steps = 0;
     let mut things: Option<Things> = None;
@@ -544,7 +567,7 @@ pub fn follow(
     for (record, after) in records.enumerate() {
         let what = |after: Seen| PLAYERS.iter().find_map(|at| after.missing(*at));
         let Some(now) = &mut fight else {
-            if what(after) == Some(LOST) {
+            if what(after) == Some(LOST) && steps > 0 {
                 return Ok(format!(
                     "OK: {steps} steps, until {LOST}{}{}",
                     specials(missed),
@@ -560,7 +583,10 @@ pub fn follow(
                     }
                 }
             }
-            if PLAYERS.iter().all(|at| after.is_still(*at)) && after.are_places_free() {
+            if PLAYERS.iter().all(|at| after.is_still(*at))
+                && after.are_places_free()
+                && what(after).is_none()
+            {
                 fight = Some(resume(program, after, things).map_err(error)?);
             }
             before = after;
@@ -573,6 +599,8 @@ pub fn follow(
         now.view.steps = before.byte(STEPS);
         for (player, at) in now.players.iter_mut().zip(PLAYERS) {
             player.leave(before.word(at + 0x3A));
+            // How well the computer plays changes with how the other one does.
+            player.set_level(after.byte(at + 0x127));
         }
         now.sounds.clear();
         now.signs.news.calls = Default::default();
@@ -638,8 +666,10 @@ pub fn follow(
             } else if !found.is_empty() {
                 let [a, b] = PLAYERS.map(|at| before.byte(at + CONTROLS));
                 return Err(format!(
-                    "step {}, in picture {picture} (sticks {a:x} and {b:x}):\n  {}",
+                    "step {}, in picture {picture} (sticks {a:x} and {b:x}, {} random numbers, and {} in MAME):\n  {}",
                     record + 1,
+                    told(before.word(RANDOM), now.random.0),
+                    told(before.word(RANDOM), after.word(RANDOM)),
                     found.join("\n  ")
                 ));
             }
@@ -666,6 +696,11 @@ fn numbers(from: u16, to: u16) -> Option<u8> {
         random.roll();
         is_it
     })
+}
+
+/// The same, to read it.
+fn told(from: u16, to: u16) -> String {
+    numbers(from, to).map_or_else(|| "many".into(), |count| count.to_string())
 }
 
 /// How many special moves have been skipped.

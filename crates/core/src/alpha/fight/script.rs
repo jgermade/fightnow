@@ -469,8 +469,8 @@ impl Player {
                 return self.squeeze_fast(scene, first, next, lost);
             }
             Do::Struggle => {
-                self.press(program)?;
-                scene.other.resist(&mut self.hold.left);
+                self.press(program, scene.random)?;
+                scene.other.resist(program, scene.random, &mut self.hold.left)?;
             }
             Do::Throw(index) => self.throw(scene, index)?,
             Do::ThrowBy(index, free) => {

@@ -4,6 +4,7 @@ use super::glow::{Glow, Whose, glows};
 use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
+    computer::Computer,
     effects::{self, Effect, LOW_DUST},
     end::End,
     hits::{Guard, HEALTH, Stun},
@@ -294,6 +295,10 @@ pub(super) struct Doing {
     pub(super) is_free: bool,
     /// Who presses back guards, wherever they are (`$216`).
     pub(super) is_threat: bool,
+    /// Who guards it has to be crouched, and only the computer knows (`$ED`).
+    pub(super) is_low_blow: bool,
+    /// It has followed another one, so that the computer does not see it (`$247`).
+    pub(super) is_chained: bool,
     /// Nobody else moves (`$AB`).
     pub(super) is_freezing: bool,
     /// What their blow takes, if it is not zero (`$CC`).
@@ -605,6 +610,8 @@ pub struct Player {
     pub(super) has_landed: bool,
     /// How far the other one goes back, when an edge stops this one after a blow.
     pub(super) sent_back: i16,
+    /// Who plays, if it is not a person.
+    pub(super) computer: Option<Computer>,
 }
 
 impl Default for Player {
@@ -712,6 +719,7 @@ impl Default for Player {
             last_was_counter: false,
             has_landed: false,
             sent_back: 0,
+            computer: None,
         }
     }
 }
@@ -886,6 +894,8 @@ impl Player {
 
     /// Takes the controls for the next step, as they are in the screen.
     pub(super) fn read(&mut self, controls: Controls) {
+        // Nobody else can help the computer.
+        let controls = if self.computer.is_some() { Controls::default() } else { controls };
         let stick = controls.stick;
         self.inputs.rotate_right(1);
         self.raw = u16::from(stick.right)
@@ -995,12 +1005,30 @@ impl Player {
         self.was_in_air = self.is_in_air;
         [self.has_reset, self.has_landed] = [false; 2];
         self.faces_shadows = other.shadows.is_some();
-        self.look_for_specials(program, other, random)?;
-        if self.asks_to_roll(program, random)? {
-            self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
+        if self.computer.is_some() {
+            self.defend(program, other, shots, random)?;
+        } else {
+            self.look_for_specials(program, other, random)?;
+            if self.asks_to_roll(program, random)? {
+                self.action = Action::Hurt(Hurt::Roll(Roll::Falling));
+            }
         }
         self.suffer_curse(other);
-        self.pass_time(program, other.is_beaten())?;
+        self.pass_time(program, other.is_beaten(), random)?;
+        if self.stop == 0 && self.action.state() == 0 && self.can_think() {
+            self.think(program, other, shots, random)?;
+        }
+        // It crouches when what it does is so.
+        let down = down
+            || self.computer.is_some()
+                && matches!(
+                    self.action,
+                    Action::StartGoDown
+                        | Action::GoDown
+                        | Action::Crouch
+                        | Action::Turn { is_low: true }
+                );
+        let ask = |other| Asked { down, ..ask(other) };
         match self.action {
             Action::Throw { .. } => {
                 // The other one is going to change.
@@ -1012,7 +1040,7 @@ impl Player {
                 return Ok(());
             }
             Action::Held { is_ready } => {
-                self.be_held(ask(other), is_ready);
+                self.be_held(program, ask(other), random, is_ready)?;
                 self.keep_both_inside(other, view.x);
                 return Ok(());
             }
@@ -1052,6 +1080,10 @@ impl Player {
             return self.go_on_ending(program, end, other, random, view);
         }
         let asked = ask(other);
+        if self.act_alone(program, asked, random)? {
+            self.stay_inside(view);
+            return Ok(());
+        }
         match self.action {
             Action::Start => {
                 // *M. Bison* comes down from floating.
@@ -1094,6 +1126,16 @@ impl Player {
         }
         self.stay_inside(view);
         Ok(())
+    }
+
+    /// The computer decides what to do next. Not while *Sodom* and *Dhalsim* do the move that they fall with (`0x28002`).
+    fn can_think(&self) -> bool {
+        const SODOM: u8 = 6;
+        const DHALSIM: u8 = 15;
+        const FALLS: Special = Special { id: 0xC, is_super: false };
+        !self.ending.is_near()
+            && !(matches!(self.character.index, SODOM | DHALSIM)
+                && matches!(self.action, Action::Special { special: FALLS, .. }))
     }
 
     /// Whether what they do at the end of the round can stop what they are doing now.
@@ -1170,7 +1212,12 @@ impl Player {
     }
 
     /// What goes on whatever they do (`0x27CDA`).
-    fn pass_time(&mut self, program: &Memory, has_won: bool) -> Result<(), DataError> {
+    fn pass_time(
+        &mut self,
+        program: &Memory,
+        has_won: bool,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
         self.trembles = self.glow.pass_time();
         self.harm.safe = self.harm.safe.saturating_sub(1);
         if let Some(shadows) = self.shadows.filter(|_| !has_won) {
@@ -1180,7 +1227,7 @@ impl Player {
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);
         self.harm.just_up = self.harm.just_up.saturating_sub(1);
         if self.stop == 0 && self.guard.broken != 0 {
-            let mashed = self.mashes();
+            let mashed = self.mashes(program, random)?;
             if mashed != 0 {
                 self.glow.flash(glows::MASHES, 2);
                 self.glow.trembles = 2;
@@ -1256,7 +1303,7 @@ impl Player {
         self.looks_right != self.wants_right
     }
 
-    fn start_turn(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
+    pub(super) fn start_turn(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
         self.looks_right = self.wants_right;
         let index = if is_low { animations::TURN_LOW } else { animations::TURN };
         self.start(program, Action::Turn { is_low }, index)
@@ -1283,7 +1330,7 @@ impl Player {
     }
 
     /// The speeds of a jump to the side that was asked for (`0x2AA76`).
-    fn take_off(&mut self, program: &Memory) -> Result<(), DataError> {
+    pub(super) fn take_off(&mut self, program: &Memory) -> Result<(), DataError> {
         self.motion = self.character.jump(program, self.way)?;
         if self.looks_right {
             self.motion.x = -self.motion.x;
@@ -1620,7 +1667,7 @@ impl Player {
         self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;
         super::moves::count_blow(self);
-        let side = Side { is_forward: asked.forward, is_back: asked.back };
+        let side = self.stick_side(asked);
         let (own, mut index) = if self.takes_knife(blow) {
             own::TAKES_KNIFE
         } else if self.hand == Hand::Holds && !blow.is_kick {
@@ -1695,6 +1742,17 @@ impl Player {
         asked: Asked<'_>,
         blow: Blow,
     ) -> Result<(), DataError> {
+        let side = Side { is_forward: asked.forward, is_back: asked.back, is_ignored: false };
+        self.start_attack_in_air_from(program, asked, blow, side)
+    }
+
+    pub(super) fn start_attack_in_air_from(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+        side: Side,
+    ) -> Result<(), DataError> {
         if let Some(hold) = self.asks_to_hold(asked) {
             self.start_hold(hold);
             return Ok(());
@@ -1708,7 +1766,6 @@ impl Player {
         self.has_hit = false;
         self.action = Action::Jump(Jump::Attack);
         self.gain(blow.strength);
-        let side = Side { is_forward: asked.forward, is_back: asked.back };
         let InAir { list, index, own, gain, is_slower } =
             own::choose_in_air(program, self, blow, side, asked.up)?;
         if let Some(points) = gain {
@@ -1763,7 +1820,9 @@ impl Player {
                 self.start_standing(program)
             };
         }
-        if !self.repeat(asked, blow) {
+        if self.repeats_alone() {
+            self.action = Action::start_attack(blow);
+        } else if !self.repeat(asked, blow) {
             self.link(program, asked, blow)?;
         }
         self.animation.step(program)?;
@@ -1796,7 +1855,7 @@ impl Player {
             return Ok(());
         }
         let Some(to) = asked.blow() else { return Ok(()) };
-        let side = Side { is_forward: asked.forward, is_back: asked.back };
+        let side = Side { is_forward: asked.forward, is_back: asked.back, is_ignored: false };
         if self.doing.is_free || own::can_link(program, self.character, blow, to, side)? {
             self.action = Action::start_attack(to);
             if self.character.index == GUY && self.shadows.is_none() {
@@ -1884,7 +1943,7 @@ impl Player {
         }
     }
 
-    fn change_guard(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
+    pub(super) fn change_guard(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
         self.looks_right = self.wants_right;
         self.is_low = is_low;
         let index =

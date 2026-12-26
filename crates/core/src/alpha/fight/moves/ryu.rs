@@ -119,7 +119,7 @@ const ANSWER: Script =
     &[&[When(Over, &[Next, Show(0x18)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// A wave that is not there.
-const FAKE: Script = &[&[Next, StopAttack, Bind, Weaken(2), Show(0x26)], FINISH];
+const FAKE: Script = &[&[Next, Bind, Weaken(2), Show(0x26)], FINISH];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

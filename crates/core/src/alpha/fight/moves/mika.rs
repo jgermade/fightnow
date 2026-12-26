@@ -58,12 +58,12 @@ fn is_over(player: &Player, scene: &Scene<'_>) -> bool {
     player.is_beaten() || scene.other.is_beaten()
 }
 /// Whether the held one gets free in this step.
-fn gets_free(player: &mut Player, scene: &mut Scene<'_>) -> bool {
+fn gets_free(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if is_over(player, scene) {
         player.hold.left = 0;
-        return true;
+        return Ok(true);
     }
-    scene.other.resist(&mut player.hold.left)
+    scene.other.resist(scene.program, scene.random, &mut player.hold.left)
 }
 fn has_low_mark(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.mark as i8 > 0
@@ -257,11 +257,11 @@ const HEADLOCK: Script = &[
     &[When(Over, &[Crouch]), WAITS_FOR_MARK, ClearMark, Throw(0x29), Step],
 ];
 fn squeeze(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.press(scene.program)?;
+    player.press(scene.program, scene.random)?;
     if player.animation.frame.mark != 0 {
         player.follow(scene, &[ClearMark, Hurt(0x59)])?;
     }
-    if gets_free(player, scene) {
+    if gets_free(player, scene)? {
         return Ok(false);
     }
     player.follow(scene, HOLDS_ON)?;
@@ -350,12 +350,12 @@ fn start_to_squeeze(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, 
 fn squeeze_many(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     /// How many times it has to hurt them.
     const ENOUGH: i16 = 3;
-    player.press(scene.program)?;
+    player.press(scene.program, scene.random)?;
     if player.animation.frame.mark != 0 {
         player.doing.more[SHAKEN] += 1;
         player.follow(scene, &[ClearMark, Hurt(0x55)])?;
     }
-    if !gets_free(player, scene) {
+    if !gets_free(player, scene)? {
         return Ok(true);
     }
     if player.doing.more[SHAKEN] > ENOUGH + level(player) as i16 {

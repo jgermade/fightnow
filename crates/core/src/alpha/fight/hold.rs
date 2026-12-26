@@ -330,7 +330,13 @@ impl Player {
     }
 
     /// Goes on for a step, held by the other one (`0x29C48`).
-    pub(super) fn be_held(&mut self, asked: Asked<'_>, is_ready: bool) {
+    pub(super) fn be_held(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        is_ready: bool,
+    ) -> Result<(), DataError> {
         /// For how many steps they can ask to get free.
         const ASKS: u8 = 8;
         if !is_ready {
@@ -345,14 +351,22 @@ impl Player {
             self.hold.count = ASKS;
         }
         if self.is_beaten() || self.hold.count == 0 {
-            return;
+            return Ok(());
         }
         self.hold.count -= 1;
+        if self.computer().is_some() {
+            // It only tries once.
+            if self.hold.count == 0 && self.gets_free(program, random)? {
+                self.harm.has_fallen = false;
+            }
+            return Ok(());
+        }
         if asked.forward != asked.back
             && matches!(asked.buttons.0 & 0x77, 3 | 5 | 6 | 7 | 0x30 | 0x50 | 0x60 | 0x70)
         {
             self.harm.has_fallen = false;
         }
+        Ok(())
     }
 
     /// Takes health from the other one, who is still held (`0x2E970`). There is no defense for it.
@@ -475,9 +489,10 @@ impl Player {
                 };
             }
         }
-        self.press(scene.program)?;
+        self.press(scene.program, scene.random)?;
         if !self.hold.has_hurt
-            || scene.other.harm.has_fallen && !scene.other.resist(&mut self.hold.left)
+            || scene.other.harm.has_fallen
+                && !scene.other.resist(scene.program, scene.random, &mut self.hold.left)?
         {
             self.animation.step(scene.program)?;
             return Ok(true);
@@ -500,8 +515,8 @@ impl Player {
         if !scene.other.harm.has_fallen {
             return Ok(false);
         }
-        self.press(scene.program)?;
-        if scene.other.resist(&mut self.hold.left) {
+        self.press(scene.program, scene.random)?;
+        if scene.other.resist(scene.program, scene.random, &mut self.hold.left)? {
             return Ok(false);
         }
         self.animation.step(scene.program)?;
@@ -515,7 +530,7 @@ impl Player {
         next: u8,
         lost: &[Do],
     ) -> Result<bool, DataError> {
-        self.press(scene.program)?;
+        self.press(scene.program, scene.random)?;
         self.animation.step(scene.program)?;
         if self.animation.frame.mark != 0 {
             self.animation.frame.mark = 0;
@@ -528,7 +543,8 @@ impl Player {
             }
         }
         Ok(!self.hold.has_hurt
-            || scene.other.harm.has_fallen && !scene.other.resist(&mut self.hold.left))
+            || scene.other.harm.has_fallen
+                && !scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
     }
 
     /// With style V active, some of them throw the other one as if they were free.
@@ -540,36 +556,55 @@ impl Player {
     }
 
     /// What they have just pressed: whether there are buttons, and directions.
-    fn has_pressed(&self) -> [bool; 2] {
-        [self.pressed >> 8 != 0, self.pressed & 0xF != 0]
+    fn has_pressed(&self, program: &Memory, random: &mut Random) -> Result<[bool; 2], DataError> {
+        /// How often the computer does each of them.
+        const OFTEN: u32 = 0xC_94DA;
+        if self.computer().is_some() {
+            let first = self.has_luck(program, random, OFTEN)?;
+            return Ok([first, self.has_luck(program, random, OFTEN)?]);
+        }
+        Ok([self.pressed >> 8 != 0, self.pressed & 0xF != 0])
     }
 
     /// The animation goes faster with the buttons and with the stick (`0x2EA06`).
-    pub(super) fn press(&mut self, program: &Memory) -> Result<(), DataError> {
-        if self.has_pressed().contains(&true) {
+    pub(super) fn press(&mut self, program: &Memory, random: &mut Random) -> Result<(), DataError> {
+        let pressed = self.has_pressed(program, random)?;
+        if pressed.contains(&true) {
             self.glow.flash(glows::MASHES, 1);
         }
-        for _ in self.has_pressed().into_iter().filter(|&is| is) {
+        for _ in pressed.into_iter().filter(|&is| is) {
             self.animation.step(program)?;
         }
         Ok(())
     }
 
     /// The same for the held one, who takes steps from what is left. Says whether they are free (`0x2EA7A`).
-    pub(super) fn resist(&mut self, left: &mut i16) -> bool {
-        let [_, stick] = self.has_pressed();
-        if self.pressed != 0 {
+    pub(super) fn resist(
+        &mut self,
+        program: &Memory,
+        random: &mut Random,
+        left: &mut i16,
+    ) -> Result<bool, DataError> {
+        /// How often the computer does it.
+        const OFTEN: u32 = 0xC_945A;
+        if self.ending.is_time_over {
+            *left = 0;
+            return Ok(true);
+        }
+        let is_lucky = self.has_luck(program, random, OFTEN)?;
+        if self.pressed != 0 || is_lucky {
             self.glow.flash(glows::MASHES, 2);
             self.glow.trembles = 2;
         }
+        let stick = self.pressed & 0xF != 0;
         // That of provoking does not help.
-        let buttons = self.pressed >> 8 & 0x77 != 0;
+        let buttons = self.pressed >> 8 & 0x77 != 0 || is_lucky;
         *left -= 1 + 3 * i16::from(stick) + i16::from(buttons);
         if *left < 0 {
             *left = 0;
-            return true;
+            return Ok(true);
         }
-        false
+        Ok(false)
     }
 
     /// The orb hits again and again, and shakes who is held.
@@ -590,9 +625,10 @@ impl Player {
                 return Ok(false);
             }
         }
-        self.press(scene.program)?;
+        self.press(scene.program, scene.random)?;
         if self.hold.has_hurt
-            && (!scene.other.harm.has_fallen || scene.other.resist(&mut self.hold.left))
+            && (!scene.other.harm.has_fallen
+                || scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
         {
             scene.other.glow.kind = glows::NONE;
             return Ok(false);

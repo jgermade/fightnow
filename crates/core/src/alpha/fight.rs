@@ -5,6 +5,7 @@
 
 mod accessories;
 mod blows;
+mod computer;
 mod effects;
 mod end;
 mod glow;
@@ -25,6 +26,7 @@ mod view;
 mod worn;
 
 pub use blows::{Blow, Buttons};
+pub use computer::{Computer, LEVELS};
 pub use effects::{Effect, Effects};
 pub use end::End as RoundEnd;
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
@@ -426,6 +428,7 @@ impl Fight {
         self.face();
         for (player, controls) in self.players.iter_mut().zip(controls) {
             player.read(controls);
+            player.see_time(self.round.time);
         }
         for index in self.random.order(program)? {
             // With a super combo, only who does it moves for a while.

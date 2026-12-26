@@ -29,8 +29,7 @@ pub const GUARDED: u8 = 0xFF;
 /// Damage for each strength, and how much is added to it at random (`0x240EA`).
 const DAMAGE: u32 = 0xC_3B3A;
 const DAMAGE_LUCK: u32 = 0xC_4B3A;
-/// The place in those tables, and in that of the defense, when nobody has changed how hard the game is.
-const USUAL: u32 = 0x10;
+
 /// Defense of each character (`0x2424A`): the usual one, two more that depend on the luck, and the health below which each
 /// of these counts.
 const DEFENSE: u32 = 0xC_4F3A;
@@ -243,7 +242,7 @@ impl Strike {
         }
         damage &= LARGEST;
         if damage != 0 {
-            damage = byte(program, DAMAGE + 0x20 * u32::from(damage) + USUAL)?;
+            damage = byte(program, DAMAGE + 0x20 * u32::from(damage) + by.level())?;
             if self.strength == 2 {
                 damage = damage / 2 + damage / 4;
             }
@@ -323,7 +322,7 @@ impl Strike {
         const LARGEST: u8 = 0x7F;
         const STYLE_X: i8 = 4;
         let index = u32::from(to.character.index);
-        let mut defense = signed(program, DEFENSE + 0x20 * index + USUAL)?;
+        let mut defense = signed(program, DEFENSE + 0x20 * index + to.level())?;
         if to.character.style == Style::X {
             defense = defense.wrapping_sub(STYLE_X);
         }

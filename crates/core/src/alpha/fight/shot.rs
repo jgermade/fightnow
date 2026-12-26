@@ -202,6 +202,15 @@ impl Shot {
         self.kind[0] == WAVE && self.number >= FIRE
     }
 
+    /// The column where its attack ends, before it (`0x31A04`).
+    pub(super) fn front(&self, program: &Memory) -> Result<i16, DataError> {
+        let start = self.list(program, 8)?;
+        let area = Area::read(program, start + 32 * u32::from(self.animation.frame.attack))?;
+        let ahead = area.x.wrapping_sub(area.width as i16);
+        let ahead = if self.looks_right { ahead.wrapping_neg() } else { ahead };
+        Ok(self.column().wrapping_add(ahead))
+    }
+
     /// Whether it is seen at all (`0x1B4D0`).
     pub(in crate::alpha) fn is_seen(&self, view: &View) -> bool {
         self.flight != Flight::Gone && self.is_near(view)
@@ -487,6 +496,8 @@ pub struct Shots {
     rests: [[[u16; 2]; PLACES as usize]; 2],
     /// Where the players have been, for their shadows.
     trails: [Trail; 2],
+    /// The place of the last one of each player (`$A4`).
+    last: [Option<u8>; 2],
 }
 
 impl Default for Shots {
@@ -497,6 +508,7 @@ impl Default for Shots {
             places: [places(), places()],
             rests: [[[0; 2]; PLACES as usize]; 2],
             trails: Default::default(),
+            last: [None; 2],
         }
     }
 }
@@ -516,6 +528,12 @@ impl Shots {
     /// All of them.
     pub fn iter(&self) -> impl Iterator<Item = &Shot> {
         self.all.iter()
+    }
+
+    /// The last one that a player has thrown, if it is still there.
+    pub(super) fn last_of(&self, side: u8) -> Option<&Shot> {
+        let place = self.last[usize::from(side)]?;
+        self.all.iter().find(|shot| shot.place == [side, place])
     }
 
     /// Those of the other player.
@@ -584,6 +602,7 @@ impl Shots {
         };
         if kinds::is_counted(cast.kind) {
             by.shots += 1;
+            self.last[side] = Some(place);
         }
         let at = self.all.partition_point(|one| one.place < shot.place);
         self.all.insert(at, shot);

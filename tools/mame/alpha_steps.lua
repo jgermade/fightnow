@@ -31,6 +31,11 @@ local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 local match = os.getenv("FN_MATCH") or ""
 match = match ~= "" and match
 local since, round = 0, 0
+-- With FN_ARCADE, the second player is the computer. FN_LEVEL is how well it plays, from 0 to 31.
+local arcade = (os.getenv("FN_ARCADE") or "") ~= ""
+-- What the game thinks of how the player does, from 0 to 255.
+local RANK = 0xFF22EC
+local level = tonumber(os.getenv("FN_LEVEL") or "")
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
 for player = 1, 2 do
@@ -168,7 +173,9 @@ subscription = emu.add_machine_frame_notifier(function()
   frame = frame + 1
   for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
   press("1 Player Start", 1400)
-  press("2 Players Start", 1400)
+  if not arcade then press("2 Players Start", 1400) end
+  -- The game looks at how the player does, and changes this.
+  if level and frame > CHOOSING then memory:write_u16(RANK, 8 * level) end
   -- In whole matches, who has to lose each round has little life after a while. Or there is little time.
   if match then
     local loser = PLAYERS[({ 2, 1, 2 })[round % 3 + 1]]
@@ -191,7 +198,7 @@ subscription = emu.add_machine_frame_notifier(function()
       -- While they do one, which is not compared, as this changes the memory.
       if memory:read_u32(address + 4) & 0x00FFFF00 == 0x000E00 then memory:write_u16(address + 0x11E, 0x90) end
     end
-    if tonumber(os.getenv("FN_SEED")) % 2 == 0 then move(2) end
+    if not arcade and tonumber(os.getenv("FN_SEED")) % 2 == 0 then move(2) end
     return
   end
   if holds and frame > FIGHTING then
@@ -212,6 +219,7 @@ subscription = emu.add_machine_frame_notifier(function()
       memory:write_u8(address + STYLE, styles[player])
       if moves then memory:write_u16(address + 0x11E, 0x90) end
     end
+    if arcade and player == 2 and frame >= CHOOSING then break end
     if frame > CHOOSING and frame <= CHOSEN then
       fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)
     end

@@ -1395,7 +1395,7 @@ impl Player {
             return self.end_or_step(program, blow.is_low);
         }
         if let Some(to) = asked.blow().filter(|_| self.has_hit) {
-            let side = Side { is_forward: asked.forward, is_back: asked.back };
+            let side = Side { is_forward: asked.forward, is_back: asked.back, is_ignored: false };
             if self.doing.is_free || dhalsim_can_link(program, blow, to, side)? {
                 self.action = Action::start_attack(to);
             }
@@ -1412,7 +1412,7 @@ mod tests {
     fn a_blow_of_their_own_needs_the_stick_and_the_style() {
         let program = Memory::plain(alloc::vec![0; 0xE_0000]);
         let choose = |index, style, name: &str, is_forward| {
-            let side = Side { is_forward, is_back: false };
+            let side = Side { is_forward, is_back: false, is_ignored: false };
             choose(&program, Character { index, style, is_bare: false }, button(name), side, 50)
                 .unwrap()
         };
@@ -1436,7 +1436,7 @@ mod tests {
         data[0x5_1F91] = 0x4D;
         let program = Memory::plain(data);
         let choose = |style, name: &str, is_back, distance| {
-            let side = Side { is_forward: false, is_back };
+            let side = Side { is_forward: false, is_back, is_ignored: false };
             let character = Character { index: 15, style, is_bare: false };
             choose(&program, character, button(name), side, distance).unwrap()
         };
@@ -1458,7 +1458,7 @@ mod tests {
         let program = Memory::plain(data);
         let character = Character { index: 0, style: Style::A, is_bare: false };
         let link = |to: &str, is_forward, is_back| {
-            let side = Side { is_forward, is_back };
+            let side = Side { is_forward, is_back, is_ignored: false };
             can_link(&program, character, button("SP1"), button(to), side).unwrap()
         };
         assert!(link("SP2", false, false));

@@ -289,7 +289,7 @@ impl Player {
         Ok(true)
     }
 
-    fn start_special(&mut self, id: u8, part: u8, is_super: bool) {
+    pub(super) fn start_special(&mut self, id: u8, part: u8, is_super: bool) {
         let start = super::looks::start(self.character.index, id, is_super, self.is_in_air);
         for slot in super::looks::forgets(self.character.index, id, is_super) {
             self.motions[usize::from(*slot)] = Progress::default();
@@ -438,7 +438,7 @@ impl Player {
     }
 
     /// A special move while getting up is told (`0x2EDD0`).
-    fn call_reversal(&mut self) {
+    pub(super) fn call_reversal(&mut self) {
         if self.action == Action::Hurt(Hurt::Recover) {
             self.calls[0] = Some(Call::Reversal);
         }

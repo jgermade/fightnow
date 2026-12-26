@@ -4,6 +4,7 @@
 # with the same controls has to be the same after every step. With `blows` they punch and kick too, and it is compared
 # until something happens that we do not have yet. With `holds`, one of them tries to hold the other one all the time.
 # With `moves`, they do the motions of the special moves.
+# With `computer`, the second player is the computer, and the seed also says how well it plays.
 # With `stage` it is the stage that is compared: its layers, the things that there are in it, its colors and its tiles.
 # With `scene`, the players do special moves and the list of objects that our fight would leave for the hardware is looked for, in order,
 # in the one of the game after every step. It writes around 90 MB for each fight.
@@ -11,7 +12,7 @@
 # the rounds end by the clock. It writes around 200 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
-# Usage: tools/compare_alpha.sh [steps | blows | holds | moves] [SEEDS...]    (default: 1 to 8)
+# Usage: tools/compare_alpha.sh [steps | blows | holds | moves | computer] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 #        tools/compare_alpha.sh scene | signs [SEEDS...]                      (default: 1 to 8)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
@@ -20,10 +21,11 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=alpha command=alpha
-mode= blows= holds= moves= whole= match=
-if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves ]]; then
+mode= blows= holds= moves= whole= match= arcade=
+if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves || ${1:-} == computer ]]; then
   mode=$1
   [[ $mode != blows ]] || blows=1
+  [[ $mode != computer ]] || blows=1 arcade=1
   [[ $mode != holds ]] || holds=1
   [[ $mode != moves ]] || moves=1
   script=alpha_steps command=alpha-steps
@@ -44,12 +46,13 @@ cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-vie
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:} life= seconds=85
+  local out=$root/dumps/$command-$mode-${1/:/-}.bin work result who= seed=${1##*:} life= level= seconds=85
   [[ $mode != scene ]] || seconds=62
   [[ $mode != signs ]] || seconds=120
   # In the odd ones, the clock ends them.
   [[ $mode != signs || $((${seed%-*} % 2)) == 0 ]] || match=time
   [[ $1 != *-* ]] || who=${1%:*}
+  [[ -z $arcade ]] || level=$((${seed%-*} * 7 % 32))
   # With little health, so that there is time to see how the first round ends.
   [[ $mode != stage ]] || life=1
   work=$(mktemp -d)
@@ -60,7 +63,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_MATCH=$match FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \
@@ -78,6 +81,6 @@ compare() {
 }
 
 # One MAME per processor.
-export root script command mode blows holds moves whole match
+export root script command mode blows holds moves whole match arcade
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}
