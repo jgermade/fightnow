@@ -41,6 +41,8 @@ pub struct Shown {
     pub marks: Marks,
     /// Matches won in a row (`$130`).
     pub streak: u8,
+    /// Their points, if they play against the computer.
+    pub score: Option<u32>,
 }
 
 /// How somebody won each of the rounds, or zero.
@@ -56,6 +58,8 @@ pub mod won {
     pub const SUPER: u8 = 0xA;
     /// For style X, all the super combos.
     pub const SUPER_X: u8 = 9;
+    /// The other one was covering.
+    pub const COVERED: u8 = 0x20;
     /// Without losing health.
     pub const PERFECT: u8 = 0x40;
 }
@@ -191,7 +195,7 @@ impl Hud {
             colors.put(program, Colors::BOTH, 0..16, COLORS)?;
             self.rows = Some(Rows {
                 meters: meter::Meters::new(program, players, &mut colors)?,
-                rounds: rounds::Rounds::new(program, players)?,
+                rounds: rounds::Rounds::new(program, players, around.pictures)?,
                 guards: guard::Guards::new(program, players)?,
                 health: health::Bars::new(program, players, around)?,
                 colors,
@@ -199,7 +203,7 @@ impl Hud {
             return Ok(());
         };
         rows.meters.step(program, players, around, &mut rows.colors)?;
-        rows.rounds.step(program, players)?;
+        rows.rounds.step(program, players, around.pictures)?;
         rows.guards.step(program, players, around, &mut rows.colors)?;
         rows.health.step(program, players, around)
     }

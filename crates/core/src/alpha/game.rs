@@ -190,6 +190,8 @@ impl Game {
         self.ladder = self.playing.ladder(&self.set.program, &mut self.fight.random)?;
         self.rank = self.playing.rank(&self.set.program)?;
         self.lost = 0;
+        (self.fight.players[0].score, self.fight.players[0].score_before) = (0, 0);
+        self.fight.round.clean = 0;
         Ok(())
     }
 
@@ -208,6 +210,10 @@ impl Game {
                 rank.go_on(program, beaten, self.lost, &mut self.fight.random)?;
             }
             self.lost = self.lost.saturating_add(1);
+            // The last digits say how many times they have gone on (`0x8182`).
+            const DIGITS: u32 = 100;
+            let score = &mut self.fight.players[0].score;
+            *score = (*score % DIGITS + 1).min(DIGITS - 1);
         } else if let Some(ladder) = self.ladder {
             self.ladder = ladder.next();
             if self.ladder.is_none() {
@@ -233,9 +239,12 @@ impl Game {
         if let Some(rank) = &mut self.rank {
             rank.meet(program, self.ladder.map_or(0, |ladder| ladder.beaten()))?;
         }
-        let streaks = self.fight.round.streaks;
+        let (streaks, clean) = (self.fight.round.streaks, self.fight.round.clean);
+        let score = self.fight.players[0].score;
         self.fight = self.current.start(program, self.fight.random, 0)?;
         self.fight.round.streaks = streaks;
+        self.fight.round.clean = clean;
+        (self.fight.players[0].score, self.fight.players[0].score_before) = (score, score);
         self.fight.players.iter_mut().for_each(|one| one.meter = 0);
         self.stage = new_stage(program, self.current, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
@@ -249,10 +258,13 @@ impl Game {
         let mut next = self.current.start(program, self.fight.random, round)?;
         for (player, before) in next.players.iter_mut().zip(&self.fight.players) {
             player.meter = before.meter;
+            (player.score, player.score_before) = (before.score, before.score);
+            player.longest_combo = before.longest_combo;
         }
         next.round.wins = self.fight.round.wins;
         next.round.marks = self.fight.round.marks;
         next.round.streaks = self.fight.round.streaks;
+        next.round.clean = self.fight.round.clean;
         self.fight = next;
         self.round = round;
         self.stage = new_stage(program, self.current, &mut self.fight, self.round)?;

@@ -1,20 +1,23 @@
 //! Compares the big texts of *Street Fighter Alpha 3*, and what the announcer says, with those of MAME after every step.
 
 use super::scene::Dump;
-use fightnow_core::alpha::{
-    AlphaSet,
-    fight::{Fight, Random},
-    signs::{Call, Cue, End, News, Says, Signs},
+use fightnow_core::{
+    alpha::{
+        AlphaSet,
+        fight::{Fight, Random},
+        score::Tally,
+        signs::{Call, Count, Cue, End, News, Says, Signs},
+    },
+    rom::Memory,
 };
 use std::collections::BTreeMap;
 
 /// Where the signs are, and how big each one is.
 const SIGNS: core::ops::Range<usize> = 0x2C00..0x3000;
 const SIZE: usize = 0x80;
-/// Which of them the original has besides these: what it puts in the bars, the points, and those of the other screens.
+/// Which of them the original has besides these: what it puts in the bars, and those of the other screens.
 const FIRST: u8 = 0;
 const SECOND: u8 = 1;
-const POINTS: u8 = 0x1E;
 /// Those that count the blows, how good a combo was, and how somebody won.
 const BLOWS: u8 = 2;
 const PRAISE: u8 = 3;
@@ -26,7 +29,7 @@ fn theirs(dump: &Dump) -> Vec<(u8, [i16; 2], u32)> {
     let mut all = Vec::new();
     for at in SIGNS.step_by(SIZE) {
         let [is_there, _, group, kind] = [0, 1, 2, 3].map(|byte| dump.byte(at + byte));
-        if is_there == 0 || group > VICTORY || group == SECOND && kind == POINTS {
+        if is_there == 0 || group > VICTORY {
             continue;
         }
         // Those that are over are still there for a step.
@@ -106,8 +109,33 @@ pub(super) fn compare_calls(before: &Dump, after: &Dump, fight: &Fight) -> Resul
     Ok(())
 }
 
+/// What counts for who has won, as the players and their points tell it.
+fn count(program: &Memory, before: &Dump, after: &Dump) -> Option<Count> {
+    const FULL: u16 = 0x90;
+    let side = (after.low(0x13A) as u16 as usize).checked_sub(0x8000)?;
+    let combo = after.byte(side + 0x115);
+    if after.byte(0x110) != 0 {
+        return Some(Count::Matches { combo, streak: after.byte(side + 0x130) });
+    }
+    let score = |dump: &Dump, at: usize| {
+        let digits = [at, at + 2].map(|half| dump.low(side + half));
+        format!("{:04x}{:04x}", digits[0] as u16, digits[1] as u16).parse::<u32>().ok()
+    };
+    let total = score(after, 0x138)?;
+    let points = (score(after, 0x110)? - score(before, 0x110)?) / 100;
+    let health = match before.low(side + 0x50) as u16 {
+        FULL => 300,
+        health => health,
+    };
+    let is_clean = after.byte(0x120) != 0;
+    let bonus = is_clean.then(|| Tally::bonus_of(program, after.byte(0x137)).ok()).flatten();
+    let times = (points - u32::from(bonus.unwrap_or(0))) / u32::from(health.max(1));
+    let is_last = after.byte(0x105) != 0;
+    Some(Count::Points(Tally { health, times: times as u16, bonus, combo, total, is_last }))
+}
+
 /// What the game has just started to say, if it has.
-fn starts(before: &Dump, after: &Dump) -> Option<Says> {
+fn starts(program: &Memory, before: &Dump, after: &Dump) -> Option<Says> {
     let has = |dump: &Dump, kind| theirs(dump).iter().any(|one| one.0 == kind);
     let is_new = |kind| has(after, kind) && !has(before, kind);
     let is_set = |at| after.byte(at) != 0;
@@ -118,7 +146,7 @@ fn starts(before: &Dump, after: &Dump) -> Option<Says> {
     } else if is_new(2) {
         Some(Says::Fight)
     } else if is_new(4) {
-        Some(Says::Winner { is_last: is_set(0x105) })
+        count(program, before, after).map(|count| Says::Winner { is_last: is_set(0x105), count })
     } else if is_new(6) {
         Some(Says::End(if is_set(0x10D) {
             End::Time { is_draw, is_perfect }
@@ -148,10 +176,10 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     for three in records.windows(3) {
         let [before, after, next] = three else { continue };
         // After the match, who won goes on against the computer, and the texts are others.
-        if next.byte(0x110) == 0 {
+        if !next.is_same_match(&records[0]) {
             break;
         }
-        let says = starts(before, after);
+        let says = starts(&set.program, before, after);
         is_started |= says.is_some();
         if matches!(says, Some(Says::Round(_))) {
             signs = Signs::default();
@@ -182,6 +210,8 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         let steps = |one: &Dump, other: &Dump| other.byte(0x81).wrapping_sub(one.byte(0x81)).max(1);
         let picture = after.byte(0x80);
         let steps_now = steps(before, after);
+        // In the last ones of a match nothing moves.
+        let is_still = after.byte(0xB4) == before.byte(0xB4);
         let (heard, ago) = news(before, after);
         // From when it says how it ended, a clock goes back from here.
         const FROM: u8 = 0x98;
@@ -203,7 +233,9 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             }
             signs.news.counts = heard.counts;
             [signs.news.is_safe, signs.news.is_covered] = [heard.is_safe, heard.is_covered];
-            signs.step(&set.program, &mut random, picture, left != 0, &mut asks).map_err(error)?;
+            signs
+                .step(&set.program, &mut random, picture, left != 0 || is_still, &mut asks)
+                .map_err(error)?;
         }
         let at = |what: String| Err(format!("picture {}: {what}", after.picture()));
         let mut ours: Vec<_> = signs.told().collect();

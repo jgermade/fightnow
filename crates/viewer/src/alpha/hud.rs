@@ -10,10 +10,13 @@ use fightnow_core::alpha::{
 /// Where its parts are, and how big each one is.
 const PARTS: core::ops::Range<usize> = 0x5000..0x5E00;
 const SIZE: usize = 0x200;
+/// How big a player is.
+const PLAYER: usize = 0x400;
 /// How the original calls some of them.
 const HEALTH: u8 = 6;
 const GUARDS: u8 = 9;
 const METERS: u8 = 5;
+const ROUNDS: u8 = 2;
 
 fn part(dump: &Dump, kind: u8) -> Option<usize> {
     PARTS.step_by(SIZE).find(|at| dump.byte(*at) != 0 && dump.byte(at + 2) == kind)
@@ -21,7 +24,7 @@ fn part(dump: &Dump, kind: u8) -> Option<usize> {
 
 /// Whether all of them go on.
 fn is_ready(dump: &Dump) -> bool {
-    [METERS, 2, GUARDS, HEALTH]
+    [METERS, ROUNDS, GUARDS, HEALTH]
         .iter()
         .all(|kind| part(dump, *kind).is_some_and(|at| dump.byte(at + 4) == 2))
 }
@@ -37,7 +40,6 @@ fn objects(dump: &Dump, kind: u8) -> Vec<[u16; 4]> {
 
 /// What its parts saw of a player. The rest of the memory may have changed later in the same step.
 pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
-    const PLAYER: usize = 0x400;
     let at = |offset| PLAYER * (side + 1) + offset;
     let byte = |offset| dump.byte(at(offset));
     let [health, guards, meters] = [HEALTH, GUARDS, METERS].map(|kind| part(dump, kind));
@@ -63,7 +65,31 @@ pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
         is_lying: dump.byte(guards? + 0x40 + 2 * side) != 0,
         marks: [0, 1].map(|round| byte(0x12A + round)),
         streak: byte(0x130),
+        score: None,
     })
+}
+
+/// The points that the bars show, which are those of who plays against the computer.
+fn score(dump: &Dump, side: usize) -> Option<u32> {
+    let player = |side: usize| PLAYER * (side + 1);
+    let is_computer = |side| dump.byte(player(side) + 0x125) != 0;
+    if dump.byte(0x110) != 0 || is_computer(side) || !is_computer(1 - side) {
+        return None;
+    }
+    let [high, low] = [0x110, 0x112].map(|half| dump.low(player(side) + half));
+    format!("{high:04x}{low:04x}").parse().ok()
+}
+
+/// What the bars show of them.
+fn points(dump: &Dump, side: usize) -> Option<u32> {
+    const FIRST: usize = 28;
+    const COUNT: usize = 7;
+    const DIGITS: core::ops::Range<u16> = 0x28E8..0x28F2;
+    let list = objects(dump, ROUNDS);
+    let digits = list.iter().skip(FIRST + COUNT * side).take(COUNT).map(|one| one[0]);
+    let digits =
+        digits.filter(|tile| DIGITS.contains(tile)).map(|tile| u32::from(tile - DIGITS.start));
+    digits.fold(None, |all, one| Some(all.unwrap_or(0) * 10 + one))
 }
 
 /// How many steps the meters have counted for their colors.
@@ -81,7 +107,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let (mut steps, mut rounds) = (0, 0);
     for two in records.windows(2) {
         let [before, after] = two else { continue };
-        if after.byte(0x110) == 0 {
+        if !after.is_same_match(&records[0]) {
             break;
         }
         if !is_ready(after) {
@@ -101,14 +127,30 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         let [Some(first), Some(second)] = players else { continue };
         // There are no dumps of the steps in which the players do not move, and there are two in some of the pictures.
         let passed = |at| after.byte(at).wrapping_sub(before.byte(at));
-        let missing = if is_new { 1 } else { paces(after).wrapping_sub(paces(before)) & 0x1F };
-        let twice = missing.saturating_sub(passed(0xB4));
+        // The first one makes them, and they may have moved too.
+        let missing =
+            if is_new { 1 + paces(after) } else { paces(after).wrapping_sub(paces(before)) & 0x1F };
+        let twice = if is_new { 0 } else { missing.saturating_sub(passed(0xB4)) };
         let pictures = passed(0x80);
         let mut result = Ok(());
         let start = hud.clone();
         // It is not known which of the steps that are not in the dump is the one that is in the same picture as the next.
-        for again in 0..if twice == 0 { 1 } else { missing } {
+        let choices = 0..if twice == 0 { 1 } else { missing };
+        // Neither is it known whether the points were added before the bars moved, as those of a blow, or after, as those of a sign.
+        // If there were both, what they show has to be between them.
+        let scores = [0, 1].map(|side| [score(before, side), score(after, side)]);
+        let told = [0, 1].map(|side| {
+            let told = points(after, side)?;
+            (scores[side][0]? <= told && told <= scores[side][1]?).then_some(told)
+        });
+        let scores = [0, 1].map(|one| scores.map(|scores| scores[one])).into_iter().chain([told]);
+        for (again, scores) in choices.flat_map(|again| scores.clone().map(move |one| (again, one)))
+        {
             *hud = start.clone();
+            let mut players = [first, second];
+            for (side, player) in players.iter_mut().enumerate() {
+                player.score = scores[side];
+            }
             for step in 0..missing {
                 let step = step - u8::from(twice != 0 && step > again);
                 let around = Around {
@@ -117,7 +159,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                     time: before.byte(0x109),
                     breaking: before.byte(0x170),
                 };
-                hud.step(&set.program, &[first, second], around).map_err(|e| e.to_string())?;
+                hud.step(&set.program, &players, around).map_err(|e| e.to_string())?;
             }
             // Some of them are elsewhere before they move.
             result = if is_new { Ok(()) } else { compare(hud, after) };
@@ -141,6 +183,7 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
         let theirs = Shown {
             marks: if is_new { theirs.marks } else { ours.marks },
             streak: ours.streak,
+            score: ours.score,
             has_broken: ours.has_broken,
             guard_before: if theirs.guard_before == 0 {
                 ours.guard_before

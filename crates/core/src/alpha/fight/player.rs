@@ -505,6 +505,14 @@ pub struct Player {
     pub(super) stays: bool,
     /// How many blows they have taken in a row (`$5E`).
     pub combo: u8,
+    /// The most that they have done in a round (`$115`).
+    pub longest_combo: u8,
+    /// How long one that has just ended was.
+    pub(super) ended_combo: u8,
+    /// Their points (`$110`), which only are for who plays against the computer.
+    pub score: u32,
+    /// Those that they had when the round started (`$13C`).
+    pub score_before: u32,
     /// They were chosen with a kick, so they have other colors (`$128`).
     pub has_kick_colors: bool,
     /// How far from their place they are seen, because of a blow that still stops them (`$D4`).
@@ -676,6 +684,10 @@ impl Default for Player {
             meter: METER,
             stop: 0,
             combo: 0,
+            longest_combo: 0,
+            ended_combo: 0,
+            score: 0,
+            score_before: 0,
             has_kick_colors: false,
             trembles: 0,
             glow: Glow::default(),

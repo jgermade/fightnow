@@ -4,7 +4,11 @@
 use super::{Around, Block, Cue, Kind, ONE, Sign, byte, long, word};
 use crate::{
     DataError,
-    alpha::sprite::{ADDED_PART, ADDED_TILES, Sprite},
+    alpha::{
+        hud::won,
+        score,
+        sprite::{ADDED_PART, ADDED_TILES, Sprite},
+    },
     rom::Memory,
 };
 use alloc::vec::Vec;
@@ -33,6 +37,8 @@ pub struct News {
     pub victories: [Option<u8>; 2],
     /// How many blows of each one are now a combo (`$329`).
     pub counts: [u8; 2],
+    /// The points that each one gets in this step with what is said.
+    pub points: [u32; 2],
     /// The players are posing already (`$107`).
     pub is_safe: bool,
     /// Something hides the stage (`$124`).
@@ -126,10 +132,11 @@ impl Sign {
             Kind::Victory { side, kind } => {
                 /// The ones of the version for America and Europe.
                 const WEST: u8 = 0x20;
+                let from = WEST + if kind & won::COVERED == 0 { 0 } else { 0x40 };
                 (self.x, self.y) = (at_side(side, [-0xA0, 0x180]), 0xA8 * ONE);
                 self.speed[0] = at_side(side, [SPEED, -SPEED]);
                 self.wait = 9;
-                self.show(program, VICTORIES, WEST + 0x10 * side as u8 + (kind & 0xF))?;
+                self.show(program, VICTORIES, from + 0x10 * side as u8 + (kind & 0xF))?;
             }
             _ => {}
         }
@@ -167,6 +174,7 @@ impl Sign {
             if matches!(kind & 0xF, 7 | 9..=0xC) && matches!(self.blows.now, Now::Call(_)) {
                 self.blows.now = Now::Nothing;
             }
+            news.points[side] += score::of_victory(around.program, kind)?;
             made.push(Kind::Victory { side, kind });
         }
         match self.blows.now {
@@ -186,6 +194,7 @@ impl Sign {
         match self.part {
             START => {
                 (self.part, self.wait) = (GOES, 7);
+                around.news.points[side] += score::of_call(around.program, call.number())?;
                 self.x = at_side(side, [-0x40, 0x1C0]);
                 self.show(around.program, CALLS, COMES + side as u8)?;
             }
@@ -262,6 +271,7 @@ impl Sign {
                     (self.part, blows.attributes) = (ENDS, [PLAIN; 2]);
                 } else if count == 0 {
                     praise = praise_of(program, blows.said)?;
+                    around.news.points[side] += score::of_told_combo(program, blows.said)?;
                     (self.part, self.wait, blows.attributes) = (STAYS_ON, STAYS, [PLAIN; 2]);
                     if now == Now::Few {
                         blows.places = ONE_DIGIT;

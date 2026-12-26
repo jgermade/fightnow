@@ -49,7 +49,8 @@ pub(super) use accessories::Accessory;
 use super::{
     character::Character,
     hud::{self, Hud, Shown},
-    signs::{Call, Cue, End as Ended, Says, Signs},
+    score::{self, Tally},
+    signs::{Call, Count, Cue, End as Ended, Says, Signs},
     sound,
     stage::{Around, Ending, Stage},
 };
@@ -122,6 +123,8 @@ pub struct Fight {
     pub has_first: bool,
     /// The bars.
     pub hud: Hud,
+    /// The points for the last round, once they are told.
+    pub tally: Option<Tally>,
     /// The texts have already said that they can fight, and who has won.
     are_called: bool,
     /// The round that the texts have to say, once both of them have come in.
@@ -156,6 +159,7 @@ impl Fight {
             signs: Signs::default(),
             has_first: false,
             hud: Hud::default(),
+            tally: None,
             are_called: false,
             waits_for: None,
             is_told: false,
@@ -204,13 +208,18 @@ impl Fight {
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
+        self.signs.news.points = [0; 2];
         self.signs.news.is_safe = self.round.is_safe();
         self.signs.news.is_covered = self.cover().is_some();
         self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
+        for (player, told) in self.players.iter_mut().zip(self.signs.news.points) {
+            player.earn(told);
+        }
         self.flash();
         if !is_still {
             self.move_players(program, controls)?;
             self.collect_calls();
+            self.collect_points(program)?;
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
         if self.round.phase != Phase::Opening {
@@ -298,6 +307,18 @@ impl Fight {
         self.signs.news.counts = [self.players[1].combo, self.players[0].combo];
     }
 
+    /// The points of the combos that have ended.
+    fn collect_points(&mut self, program: &Memory) -> Result<(), DataError> {
+        for side in 0..2 {
+            let combo = self.players[1 - side].combo;
+            let longest = &mut self.players[side].longest_combo;
+            *longest = combo.max(*longest);
+            let blows = core::mem::take(&mut self.players[1 - side].ended_combo);
+            self.players[side].earn(score::of_combo(program, blows)?);
+        }
+        Ok(())
+    }
+
     /// The bars see how the players are before the blows of this step.
     fn step_hud(&mut self, program: &Memory) -> Result<(), DataError> {
         for (side, player) in self.players.iter_mut().enumerate() {
@@ -322,6 +343,7 @@ impl Fight {
     pub fn shown(&self) -> [Shown; 2] {
         [0, 1].map(|side| {
             let player = &self.players[side];
+            let is_scored = self.players[1 - side].is_alone() && !player.is_alone();
             Shown {
                 character: player.character,
                 health: player.health,
@@ -335,6 +357,7 @@ impl Fight {
                 is_lying: player.harm.is_lying,
                 marks: self.round.marks[side],
                 streak: self.round.streaks[side],
+                score: is_scored.then_some(player.score),
             }
         })
     }
@@ -400,6 +423,16 @@ impl Fight {
         }
     }
 
+    /// What the winner of a round gets if it was against the computer (`0xA1E2`).
+    fn tally(&mut self, program: &Memory, side: usize) -> Result<(), DataError> {
+        if self.players[1 - side].is_alone() && !self.players[side].is_alone() {
+            let tally = Tally::new(program, &self.players[side], &self.round)?;
+            self.players[side].earn(tally.points());
+            self.tally = Some(tally);
+        }
+        Ok(())
+    }
+
     /// What the signs have to say now, and whether somebody does not want to wait for them.
     fn follow_signs(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
         let held = controls.map(|one| one.buttons.0);
@@ -419,8 +452,18 @@ impl Fight {
             }
             (Phase::Tells, Cue::Told) if !self.is_told => {
                 self.is_told = true;
-                if matches!(self.round.winner, Some(Winner::Player(_))) {
-                    self.signs.say(program, Says::Winner { is_last: self.round.is_last() })
+                if let Some(Winner::Player(side)) = self.round.winner {
+                    let side = usize::from(side);
+                    self.tally(program, side)?;
+                    let count = match self.tally {
+                        Some(tally) => Count::Points(tally),
+                        None => Count::Matches {
+                            combo: self.players[side].longest_combo,
+                            streak: self.round.streaks[side],
+                        },
+                    };
+                    let is_last = self.round.is_last();
+                    self.signs.say(program, Says::Winner { is_last, count })
                 } else {
                     self.signs.cue = Cue::Done;
                     Ok(())

@@ -14,6 +14,7 @@ use crate::{
     alpha::{
         character::{Area, Style, byte, word},
         hud::won,
+        score,
         sound::common,
     },
     rom::Memory,
@@ -100,6 +101,11 @@ pub struct Strike {
 impl Strike {
     /// Bytes of one of them.
     pub const BYTES: u32 = 0x20;
+
+    /// What it gives to the score.
+    pub(super) fn points(&self, program: &Memory) -> Result<u32, DataError> {
+        score::of_blow(program, self.damage)
+    }
 
     /// Reads the one that is at an address.
     pub(in crate::alpha) fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
@@ -637,6 +643,17 @@ impl Player {
     }
 
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
+    pub(super) fn earn(&mut self, points: u32) {
+        if !self.is_alone() {
+            score::add(&mut self.score, points);
+        }
+    }
+
+    /// The one that they were taking is over (`0x2F490`).
+    pub(super) fn end_combo(&mut self) {
+        self.ended_combo = self.ended_combo.max(core::mem::take(&mut self.combo));
+    }
+
     pub(super) fn gain(&mut self, points: u8) {
         const LARGEST: u8 = 0x90;
         if points == 0 || self.ending.is_decided {
@@ -785,6 +802,9 @@ impl Contact {
         }
 
         let damage = strike.damage(program, by, to, self.source, random, is_guarded)?;
+        if !is_guarded {
+            by.earn(strike.points(program)?);
+        }
         let was_beaten = to.is_beaten();
         if !by.ending.is_near() {
             to.lose(strike, damage);
@@ -794,6 +814,9 @@ impl Contact {
             strike.finish(to, is_guarded);
             by.finish = strike.covers(self.source.is_free, self.source.looks_right);
             by.victory = strike.wins(by, self.source.is_free);
+            if is_guarded {
+                by.victory |= won::COVERED;
+            }
             if self.source.is_free {
                 by.meter = by.meter.saturating_sub(PRICE);
             }

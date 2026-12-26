@@ -396,6 +396,7 @@ impl Player {
             scene.random,
         )?;
         other.lose(strike, damage.into());
+        self.earn(strike.points(scene.program)?);
         if other.is_beaten() {
             self.finish = strike.covers(self.doing.is_free, self.looks_right);
             self.victory = strike.wins(self, self.doing.is_free);
@@ -424,6 +425,7 @@ impl Player {
             }
             let damage = strike.after_defense(program, self, other, scene.random, damage)?;
             other.lose(strike, damage);
+            self.earn(strike.points(program)?);
             if other.is_beaten() {
                 self.finish = strike.covers(self.doing.is_free, self.looks_right);
                 self.victory = strike.wins(self, self.doing.is_free);

@@ -145,6 +145,12 @@ impl Seen<'_> {
     }
 
     /// What *Cody* has in his hand.
+    /// It has a digit in each half of a byte.
+    fn score(&self, at: usize) -> u32 {
+        let digits = [0x110, 0x112].map(|half| u32::from(self.word(at + half)));
+        format!("{:04x}{:04x}", digits[0], digits[1]).parse().unwrap_or(u32::MAX)
+    }
+
     fn hand(self, player: usize) -> Hand {
         const CODY: u8 = 27;
         match self.byte(player + 0x1E4) {
@@ -478,6 +484,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
         player.health = seen.word(at + 0x50) as i16;
         player.harm.reaction = seen.byte(at + 0x55);
         player.meter = seen.byte(at + 0x11F);
+        player.score = seen.score(at);
         player.glow.kind = seen.byte(at + 0x2A0);
         player.glow.flash = [0x2AE, 0x2AD].map(|one| seen.byte(at + one));
         player.glow.trembles = seen.byte(at + 0x27B);
@@ -528,6 +535,8 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
     fight.round.ticks += u8::from(!waits);
     fight.has_first = seen.byte(0x135) != 0;
+    // They give points.
+    fight.signs.follow_blows(program)?;
     let (places, rests) = seen.free_shots();
     fight.shots.resume(places, rests);
     fight.view =
@@ -616,6 +625,7 @@ pub fn follow(
     let has_computer = before.byte(PLAYERS[1] + 0x125) != 0;
     let mut ranks = if has_computer { all_ranks(before) } else { Vec::new() };
     let mut misfits = Vec::new();
+    let mut scores = Vec::new();
     let mut steps = 0;
     let mut things: Option<Things> = None;
     let mut missed = [0; 2];
@@ -663,7 +673,6 @@ pub fn follow(
         }
         let was_fight = now.round.phase == Phase::Fight;
         now.sounds.clear();
-        now.signs.news.calls = Default::default();
         let start = now.clone();
         // The script lends some while they do a special move.
         let lend = |fight: &mut Fight| {
@@ -702,6 +711,16 @@ pub fn follow(
         }
         lend(now);
         steps += 1;
+        if has_computer {
+            // The dump is made when the signs have already done the next step.
+            let theirs = before.score(PLAYERS[0]);
+            let tally = now.tally.filter(|_| start.tally.is_none()).map_or(0, |one| one.points());
+            let ours = start.players[0].score + now.signs.news.points[0] + tally;
+            if ours != theirs {
+                scores.push((record, ours, theirs));
+                now.players[0].score = (now.players[0].score + theirs).saturating_sub(ours);
+            }
+        }
         if what(after).is_none() && !differences(now, after).is_empty() {
             // Things of the stage, which are not done, may have taken some numbers before a blow.
             let left = numbers(now.random.0, after.word(RANDOM)).unwrap_or(0);
@@ -732,7 +751,7 @@ pub fn follow(
                     "OK: {steps} steps, until {what}{}{}{}",
                     specials(missed),
                     others(taken),
-                    ranked(&misfits)
+                    ranked(&misfits) + &scored(&scores)
                 ));
             }
             missed[0] += 1;
@@ -769,6 +788,11 @@ fn others(taken: usize) -> String {
 /// The steps in which the computer starts to play better or worse and it is not known why.
 fn ranked(misfits: &[usize]) -> String {
     if misfits.is_empty() { String::new() } else { format!(" (another level in {misfits:?})") }
+}
+
+/// The steps in which the points are others, with ours and theirs.
+fn scored(scores: &[(usize, u32, u32)]) -> String {
+    if scores.is_empty() { String::new() } else { format!(" (other points in {scores:?})") }
 }
 
 /// How many random numbers there are from one to another, if they are near.

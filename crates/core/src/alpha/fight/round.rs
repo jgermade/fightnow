@@ -54,6 +54,8 @@ pub struct Round {
     pub marks: [Marks; 2],
     /// How many matches in a row (`$130`).
     pub streaks: [u8; 2],
+    /// How many of those that the person has won against the computer have been without losing a round, one after another (`$137`).
+    pub clean: u8,
     /// What is seen instead of the stage after some of the last blows.
     pub finish: Option<Finish>,
     /// After the last blow the players only move in some of the steps: how many times they still move, how many steps are
@@ -101,6 +103,7 @@ impl Default for Round {
             wins: [0; 2],
             marks: [Marks::default(); 2],
             streaks: [0; 2],
+            clean: 0,
             finish: None,
             slow: [0; 3],
             is_still: false,
@@ -221,12 +224,18 @@ impl Round {
         });
     }
 
+    /// The match is over, and who has lost has not won any of its rounds (`$120`).
+    pub(in crate::alpha) fn is_clean(&self) -> bool {
+        self.is_last() && self.wins.contains(&0)
+    }
+
     /// The winner of a match has one more, and the other one starts again (`0x9D12`).
     fn count_match(&mut self, side: usize) {
         const MOST: u8 = 99;
         if self.is_last() {
             self.streaks[side] = (self.streaks[side] + 1).min(MOST);
             self.streaks[1 - side] = 0;
+            self.clean = if self.is_clean() { self.clean.saturating_add(1) } else { 0 };
         }
     }
 

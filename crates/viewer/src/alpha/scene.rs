@@ -63,6 +63,13 @@ impl<'a> Dump<'a> {
         self.word(PICTURE + at) as i16
     }
 
+    /// The fights of a match are still going on, and not the screens that come after them. In a match of two players, who won goes on
+    /// against the computer.
+    pub(super) fn is_same_match(&self, first: &Self) -> bool {
+        const IS_OVER: u8 = 8;
+        self.byte(9) != IS_OVER && self.byte(0x110) == first.byte(0x110)
+    }
+
     /// The colors that the game has left for one of the palettes of the hardware.
     pub(super) fn palette(&self, number: usize) -> [u16; 16] {
         let from = OWN_LIST + LIST + 32 * number;

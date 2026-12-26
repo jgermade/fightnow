@@ -242,7 +242,7 @@ impl Player {
         let is_threat = self.doing.is_threat && self.faces_shadows;
         self.doing = Doing { is_threat, ..Doing::default() };
         self.dodges = 0;
-        self.combo = 0;
+        self.end_combo();
         if let Some(computer) = &mut self.computer {
             computer.has_recovered = false;
         }
@@ -1188,7 +1188,7 @@ impl Player {
         self.glow.flash(glows::RECOVERS, 4);
         self.looks_right = self.wants_right;
         self.way = Way::Back;
-        self.combo = 0;
+        self.end_combo();
         self.motion.more_x = 0;
         self.harm.is_thrown = false;
         self.harm.wall = 0;
@@ -1349,7 +1349,7 @@ impl Player {
         asked: Asked<'_>,
         random: &mut Random,
     ) -> Result<(), DataError> {
-        self.combo = 0;
+        self.end_combo();
         self.stop = 0;
         self.harm.case = 0;
         self.harm.wall = 0;

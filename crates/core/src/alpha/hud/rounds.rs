@@ -4,9 +4,10 @@ use super::{EMPTY, Marks, Memory, Place, Row, Shown, won};
 use crate::DataError;
 use alloc::vec::Vec;
 
-/// Tiles for a round that nobody has won, or that has been won without losing health.
+/// Tiles for a round that nobody has won, and what is next to one that has been won without losing health, or while the other one covered.
 const NONE: [u16; 2] = [0x2634, 0x1D];
 const PERFECT: u16 = 0x2636;
+const COVERED: u16 = 0x2635;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Rounds {
@@ -15,10 +16,15 @@ pub(super) struct Rounds {
     fresh: u8,
     marks: [[Row<3>; 3]; 2],
     streak: Row<3>,
+    points: [Row<7>; 2],
 }
 
 impl Rounds {
-    pub(super) fn new(program: &Memory, players: &[Shown; 2]) -> Result<Self, DataError> {
+    pub(super) fn new(
+        program: &Memory,
+        players: &[Shown; 2],
+        pictures: u8,
+    ) -> Result<Self, DataError> {
         const LINE: u16 = 0x10;
         const PALETTE: u16 = 0x1D;
         const COLUMNS: [[u16; 3]; 2] = [[0xA0, 0x90, 0x80], [0xD0, 0xE0, 0xF0]];
@@ -34,19 +40,25 @@ impl Rounds {
             known: players.each_ref().map(|one| one.marks),
             fresh: 0,
             marks,
-            streak: streak(players),
+            streak: Row([NO_STREAK; 3]),
+            points: [0, 1].map(no_points),
         };
-        rounds.step(program, players)?;
+        rounds.step(program, players, pictures)?;
         Ok(rounds)
     }
 
-    pub(super) fn step(&mut self, program: &Memory, players: &[Shown; 2]) -> Result<(), DataError> {
+    pub(super) fn step(
+        &mut self,
+        program: &Memory,
+        players: &[Shown; 2],
+        pictures: u8,
+    ) -> Result<(), DataError> {
         /// What there is for each kind of victory, and only for some steps.
         const FRESH: u8 = 3;
         const KINDS: u32 = 0xB_43C0;
         const NEW: u32 = 0xB_4400;
         const KIND: u8 = 0xF;
-        self.streak = streak(players);
+        self.count(players, pictures);
         let marks = players.each_ref().map(|one| one.marks);
         self.fresh = match self.fresh {
             0 if marks != self.known => FRESH,
@@ -69,9 +81,35 @@ impl Rounds {
                 if is_known && mark & won::PERFECT != 0 {
                     row.0[1][0] = PERFECT;
                 }
+                if is_known && mark & won::COVERED != 0 {
+                    row.0[2][0] = COVERED;
+                }
             }
         }
         Ok(())
+    }
+
+    /// The matches in a row, or the points against the computer. Then both of them are seen by turns, if there is any match
+    /// (`0xB3C10`).
+    fn count(&mut self, players: &[Shown; 2], pictures: u8) {
+        const TURN: u8 = 0x40;
+        let one = players.iter().enumerate().find_map(|(side, one)| Some((side, one.score?)));
+        let Some((side, score)) = one else {
+            self.streak = streak(players);
+            return;
+        };
+        if players[side].streak != 0 {
+            if !pictures.is_multiple_of(TURN) {
+                return;
+            }
+            if pictures & TURN == 0 {
+                self.streak = streak(players);
+                self.points[side] = no_points(side);
+                return;
+            }
+            self.streak = Row([NO_STREAK; 3]);
+        }
+        self.points[side] = points(side, score);
     }
 
     pub(super) fn list(&self) -> Vec<Place> {
@@ -86,23 +124,43 @@ impl Rounds {
             [0x2631, 0x21C, 0xC0, 0x10],
         ];
         const END: [Place; 2] = [[0x2940, 0x1D, 0xB0, 0x28], [0x2941, 0x1D, 0xC0, 0x28]];
-        /// Where the points go, which are not seen in a match of two players.
-        const POINTS: [u16; 3] = [EMPTY, 0x16, 0xF];
-        const DIGITS: core::ops::Range<u16> = 0..7;
-        const WIDE: u16 = 9;
-        let points =
-            [0x3B, 0x100].into_iter().flat_map(|from| DIGITS.map(move |digit| from + WIDE * digit));
-        let [tile, attributes, line] = POINTS;
-        let points = points.map(|x| [tile, attributes, x, line]);
+        let points = self.points.iter().flat_map(|row| row.0);
         let marks = self.marks.iter().flatten().flat_map(|row| &row.0);
         let start = START.iter().chain(marks).copied();
         start.chain(self.streak.0).chain(points).chain(END).collect()
     }
 }
 
+/// Where the points of a side go, which are not seen in a match of two players.
+fn no_points(side: usize) -> Row<7> {
+    const COLUMNS: [u16; 2] = [0x3B, 0x100];
+    const WIDE: u16 = 9;
+    let mut x = COLUMNS[side];
+    Row([(); 7].map(|()| {
+        x += WIDE;
+        [EMPTY, 0x16, x - WIDE, 0xF]
+    }))
+}
+
+/// Their digits, without the zeros before them (`0xB4380`).
+fn points(side: usize, score: u32) -> Row<7> {
+    const ZERO: u16 = 0x28E8;
+    let mut row = no_points(side);
+    let mut left = score;
+    for (index, place) in row.0.iter_mut().rev().enumerate() {
+        if index == 0 || left != 0 {
+            place[0] = ZERO + (left % 10) as u16;
+        }
+        left /= 10;
+    }
+    row
+}
+
+/// What there is instead of the matches in a row.
+const NO_STREAK: Place = [EMPTY, 0x16, 0x20, 0x10];
+
 /// How many matches somebody has won, and nothing if it is none (`0xB3D04`).
 fn streak(players: &[Shown; 2]) -> Row<3> {
-    const NOTHING: Place = [EMPTY, 0x16, 0x20, LINE];
     const LINE: u16 = 0x10;
     /// What is said of one, and of more.
     const WIN: [u16; 2] = [0xA28, 0x116];
@@ -112,7 +170,7 @@ fn streak(players: &[Shown; 2]) -> Row<3> {
     const COLUMNS: [[u16; 3]; 2] = [[0x63, 0x4D, 0x55], [0x128, 0x111, 0x119]];
     const LESS: [[u16; 3]; 2] = [[8, 8, 8], [8, 7, 7]];
     let Some(side) = players.iter().position(|one| one.streak != 0) else {
-        return Row([NOTHING; 3]);
+        return Row([NO_STREAK; 3]);
     };
     let count = players[side].streak;
     let [tile, attributes] = if count == 1 { WIN } else { WINS };

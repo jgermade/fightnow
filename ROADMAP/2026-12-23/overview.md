@@ -209,7 +209,8 @@ although the file is called `ssf2.zip`.
 - [x] Its stages, its bars and signs, and the accessories of the characters.
 - [x] The computer as a player, one fight or the ten opponents one after another. (See the
   [record](../../RECORD/2026-12-26.alpha-3-computer.WIP.md).)
-- [ ] Its screens, from the title to the endings: choosing, versus, what the winner says, the points and going on.
+- [x] The points against the computer, in the bars and at the end of each round.
+- [ ] Its screens, from the title to the endings: choosing, versus, what the winner says and going on.
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [ ] The effects and voices that are still missing in the intros and in the fights.
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
