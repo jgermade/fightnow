@@ -15,8 +15,8 @@ const UNSEEN: u16 = 0x12;
 /// Those with these numbers or more add something to the tiles.
 const ADDED: u16 = 8;
 /// What they add, and the [part](crate::video::Object::code) of the graphics where they are, whoever they are of.
-const ADDED_TILES: u16 = 0x6C00;
-const ADDED_PART: u16 = 0x2000;
+pub(super) const ADDED_TILES: u16 = 0x6C00;
+pub(super) const ADDED_PART: u16 = 0x2000;
 /// What an object can say with its position.
 const POSITION: u16 = 0x3FF;
 

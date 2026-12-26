@@ -20,6 +20,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Area, Boxes, Character, Frame, List, Motion, Style, Way, byte},
+        signs::Call,
         sound::{Said, common},
     },
     rom::Memory,
@@ -503,6 +504,10 @@ pub struct Player {
     pub(super) has_hit: bool,
     /// It was guarded.
     pub(super) was_guarded: bool,
+    /// What the signs have to say of this one and of the other one (`$114`), and that this one was the first to be hit, if
+    /// nobody had been.
+    pub calls: [Option<Call>; 2],
+    pub(super) can_be_first: bool,
     /// Steps left to follow it with another one (`$28E`).
     pub(super) links: u8,
     /// Weak punches of *Cody* that have followed each other (`$2AC`).
@@ -648,6 +653,8 @@ impl Default for Player {
             harm: Harm::default(),
             has_hit: false,
             was_guarded: false,
+            calls: [None; 2],
+            can_be_first: false,
             links: 0,
             jabs: 0,
             hand: Hand::Empty,

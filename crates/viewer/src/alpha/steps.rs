@@ -492,6 +492,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
     [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
     fight.round.ticks += u8::from(!waits);
+    fight.has_first = seen.byte(0x135) != 0;
     let (places, rests) = seen.free_shots();
     fight.shots.resume(places, rests);
     fight.view =
@@ -560,6 +561,7 @@ pub fn follow(
             player.leave(before.word(at + 0x3A));
         }
         now.sounds.clear();
+        now.signs.news.calls = Default::default();
         let start = now.clone();
         // The script lends some while they do a special move.
         let lend = |fight: &mut Fight| {

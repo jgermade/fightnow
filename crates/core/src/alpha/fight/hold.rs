@@ -17,6 +17,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Frame, List, Style, byte, long, word},
+        signs::Call,
         sound::common,
     },
     rom::Memory,
@@ -328,6 +329,7 @@ impl Player {
         if !is_ready {
             self.action = Action::Held { is_ready: true };
             self.lose_shadows();
+            self.can_be_first = true;
             self.harm.is_out = false;
             self.harm.safe = 0;
             self.hold.count = ASKS;
@@ -410,6 +412,9 @@ impl Player {
         other.harm.cannot_recover = true;
         other.harm.cannot_roll = true;
         other.harm.has_fallen |= other.is_beaten();
+        if !other.harm.has_fallen {
+            other.calls[0] = Some(Call::Escape);
+        }
         self.hold.link = Link::None;
         other.hold = Hold::default();
         Ok(())

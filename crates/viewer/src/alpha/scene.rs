@@ -1,6 +1,6 @@
 //! Compares what is seen of a fight of *Street Fighter Alpha 3* with the objects that the game leaves for the hardware.
 
-use super::{hud, steps};
+use super::{hud, signs, steps};
 use fightnow_core::{
     alpha::{
         AlphaSet,
@@ -170,6 +170,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         let before = &records[index - 1];
         sounds.compare(before, seen, fight);
         hud::compare_seen(before, seen, &fight.hud)?;
+        signs::compare_calls(before, seen, fight)?;
         // The places of what is only seen for a while: which ones are taken only in the game.
         for (place, taken) in fight.effects.taken().into_iter().enumerate() {
             const PLACES: usize = 0x3000;

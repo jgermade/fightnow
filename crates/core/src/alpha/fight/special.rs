@@ -10,7 +10,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{List, Style, Way},
+    alpha::{
+        character::{List, Style, Way},
+        signs::Call,
+    },
     rom::Memory,
 };
 
@@ -121,6 +124,7 @@ impl Player {
         let input = self.input();
         let style = self.character.style;
         if style == Style::V && self.asks_for_shadows(input) && self.can_start_shadows() {
+            self.call_reversal();
             self.start_shadows(input);
             return Ok(());
         }
@@ -169,6 +173,7 @@ impl Player {
                 let part =
                     if one.when == When::LaterIfX && style == Style::X { 4 } else { one.part };
                 self.strength(one, input);
+                self.call_reversal();
                 self.start_special(id, part, one.is_super);
                 self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
                 self.doing.is_other_way = input.moved() >> 8 & 7 != 7;
@@ -208,6 +213,7 @@ impl Player {
             };
             if !self.is_in_air {
                 if self.can_start(false, false) {
+                    self.call_reversal();
                     self.start_special(super::looks::taunt(self.character.index), 0, false);
                 }
             } else if let Some(id) = in_air
@@ -255,6 +261,7 @@ impl Player {
         }
         let Some(answer) = self.answers_guard(input) else { return Ok(false) };
         self.pay_for_answer();
+        self.calls[0] = Some(Call::Answer);
         /// For how many more steps than the other one stops.
         const SAFE: u8 = 4;
         /// The same, when *M. Bison* goes behind them.
@@ -426,6 +433,14 @@ impl Player {
             self.combo = 0;
             self.is_low = false;
             self.harm.is_out = false;
+            self.call_reversal();
+        }
+    }
+
+    /// A special move while getting up is told (`0x2EDD0`).
+    fn call_reversal(&mut self) {
+        if self.action == Action::Hurt(Hurt::Recover) {
+            self.calls[0] = Some(Call::Reversal);
         }
     }
 

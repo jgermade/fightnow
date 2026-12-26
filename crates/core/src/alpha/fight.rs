@@ -40,7 +40,7 @@ pub use worn::{Loose, Worn};
 use super::{
     character::Character,
     hud::{self, Hud, Shown},
-    signs::{Cue, End as Ended, Says, Signs},
+    signs::{Call, Cue, End as Ended, Says, Signs},
     sound,
     stage::{Around, Ending, Stage},
 };
@@ -107,6 +107,8 @@ pub struct Fight {
     pub others_take: u8,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
+    /// The first blow of the round has been told (`$135`).
+    pub has_first: bool,
     /// The bars.
     pub hud: Hud,
     /// The texts have already said that they can fight, and who has won.
@@ -138,6 +140,7 @@ impl Fight {
             round: Round::default(),
             others_take: 0,
             signs: Signs::default(),
+            has_first: false,
             hud: Hud::default(),
             are_called: false,
             is_told: false,
@@ -171,10 +174,13 @@ impl Fight {
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
+        self.signs.news.is_safe = self.round.is_safe();
+        self.signs.news.is_covered = self.cover().is_some();
         self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
         self.flash();
         if !is_still {
             self.move_players(program, controls)?;
+            self.collect_calls();
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
         self.view.follow(&self.players);
@@ -234,6 +240,22 @@ impl Fight {
             }
         }
         Ok(())
+    }
+
+    /// What the signs have to say of what the players have done (`0x2E8E0`).
+    fn collect_calls(&mut self) {
+        for side in 0..2 {
+            let player = &mut self.players[side];
+            let [own, mut other] = core::mem::take(&mut player.calls);
+            if core::mem::take(&mut player.can_be_first) && !self.has_first {
+                self.has_first = true;
+                other = Some(Call::First);
+            }
+            for (whose, call) in [(side, own), (1 - side, other)] {
+                self.signs.news.calls[whose] = call.or(self.signs.news.calls[whose]);
+            }
+        }
+        self.signs.news.counts = [self.players[1].combo, self.players[0].combo];
     }
 
     /// The bars see how the players are before the blows of this step.
@@ -314,9 +336,15 @@ impl Fight {
         self.move_round();
         if before == Phase::Opening && self.round.phase == Phase::Fight {
             self.signs.cue = Cue::Nothing;
+            self.signs.follow_blows(program)?;
         }
         if before == Phase::Decided && self.round.phase != Phase::Decided {
-            self.signs.say(program, Says::End(self.how_it_ended()))?;
+            let ended = self.how_it_ended();
+            self.signs.say(program, Says::End(ended))?;
+            if let (Ended::Beaten { .. }, Some(Winner::Player(side))) = (ended, self.round.winner) {
+                let side = usize::from(side);
+                self.signs.news.victories[side] = Some(self.players[side].victory);
+            }
         }
         Ok(())
     }

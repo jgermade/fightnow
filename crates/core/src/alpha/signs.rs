@@ -1,8 +1,10 @@
 //! The big texts over a fight, which also say how it goes on: a round starts when they have said so, and the next one waits until
 //! they have gone (`0x7C4C0` and `0x7CF44`). The announcer reads them aloud.
 
+mod calls;
+
 use super::{
-    character::{long, word},
+    character::{byte, long, word},
     fight::Random,
     sound::orders::announcer,
     sprite::{Block, Sprite},
@@ -10,6 +12,7 @@ use super::{
 };
 use crate::{DataError, rom::Memory, sound::second::Order, video::Object};
 use alloc::{vec, vec::Vec};
+pub use calls::{Call, News};
 
 /// Where the animations of the signs are. Most of them are in the first list.
 const MOST: u32 = 0x2F_3B20;
@@ -108,6 +111,18 @@ enum Kind {
     /// Who has won, and what is under it.
     Winner,
     Count,
+    /// What is said of the blows of a player, and what that one makes.
+    Blows {
+        side: usize,
+    },
+    Praise {
+        side: usize,
+        number: u8,
+    },
+    Victory {
+        side: usize,
+        kind: u8,
+    },
 }
 
 /// What the announcer says after some steps.
@@ -146,6 +161,8 @@ struct Sign {
     /// Letters that it puts together.
     text: Option<Sprite>,
     line: Option<Line>,
+    /// What only those that count the blows have.
+    blows: calls::Blows,
     /// Those in front have a higher one, and the last one goes over the players (`$9`).
     row: u8,
     /// It has already come to its place in a hurry.
@@ -170,6 +187,9 @@ struct Around<'a> {
     cue: &'a mut Cue,
     clock: &'a mut [u8; 2],
     is_still: bool,
+    news: &'a mut News,
+    /// How far some of them send the ones that count the blows.
+    sends: &'a mut [i32; 2],
 }
 
 /// How many there can be.
@@ -188,6 +208,8 @@ pub struct Signs {
     clock: [u8; 2],
     /// Where the colors of the ones that there are now start, with 16 for each group of stages.
     colors: u32,
+    /// What the fight says of the players.
+    pub news: News,
 }
 
 impl Default for Signs {
@@ -198,6 +220,7 @@ impl Default for Signs {
             cue: Cue::Nothing,
             clock: [0; 2],
             colors: 0,
+            news: News::default(),
         }
     }
 }
@@ -249,6 +272,21 @@ impl Signs {
         Ok(())
     }
 
+    /// From now on they count the blows, if they did not (`0x7E506`).
+    pub fn follow_blows(&mut self, program: &Memory) -> Result<(), DataError> {
+        /// Their places are always these.
+        const PLACES: [u8; 2] = [4, 3];
+        if self.places.iter().flatten().any(|one| matches!(one.kind, Kind::Blows { .. })) {
+            return Ok(());
+        }
+        for (side, place) in PLACES.into_iter().enumerate() {
+            self.free.retain(|one| *one != place);
+            self.places[usize::from(place)] =
+                Some(Sign::new(program, Kind::Blows { side }, 2 * side as u8)?);
+        }
+        Ok(())
+    }
+
     /// They go on for a step. The number of the picture is only for the announcer to choose, and some of them do not move while
     /// the fight is slow.
     pub fn step(
@@ -259,20 +297,28 @@ impl Signs {
         is_still: bool,
         orders: &mut Vec<Order>,
     ) -> Result<(), DataError> {
-        for (index, place) in self.places.iter_mut().enumerate() {
+        let mut sends = [0; 2];
+        for index in 0..PLACES {
+            let place = &mut self.places[index];
             let Some(sign) = place else { continue };
             if sign.is_over {
                 *place = None;
                 self.free.push(index as u8);
                 continue;
             }
-            let mut around =
-                Around { program, cue: &mut self.cue, clock: &mut self.clock, is_still };
+            let mut around = Around {
+                program,
+                cue: &mut self.cue,
+                clock: &mut self.clock,
+                is_still,
+                news: &mut self.news,
+                sends: &mut sends,
+            };
             sign.is_seen = false;
             if !sign.is_ready(program, random, around.clock)? {
                 continue;
             }
-            sign.step(&mut around)?;
+            let made = sign.step(&mut around)?;
             if let Some(line) = &mut sign.line {
                 line.left -= 1;
                 if line.left == 0 {
@@ -280,6 +326,17 @@ impl Signs {
                     orders.push(announcer(line.sound + one));
                     sign.line = None;
                 }
+            }
+            let row = sign.row + calls::OVER_IT;
+            for kind in made {
+                if let Some(place) = self.free.pop() {
+                    self.places[usize::from(place)] = Some(Sign::new(program, kind, row)?);
+                }
+            }
+        }
+        for sign in self.places.iter_mut().flatten() {
+            if let Kind::Blows { side } = sign.kind {
+                sign.x += sends[side];
             }
         }
         Ok(())
@@ -343,6 +400,9 @@ impl Kind {
             Self::SecondLetter => 0x96,
             Self::Perfect => 0x98,
             Self::Clock => 0x9A,
+            Self::Blows { side } => 0xA0 | side as u8,
+            Self::Praise { side, .. } => 0xB0 | side as u8,
+            Self::Victory { side, .. } => 0xC0 | side as u8,
         }
     }
 }
@@ -382,6 +442,7 @@ impl Sign {
             animation: Animation::of(program, MOST, 0)?,
             text: None,
             line: None,
+            blows: Default::default(),
             row,
             is_hurried: false,
             is_seen: false,
@@ -487,6 +548,12 @@ impl Sign {
                 (self.speed, self.wait, index) = ([0, 0x10 * ONE], 0x10, Some(0x10));
             }
             Kind::Perfect => index = Some(0xC),
+            Kind::Blows { .. } => self.start_call(program)?,
+            // These already move.
+            Kind::Praise { .. } | Kind::Victory { .. } => {
+                self.start_call(program)?;
+                return Ok(true);
+            }
             Kind::Winner => {
                 [self.x, self.y] = at(0x1E4, 0x98);
                 (self.speed[0], self.wait) = (-0x10 * ONE, 0x12C);
@@ -505,8 +572,12 @@ impl Sign {
         Ok(false)
     }
 
-    fn step(&mut self, around: &mut Around) -> Result<(), DataError> {
+    /// It says what other ones it makes.
+    fn step(&mut self, around: &mut Around) -> Result<Vec<Kind>, DataError> {
         match self.kind {
+            Kind::Blows { side } => return self.blows(side, around),
+            Kind::Praise { side, .. } => self.praise(side, around),
+            Kind::Victory { .. } => self.victory(around),
             Kind::Round => self.round(around),
             Kind::Number(_) => self.number(around),
             Kind::Line => {
@@ -524,8 +595,9 @@ impl Sign {
             Kind::SecondLetter => self.letter(around, 0x74, 0x7_D882),
             Kind::Perfect => self.perfect(around),
             Kind::Winner => self.winner(around),
-            Kind::Count => self.count(around),
-        }
+            Kind::Count => self.count_back(around),
+        }?;
+        Ok(Vec::new())
     }
 
     /// `0x7C552`
@@ -972,7 +1044,7 @@ impl Sign {
     }
 
     /// `0x7D5EE`
-    fn count(&mut self, around: &mut Around) -> Result<(), DataError> {
+    fn count_back(&mut self, around: &mut Around) -> Result<(), DataError> {
         const PLACE: i32 = 0xF0 * ONE;
         /// How it goes away.
         const GOES: u8 = 4;

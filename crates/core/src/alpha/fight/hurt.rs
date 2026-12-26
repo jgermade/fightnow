@@ -12,6 +12,7 @@ use crate::{
     DataError,
     alpha::{
         character::{List, Motion, Style, Way, byte, word},
+        signs::Call,
         sound::{common, voices},
     },
     rom::Memory,
@@ -402,7 +403,11 @@ impl Player {
         self.harm.is_out = false;
         self.harm.safe = 0;
         self.guard.broken = 0;
+        if self.harm.is_counter && !self.harm.was_counter {
+            self.calls[1] = Some(Call::Counter);
+        }
         self.harm.was_counter |= self.harm.is_counter;
+        self.can_be_first |= self.harm.reaction != GUARDED;
         let is_still = match self.harm.reaction {
             GUARDED => return self.start_guarded(program, asked, random),
             0xC => {
