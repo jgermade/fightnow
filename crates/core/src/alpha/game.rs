@@ -3,7 +3,9 @@
 use super::{
     AlphaSet, Version,
     character::{Character, Style},
-    fight::{Buttons, Controls, Fight, Phase, Random, Stick, Turn},
+    fight::{Buttons, Computer, Controls, Fight, Phase, Random, Stick, Turn, Winner},
+    ladder::Ladder,
+    rank::{HARDEST, Rank},
     scene,
     signs::Says,
     sound,
@@ -48,18 +50,40 @@ pub struct Match {
     pub players: [(u8, Style); 2],
     /// One of the [`STAGES`].
     pub stage: u8,
+    /// Its level, up to the [`HARDEST`] one, if the computer moves the second player.
+    pub computer: Option<u8>,
+    /// The opponents are those of the [`Ladder`], each one in their stage. The second player and the stage that are here do
+    /// not count, and the computer has to play.
+    pub everyone: bool,
 }
 
 impl Default for Match {
     fn default() -> Self {
-        Self { players: [(0, Style::A), (1, Style::A)], stage: 0 }
+        Self { players: [(0, Style::A), (1, Style::A)], stage: 0, computer: None, everyone: false }
     }
 }
 
 impl Match {
     /// Whether the game has all of it.
     pub fn is_possible(&self) -> bool {
-        self.players.iter().all(|(number, _)| CHARACTERS.contains(number)) && self.stage < STAGES
+        self.players.iter().all(|(number, _)| CHARACTERS.contains(number))
+            && self.stage < STAGES
+            && self.computer.is_none_or(|level| level <= HARDEST)
+            && (self.computer.is_some() || !self.everyone)
+    }
+
+    /// The fight with the current one of the opponents, if they are those of the list.
+    fn against(self, ladder: Option<Ladder>) -> Self {
+        let Some(ladder) = ladder else { return self };
+        Self { players: [self.players[0], ladder.opponent()], stage: ladder.stage(), ..self }
+    }
+
+    fn ladder(self, program: &Memory, random: &mut Random) -> Result<Option<Ladder>, DataError> {
+        self.everyone.then(|| Ladder::new(program, self.players[0].0, random)).transpose()
+    }
+
+    fn rank(self, program: &Memory) -> Result<Option<Rank>, DataError> {
+        self.computer.map(|setting| Rank::new(program, setting)).transpose()
     }
 
     fn start(self, program: &Memory, random: Random, round: u8) -> Result<Fight, DataError> {
@@ -69,6 +93,10 @@ impl Match {
         fight.random = random;
         fight.round.phase = Phase::Opening;
         fight.signs.say(program, Says::Round(round))?;
+        if self.computer.is_some() {
+            // The level comes with the first step.
+            fight.players[1].play_alone(Some(Computer::new(0)));
+        }
         fight.players[1].has_kick_colors = first.index == second.index;
         Ok(fight)
     }
@@ -100,6 +128,13 @@ impl Pace {
 pub struct Game {
     set: AlphaSet,
     playing: Match,
+    /// Who fights now.
+    current: Match,
+    /// Those that come, if they are chosen by the game, and the times that who plays alone has lost.
+    ladder: Option<Ladder>,
+    lost: u8,
+    /// How well the computer plays.
+    rank: Option<Rank>,
     fight: Fight,
     stage: Stage,
     pace: Pace,
@@ -114,21 +149,75 @@ pub struct Game {
 impl Game {
     /// Starts with a match. The random numbers depend on the `luck`.
     pub fn new(set: AlphaSet, playing: Match, luck: u16) -> Result<Self, DataError> {
-        let mut fight = playing.start(&set.program, Random(luck), 0)?;
+        let mut random = Random(luck);
+        let ladder = playing.ladder(&set.program, &mut random)?;
+        let mut rank = playing.rank(&set.program)?;
+        if let Some(rank) = &mut rank {
+            rank.meet(&set.program, 0)?;
+        }
+        let current = playing.against(ladder);
+        let mut fight = current.start(&set.program, random, 0)?;
         fight.players.iter_mut().for_each(|one| one.meter = 0);
-        let stage = new_stage(&set.program, playing, &mut fight, 0)?;
+        let stage = new_stage(&set.program, current, &mut fight, 0)?;
         let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
         sound.set_tracks(set.tracks.clone());
         sound.send(sound::orders::START);
         let pace = Pace::default();
-        Ok(Self { set, playing, fight, stage, pace, round: 0, pictures: 0, ended: 0, sound })
+        Ok(Self {
+            set,
+            playing,
+            current,
+            ladder,
+            lost: 0,
+            rank,
+            fight,
+            stage,
+            pace,
+            round: 0,
+            pictures: 0,
+            ended: 0,
+            sound,
+        })
     }
 
     /// Starts another match.
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         self.playing = playing;
         self.sound.send(sound::orders::START);
+        self.start_game()?;
         self.start_match()
+    }
+
+    /// Nobody has been beaten yet.
+    fn start_game(&mut self) -> Result<(), DataError> {
+        self.ladder = self.playing.ladder(&self.set.program, &mut self.fight.random)?;
+        self.rank = self.playing.rank(&self.set.program)?;
+        self.lost = 0;
+        Ok(())
+    }
+
+    /// The opponents, while somebody plays against them.
+    pub fn ladder(&self) -> Option<Ladder> {
+        self.ladder
+    }
+
+    /// Who comes after a match that has ended.
+    fn follow_match(&mut self) -> Result<(), DataError> {
+        let program = &self.set.program;
+        let has_won = self.fight.round.winner == Some(Winner::Player(0));
+        let beaten = self.ladder.map_or(0, |ladder| ladder.beaten());
+        if !has_won {
+            if let Some(rank) = &mut self.rank {
+                rank.go_on(program, beaten, self.lost, &mut self.fight.random)?;
+            }
+            self.lost = self.lost.saturating_add(1);
+        } else if let Some(ladder) = self.ladder {
+            self.ladder = ladder.next();
+            if self.ladder.is_none() {
+                self.start_game()?;
+            }
+        }
+        Ok(())
     }
 
     /// What was chosen.
@@ -143,11 +232,15 @@ impl Game {
 
     fn start_match(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
+        self.current = self.playing.against(self.ladder);
+        if let Some(rank) = &mut self.rank {
+            rank.meet(program, self.ladder.map_or(0, |ladder| ladder.beaten()))?;
+        }
         let streaks = self.fight.round.streaks;
-        self.fight = self.playing.start(program, self.fight.random, 0)?;
+        self.fight = self.current.start(program, self.fight.random, 0)?;
         self.fight.round.streaks = streaks;
         self.fight.players.iter_mut().for_each(|one| one.meter = 0);
-        self.stage = new_stage(program, self.playing, &mut self.fight, 0)?;
+        self.stage = new_stage(program, self.current, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
         Ok(())
     }
@@ -156,7 +249,7 @@ impl Game {
     fn start_round(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
         let round = self.round.saturating_add(1);
-        let mut next = self.playing.start(program, self.fight.random, round)?;
+        let mut next = self.current.start(program, self.fight.random, round)?;
         for (player, before) in next.players.iter_mut().zip(&self.fight.players) {
             player.meter = before.meter;
         }
@@ -165,7 +258,7 @@ impl Game {
         next.round.streaks = self.fight.round.streaks;
         self.fight = next;
         self.round = round;
-        self.stage = new_stage(program, self.playing, &mut self.fight, self.round)?;
+        self.stage = new_stage(program, self.current, &mut self.fight, self.round)?;
         (self.pictures, self.ended) = (0, 0);
         Ok(())
     }
@@ -174,6 +267,7 @@ impl Game {
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
         if self.ended >= PAUSE {
             if self.fight.round.is_last() {
+                self.follow_match()?;
                 self.start_match()?;
             } else {
                 self.start_round()?;
@@ -196,13 +290,27 @@ impl Game {
         view.all_pictures = view.all_pictures.wrapping_add(1);
         loop {
             let was_opening = self.fight.round.phase == Phase::Opening;
+            let was_fight = self.fight.round.phase == Phase::Fight;
             let turn = self.pace.step(self.fight.round.phase == Phase::Fight);
             if self.fight.round.phase == Phase::Opening && self.round == 0 {
                 for player in &mut self.fight.players {
                     player.meter = (player.meter + FILLS).min(FULL_METER);
                 }
             }
+            if let Some(rank) = self.rank {
+                self.fight.players[1].set_level(rank.level());
+            }
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
+            let [credit, _] =
+                self.fight.players.each_mut().map(|one| core::mem::take(&mut one.credit));
+            if let Some(rank) = &mut self.rank {
+                let Fight { round, random, players, .. } = &mut self.fight;
+                if was_fight && round.phase != Phase::Fight {
+                    let health = players.each_ref().map(|one| one.health);
+                    rank.end_round(&self.set.program, round, health, random)?;
+                }
+                rank.step(credit);
+            }
             if was_opening && self.fight.round.phase == Phase::Fight && self.round == 0 {
                 self.sound.send(sound::orders::STOP_MUSIC);
                 let owner = self.fight.players[0].character;
@@ -296,7 +404,8 @@ fn new_stage(
     round: u8,
 ) -> Result<Stage, DataError> {
     let view = fight.view;
-    Stage::new(program, playing.stage, Mode::Versus, round == 0, &view, &mut fight.random)
+    let mode = if playing.computer.is_some() { Mode::Alone } else { Mode::Versus };
+    Stage::new(program, playing.stage, mode, round == 0, &view, &mut fight.random)
 }
 
 /// What the inputs of a player are here.
@@ -338,9 +447,13 @@ mod tests {
 
     #[test]
     fn only_some_of_the_numbers_are_characters() {
-        let playing = |one, stage| Match { players: [(one, Style::A); 2], stage };
+        let playing =
+            |one, stage| Match { players: [(one, Style::A); 2], stage, ..Match::default() };
         assert!(Match::default().is_possible() && playing(31, 31).is_possible());
         assert!(!playing(18, 0).is_possible() && !playing(0, 32).is_possible());
+        let everyone = |computer| Match { computer, everyone: true, ..Match::default() };
+        assert!(everyone(Some(7)).is_possible());
+        assert!(!everyone(Some(8)).is_possible() && !everyone(None).is_possible());
     }
 
     #[test]
@@ -361,7 +474,7 @@ mod tests {
         let mut changed = AnySet::Alpha(set.clone().into());
         Mod::from_zip(&stored_zip(&files)).unwrap().apply(&mut changed);
         let AnySet::Alpha(changed) = changed else { panic!("it is still the same game") };
-        let playing = Match { players: [(0, Style::A), (1, Style::A)], stage: 0 };
+        let playing = Match::default();
         let mut games = [set, *changed].map(|set| Game::new(set, playing, 1).unwrap());
         let (mut loud, mut green) = ([0; 2], [0; 2]);
         for frame in 0..500 {

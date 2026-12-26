@@ -409,7 +409,10 @@ impl Player {
             Do::ShowOther(index) => scene.other.show_from(program, List::Own, index)?,
             Do::Part(to) => self.set_part(|_| to),
             Do::Next => self.set_part(|part| part + 2),
-            Do::Gain(points) => self.gain(points),
+            Do::Gain(points) => {
+                self.credit += 1;
+                self.gain(points);
+            }
             Do::Grab(index, then) | Do::GrabInAir(index, then) => {
                 let in_air = matches!(one, Do::GrabInAir(..));
                 return self.follow_one(
@@ -611,7 +614,10 @@ impl Player {
             }
             Do::Bind => self.doing.is_bound = true,
             Do::Unbind => self.doing.is_bound = false,
-            Do::GainBy(points) => self.gain(points + self.last_strength / 2),
+            Do::GainBy(points) => {
+                self.credit += 1;
+                self.gain(points + self.last_strength / 2);
+            }
             Do::ShowBy(index) => {
                 self.show_from(program, List::Third, index + self.last_strength / 2)?;
             }
@@ -703,6 +709,7 @@ impl Player {
             }
             Do::Cast(cast) => scene.shots.add(self, cast),
             Do::Threaten => {
+                self.credit += 2 + self.last_strength;
                 self.doing.is_threat = true;
                 self.leave_trail();
             }

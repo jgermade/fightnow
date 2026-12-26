@@ -189,7 +189,7 @@ to close it is open decision 5.)
 - [x] The same for the bosses and the bonus stages.
 - [x] The same for the endings.
 - [x] In the arcade of the three games, another player can come at any time and fight for the place.
-- [x] Play it in the desktop and the web, for now without mods that change its colors, data or music.
+- [x] Play it in the desktop and the web, also with mods that change its colors, data or music.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.
@@ -206,10 +206,14 @@ although the file is called `ssf2.zip`.
   - [x] What the special moves do. (28 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
         Balrog, Cammy, E. Honda, Blanka, R. Mika, Cody, Vega, Karin, Juni, Juli, Rolento, Gen and M. Bison.)
   - [x] What everybody has with style V: starting it, the shadows, and how the meter goes down.
-- [ ] Its stages.
-- [ ] Its screens, from the title to the endings, and the computer as a player.
-- [ ] Its sound: which commands the fights and screens ask for.
-- [ ] Play it in the desktop and the web.
+- [x] Its stages, its bars and signs, and the accessories of the characters.
+- [x] The computer as a player, one fight or the ten opponents one after another. (See the
+  [record](../../RECORD/2026-12-26.alpha-3-computer.WIP.md).)
+- [ ] Its screens, from the title to the endings: choosing, versus, what the winner says, the points and going on.
+- [ ] The intros of the characters, and the effects and voices that are still missing in the fights.
+- [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
+- [x] Play it in the desktop and the web, also with mods.
+- [ ] The wide view, and the list of moves in the web page.
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the
 two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
@@ -248,6 +252,5 @@ Added on 2026-12-22 from the first research pass
 The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
 in the web, where the game is chosen from those whose ROMs the browser keeps.
 
-Next, in phase 9: the stages of *Street Fighter Alpha 3*.
-After that come its screens and its sound, and then it can be played. The end of the
+Next, in phase 9: the intros and the screens of *Street Fighter Alpha 3*, which can already be played against the computer or another player. The end of the
 [record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.

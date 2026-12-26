@@ -252,7 +252,7 @@
   <option value="14">Fei Long</option>
   <option value="15">Dee Jay</option>
 </select></label>
-    <label class="row option street" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
+    <label class="row option" id="level-label" data-note="How well the computer plays. The arcade had 3."><span>Level</span> <select id="level"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select></label>
     <label class="row option fight" data-note=""><span>Stage</span> <select id="place">
   <option value="0">Ryu's</option>
   <option value="1">E. Honda's</option>
@@ -274,9 +274,9 @@
 </select></label>
     <label class="row option alpha-only" data-note=""><span>Player 1</span> <select id="alpha-1"><option value="0" selected>Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
     <label class="row option alpha-only" data-note=""><span>Their style</span> <select id="style-1"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
-    <label class="row option alpha-only" data-note=""><span>Player 2</span> <select id="alpha-2"><option value="0">Ryu</option><option value="1" selected>Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
-    <label class="row option alpha-only" data-note=""><span>Their style</span> <select id="style-2"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
-    <label class="row option alpha-only" data-note=""><span>Stage</span> <select id="alpha-place"><option value="0" selected>Ryu's</option><option value="1">Ken's</option><option value="2">Akuma's</option><option value="3">Charlie's</option><option value="4">Chun-Li's</option><option value="5">Adon's</option><option value="6">Sodom's</option><option value="7">Guy's</option><option value="8">Birdie's</option><option value="9">Rose's</option><option value="10">M. Bison's</option><option value="11">Sagat's</option><option value="12">Dan's</option><option value="13">Sakura's</option><option value="14">Rolento's</option><option value="15">Dhalsim's</option><option value="16">Zangief's</option><option value="17">Gen's</option><option value="21">Balrog's</option><option value="22">Cammy's</option><option value="24">E. Honda's</option><option value="25">Blanka's</option><option value="26">R. Mika's</option><option value="27">Cody's</option><option value="28">Vega's</option><option value="29">Karin's</option><option value="30">Juni's</option><option value="31">Juli's</option></select></label>
+    <label class="row option alpha-only" data-note=""><span id="alpha-opponent">Computer</span> <select id="alpha-2"><option value="64" selected>Everyone</option><option value="0">Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
+    <label class="row option alpha-only" id="style-2-row" data-note=""><span>Their style</span> <select id="style-2"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Stage</span> <select id="alpha-place"><option value="64" hidden>Of each one</option><option value="0" selected>Ryu's</option><option value="1">Ken's</option><option value="2">Akuma's</option><option value="3">Charlie's</option><option value="4">Chun-Li's</option><option value="5">Adon's</option><option value="6">Sodom's</option><option value="7">Guy's</option><option value="8">Birdie's</option><option value="9">Rose's</option><option value="10">M. Bison's</option><option value="11">Sagat's</option><option value="12">Dan's</option><option value="13">Sakura's</option><option value="14">Rolento's</option><option value="15">Dhalsim's</option><option value="16">Zangief's</option><option value="17">Gen's</option><option value="21">Balrog's</option><option value="22">Cammy's</option><option value="24">E. Honda's</option><option value="25">Blanka's</option><option value="26">R. Mika's</option><option value="27">Cody's</option><option value="28">Vega's</option><option value="29">Karin's</option><option value="30">Juni's</option><option value="31">Juli's</option></select></label>
   </div>
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
     <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Wide view</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
@@ -392,6 +392,7 @@ for (const choice of alphaChoices) {
     value => [...choice.options].some(option => option.value === value), choice.value);
   choice.addEventListener("change", () => {
     keep(choice.id, choice.value);
+    showAlpha();
     showControls();
     showChanges();
   });
@@ -407,6 +408,18 @@ function canBe(player, value) {
 }
 const freeFor = player => [...fighters[0].options].find(
   option => isUsual(option.value) && option.value !== fighters[1 - player].value).value;
+// With one player the computer can be everyone, each one with their style and in their stage.
+function showAlpha() {
+  const [, , who, style, stage] = alphaChoices, all = who.options[0];
+  all.hidden = all.disabled = !alone();
+  if (!alone() && who.value === EVERYONE) who.value = "1";
+  const isAll = who.value === EVERYONE;
+  byId("alpha-opponent").textContent = alone() ? "Computer" : "Player 2";
+  byId("style-2-row").hidden = style.disabled = isAll;
+  stage.disabled = isAll;
+  if (isAll) stage.value = EVERYONE;
+  else if (stage.value === EVERYONE) stage.value = kept(stage.id, value => value && value !== EVERYONE, "0");
+}
 function choosePlayers() {
   fighters.forEach((choice, player) => {
     for (const option of choice.options) option.hidden = option.disabled = !canBe(player, option.value);
@@ -415,9 +428,10 @@ function choosePlayers() {
   });
   if (!hasMirrors() && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
-  document.getElementById("level-label").hidden = !alone() && !isArcade();
+  document.getElementById("level-label").hidden = !alone() && (isAlpha() || !isArcade());
   document.body.classList.toggle("arcade", isArcade());
   document.body.classList.toggle("alpha", isAlpha());
+  showAlpha();
 }
 // The stage of the opponent has their number. In The World Warrior a boss does not leave his.
 const place = choices[2];
@@ -452,8 +466,8 @@ for (const choice of choices) {
 }
 const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
-  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)));
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
+  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)), alone() ? level : NOBODY);
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
 };
@@ -462,7 +476,7 @@ let mods = [], modsOn = kept("mods", Array.isArray, []);
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
 const chosenMatch = () => [variant, game.value, players.value,
-  ...(isAlpha() ? alphaChoices : isArcade() ? choices.slice(3) : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
+  ...(isAlpha() ? [...alphaChoices, choices[3]] : isArcade() ? choices.slice(3) : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
 const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
@@ -818,8 +832,9 @@ function showValues() {
 }
 const NOTES = {
   game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
-  players: () => isAlpha() && alone() ? "The computer does not play this game yet." : alone() ? "Against the computer."
+  players: () => alone() ? "Against the computer."
     : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
+  "alpha-2": () => alphaChoices[2].value === EVERYONE ? "One after another, as in the arcade." : "",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
 };
 function showNote() {

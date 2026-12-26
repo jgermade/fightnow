@@ -30,7 +30,8 @@ pub struct Settings {
     pub variant: Variant,
     /// It was *Street Fighter Alpha 3*, and not one of them.
     pub is_alpha: bool,
-    /// The fight of that game.
+    /// The fight of that game. Whether the computer plays, and how well, is as in the others: without it, `everyone` does
+    /// not count.
     pub alpha: alpha::game::Match,
     /// The numbers of the characters of both players. Only the computer is [`EVERYONE`], one after another. In
     /// *The World Warrior* they are never the same, and only the computer has the bosses.
@@ -57,7 +58,7 @@ impl Default for Settings {
             arcade: true,
             variant: Variant::default(),
             is_alpha: false,
-            alpha: alpha::game::Match::default(),
+            alpha: alpha::game::Match { everyone: true, ..Default::default() },
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
             level: Rank::USUAL,
@@ -88,7 +89,7 @@ impl Settings {
                     settings.variant = one.copied().unwrap_or_default();
                 }
                 "alpha" => settings.is_alpha = value == "1",
-                "alpha fight" => settings.alpha = read_alpha(value).unwrap_or_default(),
+                "alpha fight" => settings.alpha = read_alpha(value).unwrap_or(settings.alpha),
                 "player 1" => settings.choose_character(0, value),
                 "player 2" => settings.choose_character(1, value),
                 "place" => {
@@ -191,7 +192,18 @@ impl Settings {
 
     /// The chosen fight.
     pub fn playing(&self) -> AnyMatch {
-        if self.is_alpha { AnyMatch::Alpha(self.alpha) } else { AnyMatch::Street(self.street()) }
+        if self.is_alpha { AnyMatch::Alpha(self.alpha()) } else { AnyMatch::Street(self.street()) }
+    }
+
+    /// That of *Street Fighter Alpha 3*.
+    pub fn alpha(&self) -> alpha::game::Match {
+        let computer = (!self.controls.two).then_some(self.level);
+        alpha::game::Match { computer, everyone: self.has_alpha_everyone(), ..self.alpha }
+    }
+
+    /// The computer has all the opponents of that game, one after another.
+    pub fn has_alpha_everyone(&self) -> bool {
+        self.alpha.everyone && !self.controls.two
     }
 
     /// That of the games that came from *Street Fighter II*.
@@ -226,19 +238,22 @@ impl Settings {
     }
 }
 
-/// The numbers of both characters, those of their styles, and that of the stage.
+/// The numbers of both characters, those of their styles, that of the stage, and a 1 for all the opponents.
 fn write_alpha(playing: alpha::game::Match) -> String {
     let [(one, first), (two, second)] = playing.players;
-    format!("{one} {two} {} {} {}", first as u8, second as u8, playing.stage)
+    let everyone = u8::from(playing.everyone);
+    format!("{one} {two} {} {} {} {everyone}", first as u8, second as u8, playing.stage)
 }
 
 fn read_alpha(text: &str) -> Option<alpha::game::Match> {
     let numbers: Vec<u8> = text.split(' ').map_while(|one| one.parse().ok()).collect();
-    let [one, two, first, second, stage] = numbers.try_into().ok()?;
+    // The first files did not have the last one.
+    let (&[one, two, first, second, stage], rest) = numbers.split_first_chunk()?;
     let style = |place: u8| Style::ALL.get(usize::from(place)).copied();
-    let playing =
-        alpha::game::Match { players: [(one, style(first)?), (two, style(second)?)], stage };
-    playing.is_possible().then_some(playing)
+    let players = [(one, style(first)?), (two, style(second)?)];
+    let playing = alpha::game::Match { players, stage, ..Default::default() };
+    let everyone = rest != [0];
+    playing.is_possible().then_some(alpha::game::Match { everyone, ..playing })
 }
 
 #[cfg(test)]
@@ -263,6 +278,7 @@ mod tests {
         settings.is_alpha = true;
         settings.alpha.players = [(26, Style::V), (0, Style::X)];
         settings.alpha.stage = 25;
+        settings.alpha.everyone = false;
         settings.mods = vec!["a=b.zip".into(), "c d.zip".into()];
         settings.rom = Some("/some place/a=b.zip".into());
         assert_eq!(Settings::read(&settings.write()), settings);

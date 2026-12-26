@@ -204,14 +204,13 @@ impl Menu {
                 let rom = self.has_game.then_some(Item::Rom);
                 play.iter().copied().chain(pages).chain(rom).chain([Item::Quit]).collect()
             }
-            Page::Game if settings.is_alpha => vec![
-                Item::Players,
-                Item::Character(0),
-                Item::Fighting(0),
-                Item::Character(1),
-                Item::Fighting(1),
-                Item::Stage,
-            ],
+            Page::Game if settings.is_alpha => {
+                let first = [Item::Players, Item::Character(0), Item::Fighting(0)];
+                let style = (!settings.has_alpha_everyone()).then_some(Item::Fighting(1));
+                let level = (!settings.controls.two).then_some(Item::Level);
+                let second = [Item::Character(1)].into_iter().chain(style).chain(level);
+                first.into_iter().chain(second).chain([Item::Stage]).collect()
+            }
             // In the arcade the characters are chosen in the game.
             Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
             Page::Game => {
@@ -294,14 +293,26 @@ impl Menu {
             (_, Item::Game) => settings.arcade ^= true,
             (_, Item::Players) => settings.change_players(),
             (_, Item::Character(player)) if settings.is_alpha => {
-                let number = &mut settings.alpha.players[player].0;
-                *number = next(&alpha_numbers(), (*number).into(), press == Press::Left) as u8;
+                let can_be_all = player == 1 && !settings.controls.two;
+                let everyone = can_be_all.then_some(EVERYONE);
+                let numbers: Vec<_> = everyone.into_iter().chain(alpha_numbers()).collect();
+                let now = &mut settings.alpha.players[player].0;
+                let is_all = can_be_all && settings.alpha.everyone;
+                let number = if is_all { EVERYONE } else { (*now).into() };
+                let chosen = next(&numbers, number, press == Press::Left);
+                if can_be_all {
+                    settings.alpha.everyone = chosen == EVERYONE;
+                }
+                if chosen != EVERYONE {
+                    *now = chosen as u8;
+                }
             }
             (_, Item::Fighting(player)) => {
                 let style = &mut settings.alpha.players[player].1;
                 let change = if press == Press::Left { Fighting::ALL.len() - 1 } else { 1 };
                 *style = Fighting::ALL[(*style as usize + change) % Fighting::ALL.len()];
             }
+            (_, Item::Stage) if settings.is_alpha && settings.has_alpha_everyone() => {}
             (_, Item::Stage) if settings.is_alpha => {
                 let stage = &mut settings.alpha.stage;
                 *stage = next(&alpha_numbers(), (*stage).into(), press == Press::Left) as u8;
@@ -549,8 +560,10 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Game => ("Game", if settings.arcade { "arcade" } else { "single fight" }.into()),
         Item::Players => ("Players", if two { "two" } else { "one" }.into()),
         Item::Character(player) if settings.is_alpha => {
-            let who = ["Player 1", "Player 2"][player];
-            (who, alpha_name(settings.alpha.players[player].0).into())
+            let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
+            let is_all = player == 1 && settings.has_alpha_everyone();
+            let name = alpha_name(settings.alpha.players[player].0);
+            (who, if is_all { "everyone" } else { name }.into())
         }
         Item::Fighting(player) => {
             let style = match settings.alpha.players[player].1 {
@@ -559,6 +572,9 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
                 Fighting::V => "V",
             };
             ("  Style", style.into())
+        }
+        Item::Stage if settings.is_alpha && settings.has_alpha_everyone() => {
+            ("Stage", "of each one".into())
         }
         Item::Stage if settings.is_alpha => {
             ("Stage", format!("{}'s", alpha_name(settings.alpha.stage)))
@@ -606,8 +622,21 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Game if settings.arcade => "From the title to the last opponent",
         Item::Game => "You choose here who fights, and where",
         Item::Players if settings.controls.two => "One against the other",
-        Item::Players if settings.is_alpha => "The computer does not play this game yet",
         Item::Players => "Against the computer",
+        Item::Character(1) if settings.is_alpha => {
+            if settings.has_alpha_everyone() {
+                "One after another, as in the arcade"
+            } else {
+                ""
+            }
+        }
+        Item::Stage if settings.is_alpha => {
+            if settings.has_alpha_everyone() {
+                "Each opponent has their own"
+            } else {
+                ""
+            }
+        }
         Item::Character(1) if settings.characters[1] == EVERYONE => {
             "One after another, as in the arcade"
         }

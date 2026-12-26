@@ -2,9 +2,8 @@
 
 use crate::{
     DataError,
-    alpha::{self, AlphaSet},
+    alpha::{self, AlphaSet, ladder},
     game::{self, View},
-    ladder::Ladder,
     rom::{Kind, RomError, RomSet},
     smooth::{Smoother, Smoothing},
     sound::Format,
@@ -142,11 +141,11 @@ impl AnyGame {
         }
     }
 
-    /// The list of opponents, while somebody plays against them.
-    pub fn ladder(&self) -> Option<Ladder> {
+    /// How many opponents have been left behind, and how many there are, while somebody plays against them.
+    pub fn opponents(&self) -> Option<(usize, usize)> {
         match self {
-            Self::Street(game) => game.ladder(),
-            Self::Alpha(_) => None,
+            Self::Street(game) => game.ladder().map(|ladder| (ladder.beaten(), ladder.length())),
+            Self::Alpha(game) => game.ladder().map(|ladder| (ladder.beaten(), ladder::OPPONENTS)),
         }
     }
 

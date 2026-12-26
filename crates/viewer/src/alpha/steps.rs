@@ -6,9 +6,10 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Frame, Style},
         fight::{
-            Action, Buttons, Computer, Controls, Edge, Fight, Hand, Knife, Player, Progress,
+            Action, Buttons, Computer, Controls, Edge, Fight, Hand, Knife, Phase, Player, Progress,
             Random, Round, Special, Stick, View, Waits, Winner, Worn,
         },
+        rank::Rank,
     },
     rom::Memory,
 };
@@ -565,6 +566,9 @@ pub fn follow(
     if PLAYERS.iter().any(|at| before.missing(*at) == Some(LOST)) {
         fight = None;
     }
+    let has_computer = before.byte(PLAYERS[1] + 0x125) != 0;
+    let mut ranks = if has_computer { all_ranks(before) } else { Vec::new() };
+    let mut misfits = Vec::new();
     let mut steps = 0;
     let mut things: Option<Things> = None;
     let mut missed = [0; 2];
@@ -593,6 +597,9 @@ pub fn follow(
                 && what(after).is_none()
             {
                 fight = Some(resume(program, after, things).map_err(error)?);
+                if has_computer {
+                    ranks = all_ranks(after);
+                }
             }
             before = after;
             continue;
@@ -607,6 +614,7 @@ pub fn follow(
             // How well the computer plays changes with how the other one does.
             player.set_level(before.byte(at + 0x127));
         }
+        let was_fight = now.round.phase == Phase::Fight;
         now.sounds.clear();
         now.signs.news.calls = Default::default();
         let start = now.clone();
@@ -627,6 +635,24 @@ pub fn follow(
             Ok(())
         };
         go_on(now).map_err(error)?;
+        let credit = std::mem::take(&mut now.players[0].credit);
+        let is_decided = was_fight && now.round.phase != Phase::Fight;
+        let health = now.players.each_ref().map(|one| one.health);
+        for rank in &mut ranks {
+            if is_decided {
+                // It goes before all the other things of the step.
+                let mut random = Random(before.word(RANDOM));
+                rank.end_round(program, &now.round, health, &mut random).map_err(error)?;
+            }
+            rank.step(credit);
+        }
+        ranks.retain(|rank| rank.level() == after.byte(LEVEL));
+        if ranks.is_empty() && has_computer {
+            {
+                misfits.push(record + 1);
+            }
+            ranks = all_ranks(after);
+        }
         lend(now);
         steps += 1;
         if what(after).is_none() && !differences(now, after).is_empty() {
@@ -656,9 +682,10 @@ pub fn follow(
             }
             if what == LOST {
                 return Ok(format!(
-                    "OK: {steps} steps, until {what}{}{}",
+                    "OK: {steps} steps, until {what}{}{}{}",
                     specials(missed),
-                    others(taken)
+                    others(taken),
+                    ranked(&misfits)
                 ));
             }
             missed[0] += 1;
@@ -692,6 +719,11 @@ fn others(taken: usize) -> String {
     if taken == 0 { String::new() } else { format!(" ({taken} after the numbers of others)") }
 }
 
+/// The steps in which the computer starts to play better or worse and it is not known why.
+fn ranked(misfits: &[usize]) -> String {
+    if misfits.is_empty() { String::new() } else { format!(" (another level in {misfits:?})") }
+}
+
 /// How many random numbers there are from one to another, if they are near.
 fn numbers(from: u16, to: u16) -> Option<u8> {
     const MOST: u8 = 32;
@@ -714,4 +746,19 @@ fn specials([started, stopped]: [usize; 2]) -> String {
         0 => String::new(),
         _ => format!(" ({started} special moves, and {stopped} that a hit stopped)"),
     }
+}
+
+/// How well the computer plays now (`$12E`), and the setting of the machine.
+const LEVEL: usize = 0x12F;
+const SETTING: usize = 0xBE;
+
+/// What the original could think of the person, as the dumps only have the level that it gives.
+fn all_ranks(seen: Seen) -> Vec<Rank> {
+    let points = 8 * i16::from(seen.byte(LEVEL));
+    let waits = 1..=Rank::LONGEST;
+    waits
+        .flat_map(|wait| {
+            (points..points + 8).map(move |one| Rank::resume(seen.byte(SETTING), one, wait))
+        })
+        .collect()
 }

@@ -5,7 +5,8 @@ use fightnow_core::{
         AlphaSet, Version,
         character::*,
         fight::Random,
-        game::{Game, Match},
+        game::{CHARACTERS as CHARACTERS_TO_CHOOSE, Game, Match},
+        ladder::{Ladder, OPPONENTS},
         sprite::Sprite,
         stage::{Around, Mode, STAGES, Stage},
     },
@@ -131,4 +132,70 @@ fn a_round_that_nobody_wins_ends_with_the_time() {
         assert_eq!(round.wins, [0, 0]);
     }
     assert_eq!(ends, 2);
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_alpha, has_alpha_key)),
+    ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
+)]
+fn the_computer_has_ten_opponents_for_everybody() {
+    let AlphaSet { program, .. } = &set();
+    for character in CHARACTERS_TO_CHOOSE {
+        for luck in 0..64 {
+            let start = Ladder::new(program, character, &mut Random(luck * 0x101)).unwrap();
+            let all: Vec<_> = std::iter::successors(Some(start), |one| one.next()).collect();
+            assert_eq!(all.len(), OPPONENTS);
+            for one in &all {
+                assert!(CHARACTERS_TO_CHOOSE.contains(&one.opponent().0), "{character}: {all:?}");
+                assert!(one.stage() < STAGES);
+            }
+            // *M. Bison* is the last one, if it is not him or one of those with him.
+            let last = if [10, 21, 30, 31].contains(&character) { 0 } else { 10 };
+            assert_eq!(all[OPPONENTS - 1].opponent().0, last, "{character}");
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_alpha, has_alpha_key)),
+    ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
+)]
+fn the_computer_beats_who_does_nothing() {
+    for (index, level) in [(4, 0), (9, 3), (26, 7)] {
+        let players = [(0, Style::A), (index, Style::V)];
+        let playing = Match { players, computer: Some(level), ..Match::default() };
+        let mut game = Game::new(set(), playing, 7).unwrap();
+        for _ in 0..12_000 {
+            game.step(0).unwrap();
+            if game.fight().round.is_last() {
+                break;
+            }
+        }
+        assert_eq!(game.fight().round.wins, [0, 2], "{index} with {level}");
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(all(has_alpha, has_alpha_key)),
+    ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
+)]
+fn who_loses_meets_the_same_opponent_again() {
+    let playing = Match { computer: Some(7), everyone: true, ..Match::default() };
+    let mut game = Game::new(set(), playing, 7).unwrap();
+    let first = game.ladder().unwrap();
+    let who = |game: &Game| game.fight().players[1].character.index;
+    assert_eq!(who(&game), first.opponent().0);
+    let mut was_last = false;
+    let mut matches = 0;
+    for _ in 0..12_000 {
+        game.step(0).unwrap();
+        let is_last = game.fight().round.is_last();
+        matches += u32::from(was_last && !is_last);
+        was_last = is_last;
+    }
+    assert!(matches > 0);
+    assert_eq!((game.ladder(), who(&game)), (Some(first), first.opponent().0));
 }

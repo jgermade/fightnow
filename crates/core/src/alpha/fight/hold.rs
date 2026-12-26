@@ -302,6 +302,7 @@ impl Player {
         other.harm.has_fallen = true;
         other.is_attacking = false;
         self.is_attacking = false;
+        self.credit += 1;
         /// Who has super combos that hold the other one, and which ones: the other one leaves images behind.
         const SUPERS: [(u8, u8); 10] = [
             (6, 0),

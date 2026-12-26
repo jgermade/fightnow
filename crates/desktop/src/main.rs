@@ -336,8 +336,8 @@ impl App {
         self.menu.opponent = self
             .game
             .as_ref()
-            .and_then(AnyGame::ladder)
-            .map(|ladder| (ladder.beaten() + 1, ladder.length()));
+            .and_then(AnyGame::opponents)
+            .map(|(beaten, length)| (beaten + 1, length));
     }
 
     /// Whether the game waits for the start button of this gamepad.

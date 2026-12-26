@@ -62,7 +62,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let number = |text: &str| text.parse::<u32>().map_err(|e| format!("{text}: {e}"));
             let [first, second, stage] = [number(first)?, number(second)?, number(stage)?];
             let set = load_alpha(Path::new(rom))?;
-            let players = [first as u8, second as u8];
+            let players = [first as u16, second as u16];
             let [picture, sound] = alpha::play::play(set, players, stage as u8, number(count)?)?;
             let is_sound = path.ends_with(".wav");
             fs::write(path, if is_sound { sound } else { picture })

@@ -531,6 +531,8 @@ pub struct Player {
     /// What the signs have to say of this one and of the other one (`$114`), and that this one was the first to be hit, if
     /// nobody had been.
     pub calls: [Option<Call>; 2],
+    /// What this step says of how well they play (`0x20674`), until somebody takes it.
+    pub credit: u8,
     pub(super) can_be_first: bool,
     /// Steps left to follow it with another one (`$28E`).
     pub(super) links: u8,
@@ -683,6 +685,7 @@ impl Default for Player {
             has_hit: false,
             was_guarded: false,
             calls: [None; 2],
+            credit: 0,
             can_be_first: false,
             links: 0,
             jabs: 0,

@@ -5,7 +5,7 @@
 use fightnow_core::{
     alpha::{self, character::Style},
     any::{AnyGame, AnyMatch, AnySet},
-    game::{HARDEST, Match, View},
+    game::{EVERYONE, HARDEST, Match, View},
     mods::Mod,
     rom::{Kind, Variant, is_key},
     smooth::{Smoother, Smoothing},
@@ -208,7 +208,8 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
 }
 
 /// The same in *Street Fighter Alpha 3*: the numbers of both characters, the places of their styles in
-/// [`Style::ALL`](fightnow_core::alpha::character::Style::ALL), and that of the stage.
+/// [`Style::ALL`](fightnow_core::alpha::character::Style::ALL), that of the stage, and the level of the computer, as in
+/// [`set_match`]. The second one can also be [`EVERYONE`](fightnow_core::game::EVERYONE).
 #[unsafe(no_mangle)]
 pub extern "C" fn set_alpha_match(
     one: u32,
@@ -216,12 +217,17 @@ pub extern "C" fn set_alpha_match(
     two: u32,
     second: usize,
     stage: u32,
+    level: u32,
 ) -> u32 {
     STATE.with_borrow_mut(|state| {
         let small = |number: u32| u8::try_from(number).unwrap_or(u8::MAX);
         let fighter = |one, style| Some((small(one), *Style::ALL.get(style)?));
+        let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
+        let everyone = two == EVERYONE;
+        let two = if everyone { 0 } else { two };
         let playing = fighter(one, first).zip(fighter(two, second)).map(|(first, second)| {
-            alpha::game::Match { players: [first, second], stage: small(stage) }
+            let stage = if everyone { 0 } else { small(stage) };
+            alpha::game::Match { players: [first, second], stage, computer, everyone }
         });
         let Some(playing) = playing.filter(alpha::game::Match::is_possible) else {
             return finish(state, Err("no such fight".into()));
@@ -250,8 +256,8 @@ pub extern "C" fn restart() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn opponents() -> usize {
     STATE.with_borrow(|state| {
-        let ladder = state.game.as_ref().and_then(AnyGame::ladder);
-        ladder.map_or(0, |ladder| ladder.length())
+        let opponents = state.game.as_ref().and_then(AnyGame::opponents);
+        opponents.map_or(0, |(_, length)| length)
     })
 }
 
@@ -259,8 +265,8 @@ pub extern "C" fn opponents() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn opponent() -> usize {
     STATE.with_borrow(|state| {
-        let ladder = state.game.as_ref().and_then(AnyGame::ladder);
-        ladder.map_or(0, |ladder| ladder.beaten() + 1)
+        let opponents = state.game.as_ref().and_then(AnyGame::opponents);
+        opponents.map_or(0, |(beaten, _)| beaten + 1)
     })
 }
 

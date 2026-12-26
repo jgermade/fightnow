@@ -262,6 +262,7 @@ impl Player {
         let Some(answer) = self.answers_guard(input) else { return Ok(false) };
         self.pay_for_answer();
         self.calls[0] = Some(Call::Answer);
+        self.credit += 3;
         /// For how many more steps than the other one stops.
         const SAFE: u8 = 4;
         /// The same, when *M. Bison* goes behind them.
