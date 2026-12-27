@@ -1,20 +1,20 @@
 //! Who fights now (`0x1F0EA`): the two portraits come from both sides, the letters fall between them, and then the names.
 
 use super::{
-    piece::{self, COMMON, ONE, PORTRAITS, Piece, put_colors},
+    body::Body,
+    piece::{self, COMMON, ONE, PORTRAITS, Path, Piece, Trip, put_colors},
     wipe::{Tint, Wipe, tiles},
 };
 use crate::{
     DataError,
     alpha::{
-        character::{Character, Frame, List, word},
+        character::{Character, word},
         scene::Paint,
-        sprite::Sprite,
         stage::Animation,
     },
     rom::Memory,
     sound::second::Order,
-    video::{FLIP_X, Object},
+    video::Object,
 };
 use alloc::vec::Vec;
 
@@ -29,51 +29,29 @@ pub struct Contender {
     pub hides_style: bool,
 }
 
+impl Contender {
+    /// The colors of their portrait (`0x1F75C`).
+    pub(super) fn paint(
+        &self,
+        program: &Memory,
+        colors: &mut [u16],
+        to: usize,
+    ) -> Result<(), DataError> {
+        const PORTRAITS: u32 = 0x34_CDD4;
+        const PORTRAIT_BYTES: u32 = COLORS as u32 * 32;
+        let Character { index, style, .. } = self.character;
+        let look = 2 * style.colors() + u32::from(self.has_kick_colors);
+        let own = u32::from(word(program, PORTRAITS + 2 * u32::from(index))?);
+        put_colors(program, colors, to, PORTRAITS + own + PORTRAIT_BYTES * look, COLORS)
+    }
+}
+
 /// The lists with the letters, the names, and what is behind them.
 const LETTERS: u32 = 0x2F_3B20;
 const NAMES: u32 = 0x8_7352;
 const FRAMES: u32 = 0x8_4B20;
 /// The portraits.
 const LISTS: u32 = 0x30_1FA2;
-
-/// How something gets to its place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Trip {
-    is_across: bool,
-    /// Of 256 parts.
-    speed: i16,
-    /// What it loses.
-    more: i16,
-    stops: i16,
-}
-
-/// One that goes across (where it starts, where it stops, the speed and what is added to it), or up and down (where it is across, where
-/// it starts, and the same).
-type Path = [i16; 4];
-
-impl Trip {
-    fn across([from, stops, speed, more]: Path, y: i16) -> ([i16; 2], Self) {
-        ([from, y], Self { is_across: true, speed, more, stops })
-    }
-
-    fn upright([x, from, speed, more]: Path, stops: i16) -> ([i16; 2], Self) {
-        ([x, from], Self { is_across: false, speed, more, stops })
-    }
-
-    /// It says whether it has got there (`0x84BD2` and `0x84C00`).
-    fn step(&mut self, piece: &mut Piece) -> bool {
-        let at = if self.is_across { &mut piece.x } else { &mut piece.y };
-        *at += i32::from(self.speed) << 8;
-        self.speed = self.speed.wrapping_add(self.more);
-        let left = ((*at >> 16) as i16).wrapping_sub(self.stops);
-        left == 0 || left ^ self.speed >= 0
-    }
-
-    fn end(&self, piece: &mut Piece) {
-        let at = if self.is_across { &mut piece.x } else { &mut piece.y };
-        *at = i32::from(self.stops) * ONE;
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -103,13 +81,6 @@ struct Thing {
     /// Some of them are not a portrait, but the character as in the fights.
     body: Option<Body>,
     is_seen: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Body {
-    frame: Frame,
-    left: u8,
-    part: u16,
 }
 
 /// The screen.
@@ -229,9 +200,7 @@ impl Versus {
             if thing.kind == Kind::Portrait && thing.piece.animation.mark[1] != 0 {
                 const ANIMATION: u8 = 0x2A;
                 let character = contenders[usize::from(thing.side)].character;
-                let frame = character.first_frame(program, List::Common, ANIMATION)?;
-                let part = character.part(program)?;
-                thing.body = Some(Body { frame, left: frame.steps, part });
+                thing.body = Some(Body::new(program, character, ANIMATION)?);
             }
         }
         Ok(Self {
@@ -299,7 +268,11 @@ impl Versus {
         for thing in self.things.iter().rev().filter(|one| one.is_seen) {
             objects.extend(piece::list(program, core::iter::once(&thing.piece))?);
             if let Some(body) = &thing.body {
-                objects.extend(body.list(program, thing)?);
+                const BEHIND: u16 = 0x2000;
+                const DOWN: i32 = 0x60;
+                let mut piece = Piece { priority: BEHIND, ..thing.piece.clone() };
+                piece.y -= DOWN * ONE;
+                objects.extend(body.list(program, &piece)?);
             }
         }
         if let Some(wipe) = &self.wipe {
@@ -310,17 +283,11 @@ impl Versus {
 
     /// Puts its colors over the ones that there are.
     pub fn paint(&self, program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
-        const PORTRAITS: u32 = 0x34_CDD4;
-        const PORTRAIT_BYTES: u32 = COLORS as u32 * 32;
         const STYLES: u32 = 0x35_CC34 + 0x125 * 32;
         const STYLE: usize = 12;
         for (side, one) in self.contenders.iter().enumerate() {
-            let Character { index, style, .. } = one.character;
-            let look = 2 * style.colors() + u32::from(one.has_kick_colors);
-            let own = u32::from(word(program, PORTRAITS + 2 * u32::from(index))?);
-            let from = PORTRAITS + own + PORTRAIT_BYTES * look;
-            put_colors(program, colors, COLORS * side, from, COLORS)?;
-            let from = STYLES + 32 * style.colors() - 32;
+            one.paint(program, colors, COLORS * side)?;
+            let from = STYLES + 32 * one.character.style.colors() - 32;
             put_colors(program, colors, STYLE + side, from, 1)?;
         }
         if let Some(wipe) = &self.wipe {
@@ -391,34 +358,6 @@ impl Thing {
         }
         self.is_seen = !was_waiting;
         Ok(())
-    }
-}
-
-impl Body {
-    fn step(&mut self, program: &Memory) -> Result<(), DataError> {
-        self.left = self.left.wrapping_sub(1);
-        if self.left == 0
-            && let Some(next) = self.frame.next(program)?
-        {
-            self.frame = Frame::read(program, next)?;
-            self.left = self.frame.steps;
-        }
-        Ok(())
-    }
-
-    fn list(&self, program: &Memory, portrait: &Thing) -> Result<Vec<Object>, DataError> {
-        const BEHIND: u16 = 0x2000;
-        const DOWN: i32 = 0x60;
-        let mut piece = portrait.piece.clone();
-        piece.y -= DOWN * ONE;
-        let picture = Sprite::read(program, self.frame.sprite)?;
-        let flip = if piece.looks_right { FLIP_X } else { 0 };
-        let mut objects = picture.compose(piece.place(), flip, self.part);
-        for one in &mut objects {
-            one.x |= BEHIND;
-            one.attributes = piece.paint.apply(one.attributes);
-        }
-        Ok(objects)
     }
 }
 

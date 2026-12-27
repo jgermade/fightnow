@@ -3,12 +3,20 @@
 //! They are made of a few things that move over a stage or over nothing, some texts that are written letter by letter, and
 //! what covers one screen before the next one.
 
+mod around;
+mod body;
+mod going_on;
+mod map;
 mod piece;
+mod prologue;
 mod quote;
 mod text;
 mod versus;
 mod wipe;
 
+pub use going_on::{GoingOn, Over};
+pub use map::{Map, Route};
+pub use prologue::Prologue;
 pub use quote::{Quote, Won};
 pub use versus::{Contender, Versus};
 pub use wipe::{Tint, Wipe};

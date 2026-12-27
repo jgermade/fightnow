@@ -104,6 +104,17 @@ impl Animation {
         Self::at(program, list + u32::from(offset))
     }
 
+    /// One of the pictures of a list, which can be the parts of a strip.
+    pub(in crate::alpha) fn row(
+        program: &Memory,
+        list: u32,
+        index: u32,
+        row: u32,
+    ) -> Result<Self, DataError> {
+        let own = u32::from(word(program, list + 2 * index)?);
+        Self::at(program, list + own + Self::FRAME * row)
+    }
+
     pub(in crate::alpha) fn is_over(&self) -> bool {
         self.flags & Self::JUMPS != 0
     }

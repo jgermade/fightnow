@@ -5,7 +5,7 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Style},
         fight::Random,
-        screens::{Contender, Quote, Versus, Won},
+        screens::{Contender, GoingOn, Map, Over, Prologue, Quote, Route, Versus, Won},
     },
     video::Object,
 };
@@ -121,12 +121,31 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     }
     let all: Vec<_> = dump.chunks_exact(RECORD).map(Dump).collect();
     let mut told = Vec::new();
+    let mut opponents = [0; 10];
     for at in 1..all.len() {
         const QUOTE: [u16; 2] = [8, 2];
         if all[at].state() == QUOTE && all[at - 1].state() != QUOTE {
             told.push(format!("quote of {} steps", quote(set, &all[at..])?));
         }
         // Its things are there.
+        let is_asked = |dump: &Dump| dump.low(4) == ASKS && dump.low(8) == 4;
+        if is_asked(&all[at]) && !is_asked(&all[at - 1]) {
+            told.push(format!("going on for {} steps", going_on(set, &all[at - 1..])?));
+        }
+        let is_over = |dump: &Dump| dump.low(4) == OVER && dump.low(8) != 0;
+        if is_over(&all[at]) && !is_over(&all[at - 1]) {
+            told.push(format!("over for {} steps", over(set, &all[at - 1..])?));
+        }
+        const PROLOGUE: [u16; 2] = [2, 0];
+        let is_prologue = |dump: &Dump| dump.state() == PROLOGUE && dump.low(0x14) == 2;
+        if is_prologue(&all[at]) && !is_prologue(&all[at - 1]) {
+            told.push(format!("prologue of {} steps", prologue(set, &all[at..])?));
+        }
+        let is_map = |dump: &Dump| dump.state() == MAP && dump.low(0x14) != 0;
+        if is_map(&all[at]) && !is_map(&all[at - 1]) {
+            let steps = map(set, &all[at..], &mut opponents)?;
+            told.push(format!("map of {steps} steps"));
+        }
         let is_versus = |dump: &Dump| dump.state() == [4, 0] && dump.low(0x14) == 2;
         if is_versus(&all[at]) && !is_versus(&all[at - 1]) {
             told.push(format!("versus of {} steps", versus(set, &all[at..])?));
@@ -149,6 +168,7 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         has_kick_colors: first.word(PICTURE + side + 0x128) != 0,
         is_computer: first.byte(side + 0x125) != 0,
         streak: first.byte(side + 0x130),
+        asks: first.byte(0xB8) != 0,
     };
     let fail = |step: usize, e: String| format!("picture {}: quote, {e}", all[step].picture());
     let error = |step| move |e| fail(step, format!("{e}"));
@@ -195,18 +215,184 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     Ok(steps)
 }
 
+fn contender(first: Dump, side: usize) -> Contender {
+    let index = first.byte(side + 0x102);
+    let is_last = matches!(index, 10 | 21 | 30 | 31) && first.byte(side + 0x125) != 0;
+    Contender {
+        character: Character { index, style: style(first.byte(side + 0x132)), is_bare: false },
+        has_kick_colors: first.byte(side + 0x128) & 1 != 0,
+        hides_style: is_last || first.byte(side + 0x15E) != 0,
+    }
+}
+
+/// Those of the fight that is behind are not compared.
+fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+    let (before, all) = all.split_at(1);
+    let program = &set.program;
+    let first = all[0];
+    let winner = contender(first, first.low(0x13A) as usize - 0x8000);
+    let fail = |step: usize, e: String| format!("picture {}: going on, {e}", all[step].picture());
+    let mut screen = GoingOn::new(program, winner, first.low(0x176) as u8)
+        .map_err(|e| fail(0, format!("{e}")))?;
+    let mut colors = before[0].colors();
+    screen.paint(program, &mut colors).map_err(|e| fail(0, format!("{e}")))?;
+    if let Some(e) = differ(&colors, &all[0].colors()) {
+        return Err(fail(0, e));
+    }
+    let mut steps = 0;
+    for (step, dump) in all.iter().enumerate().skip(1) {
+        let step_at = |e| fail(step, format!("{e}"));
+        // There is a step without a picture while it puts everything there, and at first it says how many are left.
+        let before = all[step - 1].low(0xA);
+        let times = if dump.low(8) == 4 { before - dump.low(0xA) } else { 1 };
+        for _ in 0..times {
+            screen.step(program, dump.is_pressed()).map_err(step_at)?;
+        }
+        let is_over = dump.byte(0x8E) == 0;
+        if screen.is_over() != is_over {
+            return Err(fail(step, "it does not end at the same time".into()));
+        }
+        if is_over {
+            break;
+        }
+        steps += 1;
+        let [behind, front] = screen.lists(program).map_err(step_at)?;
+        let theirs = dump.objects();
+        let (theirs_behind, theirs_front) =
+            theirs.split_at(theirs.len().saturating_sub(front.len()));
+        if let Some(e) = differs(&front, theirs_front) {
+            return Err(fail(step, e));
+        }
+        if !theirs_behind.windows(behind.len()).any(|all| all == behind) {
+            return Err(fail(step, "what is behind is not the same".into()));
+        }
+    }
+    Ok(steps)
+}
+
+fn over(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+    let (before, all) = all.split_at(1);
+    let program = &set.program;
+    let fail = |step: usize, e: String| format!("picture {}: over, {e}", all[step].picture());
+    let mut screen =
+        Over::new(program, all[0].low(0x176) as u8).map_err(|e| fail(0, format!("{e}")))?;
+    let mut colors = before[0].colors();
+    screen.paint(program, &mut colors).map_err(|e| fail(0, format!("{e}")))?;
+    if let Some(e) = differ(&colors, &all[0].colors()) {
+        return Err(fail(0, e));
+    }
+    let mut steps = 0;
+    for (step, dump) in all.iter().enumerate().skip(1) {
+        screen.step(dump.is_pressed());
+        if screen.is_over() != (dump.low(4) != OVER) {
+            return Err(fail(step, "it does not end at the same time".into()));
+        }
+        if screen.is_over() {
+            break;
+        }
+        steps += 1;
+        let ours = screen.list(program).map_err(|e| fail(step, format!("{e}")))?;
+        let theirs = dump.objects();
+        if let Some(e) = differs(&ours, &theirs[theirs.len().saturating_sub(ours.len())..]) {
+            return Err(fail(step, e));
+        }
+    }
+    Ok(steps)
+}
+
+fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+    let program = &set.program;
+    let first = all[0];
+    let side = 1 - (first.byte(0xAC) & 1);
+    let player = contender(first, [0x400, 0x800][usize::from(side)]);
+    let fail = |step: usize, e: String| format!("picture {}: prologue, {e}", all[step].picture());
+    // The number is the last one of this step.
+    let mut random = (0..=u16::MAX)
+        .map(Random)
+        .find(|random| {
+            let mut next = *random;
+            next.roll();
+            next.0 == first.random().0
+        })
+        .ok_or_else(|| fail(0, "no random number".into()))?;
+    let look = first.low(0x176) as u8;
+    let mut prologue = Prologue::new(program, player, side, look, &mut random)
+        .map_err(|e| fail(0, format!("{e}")))?;
+    let mut steps = 0;
+    for (step, dump) in all.iter().enumerate().skip(1) {
+        let step_at = |e| fail(step, format!("{e}"));
+        let starts = dump.byte(0x60) & !dump.byte(0x61) & dump.byte(0xAC) & 3;
+        prologue.step(program, dump.is_pressed(), starts != 0).map_err(step_at)?;
+        if prologue.is_over() != (dump.state() != [2, 0]) {
+            return Err(fail(step, "it does not end at the same time".into()));
+        }
+        if prologue.is_over() {
+            break;
+        }
+        steps += 1;
+        let ours = prologue.list(program).map_err(step_at)?;
+        if let Some(e) = differs(&ours, &dump.objects()) {
+            return Err(fail(step, e));
+        }
+        let mut colors = all[step - 1].colors();
+        prologue.paint(program, &mut colors).map_err(step_at)?;
+        if let Some(e) = differ(&colors, &dump.colors()) {
+            return Err(fail(step, e));
+        }
+    }
+    Ok(steps)
+}
+
+/// The opponents are out of the memory that there is, but those who have been beaten have had their own map.
+fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, String> {
+    let program = &set.program;
+    let first = all[0];
+    let side = 1 - (first.byte(0xAC) & 1);
+    let sides = [0x400, 0x800];
+    let beaten = first.low(0x114);
+    opponents[usize::from(beaten)] = first.byte(sides[usize::from(1 - side)] + 0x102);
+    let route = Route {
+        player: contender(first, sides[usize::from(side)]),
+        side,
+        look: first.low(0x176) as u8,
+        opponents: *opponents,
+        beaten: beaten as u8,
+        stages: [0x100, 0x172].map(|at| (first.low(at) / 2) as u8),
+    };
+    let fail = |step: usize, e: String| format!("picture {}: map, {e}", all[step].picture());
+    let mut last = String::new();
+    // Which one it is depends on the number of the picture, which goes on during this step.
+    'ways: for way in 0..2 {
+        let mut map = Map::new(program, route, way).map_err(|e| fail(0, format!("{e}")))?;
+        let mut steps = 0;
+        for (step, dump) in all.iter().enumerate().skip(1) {
+            let step_at = |e| fail(step, format!("{e}"));
+            map.step(program, dump.is_pressed()).map_err(step_at)?;
+            if dump.state() != MAP {
+                break;
+            }
+            steps += 1;
+            let ours = map.list(program).map_err(step_at)?;
+            let mut colors = all[step - 1].colors();
+            map.paint(program, &mut colors).map_err(step_at)?;
+            let height = (map.height() as u16 != dump.low(0x214)).then(|| {
+                format!("the layer at {:X}, and {:X} in MAME", map.height(), dump.low(0x214))
+            });
+            let e = differs(&ours, &dump.objects()).or(height);
+            if let Some(e) = e.or_else(|| differ(&colors, &dump.colors())) {
+                last = format!("{last} / {}", fail(step, e));
+                continue 'ways;
+            }
+        }
+        return Ok(steps);
+    }
+    Err(last)
+}
+
 fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let program = &set.program;
     let first = all[0];
-    let contenders = [0x400, 0x800].map(|side| {
-        let index = first.byte(side + 0x102);
-        let is_last = matches!(index, 10 | 21 | 30 | 31) && first.byte(side + 0x125) != 0;
-        Contender {
-            character: Character { index, style: style(first.byte(side + 0x132)), is_bare: false },
-            has_kick_colors: first.byte(side + 0x128) & 1 != 0,
-            hides_style: is_last || first.byte(side + 0x15E) != 0,
-        }
-    });
+    let contenders = [0x400, 0x800].map(|side| contender(first, side));
     let fail = |step: usize, e: String| format!("picture {}: versus, {e}", all[step].picture());
     // The way depends on the number of the picture, which goes on during this step: here it is known by where a portrait starts.
     const PORTRAIT: usize = 0x3C00;
@@ -274,5 +460,10 @@ fn uncovers(set: &AlphaSet, mut versus: Versus, all: &[Dump]) -> Result<usize, S
     Ok(steps)
 }
 
+/// Where another state says that somebody is asked whether they go on, and that it is over.
+const ASKS: u16 = 6;
+const OVER: u16 = 8;
+/// Where the state says that the map is.
+const MAP: [u16; 2] = [2, 2];
 /// Where the state says that somebody talks.
 const QUOTE_STATE: u16 = 8;

@@ -1,8 +1,9 @@
 //! What the one who has won a match says (`0xA5D4`): their portrait over the stage, which is darker, and a text.
 
 use super::{
+    around::{Kind, Thing},
     darken,
-    piece::{self, BEHIND, COMMON, ONE, PORTRAITS, Piece, put_colors},
+    piece::{self, BEHIND, ONE, PORTRAITS, put_colors, put_look},
     text::Text,
     wipe::{Tint, Wipe, tiles},
 };
@@ -31,34 +32,8 @@ pub struct Won {
     pub is_computer: bool,
     /// Matches that they have won, one after the other.
     pub streak: u8,
-}
-
-/// The list with what goes around.
-const FRAMES: u32 = 0x2F_407C;
-/// And the one with the bands and the names.
-const BANDS: u32 = 0x8_BD92;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Thing {
-    kind: Kind,
-    piece: Piece,
-    /// Across, or upwards, in each step.
-    speed: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// Who has won, slower and slower.
-    Portrait,
-    /// A line that comes down.
-    Line,
-    /// What is above and below. It stops there.
-    Edge {
-        stops: i16,
-    },
-    /// Bands that go up or down for ever. Each one starts again after a while, and some of them with another picture.
-    Rising,
-    Falling,
+    /// Who has lost is asked afterwards whether they go on (`$B8`).
+    pub asks: bool,
 }
 
 /// The screen.
@@ -205,13 +180,6 @@ impl Quote {
         const TEXT: [i16; 2] = [0x39, 0x38];
         const PACES: [i8; 2] = [0x10, 1];
         self.text = Some(Text::new(program, self.from, TEXT, PACES)?);
-        let band = |index| Animation::of(program, BANDS, index);
-        let frame = |index| Animation::of(program, FRAMES, index);
-        let height = |animation: &Animation| i16::from_be_bytes(animation.mark);
-        let mut add = |kind, animation, place, part, speed| {
-            self.things.push(Thing { kind, piece: Piece::new(animation, place, part), speed });
-        };
-
         const LISTS: u32 = 0x30_1FA2;
         const FIRST: u32 = 0xE;
         const FRAME: u32 = 8;
@@ -221,22 +189,23 @@ impl Quote {
         let animation = Animation::at(program, at)?;
         // Some of them come from the right.
         let (x, speed) = if animation.mark[1] == 0 { (-0x198, 0x32) } else { (0x318, -0x32) };
-        add(Kind::Portrait, animation, [x, 0x88], PORTRAITS, speed);
-        add(Kind::Line, frame(1)?, [0xC0, -0x28], COMMON, 0x3_8000);
+        let portrait = Thing::new(Kind::Portrait, animation, [x, 0x88], PORTRAITS, speed);
+        self.things.extend([portrait, Thing::line(program)?]);
 
         const LEFT: i16 = 0x12;
         const RIGHT: i16 = 0x178;
+        const FALLS: Kind = Kind::Falling { floor: 0, has_others: false };
         // The name of who has won, in a band of its own.
         const NAMES: u32 = Memory::encrypted(0x8_B832);
         const NAME: i16 = 0x168;
-        let animation = band(byte(program, NAMES + u32::from(index))?)?;
-        add(Kind::Falling, animation, [NAME, height(&animation)], PORTRAITS, -ONE);
-        let animation = band(0x20 + (random.roll() & 1))?;
-        add(Kind::Falling, animation, [RIGHT, height(&animation)], PORTRAITS, -0x1_8000);
-        let animation = band(0x25)?;
-        add(Kind::Rising, animation, [LEFT, -height(&animation)], PORTRAITS, ONE);
-        add(Kind::Edge { stops: 0xF0 }, frame(0)?, [0xC0, 0x110], COMMON, -3 * ONE);
-        add(Kind::Edge { stops: 0x20 }, frame(0)?, [0xC0, 0], COMMON, 3 * ONE);
+        let name = byte(program, NAMES + u32::from(index))?;
+        self.things.push(Thing::band(program, name, FALLS, NAME, -ONE)?);
+        if !self.won.asks {
+            let other = 0x20 + (random.roll() & 1);
+            self.things.push(Thing::band(program, other, FALLS, RIGHT, -0x1_8000)?);
+        }
+        self.things.push(Thing::band(program, 0x25, Kind::Rising, LEFT, ONE)?);
+        self.things.extend(Thing::edges(program)?);
         self.things[0].piece.row = BEHIND;
         Ok(())
     }
@@ -270,13 +239,11 @@ impl Quote {
         }
         const PORTRAIT: usize = 8;
         const COLORS: u32 = 0x35_1F14;
-        const LOOKS: u32 = 0x35_FB34;
-        const LOOK: usize = 27;
         let Character { index, style, .. } = self.won.character;
         let look = 2 * style.colors() + u32::from(self.won.has_kick_colors);
         let own = long(program, COLORS + 4 * u32::from(index))? + (look << 8);
         put_colors(program, colors, 0, own, PORTRAIT)?;
-        put_colors(program, colors, LOOK, LOOKS + 0x80 * u32::from(self.look), 4)?;
+        put_look(program, colors, self.look)?;
         if let Some(wipe) = &self.wipe {
             wipe.paint(program, colors)?;
         }
@@ -286,59 +253,5 @@ impl Quote {
     /// Whether the picture is all white.
     pub fn is_white(&self) -> bool {
         self.wipe.as_ref().is_some_and(|wipe| wipe.tint() == Tint::White)
-    }
-}
-
-impl Thing {
-    fn step(&mut self, program: &Memory) -> Result<(), DataError> {
-        let piece = &mut self.piece;
-        let height = i32::from(i16::from_be_bytes(piece.animation.mark)) * ONE;
-        match self.kind {
-            Kind::Portrait => {
-                const STOPS: i32 = 0xC0 * ONE;
-                const SLOWER: i32 = 2;
-                if self.speed != 0 {
-                    self.speed -= SLOWER * self.speed.signum();
-                    piece.x += self.speed * ONE;
-                    if (piece.x - STOPS) ^ self.speed >= 0 {
-                        self.speed = 0;
-                        piece.x = STOPS;
-                    }
-                }
-            }
-            Kind::Line => {
-                const STOPS: i32 = 0x30 * ONE;
-                piece.looks_right = !piece.looks_right;
-                piece.y += self.speed;
-                if self.speed != 0 && piece.y >= STOPS {
-                    piece.y = STOPS;
-                    self.speed = 0;
-                }
-            }
-            Kind::Edge { stops } => {
-                const SEEN: core::ops::RangeInclusive<i32> = 0x20 * ONE..=0xF0 * ONE;
-                piece.y += self.speed;
-                if self.speed != 0 && SEEN.contains(&piece.y) {
-                    piece.y = i32::from(stops) * ONE;
-                    self.speed = 0;
-                }
-            }
-            Kind::Rising => {
-                piece.y += self.speed;
-                if piece.y >= 0 {
-                    piece.y -= height;
-                    // Its next picture comes then.
-                    piece.animation.left = 1;
-                    piece.animation.step(program)?;
-                }
-            }
-            Kind::Falling => {
-                piece.y += self.speed;
-                if piece.y <= 0 {
-                    piece.y += height;
-                }
-            }
-        }
-        Ok(())
     }
 }
