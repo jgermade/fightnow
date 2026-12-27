@@ -226,7 +226,7 @@ although the file is called `ssf2.zip`.
 - [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)
 - [ ] The effects and voices that are still missing in the fights. (Most of the effects are done: see the
   `2026-12-27.alpha-3-fight-effects` record.)
-- [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
+- [x] Its sound: which commands the screens ask for. (See the `2026-12-27.alpha-3-screen-sounds` record.)
 - [x] Play it in the desktop and the web, also with mods.
 - [x] The list of moves in the web page, with what each style has.
 - [x] The wide view, and smooth edges by elements. (See the [record](../../RECORD/2026-12-27.wide-and-soft-alpha-3.completed.md).)

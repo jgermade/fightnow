@@ -30,6 +30,8 @@ local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 -- With FN_MATCH, there are whole matches. If it is "time", the rounds end by the clock.
 local match = os.getenv("FN_MATCH") or ""
 match = match ~= "" and match
+-- With FN_LAST, the second round of a match is the last one that it can have.
+local is_last = (os.getenv("FN_LAST") or "") ~= ""
 local since, round = 0, 0
 -- With FN_ARCADE, the second player is the computer. FN_LEVEL is how well it plays, from 0 to 31.
 local arcade = (os.getenv("FN_ARCADE") or "") ~= ""
@@ -189,6 +191,8 @@ subscription = emu.add_machine_frame_notifier(function()
       end
     elseif since > 0 then
       since, round = 0, round + 1
+      -- As if there had been some draws, so that the next round is the one that decides.
+      if is_last then memory:write_u16(0xFF8102, 2) end
     end
   end
   if moves and frame > FIGHTING then

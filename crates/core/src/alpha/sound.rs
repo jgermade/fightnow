@@ -57,6 +57,10 @@ pub(super) mod orders {
     pub const FINISH_ENDS: Order = Order { more: 0xFF, ..order([0x200, 0xFF06]) };
     /// The music fades before a fight.
     pub const FADE_SCREEN: Order = order([0xCC, 0xFF07]);
+    /// They have chosen, and their story starts.
+    pub const FADE_CHOICE: Order = order([0x888, 0xFF07]);
+    /// The music of the round that decides after a draw (`0x96E4`).
+    pub const FINAL_MUSIC: Order = track(0x29);
 
     const fn order(sounds: [u16; 2]) -> Order {
         Order { sounds, more: 0, group: 0, pan: 0, kind: 0, detail: [0; 2] }

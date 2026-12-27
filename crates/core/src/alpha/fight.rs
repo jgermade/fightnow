@@ -38,6 +38,7 @@ pub use knife::{Hand, Knife};
 pub use motion::Progress;
 pub use own::Own;
 pub use player::{Action, Animation, Controls, Jump, Player, Waits};
+pub(super) use round::LAST as LAST_ROUND;
 pub use round::{Finish, Phase, Round, Winner};
 pub use special::Special;
 pub use view::View;
@@ -199,6 +200,7 @@ impl Fight {
     /// Starts a round. Before the first one, they come in.
     pub fn open(&mut self, program: &Memory, round: u8) -> Result<(), DataError> {
         self.round.phase = Phase::Opening;
+        self.round.number = round;
         if round != 0 {
             return self.signs.say(program, Says::Round(round));
         }
@@ -1343,6 +1345,35 @@ mod tests {
         assert!(steps > 150, "{steps}");
         fight.step(&program, sticks([NONE; 2])).unwrap();
         assert_eq!(fight.signs.cue, Cue::Nothing);
+    }
+
+    #[test]
+    fn nothing_comes_after_the_round_that_decides() {
+        let program = program_with_blows();
+        for (number, is_last) in [(0, false), (2, false), (LAST_ROUND, true)] {
+            let mut fight = start_near(&program);
+            fight.round.number = number;
+            fight.players.iter_mut().for_each(|one| one.health = -1);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            assert_eq!(fight.round.winner, Some(Winner::Nobody));
+            assert_eq!(fight.round.is_last(), is_last, "{number}");
+        }
+        let mut fight = start_near(&program);
+        (fight.round.number, fight.round.marks) = (LAST_ROUND, [[0; 2], [7, 0]]);
+        fight.round.take_as_final();
+        assert_eq!((fight.round.wins, fight.round.marks), ([1; 2], [[4, 0], [7, 0]]));
+    }
+
+    #[test]
+    fn a_match_with_draws_is_not_clean() {
+        let program = program_with_blows();
+        for (number, is_clean) in [(1, true), (2, false)] {
+            let mut fight = start_near(&program);
+            (fight.round.number, fight.round.wins) = (number, [1, 0]);
+            fight.players[1].health = -1;
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            assert_eq!(fight.round.is_clean(), is_clean);
+        }
     }
 
     #[test]

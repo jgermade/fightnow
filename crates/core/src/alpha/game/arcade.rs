@@ -6,6 +6,7 @@ use crate::{
     alpha::{
         AlphaSet,
         character::{Character, Style},
+        fight::Winner,
         ladder::Ladder,
         picture::{Frame, Picture, Seen},
         scene,
@@ -267,7 +268,7 @@ impl Game {
                 }
                 arcade.choose([true; 2], false);
             } else {
-                const MUSIC: u16 = 0x10;
+                const MUSIC: u16 = 3;
                 let style = arcade.seats[arcade.champion].contender.character.style;
                 arcade.joining = Some(player);
                 arcade.wipe = Some(Wipe::new(program, style)?);
@@ -482,6 +483,7 @@ impl Game {
                 }
                 let screen = Prologue::new(program, own, side as u8, arcade.look, random)?;
                 arcade.screen = Some(Screen::Prologue(screen));
+                self.sound.send(orders::FADE_CHOICE);
                 Ok(())
             }
             Next::Map => {
@@ -561,7 +563,11 @@ impl Game {
         let program = &self.set.program;
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
         let round = &self.fight.round;
-        let winner = usize::from(round.wins[1] > round.wins[0]);
+        // Nobody wins when the last round is a draw. Then who plays alone loses, and otherwise who was there before stays.
+        let winner = match round.winner {
+            Some(Winner::Player(side)) => usize::from(side),
+            _ => self.current.computer.unwrap_or(arcade.champion),
+        };
         let loser = 1 - winner;
         let has_computer_won = self.current.computer == Some(winner);
         let is_duel = self.current.computer.is_none();

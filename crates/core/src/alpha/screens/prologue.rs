@@ -119,7 +119,7 @@ impl Prologue {
             text: None,
             state: State::Waits,
             left: WAITS,
-            says: alloc::vec![orders::STOP_MUSIC],
+            says: Vec::new(),
         })
     }
 
@@ -142,7 +142,7 @@ impl Prologue {
     ) -> Result<(), DataError> {
         /// Another pose while they say the last text.
         const POSES: u32 = 0x9_48AE;
-        const MUSIC: u16 = 0x18;
+        const MUSIC: u16 = 8;
         let mut is_hurried = false;
         let mut has_started = false;
         match self.state {
@@ -150,7 +150,7 @@ impl Prologue {
                 self.left -= 1;
                 if self.left < 0 {
                     self.state = State::Starts;
-                    self.says.push(orders::track(MUSIC));
+                    self.says.extend([orders::STOP_MUSIC, orders::track(MUSIC)]);
                 }
             }
             State::Starts => {

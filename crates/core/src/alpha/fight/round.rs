@@ -50,6 +50,8 @@ pub struct Round {
     pub is_time_over: bool,
     /// How many rounds each one has won, this one included (`$126`).
     pub wins: [u8; 2],
+    /// How many there have been before it, also those that nobody won (`$102`).
+    pub number: u8,
     /// How they won each of them (`$12A`).
     pub marks: [Marks; 2],
     /// How many matches in a row (`$130`).
@@ -101,6 +103,7 @@ impl Default for Round {
             winner: None,
             is_time_over: false,
             wins: [0; 2],
+            number: 0,
             marks: [Marks::default(); 2],
             streaks: [0; 2],
             clean: 0,
@@ -132,6 +135,9 @@ impl Finish {
         (self.left > 1).then_some(Self { left: self.left.saturating_sub(1), ..self })
     }
 }
+
+/// The number of the one that decides, if there has been some draw.
+pub(in crate::alpha) const LAST: u8 = 3;
 
 impl Round {
     /// Nobody can hit any more (`$107`).
@@ -224,9 +230,10 @@ impl Round {
         });
     }
 
-    /// The match is over, and who has lost has not won any of its rounds (`$120`).
+    /// The match is over, and it has not needed more than two rounds (`$120`).
     pub(in crate::alpha) fn is_clean(&self) -> bool {
-        self.is_last() && self.wins.contains(&0)
+        const SHORTEST: u8 = 1;
+        self.is_last() && self.number == SHORTEST
     }
 
     /// The winner of a match has one more, and the other one starts again (`0x9D12`).
@@ -250,7 +257,24 @@ impl Round {
     /// Somebody has won the fight (`$105`).
     pub fn is_last(&self) -> bool {
         const TO_WIN: u8 = 2;
-        self.wins.iter().any(|wins| *wins >= TO_WIN)
+        self.is_final() && self.winner == Some(Winner::Nobody)
+            || self.wins.iter().any(|wins| *wins >= TO_WIN)
+    }
+
+    /// There are no more after it (`$143`).
+    pub(in crate::alpha) fn is_final(&self) -> bool {
+        self.number == LAST
+    }
+
+    /// Both of them have won all but one, whatever they did before (`0xA9A0`).
+    pub(in crate::alpha) fn take_as_final(&mut self) {
+        const GIVEN: u8 = 4;
+        self.wins = [1; 2];
+        for marks in &mut self.marks {
+            if marks[0] == 0 {
+                marks[0] = GIVEN;
+            }
+        }
     }
 
     /// What one of the players has to know.

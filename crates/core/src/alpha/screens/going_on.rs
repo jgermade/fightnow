@@ -77,7 +77,7 @@ const PARTS: u8 = 0x7F;
 impl GoingOn {
     /// Over a portrait of who has won.
     pub fn new(program: &Memory, winner: Contender, look: u8) -> Result<Self, DataError> {
-        const MUSIC: u16 = 0xE;
+        const MUSIC: u16 = 5;
         const WAITS: u8 = 4;
         const SECONDS: i8 = 9;
         const LISTS: u32 = 0x30_1FA2;
@@ -386,7 +386,7 @@ const SKIPPED: u16 = 0x79;
 impl Over {
     /// With a background.
     pub fn new(program: &Memory, look: u8) -> Result<Self, DataError> {
-        const MUSIC: u16 = 0x12;
+        const MUSIC: u16 = 6;
         const LASTS: u16 = 3 * 0x20 + SKIPPED;
         const WORDS: u32 = 0x8_5682;
         let word = |is_below: bool| {

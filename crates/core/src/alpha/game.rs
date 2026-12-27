@@ -346,6 +346,11 @@ impl Game {
         next.round.marks = self.fight.round.marks;
         next.round.streaks = self.fight.round.streaks;
         next.round.clean = self.fight.round.clean;
+        if next.round.is_final() {
+            next.round.take_as_final();
+            self.sound.send(sound::orders::STOP_MUSIC);
+            self.sound.send(sound::orders::FINAL_MUSIC);
+        }
         self.fight = next;
         self.round = round;
         self.stage = new_stage(program, self.current, &mut self.fight, self.round)?;

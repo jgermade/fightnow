@@ -621,7 +621,7 @@ impl Choose {
         has_all: bool,
         is_back: bool,
     ) -> Self {
-        const MUSIC: u16 = 8;
+        const MUSIC: u16 = 2;
         const SIZE: i16 = -0x1000;
         const GROWS: [i16; 2] = [0x1E1, -0x1E];
         const SPIN: [i16; 2] = [0x1E1E, -0x1E1];

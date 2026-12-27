@@ -6,6 +6,8 @@ mod talk;
 pub use ending::check as check_ending;
 pub use talk::check as check_talk;
 
+use std::fmt;
+
 use fightnow_core::{
     alpha::{
         AlphaSet,
@@ -16,6 +18,7 @@ use fightnow_core::{
             Versus, Won,
         },
     },
+    sound::second::Order,
     video::{Object, SCREEN},
 };
 
@@ -52,6 +55,11 @@ impl Dump<'_> {
 
     fn low(&self, at: usize) -> u16 {
         self.word(PICTURE + at)
+    }
+
+    fn order(&self, place: u16) -> [u8; 12] {
+        let at = PICTURE + ORDERS + usize::from(place);
+        self.0[at..at + 12].try_into().unwrap()
     }
 
     /// The screen that is going on, and how far it is.
@@ -163,6 +171,74 @@ fn differ(ours: &[u16], theirs: &[u16]) -> Option<String> {
     ))
 }
 
+/// What the game asks the sound board for, in the memory: where the last one ends, and all of them.
+const NEXT_ORDER: usize = 0x6E80;
+const ORDERS: usize = 0x5E80;
+/// Those that the game asks for between a screen and the next one.
+const BY_THE_GAME: [&[u8]; 2] = [&[0x08, 0x88, 0xFF, 7], &[0, 0xCC, 0xFF, 7]];
+
+/// What a screen and that of the original ask for.
+#[derive(Default)]
+struct Heard {
+    before: Vec<[u8; 12]>,
+    ours: Vec<(usize, [u8; 12])>,
+    theirs: Vec<(usize, [u8; 12])>,
+}
+
+impl Heard {
+    fn hear(&mut self, step: usize, ours: Vec<Order>, all: &[Dump]) {
+        /// What a screen asks for when it is made comes before its first step.
+        const BEFORE: u16 = 8;
+        if self.ours.is_empty() && self.theirs.is_empty() && step <= 1 {
+            let last = all[0].low(NEXT_ORDER);
+            self.before = (1..=BEFORE)
+                .map(|back| all[0].order(last.wrapping_sub(0x10 * back) & 0xFF0))
+                .collect();
+        }
+        let ours = ours.iter().filter(|one| step > 1 || !self.before.contains(&one.bytes()));
+        self.ours.extend(ours.map(|one| (step, one.bytes())));
+        let last = all[step].low(NEXT_ORDER);
+        let mut next = if step == 0 { last } else { all[step - 1].low(NEXT_ORDER) };
+        while next != last {
+            let one = all[step].order(next);
+            if !BY_THE_GAME.contains(&&one[..4]) {
+                self.theirs.push((step, one));
+            }
+            next = (next + 0x10) & 0xFF0;
+        }
+    }
+
+    /// Those that only one of them asks for, or not in the same step, more or less.
+    fn others(&self) -> String {
+        const LATER: usize = 2;
+        let mut told = String::new();
+        let mut ours = self.ours.clone();
+        for (step, theirs) in &self.theirs {
+            let is_same =
+                |(at, ours): &(usize, [u8; 12])| at.abs_diff(*step) <= LATER && ours == theirs;
+            match ours.iter().position(is_same) {
+                Some(at) => {
+                    ours.remove(at);
+                }
+                None => told += &format!("\n  missing sound {theirs:02x?} at step {step}"),
+            }
+        }
+        for (step, ours) in ours {
+            told += &format!("\n  extra sound {ours:02x?} at step {step}");
+        }
+        told
+    }
+}
+
+/// How many steps have been compared, and what they have asked for.
+struct Compared(usize, Heard);
+
+impl fmt::Display for Compared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} steps{}", self.0, self.1.others())
+    }
+}
+
 /// Compares all of a dump.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
@@ -176,7 +252,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut told = Vec::new();
     let first: Vec<_> = of(TITLE).collect();
     if !first.is_empty() {
-        told.push(format!("title of {} steps", title(set, &first)?));
+        told.push(format!("title of {}", title(set, &first)?));
     }
     let all: Vec<_> = of(PLAYS).collect();
     let mut opponents = [0; 10];
@@ -187,41 +263,41 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         };
         if is_choice(&all[at]) && !is_choice(&all[at - 1]) || at == 1 && is_choice(&all[0]) {
             let from = if at == 1 { 0 } else { at };
-            told.push(format!("choice of {} steps", choose(set, &all[from..])?));
+            told.push(format!("choice of {}", choose(set, &all[from..])?));
         }
         const QUOTE: [u16; 2] = [8, 2];
         if all[at].state() == QUOTE && all[at - 1].state() != QUOTE {
-            told.push(format!("quote of {} steps", quote(set, &all[at..])?));
+            told.push(format!("quote of {}", quote(set, &all[at..])?));
         }
         // Its things are there.
         let is_asked = |dump: &Dump| dump.low(4) == ASKS && dump.low(8) == 4;
         if is_asked(&all[at]) && !is_asked(&all[at - 1]) {
-            told.push(format!("going on for {} steps", going_on(set, &all[at - 1..])?));
+            told.push(format!("going on for {}", going_on(set, &all[at - 1..])?));
         }
         let is_over = |dump: &Dump| dump.low(4) == OVER && dump.low(8) != 0;
         if is_over(&all[at]) && !is_over(&all[at - 1]) {
-            told.push(format!("over for {} steps", over(set, &all[at - 1..])?));
+            told.push(format!("over for {}", over(set, &all[at - 1..])?));
         }
         const PROLOGUE: [u16; 2] = [2, 0];
         let is_prologue = |dump: &Dump| dump.state() == PROLOGUE && dump.low(0x14) == 2;
         if is_prologue(&all[at]) && !is_prologue(&all[at - 1]) {
-            told.push(format!("prologue of {} steps", prologue(set, &all[at..])?));
+            told.push(format!("prologue of {}", prologue(set, &all[at..])?));
         }
         let is_map = |dump: &Dump| dump.state() == MAP && dump.low(0x14) != 0;
         if is_map(&all[at]) && !is_map(&all[at - 1]) {
             let steps = map(set, &all[at..], &mut opponents)?;
-            told.push(format!("map of {steps} steps"));
+            told.push(format!("map of {steps}"));
         }
         let is_versus = |dump: &Dump| dump.state() == [4, 0] && dump.low(0x14) == 2;
         if is_versus(&all[at]) && !is_versus(&all[at - 1]) {
-            told.push(format!("versus of {} steps", versus(set, &all[at..])?));
+            told.push(format!("versus of {}", versus(set, &all[at..])?));
         }
     }
     Ok(format!("OK ({})", told.join(", ")))
 }
 
 /// The title, from when it is waiting until it is over. The credits that are left are not compared.
-fn title(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn title(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     const CREDITS: u16 = 0x20E8;
     let program = &set.program;
     let fail = |step: usize, e: String| format!("picture {}: title, {e}", all[step].picture());
@@ -244,10 +320,13 @@ fn title(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         }
         title.step(false);
     }
+    let mut heard = Heard::default();
+    title.take_orders();
     for (step, dump) in all.iter().enumerate() {
         let step_at = |e| fail(step, format!("{e}"));
         let starts = dump.byte(0x60) & !dump.byte(0x61) & 3;
         title.step(starts != 0);
+        heard.hear(step, title.take_orders(), all);
         let mut theirs = dump.objects();
         theirs.retain(|one| one.y != CREDITS);
         let mut colors = vec![0; COLORS / 2];
@@ -259,10 +338,14 @@ fn title(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    if title.is_over() { Ok(all.len()) } else { Err(fail(0, "it does not end".into())) }
+    if title.is_over() {
+        Ok(Compared(all.len(), heard))
+    } else {
+        Err(fail(0, "it does not end".into()))
+    }
 }
 
-fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn quote(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
     let side = first.low(0x13A) as usize - 0x8000;
@@ -289,12 +372,18 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let mut random = first.random();
     let mut steps = 0;
     let mut stage = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {
         if dump.state()[0] != QUOTE_STATE {
             break;
         }
         let step_at = |e| fail(step, format!("{e}"));
         quote.step(program, dump.is_pressed(), &mut random).map_err(step_at)?;
+        // What is said about the fight is at random, and the number that it comes from is not known.
+        const REMARKS: core::ops::Range<u16> = 0x120..0x130;
+        let mut says = quote.take_orders();
+        says.retain(|one| !REMARKS.contains(&one.sounds[1]));
+        heard.hear(step, says, all);
         steps += 1;
         let theirs = dump.objects();
         // Those of the stage are behind all, or between the two parts of ours.
@@ -324,7 +413,7 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
 fn contender(first: Dump, side: usize) -> Contender {
@@ -337,7 +426,7 @@ fn contender(first: Dump, side: usize) -> Contender {
     }
 }
 
-fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn choose(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
     let fail = |step: usize, e: String| format!("picture {}: choice, {e}", all[step].picture());
@@ -354,6 +443,7 @@ fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let mut screen =
         Choose::new(choosers, first.low(0x176) as u8, clock, first.byte(0xEE) != 0, is_back);
     let mut steps = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate() {
         let step_at = |e| fail(step, format!("{e}"));
         let pads = [0x51A, 0x91A].map(|at| [dump.low(at), dump.low(at + 2)]);
@@ -365,6 +455,7 @@ fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             }
         }
         screen.step(program, pads, &mut random).map_err(step_at)?;
+        heard.hear(step, screen.take_orders(), all);
         if screen.is_over() != (dump.low(4) != CHOOSES) {
             return Err(fail(step, "it does not end at the same time".into()));
         }
@@ -388,11 +479,11 @@ fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
 /// Those of the fight that is behind are not compared.
-fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let (before, all) = all.split_at(1);
     let program = &set.program;
     let first = all[0];
@@ -406,6 +497,7 @@ fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         return Err(fail(0, e));
     }
     let mut steps = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
         // What is pressed counts a step later. There is a step without a picture while it puts everything there, and at first it says how many are left.
@@ -414,6 +506,7 @@ fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         for _ in 0..times {
             screen.step(program, all[step - 1].is_pressed()).map_err(step_at)?;
         }
+        heard.hear(step, screen.take_orders(), all);
         const GOES_ON: u16 = 8;
         if dump.low(8) == GOES_ON {
             break;
@@ -437,10 +530,10 @@ fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, "what is behind is not the same".into()));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
-fn over(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn over(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let (before, all) = all.split_at(1);
     let program = &set.program;
     let fail = |step: usize, e: String| format!("picture {}: over, {e}", all[step].picture());
@@ -452,10 +545,12 @@ fn over(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         return Err(fail(0, e));
     }
     let mut steps = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {
         // Those of anybody, from what each player keeps: the others are forgotten when it ends.
         let presses = |at| dump.low(at) & !dump.low(at + 2) & 0x7700 != 0;
         screen.step(presses(0x51A) || presses(0x91A));
+        heard.hear(step, screen.take_orders(), all);
         if screen.is_over() != (dump.low(4) != OVER) {
             return Err(fail(step, "it does not end at the same time".into()));
         }
@@ -469,10 +564,10 @@ fn over(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
-fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
     let side = 1 - (first.byte(0xAC) & 1);
@@ -494,10 +589,12 @@ fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let mut prologue = Prologue::new(program, player, side, look, &mut random)
         .map_err(|e| fail(0, format!("{e}")))?;
     let mut steps = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
         let starts = dump.byte(0x60) & !dump.byte(0x61) & dump.byte(0xAC) & 3;
         prologue.step(program, dump.is_pressed(), starts != 0).map_err(step_at)?;
+        heard.hear(step, prologue.take_orders(), all);
         if prologue.is_over() != (dump.state() != [2, 0]) {
             return Err(fail(step, "it does not end at the same time".into()));
         }
@@ -518,11 +615,11 @@ fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
 /// The opponents are out of the memory that there is, but those who have been beaten have had their own map.
-fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, String> {
+fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
     let side = 1 - (first.byte(0xAC) & 1);
@@ -545,9 +642,11 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, 
         let mut map = Map::new(program, route, way).map_err(|e| fail(0, format!("{e}")))?;
         let mut steps = 0;
         let mut seen = [(0, false); 2];
+        let mut heard = Heard::default();
         for (step, dump) in all.iter().enumerate().skip(1) {
             let step_at = |e| fail(step, format!("{e}"));
             map.step(program, dump.is_pressed()).map_err(step_at)?;
+            heard.hear(step, Vec::new(), all);
             if dump.state() != MAP {
                 break;
             }
@@ -568,12 +667,12 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, 
                 continue 'ways;
             }
         }
-        return Ok(steps);
+        return Ok(Compared(steps, heard));
     }
     Err(last)
 }
 
-fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+fn versus(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
     let contenders = [0x400, 0x800].map(|side| contender(first, side));
@@ -592,9 +691,11 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let mut versus = Versus::new(program, contenders, champion, way, look)
         .map_err(|e| fail(0, format!("{e}")))?;
     let mut steps = 0;
+    let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
         versus.step(program, dump.is_pressed()).map_err(step_at)?;
+        heard.hear(step, versus.take_order().into_iter().collect(), all);
         if dump.state() == [4, 4] {
             steps += uncovers(set, versus, &all[step..]).map_err(|e| fail(step, e))?;
             break;
@@ -619,7 +720,7 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
             return Err(fail(step, e));
         }
     }
-    Ok(steps)
+    Ok(Compared(steps, heard))
 }
 
 /// How the next screen is seen, from a step that has already gone on. What there is behind is not compared.

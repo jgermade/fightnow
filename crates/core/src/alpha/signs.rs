@@ -5,7 +5,7 @@ mod calls;
 
 use super::{
     character::{byte, long, word},
-    fight::Random,
+    fight::{LAST_ROUND, Random},
     score::Tally,
     sound::orders::announcer,
     sprite::{Block, Sprite},
@@ -196,6 +196,7 @@ struct Line {
 
 impl Line {
     const ROUND: Self = Self { left: 0x1E, sound: 0x104, count: 8 };
+    const FINAL: Self = Self { left: 0x1E, sound: 0x110, count: 1 };
     const FIGHT: Self = Self { left: 0xE, sound: 0x10C, count: 4 };
     const BEATEN: Self = Self { left: 0xF, sound: 0x111, count: 1 };
     const WINNER: Self = Self { left: 0xF, sound: 0x112, count: 1 };
@@ -225,6 +226,8 @@ struct Sign {
     blows: calls::Blows,
     /// Those in front have a higher one, and the last one goes over the players (`$9`).
     row: u8,
+    /// It is one of those of the last round, which come from the other side (`$143`).
+    is_final: bool,
     /// It has already come to its place in a hurry.
     is_hurried: bool,
     is_seen: bool,
@@ -309,6 +312,9 @@ impl Signs {
                 put(Kind::Line, 4)?;
                 put(Kind::Under, 6)?;
                 put(Kind::Clock, 0xA)?;
+                if number == LAST_ROUND {
+                    self.places.iter_mut().flatten().for_each(|one| one.is_final = true);
+                }
             }
             Says::Fight => {
                 put(Kind::Fight, 0)?;
@@ -511,6 +517,7 @@ impl Sign {
             line: None,
             blows: Default::default(),
             row,
+            is_final: false,
             is_hurried: false,
             is_seen: false,
             is_over: false,
@@ -560,8 +567,17 @@ impl Sign {
         match self.kind {
             Kind::Round => {
                 [self.x, self.y] = at(MIDDLE, -0x3E);
-                (self.line, index) = (Some(Line::ROUND), Some(2));
+                (self.line, index) = if self.is_final {
+                    (Some(Line::FINAL), Some(0x1A))
+                } else {
+                    (Some(Line::ROUND), Some(2))
+                };
                 self.see_near();
+            }
+            Kind::Number(_) if self.is_final => {
+                self.x = 0x1B3 * ONE;
+                (self.speed[0], self.faster[0]) = (-0x28 * ONE, 2 * ONE);
+                index = Some(9);
             }
             Kind::Number(number) => {
                 self.x = -0x33 * ONE;
@@ -571,17 +587,26 @@ impl Sign {
             Kind::Line => {
                 [self.x, self.y] = at(-0xF0, 0x98);
                 self.speed[0] = 0x20 * ONE;
+                if self.is_final {
+                    (self.x, self.speed[0]) = (0x260 * ONE, -0x20 * ONE);
+                }
                 index = Some(if random.0 & 1 == 0 { 0 } else { 0xE });
                 random.roll();
             }
             Kind::Under => {
                 [self.x, self.y] = at(0x1D8, 0x69);
                 self.speed[0] = -0x20 * ONE;
+                if self.is_final {
+                    (self.x, self.speed[0]) = (-0xD8 * ONE, 0x20 * ONE);
+                }
                 index = Some(1);
             }
             Kind::Clock => {
                 [self.x, self.y] = at(0x1B8, 0x66);
                 self.speed[0] = -0x20 * ONE;
+                if self.is_final {
+                    (self.x, self.speed[0]) = (-0xF8 * ONE, 0x20 * ONE);
+                }
                 self.text = Some(clock_text(program, *clock)?);
             }
             Kind::Fight => {
@@ -734,12 +759,14 @@ impl Sign {
                 if self.stage == 0 {
                     self.stage += u8::from(has_reached(self.x, MIDDLE, self.speed[0]));
                 } else if !is_within(self.x, 0x38, 0x110) {
-                    (self.x, self.stage) = (0x148 * ONE, 2);
+                    let stop = if self.is_final { 0x38 } else { 0x148 };
+                    (self.x, self.stage) = (stop * ONE, 2);
                 }
             }
             2 => {
                 if *around.cue == Cue::Leave {
-                    (self.speed[0], self.faster[0], self.stage) = (0x30 * ONE, 0, 3);
+                    let speed = if self.is_final { -0x30 } else { 0x30 };
+                    (self.speed[0], self.faster[0], self.stage) = (speed * ONE, 0, 3);
                 }
             }
             _ => {
@@ -759,7 +786,8 @@ impl Sign {
             1 => {
                 self.go();
                 if is_within(self.x, 0x90, 0x51) {
-                    (self.x, self.stage) = (0x90 * ONE, 2);
+                    let stop = if self.is_final { 0xE0 } else { 0x90 };
+                    (self.x, self.stage) = (stop * ONE, 2);
                 }
                 self.is_seen = true;
             }
@@ -774,7 +802,12 @@ impl Sign {
     fn under(&mut self, around: &mut Around) -> Result<(), DataError> {
         let cue = *around.cue;
         let is_clock = self.kind == Kind::Clock;
-        let [middle, left, stop] = if is_clock { [0x60, 0x38, 0x38] } else { [0x80, 0x58, 0x58] };
+        let [middle, left, mut stop] =
+            if is_clock { [0x60, 0x38, 0x38] } else { [0x80, 0x58, 0x58] };
+        if self.is_final {
+            // At the other edge.
+            stop += 0x50;
+        }
         match self.stage {
             0 => self.stage += u8::from(cue == Cue::Come),
             1 => {

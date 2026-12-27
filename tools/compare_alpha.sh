@@ -20,6 +20,7 @@
 # but one. With 9:4, the seed is 4. It writes around 60 MB for each one.
 # With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
+# With FN_LAST=1, the second round of the matches of `signs` is the one that decides, as after some draws.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves | asks | computer] [SEEDS...]    (default: 1 to 8)
