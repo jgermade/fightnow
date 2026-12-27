@@ -17,7 +17,7 @@ pub(super) use {
         glowing_bison, grenades, held, images, inside_the_ball, knife, landing_bison, leaves,
         leaves_her, looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises,
         returned, ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars,
-        streaks, surrounds, thrown, twisters, wave, waves, weak_guard, wire, wire_ends,
+        streaks, surrounds, thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},

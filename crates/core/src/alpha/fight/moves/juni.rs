@@ -127,7 +127,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {
         4 => cammy::SPIKE,
         6 => cammy::DRILL,
-        8 => cammy::KNUCKLE,
+        8 => cammy::QUIET_KNUCKLE,
         0xA => cammy::COMBINATION,
         0xC => cammy::SUPER_DRILL,
         0x10 => RUN,

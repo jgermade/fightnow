@@ -283,6 +283,8 @@ fn charge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
     if player.character.style == Style::X {
         player.follow_one(scene, Face)?;
     }
+    // The frame that he leaves now may have been seen in this same step.
+    player.say_frame(scene.program)?;
     player.has_hit = false;
     [player.motion.y, player.motion.more_y] = [0; 2];
     let steps = player.animation.steps;
@@ -294,7 +296,7 @@ fn charge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
         _ => 2 * MORE,
     };
     player.doing.times = player.last_strength / 2 + 1;
-    player.follow(scene, &[SlideBy(SPEEDS + speeds), Wait(0x1E)])
+    player.follow(scene, &[SlideBy(SPEEDS + speeds), Wait(0x1E), Voice(0x13)])
 }
 /// He goes through the other one some times.
 fn has_hit_enough(player: &mut Player, _: &mut Scene<'_>) -> bool {

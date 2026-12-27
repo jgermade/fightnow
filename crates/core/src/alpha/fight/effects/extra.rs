@@ -16,6 +16,7 @@ mod rose;
 mod sodom;
 mod starts;
 mod traces;
+mod vega;
 
 pub(super) use blanka::splinters;
 pub(in crate::alpha::fight) use {
@@ -37,6 +38,7 @@ pub(in crate::alpha::fight) use {
     sodom::{Thing, chip, falls_off},
     starts::{calls_shadows, puff, spark_of_dhalsim, streaks, twisters},
     traces::{aura, count, weak_guard},
+    vega::unmasks,
 };
 
 use super::{Around, Effect, Kind};
@@ -65,6 +67,8 @@ enum What {
     Friend(friend::Looks),
     Flame(flames::Flame),
     Cody(cody::Cody),
+    /// *Vega*, while he taunts.
+    Unmasks,
     Karin(karin::Karin),
     Other(others::Other),
     Rolento(rolento::Rolento),
@@ -203,6 +207,7 @@ impl Extra {
             What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,
             What::Start(which) => which.step(&mut self, effect, world, is_new)?,
             What::Cody(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Unmasks => vega::step(&mut self, effect, world, is_new)?,
             What::Dropped(which) => which.step(&mut self, effect, world, is_new)?,
             What::Friend(which) => which.step(&mut self, effect, world, is_new)?,
             What::Trace(which) => which.step(&mut self, effect, world, is_new)?,

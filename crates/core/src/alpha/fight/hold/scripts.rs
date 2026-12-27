@@ -586,7 +586,7 @@ const ROLENTO_KICK: [Part; 4] = [
         ClearMark,
         Speed([0xA << 16, 0x2_8000, -0x2000, -0x4000]),
     ],
-    &[Put(Still), Move, Step, When(NoMark, &[]), Next, ClearMark],
+    &[Put(Still), Move, Step, When(NoMark, &[]), Next, ClearMark, Also(HasFallen, &[Voice(0xD)])],
     &[When(Sinks, &[Next, NotInAir, LandWhole, Hurry, Step]), Put(Still)],
 ];
 const ROLENTO: [Script; 3] = [
@@ -721,13 +721,16 @@ const ZANGIEF: [Script; 5] = [
     &[
         &[
             Gain(1),
-            GrabInAir(0x3A, &[Part(4), Gain(3), Speed([0, 1 << 16, 0, FALLS]), Show(0x1C)]),
+            GrabInAir(
+                0x3A,
+                &[Part(4), Gain(3), Speed([0, 1 << 16, 0, FALLS]), Voice(0xB), Show(0x1C)],
+            ),
             Next,
             Show(0x3D),
         ],
         MISSED_IN_AIR,
         &[When(Playing, &[Step]), Next],
-        &[When(Flies, &[Step]), Next, LandQuietly, Hurt(0x3B), Show(0x1D)],
+        &[When(Flies, &[Step]), Next, LandQuietly, Hurt(0x3B), Voice(0xD), Show(0x1D)],
         &[
             When(NotMark(1), &[Step]),
             Next,

@@ -618,9 +618,14 @@ impl Player {
         is_down: bool,
     ) -> Result<bool, DataError> {
         const EVERY: u8 = 0xF;
+        /// Only if the other one cannot get free.
+        const SURE: u8 = 0x1B;
         self.hold.orb += 1;
         if self.hold.orb == EVERY {
             self.hold.orb = 0;
+            if !self.hold.has_hurt && scene.other.harm.has_fallen {
+                self.say_voice(scene.program, SURE)?;
+            }
             self.hurt_held(scene, blow)?;
             self.hold.has_hurt = true;
             if scene.other.is_beaten() {

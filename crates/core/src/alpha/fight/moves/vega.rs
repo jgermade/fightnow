@@ -15,7 +15,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Motion, word},
+    alpha::{
+        character::{Motion, word},
+        fight::effects,
+    },
     rom::Memory,
 };
 
@@ -334,7 +337,12 @@ const ANSWER_V: Script = &[
 const PROVOKE: Script =
     &[&[Next, Bind, Taunt, Attack, NotLow, Call(show_face)], &[When(Over, &[Stand]), Step]];
 fn show_face(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let show = if player.has_mask { 0x29 } else { 0x2A };
+    let show = if player.has_mask {
+        0x29
+    } else {
+        player.made.push(effects::unmasks(player));
+        0x2A
+    };
     player.follow_one(scene, Show(show))
 }
 

@@ -108,7 +108,7 @@ const SUPER_TAKE_UP: Script = &[
     &[
         MoveStraight,
         When(Is(changes_before_falling), &[Show(0xF)]),
-        When(Falling, &[Next, Rise(-8 << 16), Show(7)]),
+        When(Falling, &[Next, Rise(-8 << 16), Voice(0xE), Show(7)]),
         ACROSS,
         Step,
     ],
@@ -344,7 +344,7 @@ fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
 const LAND_AND_RUN: Script = &[
     &[
         MoveStraight,
-        When(Is(is_down), &[Next, Lower, NotInAir, Shake(0xA), Call(start_again)]),
+        When(Is(is_down), &[Next, Lower, NotInAir, Shake(0xA), Voice(0x10), Call(start_again)]),
         ACROSS,
     ],
     &[Next, Gain(7), Face, Show(0x22)],

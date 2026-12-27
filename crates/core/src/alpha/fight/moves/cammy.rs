@@ -140,6 +140,16 @@ pub(super) const KNUCKLE: Script = &[
     &[Also(NoMark, &[Step]), When(Lands, &[Next, Land, Speed([0; 4]), Dash(0x18), Hurry, Step])],
     &[When(Over, &[Stand]), Also(HighMark, &[Unbind]), AllowBlows, Step],
 ];
+/// *Juni* and *Juli* land without a sound.
+pub(super) const QUIET_KNUCKLE: Script = &[
+    KNUCKLE[0],
+    KNUCKLE[1],
+    &[
+        Also(NoMark, &[Step]),
+        When(Lands, &[Next, LandQuietly, Speed([0; 4]), Dash(0x18), Hurry, Step]),
+    ],
+    KNUCKLE[3],
+];
 
 /// She jumps as a ball, and can hold the other one in two ways, or slide when she comes down.
 pub(super) const COMBINATION: Script = &[

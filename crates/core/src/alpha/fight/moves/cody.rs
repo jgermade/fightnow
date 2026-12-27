@@ -282,7 +282,7 @@ const STRONG_KICKS: Script = &[
     &[
         When(Falls, KICKS_END),
         When(NoMark, &[]),
-        When(HighMark, &[ClearMark]),
+        When(HighMark, &[ClearMark, When(IsWaiting, &[]), Voice(0x17)]),
         ClearMark,
         When(Is(is_not_last), &[]),
         Call(next_kick),

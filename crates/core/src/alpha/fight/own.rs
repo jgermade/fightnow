@@ -1169,6 +1169,8 @@ impl Player {
         let to_the_front = |columns: i32| if self.looks_right { columns } else { -columns };
         match kind {
             Air::Stomp if self.has_hit => {
+                const JUMPS: u8 = 0x10;
+                self.say_voice(program, JUMPS)?;
                 self.stomp(asked);
                 return Ok(());
             }

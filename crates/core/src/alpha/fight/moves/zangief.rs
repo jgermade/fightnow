@@ -415,6 +415,7 @@ const SUPER_SPIN: Script = &[
                 Call(jump_up),
             ],
         ),
+        Call(say_turning),
         When(NoMark, &[]),
         When(Mark(1), &[Call(hurt_before_jump), ClearMark]),
         When(Mark(2), &[ClearMark, Dash(0x58)]),
@@ -430,7 +431,7 @@ const SUPER_SPIN: Script = &[
     ],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtWith(0x68)]),
+        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, Voice(9), HurtWith(0x68)]),
         Next,
         Fly,
         ClearMark,
@@ -449,8 +450,31 @@ const SUPER_SPIN: Script = &[
 ];
 fn hold_for_all(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_x = player.character.style == crate::alpha::character::Style::X;
-    let hold = GrabAs(Reach::Floor, if is_x { 0x44 } else { 0x62 }, &[Next, Show(0x12)]);
+    let hold =
+        GrabAs(Reach::Floor, if is_x { 0x44 } else { 0x62 }, &[Next, Call(say_hold), Show(0x12)]);
     Ok(player.follow_one(scene, hold)? || player.follow(scene, &[Part(0x14), Step])?)
+}
+/// What he says when he holds them, and while he turns, which is not the same for each strength.
+fn say_hold(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = if player.last_strength == 0 { 7 } else { 0xB };
+    player.follow(scene, &[Voice(voice), Shine])
+}
+fn say_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = match (core::mem::take(&mut player.animation.frame.stride), player.last_strength) {
+        (1, 0) => 8,
+        (2.., 2) => 7,
+        _ => return Ok(false),
+    };
+    player.follow_one(scene, Voice(voice))
+}
+fn say_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = match (player.last_strength, player.doing.times) {
+        (0, _) => return Ok(false),
+        (4, 0) => 7,
+        (_, 0) => return Ok(false),
+        _ => 8,
+    };
+    player.follow_one(scene, Voice(voice))
 }
 fn is_first_time(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.last_strength != 0 && player.doing.times == 0
@@ -458,7 +482,7 @@ fn is_first_time(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn hurt_before_jump(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const BLOWS: [[u8; 2]; 3] = [[0x63, 0], [0x64, 0x66], [0x65, 0x67]];
     let which = BLOWS[level(player)][usize::from(player.doing.times.min(1))];
-    player.follow(scene, &[Shake(0x3C), Slam, Hurt(which)])
+    player.follow(scene, &[Shake(0x3C), Slam, Hurt(which), Call(say_blow)])
 }
 fn jump_up(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = (player.last_strength == 4).into();

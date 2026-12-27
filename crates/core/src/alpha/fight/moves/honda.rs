@@ -192,9 +192,12 @@ const HOLD: Script = &[
 ];
 const SITS: &[Do] = &[ShowOther(0x2E), Next, Call(sit), Show(0x2D), Step];
 /// It keeps the fraction of his row.
-fn sit(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn sit(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const ROWS: i32 = 0x10 << 16;
-    player.y = (FLOOR + ROWS) | player.y & 0xFFFF;
+    const UNDER: i32 = 0x30 << 16;
+    player.y = (FLOOR + ROWS - UNDER) | player.y & 0xFFFF;
+    player.follow(scene, &[Light(0x58), Voice(0x20)])?;
+    player.y += UNDER;
     Ok(false)
 }
 const COMES_BACK: Part = &[Put(Place::Nothing), Move, When(IsUp, &[Step]), LandQuietly, Stand];
