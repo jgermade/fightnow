@@ -11,7 +11,7 @@ use super::{
         },
         shot::{BALL, Cast, Class},
     },
-    ACROSS, FINISH, RECOVER, cammy, is_at_edge,
+    ACROSS, FINISH, RECOVER, cammy, is_at_edge, partners,
 };
 use crate::DataError;
 
@@ -123,8 +123,14 @@ const SAFE: Do = SafeFromHolds(2);
 const BALLS: Cast =
     Cast { hits: [2, 3, 4], class: Class::Heavy, fades: [0, 0], ..Cast::new(BALL, 0, 0) };
 
-pub(super) fn script(id: u8) -> Option<Script> {
+pub(super) fn script(who: u8, id: u8) -> Option<Script> {
+    const JUNI: u8 = 30;
     Some(match id {
+        0 => partners::CHARGE,
+        0xE if who == JUNI => partners::HEALING,
+        0xE => partners::HEALING_ALONE,
+        0x1C => partners::CRASHES,
+        0x22 => partners::SPINS,
         4 => cammy::SPIKE,
         6 => cammy::DRILL,
         8 => cammy::QUIET_KNUCKLE,

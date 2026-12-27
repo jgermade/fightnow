@@ -84,7 +84,7 @@ impl Karin {
                 let voice = world.owner(effect).character.voice(program, 0x1E)?;
                 if let Some(sound) = voice {
                     // It comes from the other side.
-                    let side = 1 - effect.side;
+                    let side = world.around.players.against(effect.side).side;
                     world.said.push(Said { sound, x: (effect.x >> 16) as i16, side });
                 }
                 effect.animation = Animation::of(program, super::super::ANIMATIONS, 1)?;

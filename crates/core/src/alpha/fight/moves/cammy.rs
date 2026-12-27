@@ -467,7 +467,7 @@ const REVENGE: Script = &[
 ];
 fn wait_for_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     // The original makes a mistake with who is attacking.
-    scene.other.is_attacking = false;
+    scene.other.is_attacking &= player.is_of_three;
     player.hold.count = [0x20, 0x28, 0x30][usize::from(player.last_strength / 2).min(2)] + 1;
     Ok(false)
 }

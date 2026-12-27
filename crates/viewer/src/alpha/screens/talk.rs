@@ -145,7 +145,7 @@ fn intros(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
                 before.clone_from(&fight);
                 before.random = Random(*number);
                 before.step(program, [Controls::default(); 2]).is_ok()
-                    && PLAYERS.iter().zip(&before.players).all(|(at, player)| {
+                    && PLAYERS.iter().zip(before.players.iter()).all(|(at, player)| {
                         let ours =
                             [player.x as u32, player.y as u32, player.animation.frame.address];
                         ours == [0x10, 0x14, 0x1C].map(|field| long_at(after, at + field))

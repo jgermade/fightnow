@@ -220,7 +220,8 @@ although the file is called `ssf2.zip`.
   - [x] The title, and all of them in the game, with a challenger and two speeds.
   - [x] The endings. (See the `2026-12-27.alpha-3-endings` record.)
   - [x] The dialogues before and after some fights, and *Balrog* before the last one. (See the `2026-12-27.alpha-3-dialogues` record.)
-  - [ ] *Juni* and *Juli* together before the last fight of some characters: a fight of three.
+  - [ ] *Juni* and *Juli* together before the last fight of some characters: a fight of three. It can be played; their intro,
+    what they say and the screens with both are left. (See the `2026-12-27.alpha-3-fight-of-three` record.)
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [x] The blows that shake the picture. (See the `2026-12-27.alpha-3-shakes` record.)
 - [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)

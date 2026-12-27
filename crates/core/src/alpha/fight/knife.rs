@@ -1,7 +1,7 @@
 //! The knife that lies on the floor when *Cody* fights (`0x931C4`). Only he can take it, and then he hits with it until
 //! something hits him or he throws it.
 
-use super::{Action, FLOOR, MIDDLE, Player, View};
+use super::{Action, FLOOR, MIDDLE, Player, Players, View};
 use crate::{
     DataError,
     alpha::character::{Motion, byte},
@@ -49,7 +49,7 @@ pub struct Knife {
 
 impl Knife {
     /// The one that there is at the start, if one of them can use it.
-    pub(super) fn new(players: &[Player; 2]) -> Option<Self> {
+    pub(super) fn new(players: &Players) -> Option<Self> {
         let is_there = players.iter().any(|one| one.character.index == CODY);
         is_there.then_some(Self {
             state: State::Lies,
@@ -85,14 +85,14 @@ impl Knife {
     pub(super) fn step(
         &mut self,
         program: &Memory,
-        players: &mut [Player; 2],
+        players: &mut Players,
         view: &View,
     ) -> Result<(), DataError> {
         match self.state {
             State::Lies => {
                 for index in 0..2 {
                     if self.is_taken(program, &mut players[index])? {
-                        for one in &mut *players {
+                        for one in players.iter_mut() {
                             one.is_near_knife = false;
                         }
                         players[index].hand = Hand::Holds;

@@ -37,6 +37,9 @@ local since, round = 0, 0
 local arcade = (os.getenv("FN_ARCADE") or "") ~= ""
 -- What the game thinks of how the player does, from 0 to 255.
 local RANK = 0xFF22EC
+-- With FN_FOES, it is the last fight but one of a story, in which some characters have *Juni* and *Juli* at once.
+local foes = (os.getenv("FN_FOES") or "") ~= ""
+local OPPONENT, ALMOST_LAST = 0xFF8114, 9
 local level = tonumber(os.getenv("FN_LEVEL") or "")
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 local styles = {}
@@ -178,6 +181,7 @@ subscription = emu.add_machine_frame_notifier(function()
   if not arcade then press("2 Players Start", 1400) end
   -- The game looks at how the player does, and changes this.
   if level and frame > CHOOSING then memory:write_u16(RANK, 8 * level) end
+  if foes and frame > CHOOSING and frame < CHOSEN then memory:write_u16(OPPONENT, ALMOST_LAST) end
   -- In whole matches, who has to lose each round has little life after a while. Or there is little time.
   if match then
     local loser = PLAYERS[({ 2, 1, 2 })[round % 3 + 1]]

@@ -51,7 +51,7 @@ impl Looks {
         }
         let around = world.around;
         let by = &around.players[usize::from(effect.side)];
-        let other = &around.players[usize::from(1 - effect.side)];
+        let other = around.players.against(effect.side);
         if is_new {
             const BEHIND: i16 = 0x30;
             const ABOVE: i16 = 6;

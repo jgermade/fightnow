@@ -26,9 +26,11 @@ pub struct Ladder {
     defeated: u32,
 }
 
-/// Who works for the last one, and where they fight.
-const BALROG: u8 = 0x15;
+/// Who can come before the last one, and where they fight: *Balrog*, or *Juni* and *Juli* at once.
 const BALROG_STAGE: u8 = 0xA;
+const JUNI: u8 = 0x1E;
+const JULI: u8 = 0x1F;
+const THEIR_STAGE: u8 = 0x15;
 
 impl Ladder {
     /// In whose stage somebody fights: usually it is their own.
@@ -60,7 +62,6 @@ impl Ladder {
         /// The last two are in another one for some of them, or this for none.
         const LAST_STAGES: u32 = Memory::encrypted(0xB86E);
         const NONE: u8 = 0xFF;
-        // For others they are *Juni* and *Juli* together, who need a fight of three.
         const GUARDS: u32 = Memory::encrypted(0xD254);
         const CHARACTERS: u32 = 0x20;
         let who = u32::from(character);
@@ -72,7 +73,7 @@ impl Ladder {
             stages: [0; OPPONENTS],
             are_special: [false; OPPONENTS],
             beaten: 0,
-            guard: Some(byte(program, GUARDS + who)?).filter(|guard| *guard == BALROG),
+            guard: Some(byte(program, GUARDS + who)?).filter(|guard| *guard != NONE),
             lists,
             defeated,
         };
@@ -104,12 +105,21 @@ impl Ladder {
 
     /// Who comes now, and how they fight.
     pub fn opponent(&self) -> (u8, Style) {
-        if self.is_guarded() { (BALROG, Style::A) } else { self.opponents[self.beaten] }
+        self.guard().map_or(self.opponents[self.beaten], |guard| (guard, Style::A))
+    }
+
+    /// Who comes with them at the same time.
+    pub fn partner(&self) -> Option<(u8, Style)> {
+        self.guard().filter(|guard| *guard == JUNI).map(|_| (JULI, Style::A))
     }
 
     /// Where they fight.
     pub fn stage(&self) -> u8 {
-        if self.is_guarded() { BALROG_STAGE } else { self.stages[self.beaten] }
+        match self.guard() {
+            Some(JUNI) => THEIR_STAGE,
+            Some(_) => BALROG_STAGE,
+            None => self.stages[self.beaten],
+        }
     }
 
     /// It is one of the fights that are not like the others (`$13F`).
@@ -124,7 +134,11 @@ impl Ladder {
 
     /// It is the turn of the last one, but somebody else comes before.
     pub fn is_guarded(&self) -> bool {
-        self.beaten + 1 == OPPONENTS && self.guard.is_some_and(|one| self.defeated >> one & 1 == 0)
+        self.guard().is_some()
+    }
+
+    fn guard(&self) -> Option<u8> {
+        self.guard.filter(|one| self.beaten + 1 == OPPONENTS && self.defeated >> one & 1 == 0)
     }
 
     /// Nobody comes after the current one.
@@ -164,9 +178,11 @@ mod tests {
         not(all(has_alpha, has_alpha_key)),
         ignore = "needs the user's ROM set in roms/sfa3.zip"
     )]
-    fn balrog_comes_before_the_last_one_only_for_some() {
+    fn somebody_comes_before_the_last_one_only_for_some() {
         const BIRDIE: u8 = 8;
         const KEN: u8 = 1;
+        const BALROG: u8 = 0x15;
+        const ROSE: u8 = 9;
         let read = |path| std::fs::read(path).unwrap();
         let data = read(env!("FIGHTNOW_ALPHA_ROM_PATH"));
         let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
@@ -180,12 +196,14 @@ mod tests {
                 fights += 1;
                 if ladder.is_guarded() {
                     assert!(!ladder.is_last());
-                    guard = Some((ladder.opponent(), ladder.stage()));
+                    guard = Some((ladder.opponent(), ladder.partner(), ladder.stage()));
                 }
             }
             (fights, guard)
         };
         assert_eq!(count(KEN), (OPPONENTS, None));
-        assert_eq!(count(BIRDIE), (OPPONENTS + 1, Some(((BALROG, Style::A), BALROG_STAGE))));
+        assert_eq!(count(BIRDIE), (OPPONENTS + 1, Some(((BALROG, Style::A), None, BALROG_STAGE))));
+        let both = ((JUNI, Style::A), Some((JULI, Style::A)), THEIR_STAGE);
+        assert_eq!(count(ROSE), (OPPONENTS + 1, Some(both)));
     }
 }

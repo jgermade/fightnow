@@ -117,7 +117,7 @@ fn count_down(
     const BEATS: Paint = Paint::Only(0x17);
     const SOUND: u16 = 0x244;
     let program = world.program;
-    let other = &world.around.players[usize::from(1 - effect.side)];
+    let other = world.around.players.against(effect.side);
     effect.row = 4;
     effect.turns = [false; 2];
     extra.picture = Some(PICTURE);

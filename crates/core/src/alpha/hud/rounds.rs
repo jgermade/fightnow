@@ -17,6 +17,8 @@ pub(super) struct Rounds {
     marks: [[Row<3>; 3]; 2],
     streak: Row<3>,
     points: [Row<7>; 2],
+    /// There is a sign for the guard of each one, but not when there are three.
+    has_guards: bool,
 }
 
 impl Rounds {
@@ -42,6 +44,7 @@ impl Rounds {
             marks,
             streak: Row([NO_STREAK; 3]),
             points: [0, 1].map(no_points),
+            has_guards: players.iter().all(|one| one.partner.is_none()),
         };
         rounds.step(program, players, pictures)?;
         Ok(rounds)
@@ -127,7 +130,9 @@ impl Rounds {
         let points = self.points.iter().flat_map(|row| row.0);
         let marks = self.marks.iter().flatten().flat_map(|row| &row.0);
         let start = START.iter().chain(marks).copied();
-        start.chain(self.streak.0).chain(points).chain(END).collect()
+        let end = END
+            .map(|[tile, colors, x, y]| [if self.has_guards { tile } else { EMPTY }, colors, x, y]);
+        start.chain(self.streak.0).chain(points).chain(end).collect()
     }
 }
 

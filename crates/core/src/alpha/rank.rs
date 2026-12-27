@@ -26,6 +26,9 @@ pub struct Rank {
     is_spared: bool,
 }
 
+/// The row of orders for those who come two at once.
+pub(super) const HARDEST_ROW: u8 = 0x40;
+
 impl Rank {
     const LARGEST: i16 = 0xFF;
     const PER_LEVEL: i16 = 8;
@@ -80,6 +83,26 @@ impl Rank {
             self.points = self.points.max(usual);
         }
         Ok(())
+    }
+
+    /// Which of its rows of orders the computer has in a round, by chance (`0x20770`).
+    pub fn row(
+        &self,
+        program: &Memory,
+        beaten: usize,
+        round: u8,
+        random: &mut Random,
+    ) -> Result<u8, DataError> {
+        /// For each setting, round and opponent: how many times of 32 it is each of the first two.
+        const TIMES: u32 = 0x2_0A4A;
+        const LAST_ROUND: u8 = 3;
+        const LAST_OPPONENT: u32 = 7;
+        const ROW: u8 = 0x20;
+        let round = 0x40 * u32::from(self.setting) + 0x10 * u32::from(round.min(LAST_ROUND));
+        let [first, second] =
+            word(program, TIMES + round + 2 * (beaten as u32).min(LAST_OPPONENT))?.to_be_bytes();
+        let one = random.roll() & 0x1F;
+        Ok(ROW * (u8::from(one >= first) + u8::from(one >= first + second)))
     }
 
     /// A step of a fight, with what the person has done in it (`0x20490`).

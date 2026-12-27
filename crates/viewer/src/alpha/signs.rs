@@ -64,7 +64,8 @@ fn news(before: &Dump, after: &Dump) -> (News, [u8; 2]) {
     /// Steps in which a call comes.
     const COMES: u8 = 7;
     let mut news = News {
-        counts: [0x400, 0x800].map(|at| after.byte(at + 0x329)),
+        counts: [0x400, if after.low(0x138) == 2 { 0xC00 } else { 0x800 }]
+            .map(|at| after.byte(at + 0x329)),
         is_safe: after.byte(0x107) != 0,
         is_covered: after.byte(0x124) != 0,
         ..News::default()

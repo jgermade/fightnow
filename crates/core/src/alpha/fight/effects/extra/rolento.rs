@@ -108,8 +108,8 @@ impl Rolento {
     ) -> Result<(), DataError> {
         let program = world.program;
         let show = |index: u8| Animation::of(program, ANIMATIONS, index);
-        let [by, other] =
-            [effect.side, 1 - effect.side].map(|side| &world.around.players[usize::from(side)]);
+        let players = world.around.players;
+        let [by, other] = [&players[usize::from(effect.side)], players.against(effect.side)];
         // Part of how far the other one is.
         let away = |shift: u8| other.x.wrapping_sub(by.x) >> shift;
         if is_new {

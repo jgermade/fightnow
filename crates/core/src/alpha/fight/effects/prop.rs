@@ -67,7 +67,7 @@ pub(super) struct World<'a> {
     pub random: &'a mut Random,
     pub more: &'a mut Vec<Effect>,
     /// How far they are, for the players (`$1F0`, `$A`).
-    pub told: &'a mut [i16; 2],
+    pub told: &'a mut [i16; 3],
 }
 
 impl Prop {

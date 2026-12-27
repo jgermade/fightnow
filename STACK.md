@@ -90,6 +90,8 @@ as from 0 to 4 with what is transparent (`RECORD/2026-12-27.transparency`).
 `tools/compare_alpha.sh screens` compares the screens around the fights, and the sounds that they ask for
 (`RECORD/2026-12-26.alpha-3-screens`, `RECORD/2026-12-27.alpha-3-screen-sounds`).
 `tools/compare_alpha.sh talks` compares with MAME what is said before some fights and after them (`RECORD/2026-12-27.alpha-3-dialogues`).
+`tools/compare_alpha.sh foes 4-30:2` compares a fight against *Juni* and *Juli* at once, and `scene 4-30:2:foes` also what is seen of it
+(`RECORD/2026-12-27.alpha-3-fight-of-three`).
 `tools/compare_alpha.sh asks A-B:SEED…` compares each step of a fight in which the players do things all the time: the sounds
 that are asked for and how many effects there are (`RECORD/2026-12-27.alpha-3-fight-effects`). `alpha-asks` of the viewer
 compares those dumps again.

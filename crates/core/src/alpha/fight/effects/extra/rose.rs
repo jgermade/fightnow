@@ -309,7 +309,7 @@ impl Rose {
                 effect.of = Some(effect.side);
                 effect.palette = Some(Paint::of(effect.side));
                 effect.turns = [world.owner(effect).looks_right, false];
-                let other = &world.around.players[usize::from(1 - effect.side)];
+                let other = world.around.players.against(effect.side);
                 effect.x = other.x + other.ahead(0x40 << 16);
                 effect.y = FLOOR + (0x40 << 16);
                 extra.speed = [other.ahead(2 << 16), 8 << 16];

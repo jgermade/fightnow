@@ -11,19 +11,20 @@ pub(super) use flash::flash;
 pub(super) use trail::{run, shadows, trail};
 pub(super) use {
     extra::{
-        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, bomb, calls_shadows,
-        cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes, falling_bison,
-        falls, falls_off, fan, fists, flames, floating_bison, friends, glint, glow_of_cody,
-        glowing_bison, grenades, held, images, inside_the_ball, knife, landing_bison, leaves,
-        leaves_her, looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises,
-        returned, ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars,
-        streaks, surrounds, thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
+        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, blow_of_both, bomb,
+        calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes,
+        falling_bison, falls, falls_off, fan, fists, flames, floating_bison, friends, gets_health,
+        gets_meter, glint, glow_of_cody, glowing_bison, grenades, held, images, inside_the_ball,
+        knife, landing_bison, leaves, leaves_her, lights_feet, looks_at, mask, orb, pebbles, plane,
+        pole, pose_of_rose, puff, raised, raises, returned, ribbon, ring, seat, servants,
+        shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks, surrounds, thrown, twisters,
+        unmasks, wave, waves, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
 };
 
-use super::{FLOOR, Knife, Player, Random, View, hits::Strike, shot::Trail};
+use super::{FLOOR, Knife, Player, Players, Random, View, hits::Strike, shot::Trail};
 use crate::{
     DataError,
     alpha::{
@@ -196,7 +197,7 @@ pub struct Effects {
     /// The game leaves the fractions of where the last one was in each place, and the next one starts with them.
     left: [[i32; 3]; PLACES],
     /// How far what brings each player is, for them.
-    pub(super) told: [i16; 2],
+    pub(super) told: [i16; 3],
     /// For how many steps more the picture shakes, because something has fallen.
     pub(super) shakes: u8,
 }
@@ -207,7 +208,7 @@ impl Default for Effects {
             all: [const { None }; PLACES],
             free: (0..PLACES as u8).collect(),
             left: [[0; 3]; PLACES],
-            told: [0; 2],
+            told: [0; 3],
             shakes: 0,
         }
     }
@@ -215,19 +216,19 @@ impl Default for Effects {
 
 /// What they have to know.
 pub(super) struct Around<'a> {
-    pub players: &'a [Player; 2],
+    pub players: &'a Players,
     pub view: &'a View,
     /// How the players were in the last steps.
-    pub trails: &'a [Trail; 2],
+    pub trails: &'a [Trail; 3],
     pub shots: &'a super::Shots,
     /// Nothing moves because of the way that the round ends.
     pub is_still: bool,
     /// Nor now, because something special has started.
     pub is_frozen: bool,
     /// Whether each player still has something in their hands that sounds when it is hit.
-    pub has_metal: [bool; 2],
+    pub has_metal: [bool; 3],
     /// What each one has lost.
-    pub loose: [[Option<super::Loose>; 2]; 2],
+    pub loose: [[Option<super::Loose>; 2]; 3],
     pub knife: Option<&'a Knife>,
 }
 

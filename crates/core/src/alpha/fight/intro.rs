@@ -237,7 +237,7 @@ fn at<const FIRST: i16, const SECOND: i16>(
     player: &mut Player,
     scene: &mut Scene<'_>,
 ) -> Result<bool, DataError> {
-    let more = if player.side == 0 { FIRST } else { SECOND };
+    let more = if player.team == 0 { FIRST } else { SECOND };
     put_column(player, scene.view.x.wrapping_add(more));
     Ok(false)
 }
@@ -250,13 +250,13 @@ fn at_whole(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErro
 /// So far from the middle, more than now.
 fn farther<const COLUMNS: i16>(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let more = i32::from(COLUMNS) << 16;
-    player.x += if player.side == 0 { -more } else { more };
+    player.x += if player.team == 0 { -more } else { more };
     Ok(false)
 }
 /// The other way round.
 fn nearer<const COLUMNS: i16>(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let more = i32::from(COLUMNS) << 16;
-    player.x += if player.side == 0 { more } else { -more };
+    player.x += if player.team == 0 { more } else { -more };
     Ok(false)
 }
 
@@ -418,7 +418,7 @@ const RYU_COMES: Script = &[
 /// Both of them stand in the middle.
 fn face_partner(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     at::<0x60, 0x120>(player, scene)?;
-    player.looks_right = player.side == 0;
+    player.looks_right = player.team == 0;
     Ok(false)
 }
 fn bring_partner(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -466,7 +466,7 @@ const KEN_COMES: Script = &[
 ];
 fn face_other_way(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     at::<0x120, 0x60>(player, scene)?;
-    player.looks_right = player.side != 0;
+    player.looks_right = player.team != 0;
     Ok(false)
 }
 
@@ -516,9 +516,9 @@ fn run_through<const SECOND: i16, const FIRST: i16, const SPEED: i32>(
     player: &mut Player,
     scene: &mut Scene<'_>,
 ) -> Result<bool, DataError> {
-    player.looks_right = player.side != 0;
+    player.looks_right = player.team != 0;
     let speed = SPEED << 16;
-    player.motion.x = if player.side != 0 { speed } else { -speed };
+    player.motion.x = if player.team != 0 { speed } else { -speed };
     player.motion.more_x = 0;
     player.doing.more[TOLD] = 0;
     at::<FIRST, SECOND>(player, scene)
@@ -821,7 +821,7 @@ fn appear(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     Ok(false)
 }
 fn at_old_place(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    put_column(player, player.doing.more[COLUMN] + if player.side == 0 { 0x60 } else { 0x120 });
+    put_column(player, player.doing.more[COLUMN] + if player.team == 0 { 0x60 } else { 0x120 });
     Ok(false)
 }
 /// The frame has a light.
@@ -862,12 +862,12 @@ fn has_waited_over(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 /// It would be two and a half, but the game only looks at the whole part.
 fn walk_back(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.motion.x = if player.side == 0 { 2 << 16 } else { -3 << 16 };
+    player.motion.x = if player.team == 0 { 2 << 16 } else { -3 << 16 };
     player.motion.more_x = 0;
     Ok(false)
 }
 fn go_nearer<const SPEED: i32>(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.motion.x = if player.side == 0 { SPEED } else { -SPEED };
+    player.motion.x = if player.team == 0 { SPEED } else { -SPEED };
     player.motion.more_x = 0;
     Ok(false)
 }
@@ -1063,23 +1063,23 @@ const SAKURA_COMES: Script = &[
 ];
 const SAKURA_SLEEPS: &[Do] = &[Part(0xA), Wait(0x78), ShowUsual(0x35)];
 fn start_to_ride(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    put_column(player, if player.side == 0 { 0x390 } else { 0x170 });
+    put_column(player, if player.team == 0 { 0x390 } else { 0x170 });
     [player.motion.x, player.motion.more_x] =
-        [8 << 16, -0x6000].map(|speed| if player.side == 0 { -speed } else { speed });
+        [8 << 16, -0x6000].map(|speed| if player.team == 0 { -speed } else { speed });
     Ok(false)
 }
 fn is_at_middle(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.column() == 0x280
 }
 fn goes_back(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    if player.side == 0 { player.motion.x > 0 } else { player.motion.x < 0 }
+    if player.team == 0 { player.motion.x > 0 } else { player.motion.x < 0 }
 }
 fn slides(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.raise_as_slides(scene)?;
     Ok(false)
 }
 fn stop_riding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.x = (if player.side == 0 { 0x220 } else { 0x2E0 }) << 16;
+    player.x = (if player.team == 0 { 0x220 } else { 0x2E0 }) << 16;
     [player.motion.x, player.motion.more_x] = [0; 2];
     Ok(false)
 }

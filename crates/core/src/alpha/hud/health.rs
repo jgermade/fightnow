@@ -1,6 +1,6 @@
 //! The health of each one, with their face and name, and the clock (`0xB8E88`).
 
-use super::{Around, Character, HEALTH, Memory, Place, Row, Shown, Style, word};
+use super::{Around, HEALTH, Memory, Place, Row, Shown, Style, word};
 use crate::DataError;
 use alloc::vec::Vec;
 
@@ -21,11 +21,22 @@ struct Bar {
     shown: i16,
 }
 
+/// Whose health the bar of two at once shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    /// Nobody has been chosen yet, and it is that of the one who fights against them.
+    Neither,
+    First,
+    Second,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Bars {
     faces: [Place; 2],
     names: [Place; 2],
     clock: Row<2>,
+    /// When there are two at once, the health that their bar shows now.
+    shows: Which,
     frame: Row<4>,
     bars: [Bar; 2],
 }
@@ -47,15 +58,10 @@ impl Bars {
             Ok(Bar { now, lost, shown: players[side].health })
         };
         let mut bars = Self {
-            faces: [
-                face(program, players[0].character, 0)?,
-                face(program, players[1].character, 1)?,
-            ],
-            names: [
-                name(program, players[0].character, 0)?,
-                name(program, players[1].character, 1)?,
-            ],
+            faces: [face(program, &players[0], 0)?, face(program, &players[1], 1)?],
+            names: [name(program, &players[0], 0)?, name(program, &players[1], 1)?],
             clock: Row(CLOCK),
+            shows: Which::Neither,
             frame: Row::read(program, FRAME)?,
             bars: [bar(0)?, bar(1)?],
         };
@@ -71,11 +77,26 @@ impl Bars {
     ) -> Result<(), DataError> {
         // What has been lost shines.
         let is_bright = around.steps & 2 != 0;
-        for ((side, bar), player) in self.bars.iter_mut().enumerate().zip(players) {
+        for (side, bar) in self.bars.iter_mut().enumerate() {
+            let player = &players[side];
             const USUAL: [u16; 2] = [0x1B, 0x3C];
             let (more, line) = if is_bright { (0x40, 0x1A) } else { (0, LINE) };
             for place in &mut bar.lost.0 {
                 (place[1], place[3]) = (USUAL[side] + more, line);
+            }
+            if let Some(partner) = player.partner {
+                self.shows.choose([player.health, partner], around.pictures);
+                let health = match self.shows {
+                    Which::Neither => players[1 - side].health,
+                    Which::First => player.health,
+                    Which::Second => partner,
+                };
+                if health != 0 {
+                    bar.lost.fill(program, LOST, bar.shown)?;
+                    bar.now.fill(program, BAR, health)?;
+                    bar.shown = health;
+                }
+                continue;
             }
             if bar.shown == player.health {
                 continue;
@@ -107,27 +128,56 @@ impl Bars {
     }
 }
 
+impl Which {
+    /// They take turns, and who is beaten has none (`0xB92FA`).
+    fn choose(&mut self, health: [i16; 2], pictures: u8) {
+        const LONG: u8 = 0x40;
+        *self = match health.map(|one| one < 0) {
+            [_, true] => Self::First,
+            [true, false] => Self::Second,
+            _ if pictures & (LONG - 1) != 0 => *self,
+            _ if pictures & LONG == 0 => Self::First,
+            _ => Self::Second,
+        };
+    }
+}
+
 /// `0xB95E2`.
-fn face(program: &Memory, of: Character, side: usize) -> Result<Place, DataError> {
+fn face(program: &Memory, shown: &Shown, side: usize) -> Result<Place, DataError> {
     const LISTS: [u32; 2] = [0xB_996C, 0xB_9A7C];
     const PALETTES: [u16; 2] = [0, 5];
     /// *Chun-Li* has another one with style X.
     const CHUN_LI: u8 = 4;
     const OTHER: u8 = 0x20;
-    let index = if of.index == CHUN_LI && of.style == Style::X { OTHER } else { of.index };
+    /// *Juni* and *Juli* together.
+    const BOTH: u8 = 0x21;
+    let of = shown.character;
+    let index = if shown.partner.is_some() {
+        BOTH
+    } else if of.index == CHUN_LI && of.style == Style::X {
+        OTHER
+    } else {
+        of.index
+    };
     let mut place = Row::<1>::read(program, LISTS[side] + 8 * u32::from(index))?.0[0];
     place[1] |= PALETTES[side];
     Ok(place)
 }
 
 /// `0xB9442`.
-fn name(program: &Memory, of: Character, side: usize) -> Result<Place, DataError> {
+fn name(program: &Memory, shown: &Shown, side: usize) -> Result<Place, DataError> {
     // Before each of these lists there is the one for Japan.
     const TILES: u32 = 0xB_982C;
     const COLUMNS: [u32; 2] = [0xB_98AC, 0xB_992C];
     const ATTRIBUTES: u16 = 0x316;
     const LINE: u16 = 0x23;
-    let of = 2 * u32::from(of.index);
+    /// Where the name of *Juni* and *Juli* is.
+    const BOTH: u16 = 0x280C;
+    const THEIR_COLUMNS: [u16; 2] = [3, 0x13F];
+    if shown.partner.is_some() {
+        return Ok([BOTH, ATTRIBUTES, THEIR_COLUMNS[side], LINE]);
+    }
+    let of = 2 * u32::from(shown.character.index);
     Ok([word(program, TILES + of)?, ATTRIBUTES, word(program, COLUMNS[side] + of)?, LINE])
 }
 

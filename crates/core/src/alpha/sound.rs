@@ -2,7 +2,7 @@
 
 use super::{
     character::{Character, byte, long, word},
-    fight::{Player, View},
+    fight::{Players, View},
 };
 use crate::{DataError, rom::Memory, sound::second::Order};
 use alloc::vec::Vec;
@@ -155,11 +155,11 @@ pub(super) struct Said {
 /// Leaves in `orders` what the players have made sound.
 pub(super) fn collect(
     program: &Memory,
-    players: &mut [Player; 2],
+    players: &mut Players,
     view: &View,
     orders: &mut Vec<Order>,
 ) -> Result<(), DataError> {
-    for player in players {
+    for player in players.all_mut() {
         player.say_frame(program)?;
         ask(program, core::mem::take(&mut player.said), view, orders)?;
     }

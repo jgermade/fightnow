@@ -2,7 +2,7 @@
 
 use super::{
     super::{hud::Marks, signs::Cue},
-    Player,
+    Players,
 };
 
 /// Who has won a round.
@@ -147,20 +147,14 @@ impl Round {
 
     /// Goes on for a step. The clock waits while the stage is hidden or somebody does a super combo, and the round also waits
     /// for the signs.
-    pub(super) fn step(
-        &mut self,
-        players: &mut [Player; 2],
-        cue: Cue,
-        is_covered: bool,
-        waits: bool,
-    ) {
+    pub(super) fn step(&mut self, players: &mut Players, cue: Cue, is_covered: bool, waits: bool) {
         const FALLS: u8 = 0x97;
         const SLOW: [u8; 3] = [0x3C, 3, 3];
         self.phase = match self.phase {
             Phase::Opening if cue == Cue::Last => Phase::Fight,
             Phase::Opening => Phase::Opening,
             Phase::Fight => {
-                self.winner = match players.each_ref().map(Player::is_beaten) {
+                self.winner = match players.beaten() {
                     [false, false] => None,
                     [false, true] => Some(Winner::Player(0)),
                     [true, false] => Some(Winner::Player(1)),
@@ -175,7 +169,7 @@ impl Round {
                     if !self.is_time_over {
                         self.slow = SLOW;
                     }
-                    for player in players.iter_mut() {
+                    for player in players.all_mut() {
                         player.stop_freezing();
                     }
                     if let Some(Winner::Player(side)) = self.winner {
@@ -211,7 +205,7 @@ impl Round {
         }
     }
 
-    fn run_clock(&mut self, players: &[Player; 2]) {
+    fn run_clock(&mut self, players: &Players) {
         self.ticks = self.ticks.wrapping_sub(1);
         if self.ticks != 0 {
             return;
@@ -222,7 +216,12 @@ impl Round {
             return;
         }
         self.is_time_over = true;
-        let [first, second] = players.each_ref().map(|one| one.health);
+        // Who is alone counts as much as the others together.
+        let mut health = [0, 1].map(|side| {
+            players.all().filter(|one| one.team == side).map(|one| one.health).sum::<i16>()
+        });
+        health[players.alone()] *= players.count() as i16 - 1;
+        let [first, second] = health;
         self.winner = Some(match first.cmp(&second) {
             core::cmp::Ordering::Equal => Winner::Nobody,
             core::cmp::Ordering::Greater => Winner::Player(0),

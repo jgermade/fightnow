@@ -88,7 +88,7 @@ impl Meters {
             const POINTERS: [Place; 2] = [[EMPTY, 0, 0xA0, 0xD8], [EMPTY, 0, 0xD0, 0xD8]];
             const PALETTES: [u16; 2] = [0x1B, 0x3C];
             const COLORS: [u32; 3] = [0x35_F714, 0x35_F854, 0x35_F7B4];
-            let style = players[side].character.style;
+            let style = players[side].meter_style();
             colors.put(program, side, 0..16, by_style(style, COLORS))?;
             let mut bar = Row::line(side, COLUMNS, PALETTES[side], LINE);
             bar.fill(program, by_style(style, BARS), players[side].meter.into())?;
@@ -117,7 +117,7 @@ impl Meters {
             let step = Step { program, side, player, around, paces: self.paces };
             let one = &mut self.sides[side];
             let level = byte(program, LEVELS + u32::from(player.meter))?;
-            match player.character.style {
+            match player.meter_style() {
                 Style::X => one.step_x(step, level, colors)?,
                 Style::A => one.step_a(step, level, colors)?,
                 Style::V => one.step_v(step, level, colors)?,

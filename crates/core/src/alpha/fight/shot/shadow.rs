@@ -75,9 +75,9 @@ impl Shots {
         if !self.add_later(by, &cast, 0, 0) {
             return Ok(());
         }
-        let side = usize::from(by.side);
-        let at = self.trails[side].at;
-        if let Some(shot) = self.of(by.side).find(|one| one.kind[0] == SHADOW) {
+        let side = usize::from(by.team);
+        let at = self.trails[usize::from(by.side)].at;
+        if let Some(shot) = self.of(side).find(|one| one.kind[0] == SHADOW) {
             shot.is_unseen = true;
             shot.is_free = true;
             shot.goes = at;
@@ -96,7 +96,7 @@ impl Shots {
         /// For how many steps, for each strength.
         const LAST: [i32; 3] = [0x12C, 0x1A4, 0x258];
         by.doubles = 2;
-        let side = usize::from(by.side);
+        let side = usize::from(by.team);
         if self.places[side].len() < 2 {
             return;
         }
@@ -105,10 +105,10 @@ impl Shots {
         for _ in 0..2 {
             self.add_later(by, &cast, 0, 0);
         }
-        let at = self.trails[side].at;
+        let at = self.trails[usize::from(by.side)].at;
         let lasts = LAST[usize::from(by.last_strength / 2).min(2)];
         // The one that goes last is the first one of the table.
-        let both = self.of(by.side).filter(|one| one.kind[0] == DOUBLE);
+        let both = self.of(side).filter(|one| one.kind[0] == DOUBLE);
         for (shot, second) in both.zip([1, 0]) {
             shot.kind[1] = second;
             shot.is_unseen = true;

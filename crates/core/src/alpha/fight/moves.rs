@@ -21,6 +21,7 @@ mod juni;
 mod karin;
 mod ken;
 mod mika;
+mod partners;
 mod rolento;
 mod rose;
 mod ryu;
@@ -46,6 +47,7 @@ use crate::{DataError, rom::Memory};
 
 pub(super) use guy::CHAIN_HOLD;
 pub(super) use mika::{Rope, move_rope};
+pub(super) use partners::{HEALS, SPIN};
 
 const CHARLIE: u8 = 3;
 /// How much is added to their speed up in each step.
@@ -282,7 +284,7 @@ pub(super) fn script(who: u8, special: Special) -> Option<Script> {
         25 => blanka::script(special.id),
         26 => mika::script(special.id),
         27 => cody::script(special.id),
-        30 | 31 => juni::script(special.id),
+        30 | 31 => juni::script(who, special.id),
         29 => karin::script(special.id),
         28 => vega::script(special.id),
         _ => None,

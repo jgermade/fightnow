@@ -27,7 +27,7 @@ use crate::{
     },
     rom::Memory,
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 /// What a player is doing (`$6` and `$7`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -278,7 +278,7 @@ impl Animation {
         self.flags & 0x80 != 0
     }
 
-    /// The same, for a projectile (`0x33210`).
+    /// The same, for a projectile (`0x33210`), or for who is moved by somebody else (`0x2A8CA`).
     pub(super) fn step_as_shot(&mut self, program: &Memory) -> Result<(), DataError> {
         self.steps = self.steps.wrapping_sub(1);
         if self.steps == 0 {
@@ -619,8 +619,14 @@ pub struct Player {
     pub(super) curse: Option<Curse>,
     /// Steps for which they are still seen to burn because of it.
     pub(super) burns: u8,
-    /// The first player or the second one.
+    /// The first player or the second one, or the third in the fights that have one.
     pub(super) side: u8,
+    /// Whether it is one of those (`$138`).
+    pub(super) is_of_three: bool,
+    /// Whose side they are on, which is their own unless they are the third one (`$59`).
+    pub(super) team: u8,
+    /// In those, the one that fights at their side (`$276`). They are only here while this one moves.
+    pub(super) partner: Option<Box<Player>>,
     /// How the round is.
     pub(super) ending: Ending,
     /// What is seen for a while after their last blow (`$12B`).
@@ -699,6 +705,9 @@ impl Default for Player {
             combo: 0,
             longest_combo: 0,
             ended_combo: 0,
+            is_of_three: false,
+            team: 0,
+            partner: None,
             score: 0,
             score_before: 0,
             has_kick_colors: false,
@@ -807,6 +816,7 @@ impl Player {
             guard: Guard::new(character.guard_size(program)?),
             taunts: u8::from(character.style != Style::X),
             side: u8::from(!looks_right),
+            team: u8::from(!looks_right),
             ..Self::default()
         })
     }
@@ -940,6 +950,11 @@ impl Player {
         (self.hold.link == Link::IsHeld).then_some(self.hold.is_front)
     }
 
+    /// Whether they hold somebody, or somebody holds them.
+    pub(in crate::alpha) fn is_in_hold(&self) -> bool {
+        self.hold.link != Link::None
+    }
+
     /// The column where they are.
     pub fn column(&self) -> i16 {
         (self.x >> 16) as i16
@@ -1056,7 +1071,7 @@ impl Player {
         random: &mut Random,
         shots: &mut Shots,
     ) -> Result<(), DataError> {
-        let feared = shots.feared(self.side);
+        let feared = shots.feared(self.team);
         // The game does it again if there is another step with the same controls.
         let swap = |word: u16| word & !3 | word >> 1 & 1 | (word & 1) << 1;
         if self.looks_right || self.is_upside_down {

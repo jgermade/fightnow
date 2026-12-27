@@ -23,24 +23,27 @@
 # With FN_LAST=1, the second round of the matches of `signs` is the one that decides, as after some draws.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
-# Usage: tools/compare_alpha.sh [steps | blows | holds | moves | asks | computer] [SEEDS...]    (default: 1 to 8)
+# Usage: tools/compare_alpha.sh [steps | blows | holds | moves | asks | computer | foes] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 #        tools/compare_alpha.sh screens [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh endings [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh talks [CHARACTER:BEATEN...]                   (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
+# With `foes`, the one who plays has *Juni* and *Juli* at once, which only happens to the characters 4, 9, 15, 22 and 29. In the other
+# modes with a seed, it is so with 4-30:1:foes.
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=alpha command=alpha
-mode= asks= blows= holds= moves= whole= match= arcade= intros=
-if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves || ${1:-} == asks || ${1:-} == computer ]]; then
+mode= asks= blows= holds= moves= whole= match= arcade= intros= foes=
+if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves || ${1:-} == asks || ${1:-} == computer || ${1:-} == foes ]]; then
   mode=$1
   [[ $mode != blows ]] || blows=1
   [[ $mode != computer ]] || blows=1 arcade=1
   [[ $mode != holds ]] || holds=1
+  [[ $mode != foes ]] || moves=1 arcade=1 foes=1
   [[ $mode != moves && $mode != asks ]] || moves=1
   script=alpha_steps command=alpha-steps
   [[ $mode != asks ]] || asks=1 command=alpha-asks
@@ -81,6 +84,10 @@ compare() {
     arcade=1
     set -- "${1%:computer}"
   fi
+  if [[ $1 == *:foes ]]; then
+    arcade=1 foes=1
+    set -- "${1%:foes}"
+  fi
   seed=${1##*:}
   [[ $mode != scene ]] || seconds=62
   [[ $mode != signs ]] || seconds=120
@@ -112,7 +119,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_ASKS=$asks \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_FOES=$foes FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \
@@ -130,6 +137,6 @@ compare() {
 }
 
 # One MAME per processor.
-export root script command mode asks blows holds moves whole match arcade intros
+export root script command mode asks blows holds moves whole match arcade intros foes
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

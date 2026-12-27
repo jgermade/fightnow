@@ -14,7 +14,7 @@ use crate::{
     smooth::Canvas,
     video::{FLIP_X, FLIP_Y, Object, SCREEN, SCREEN_ORIGIN, WIDE_SCREEN},
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 /// Which palette something is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,20 +249,48 @@ impl Drawn {
 }
 
 /// The players, the one in front last (`0x2F608`).
-fn order(fight: &Fight, program: &Memory) -> Result<[usize; 2], DataError> {
+fn order(fight: &Fight, program: &Memory) -> Result<Vec<usize>, DataError> {
     /// How far in front a frame is.
     const FRONT: u32 = 0xF;
-    let [first, second] = &fight.players;
-    let first_is_front = match (first.held_in_front(), second.held_in_front()) {
-        (Some(is_front), _) => is_front,
-        (_, Some(is_front)) => !is_front,
-        _ => {
-            let [a, b] =
-                [first, second].map(|one| byte(program, one.animation.frame.address + FRONT));
-            a? >= b?
+    let players = &fight.players;
+    let front = |who: usize| byte(program, players[who].animation.frame.address + FRONT);
+    let alone = players.alone();
+    let mut order: Vec<usize> = core::iter::once(alone).chain(players.foes()).collect();
+    if order.len() == 2 {
+        order = vec![1, 0];
+        let held = [0, 1].map(|who| players[who].held_in_front());
+        let first_is_front = match held {
+            [Some(is_front), _] => is_front,
+            [_, Some(is_front)] => !is_front,
+            _ => front(0)? >= front(1)?,
+        };
+        if !first_is_front {
+            order.reverse();
         }
+        return Ok(order);
+    }
+    if !players[alone].is_in_hold() {
+        // The later ones are in front of those that are as far.
+        let mut fronts = [0; 3];
+        for (front_of, &who) in fronts.iter_mut().zip(&order) {
+            *front_of = front(who)?;
+        }
+        let mut places = [0, 1, 2];
+        places.sort_by_key(|&place| (fronts[place], place));
+        return Ok(places.map(|place| order[place]).into());
+    }
+    if !players[order[1]].is_in_hold() {
+        order.swap(1, 2);
+    }
+    let is_front = match (players[alone].held_in_front(), players[order[1]].held_in_front()) {
+        (Some(is_front), _) => is_front,
+        (_, is_front) => !is_front.unwrap_or_default(),
     };
-    Ok(if first_is_front { [1, 0] } else { [0, 1] })
+    if !is_front {
+        order.swap(0, 1);
+    }
+    order.reverse();
+    Ok(order)
 }
 
 /// The things of the stage that are behind everything else, or in front.
@@ -312,7 +340,7 @@ fn floor(program: &Memory, fight: &Fight) -> Result<Vec<Drawn>, DataError> {
     let mut pieces = Vec::new();
     let is_covered = fight.cover().is_some();
     let seen = |player: &&Player| !player.is_unseen;
-    for player in fight.players.iter().rev().filter(|one| !is_covered && seen(one)) {
+    for player in fight.players.all().rev().filter(|one| !is_covered && seen(one)) {
         pieces.extend(Drawn::shadow(player, program)?);
     }
     pieces.extend(effects(program, fight, 6)?);
@@ -325,7 +353,7 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<[Vec<Drawn>;
     let mut pieces = Vec::new();
     for index in order(fight, program)? {
         if let Some(player) = Some(&fight.players[index]).filter(|one| !one.is_unseen) {
-            let wears = fight.accessories[index].iter();
+            let wears = fight.accessories.get(index).into_iter().flat_map(|one| one.iter());
             let (behind, front): (Vec<_>, Vec<_>) = wears.partition(|one| one.is_behind);
             for one in behind {
                 pieces.push(Drawn::accessory(one, player, program)?);
@@ -456,7 +484,7 @@ fn paint_palettes(
 pub fn paint_fixed(
     program: &Memory,
     colors: &mut [u16],
-    players: [(Character, bool); 2],
+    players: impl IntoIterator<Item = (Character, bool)>,
 ) -> Result<(), DataError> {
     for palettes in FIXED {
         paint_palettes(program, colors, palettes)?;
@@ -472,13 +500,12 @@ pub fn paint_fixed(
 /// The colors of the hardware for a fight: those of the stage, with the players and what is always the same.
 pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>, DataError> {
     let mut colors = stage.colors.clone();
-    let players = fight.players.each_ref();
-    let players = players.map(|player| (player.character, player.has_kick_colors));
+    let players = fight.players.all().map(|player| (player.character, player.has_kick_colors));
     paint_fixed(program, &mut colors, players)?;
     if let Some(from) = fight.signs.colors(program, stage.number)? {
         paint_palettes(program, &mut colors, (SIGNS, from, 1))?;
     }
-    for player in &fight.players {
+    for player in fight.players.all() {
         let first = 16 * usize::from(PALETTES * player.side());
         if let Some(palettes) = player.glow.palettes() {
             for (color, from) in colors[first..].iter_mut().zip(palettes.as_flattened()) {

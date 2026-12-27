@@ -21,8 +21,12 @@ pub struct Shown {
     pub character: Character,
     /// It is less than zero for who is beaten (`$50`).
     pub health: i16,
+    /// That of the one who fights with them, if there is somebody.
+    pub partner: Option<i16>,
     /// `$11E`.
     pub meter: u8,
+    /// It is only of use when it is full, as with style X, whatever the style is (`$123`).
+    pub has_whole_meter: bool,
     /// Style V is active (`$B9`).
     pub is_free: bool,
     /// Nobody else moves (`$AB`).
@@ -43,6 +47,13 @@ pub struct Shown {
     pub streak: u8,
     /// Their points, if they play against the computer.
     pub score: Option<u32>,
+}
+
+impl Shown {
+    /// The style whose meter is seen.
+    const fn meter_style(&self) -> Style {
+        if self.has_whole_meter { Style::X } else { self.character.style }
+    }
 }
 
 /// How somebody won each of the rounds, or zero.
@@ -166,7 +177,8 @@ impl Colors {
 struct Rows {
     meters: meter::Meters,
     rounds: rounds::Rounds,
-    guards: guard::Guards,
+    /// There is none when there are three players.
+    guards: Option<guard::Guards>,
     health: health::Bars,
     colors: Colors,
 }
@@ -196,7 +208,11 @@ impl Hud {
             self.rows = Some(Rows {
                 meters: meter::Meters::new(program, players, &mut colors)?,
                 rounds: rounds::Rounds::new(program, players, around.pictures)?,
-                guards: guard::Guards::new(program, players)?,
+                guards: if players.iter().any(|one| one.partner.is_some()) {
+                    None
+                } else {
+                    Some(guard::Guards::new(program, players)?)
+                },
                 health: health::Bars::new(program, players, around)?,
                 colors,
             });
@@ -204,7 +220,9 @@ impl Hud {
         };
         rows.meters.step(program, players, around, &mut rows.colors)?;
         rows.rounds.step(program, players, around.pictures)?;
-        rows.guards.step(program, players, around, &mut rows.colors)?;
+        if let Some(guards) = &mut rows.guards {
+            guards.step(program, players, around, &mut rows.colors)?;
+        }
         rows.health.step(program, players, around)
     }
 
@@ -214,7 +232,7 @@ impl Hud {
         [
             (5, rows.map(|rows| rows.meters.list())),
             (2, rows.map(|rows| rows.rounds.list())),
-            (9, rows.map(|rows| rows.guards.list())),
+            (9, rows.and_then(|rows| rows.guards.as_ref()).map(guard::Guards::list)),
             (6, rows.map(|rows| rows.health.list())),
         ]
         .map(|(kind, list)| (kind, list.unwrap_or_default()))

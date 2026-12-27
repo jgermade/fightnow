@@ -1,7 +1,14 @@
 //! What each special move needs so that the computer does it, and the conditions of its scripts.
 
 use super::{Computer, OTHER_GEN, Player, Random, Sight, Style, Way};
-use crate::{DataError, alpha::character::byte};
+use crate::{
+    DataError,
+    alpha::{
+        character::byte,
+        fight::moves::{HEALS, SPIN},
+    },
+    rom::Memory,
+};
 
 const ANY: u16 = 0;
 /// It never does it, or only with a partner that is not here.
@@ -18,6 +25,9 @@ const LEVEL: u16 = 1 << 4;
 const MORE: u16 = 1 << 5;
 const WHOLE: u16 = 1 << 6;
 const HALF: u16 = 1 << 13;
+/// Somebody else at their side, who can also do something.
+const PARTNER: u16 = 1 << 14;
+const FREE: u16 = 1 << 15;
 /// Nothing that they have thrown is still there.
 const NO_SHOT: u16 = 1 << 7;
 const IN_AIR: u16 = 1 << 8;
@@ -61,13 +71,17 @@ const NEEDS: [&[u16]; 32] = [
     &[NEVER, NEVER, NEVER, NEVER, ANY, ON_FLOOR, ANY, ANY, ANY, ANY, NOT_X | LEVEL, NOT_X | LEVEL, ONLY_A | LEVEL, ONLY_A | LEVEL, ANY, ONLY_X | WHOLE],
     &[ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, NOT_V | LEVEL, NOT_V | LEVEL, ANY, ONLY_V, ONLY_A | LEVEL, ONLY_A | WHOLE, ANY],
     &[LEVEL, ANY, ANY, ANY, ANY, ANY, TAUNTS | OR_ACTIVE, ANY, LEVEL, LEVEL, ANY, ANY, ANY],
-    &[ANY, ANY, ANY, NEVER, ANY, NEVER, ONLY_A | LEVEL, NEVER, NEVER, NEVER, NEVER, NEVER, ANY, NEVER, NEVER, NOT_V | LEVEL, NEVER, NEVER, NEVER, NEVER, NEVER, TAUNTS],
-    &[ANY, ANY, ANY, ON_FLOOR, NEVER, ANY, ONLY_A | LEVEL, ANY, ANY, IN_AIR, NEVER, ANY, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NEVER, NOT_V | LEVEL, NEVER, TAUNTS],
+    &[ANY, ANY, ANY, NEVER, ANY, NEVER, ONLY_A | LEVEL, FREE, NEVER, NEVER, NEVER, NEVER, ANY, NEVER, PARTNER | ONLY_A | WHOLE, NOT_V | LEVEL, NEVER, FREE | ONLY_A | LEVEL, NEVER, NEVER, NEVER, TAUNTS],
+    &[ANY, ANY, ANY, ON_FLOOR, NEVER, ANY, ONLY_A | LEVEL, ANY, ANY, IN_AIR, NEVER, ANY, NEVER, NEVER, PARTNER | ONLY_A | WHOLE, NEVER, NEVER, FREE | ONLY_A | LEVEL, NEVER, NOT_V | LEVEL, NEVER, TAUNTS],
 ];
 
 impl Player {
     /// Whether the special move that has been asked for can be done. Some of them change it (`0x3289C`).
-    pub(super) fn prepare(&mut self, computer: &mut Computer) -> bool {
+    pub(super) fn prepare(
+        &mut self,
+        program: &Memory,
+        computer: &mut Computer,
+    ) -> Result<bool, DataError> {
         const A_LEVEL: u8 = 0x30;
         const ALL: u8 = 0x90;
         /// The *M. Bison* of the computer is always the last one of the game.
@@ -75,9 +89,9 @@ impl Player {
         let who = self.character.index;
         let id = computer.blow.special;
         let needs = NEEDS[usize::from(who % 32)].get(usize::from(id / 2)).copied();
-        let Some(needs) = needs else { return false };
+        let Some(needs) = needs else { return Ok(false) };
         if who == LAST_BISON && matches!(id, 8 | 0xA) {
-            return self.meter >= ALL;
+            return Ok(self.meter >= ALL);
         }
         let has = |bit: u16| needs & bit != 0;
         let style = self.character.style;
@@ -94,8 +108,10 @@ impl Player {
             || has(IN_AIR) && !self.is_in_air
             || has(ON_FLOOR) && self.is_in_air
             || has(TAUNTS) && self.taunts == 0 && !(has(OR_ACTIVE) && is_active)
-            || has(NOT_STOPS) && self.stops_for[0] != 0 && !is_active;
-        !fails && self.prepare_own(computer, who, id)
+            || has(NOT_STOPS) && self.stops_for[0] != 0 && !is_active
+            || has(PARTNER) && self.partner.is_none()
+            || has(FREE) && !self.has_free_partner(program)?;
+        Ok(!fails && self.prepare_own(computer, who, id))
     }
 
     fn prepare_own(&mut self, computer: &mut Computer, who: u8, id: u8) -> bool {
@@ -130,6 +146,8 @@ impl Player {
                 return self.way == Way::Forward && up > high;
             }
             (28, 0x1C) => return !self.character.is_bare,
+            (30, 0xE) => self.lead(HEALS),
+            (30 | 31, 0x22) => self.lead(SPIN),
             _ => {}
         }
         true

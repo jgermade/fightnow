@@ -6,7 +6,7 @@ use crate::{
     alpha::{
         character::{Motion, Style, Way},
         fight::{
-            Action, FLOOR, Player, Random, View,
+            Action, FLOOR, Player, Players, Random, View,
             effects::{self, Middle},
             hits::Strike,
             knife::Hand,
@@ -877,15 +877,14 @@ impl Shot {
     fn light_up(
         &self,
         program: &Memory,
-        players: &mut [Player; 2],
+        players: &mut Players,
         number: u32,
         random: &mut Random,
     ) -> Result<(), DataError> {
         let strike = Strike::read(program, self.list(program, 8)? + Strike::BYTES * number)?;
         let from =
             Middle { at: [self.column(), (self.y >> 16) as i16], looks_right: self.looks_right };
-        let [first, second] = players;
-        let (by, to) = if self.owner == 0 { (first, second) } else { (second, first) };
+        let [by, to] = players.couple(self.owner.into());
         let light = effects::light_from(&strike, by, to, from, random);
         by.made.push(light);
         Ok(())
@@ -894,7 +893,7 @@ impl Shot {
     pub(super) fn go_as_fruit(
         &mut self,
         program: &Memory,
-        players: &mut [Player; 2],
+        players: &mut Players,
         view: &View,
         random: &mut Random,
         is_frozen: bool,
@@ -950,6 +949,7 @@ impl Shot {
                     self.is_ready = true;
                     self.owner = side;
                     let by = &players[usize::from(side)];
+                    self.team = by.team;
                     self.looks_right = self.column().wrapping_sub(by.column()) >= 0;
                     self.goes = AGAIN;
                     self.launch_fruit(program, by, 0)?;
@@ -1054,10 +1054,10 @@ impl Shot {
     }
 
     /// Who hits it now. While it flies, only who hit it before can.
-    fn is_hit_by(&self, program: &Memory, players: &[Player; 2]) -> Result<Option<u8>, DataError> {
+    fn is_hit_by(&self, program: &Memory, players: &Players) -> Result<Option<u8>, DataError> {
         let Some(area) = self.weak(program)? else { return Ok(None) };
         let [x, y] = self.center(&area);
-        for side in [self.owner, 1 - self.owner] {
+        for side in [self.owner, players.other_of(self.owner.into()) as u8] {
             if side != self.owner && self.is_ready {
                 break;
             }
@@ -1515,12 +1515,13 @@ impl Shot {
     }
 
     /// The bomb goes on by itself until it stops (`0xA471A`), once the players have pushed each other.
-    pub(super) fn bounce(&mut self, players: &[Player; 2], is_frozen: bool) {
+    pub(super) fn bounce(&mut self, players: &Players, is_frozen: bool) {
         if self.kind[0] != WHISTLE || self.flight != Flight::Fly || self.part == BOUNCES {
             return;
         }
         let away = |shift: u8| {
-            let [owner, other] = [usize::from(self.place[0]), 1 - usize::from(self.place[0])];
+            let owner = usize::from(self.place[0]);
+            let other = players.other_of(owner);
             players[other].x.wrapping_sub(players[owner].x) >> shift
         };
         let motion = |x, y, more_y| Motion { x, y, more_x: 0, more_y };

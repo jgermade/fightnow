@@ -772,6 +772,13 @@ impl Player {
     fn die(&mut self, program: &Memory) -> Result<(), DataError> {
         self.action = Action::Hurt(Hurt::Dead);
         self.harm.is_lying = true;
+        // The other two go on without them.
+        if self.is_of_three && !self.ending.is_near() {
+            self.end_combo();
+            self.hold.is_left_out = true;
+            self.harm.leaves_view = true;
+            self.harm.holds_view = false;
+        }
         self.show_own(program, animations::DEAD)
     }
 

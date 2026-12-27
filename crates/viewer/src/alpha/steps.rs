@@ -161,6 +161,29 @@ impl Seen<'_> {
         }
     }
 
+    /// Where the players are. In some fights a third one goes with the second (`$138`).
+    fn places(self) -> Vec<usize> {
+        const THIRD: [usize; 2] = [0xC00, 0x1000];
+        let [first, second] = PLAYERS;
+        match self.word(0x138) {
+            2 => [&[first], &THIRD[..]].concat(),
+            4 => [&[second], &THIRD[..]].concat(),
+            _ => PLAYERS.to_vec(),
+        }
+    }
+
+    /// Which one the first of three looks at.
+    fn target(self) -> usize {
+        let places = self.places();
+        let at = usize::from(self.word(places[0] + 0x38)).wrapping_sub(0x8000);
+        places.iter().position(|one| *one == at).unwrap_or(1)
+    }
+
+    fn all_controls(self) -> [Controls; 2] {
+        let places = self.places();
+        [0, 1].map(|index| self.controls(places[index]))
+    }
+
     /// The special move that a player is doing, and whether we have it.
     fn special(self, player: usize) -> Option<(bool, Special)> {
         let [_, state, action, _] = [4, 5, 6, 7].map(|at| self.byte(player + at));
@@ -316,7 +339,7 @@ fn values(player: &Player) -> [i32; 25] {
 /// The special moves that start in the game, and are not the same here.
 fn starts(fight: &Fight, seen: Seen) -> Vec<String> {
     let mut found = Vec::new();
-    for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+    for (index, (player, at)) in fight.players.all().zip(seen.places()).enumerate() {
         let theirs = seen.special(at).map(|(_, special)| special);
         let ours = match player.action {
             Action::Special { special, .. } => Some(special),
@@ -349,7 +372,7 @@ fn round(round: &Round, seen: Seen) -> [(&'static str, u8, u8); 6] {
 
 fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     let mut found = Vec::new();
-    for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+    for (index, (player, at)) in fight.players.all().zip(seen.places()).enumerate() {
         for ((name, theirs), ours) in seen.player(at).into_iter().zip(values(player)) {
             if ours != theirs {
                 found
@@ -359,7 +382,10 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
         if let (Some(ours), Some(theirs)) = (player.computer(), seen.computer(at)) {
             for ((name, ours), (_, theirs)) in ours.told().into_iter().zip(theirs.told()) {
                 if ours != theirs {
-                    found.push(format!("computer's {name}: {ours:x}, and {theirs:x} in MAME"));
+                    found.push(format!(
+                        "computer {}'s {name}: {ours:x}, and {theirs:x} in MAME",
+                        index + 1
+                    ));
                 }
             }
             // It does not look for motions.
@@ -375,7 +401,7 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
             }
         }
     }
-    for (index, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+    for (index, (player, at)) in fight.players.all().zip(seen.places()).enumerate() {
         let worn = [!player.character.is_bare, player.has_mask];
         let theirs_worn = [0x6A, 0x6B].map(|piece| !seen.lacks(at, piece));
         if worn != theirs_worn {
@@ -461,6 +487,10 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
     if ours != theirs {
         found.push(format!("projectiles: {ours:x?}, and {theirs:x?} in MAME"));
     }
+    if fight.players.third.is_some() && fight.players.target != seen.target() {
+        let [ours, theirs] = [fight.players.target, seen.target()];
+        found.push(format!("target: {ours}, and {theirs} in MAME"));
+    }
     let theirs = [seen.word(VIEW) as i16, seen.word(VIEW + 4) as i16];
     let ours = [fight.view.x, fight.view.y];
     if ours != theirs {
@@ -477,9 +507,19 @@ type Things = (Option<Knife>, [Option<Worn>; 2]);
 const STAGE: usize = 0x100;
 const CAGE: u16 = 2 * 28;
 
+/// A new one with those that there are.
+fn new(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
+    let characters: Vec<_> = seen.places().into_iter().map(|at| seen.character(at)).collect();
+    let mut fight = Fight::new(program, [characters[0], characters[1]])?;
+    if let Some(third) = characters.get(2) {
+        fight.join(program, 0, *third)?;
+    }
+    Ok(fight)
+}
+
 fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight, DataError> {
-    let mut fight = Fight::new(program, PLAYERS.map(|at| seen.character(at)))?;
-    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+    let mut fight = new(program, seen)?;
+    for (player, at) in fight.players.all_mut().zip(seen.places()) {
         let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
         player.play_alone(seen.computer(at));
         player.has_cage = seen.word(STAGE) == CAGE;
@@ -537,6 +577,10 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     if before.is_some() {
         fight.worn = worn;
     }
+    if fight.players.third.is_some() {
+        fight.players.target = seen.target();
+        fight.players.keeps_target = seen.byte(seen.places()[0] + 0x25E);
+    }
     // The game has already done this part of the next step.
     let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
     [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
@@ -583,7 +627,7 @@ pub fn follow_intros(
             player.meter = after.byte(at + 0x11F);
         }
         fight.sounds.clear();
-        fight.step(program, PLAYERS.map(|at| before.controls(at))).map_err(error)?;
+        fight.step(program, before.all_controls()).map_err(error)?;
         steps += 1;
         let found = differences(&fight, *after);
         if !found.is_empty() {
@@ -620,18 +664,18 @@ pub fn follow(
     let error = |e: fightnow_core::DataError| e.to_string();
     let Some(mut before) = records.next() else { return Err("it is empty".into()) };
     let mut fight = Some(resume(program, before, None).map_err(error)?);
-    if !PLAYERS.iter().all(|at| before.is_still(*at)) {
+    if !before.places().iter().all(|at| before.is_still(*at)) {
         // The computer does not wait there.
-        if !PLAYERS.iter().any(|at| before.computer(*at).is_some()) {
+        if !before.places().iter().any(|at| before.computer(*at).is_some()) {
             return Ok("OK: 0 steps, as they are not in their places yet".into());
         }
         fight = None;
     }
     // The dumps with the computer start before the fight.
-    if PLAYERS.iter().any(|at| before.missing(*at) == Some(LOST)) {
+    if before.places().iter().any(|at| before.missing(*at) == Some(LOST)) {
         fight = None;
     }
-    let has_computer = before.byte(PLAYERS[1] + 0x125) != 0;
+    let has_computer = before.byte(before.places()[1] + 0x125) != 0;
     let mut ranks = if has_computer { all_ranks(before) } else { Vec::new() };
     let mut misfits = Vec::new();
     let mut scores = Vec::new();
@@ -641,7 +685,7 @@ pub fn follow(
     let mut shakes = Shakes::default();
     let mut taken = 0;
     for (record, after) in records.enumerate() {
-        let what = |after: Seen| PLAYERS.iter().find_map(|at| after.missing(*at));
+        let what = |after: Seen| after.places().iter().find_map(|at| after.missing(*at));
         let Some(now) = &mut fight else {
             if what(after) == Some(LOST) && steps > 0 {
                 return Ok(format!(
@@ -660,7 +704,7 @@ pub fn follow(
                     }
                 }
             }
-            if PLAYERS.iter().all(|at| after.is_still(*at))
+            if after.places().iter().all(|at| after.is_still(*at))
                 && after.are_places_free()
                 && what(after).is_none()
             {
@@ -677,7 +721,7 @@ pub fn follow(
         now.view.pictures = before.byte(PICTURES);
         now.view.all_pictures = before.byte(ALL_PICTURES);
         now.view.steps = before.byte(STEPS);
-        for (player, at) in now.players.iter_mut().zip(PLAYERS) {
+        for (player, at) in now.players.all_mut().zip(before.places()) {
             player.leave(before.word(at + 0x3A));
             // How well the computer plays changes with how the other one does.
             player.set_level(before.byte(at + 0x127));
@@ -687,7 +731,7 @@ pub fn follow(
         let start = now.clone();
         // The script lends some while they do a special move.
         let lend = |fight: &mut Fight| {
-            for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+            for (player, at) in fight.players.all_mut().zip(after.places()) {
                 if after.special(at).is_some() && after.byte(at + 0x11F) == 0x90 {
                     player.meter = 0x90;
                 }
@@ -695,7 +739,7 @@ pub fn follow(
         };
         // The dumps do not have the steps in which the players do not move.
         let go_on = |fight: &mut Fight| -> Result<(), DataError> {
-            fight.step(program, PLAYERS.map(|at| before.controls(at)))?;
+            fight.step(program, before.all_controls())?;
             while fight.next_round().is_still {
                 let left = fight.shakes.map(|one| one.saturating_sub(1));
                 fight.step(program, Default::default())?;
@@ -726,7 +770,7 @@ pub fn follow(
         steps += 1;
         if has_computer {
             // The dump is made when the signs have already done the next step.
-            let theirs = before.score(PLAYERS[0]);
+            let theirs = before.score(before.places()[0]);
             let tally = now.tally.filter(|_| start.tally.is_none()).map_or(0, |one| one.points());
             let ours = start.players[0].score + now.signs.news.points[0] + tally;
             if ours != theirs {

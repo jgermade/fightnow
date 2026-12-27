@@ -20,6 +20,7 @@ mod motion;
 mod moves;
 mod own;
 mod player;
+mod players;
 mod round;
 mod script;
 mod shot;
@@ -38,6 +39,7 @@ pub use knife::{Hand, Knife};
 pub use motion::Progress;
 pub use own::Own;
 pub use player::{Action, Animation, Controls, Jump, Player, Waits};
+pub use players::Players;
 pub(super) use round::LAST as LAST_ROUND;
 pub use round::{Finish, Phase, Round, Winner};
 pub use special::Special;
@@ -97,7 +99,7 @@ pub enum Turn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fight {
     /// The first one starts at the left.
-    pub players: [Player; 2],
+    pub players: Players,
     /// What is seen of the stage.
     pub view: View,
     /// Who goes first is decided at random in each step.
@@ -158,10 +160,12 @@ impl Fight {
             };
             player.made.extend(made);
         }
+        let worn = [Worn::new(&players[0]), Worn::new(&players[1])];
+        let players = Players::from(players);
         Ok(Self {
             knife: Knife::new(&players),
             accessories: Default::default(),
-            worn: [Worn::new(&players[0]), Worn::new(&players[1])],
+            worn,
             players,
             view: View::default(),
             random: Random::default(),
@@ -184,16 +188,34 @@ impl Fight {
         })
     }
 
+    /// Somebody else comes with the opponent of who is alone, who starts nearer.
+    pub fn join(
+        &mut self,
+        program: &Memory,
+        alone: usize,
+        character: Character,
+    ) -> Result<(), DataError> {
+        const NEAR: i32 = 0x40 << 16;
+        let with = 1 - alone;
+        let [near, far] = if with == 1 { [NEAR, START] } else { [-NEAR, -START] };
+        let mut third = Player::new(program, character, MIDDLE + far, with == 0)?;
+        (third.side, third.team) = (2, with as u8);
+        self.players[with].x = MIDDLE + near;
+        self.players.join(alone, third);
+        self.players.all_mut().for_each(|one| one.is_of_three = true);
+        Ok(())
+    }
+
     /// Where they fight. *Vega* climbs the cage of his own one, and *Dhalsim* is not alone in his, but for the last fights of a story.
     pub fn come_to(&mut self, stage: u8, is_last: bool) {
         const DHALSIM: u8 = 15;
         const CAGE: u8 = 28;
-        self.players.iter_mut().for_each(|one| one.has_cage = stage == CAGE);
+        self.players.all_mut().for_each(|one| one.has_cage = stage == CAGE);
         const HIS: u8 = 15;
         if stage != HIS || is_last {
             return;
         }
-        for player in self.players.iter_mut().filter(|one| one.character.index == DHALSIM) {
+        for player in self.players.all_mut().filter(|one| one.character.index == DHALSIM) {
             let friend = effects::looks_at(player);
             player.made.push(friend);
         }
@@ -207,12 +229,12 @@ impl Fight {
             return self.signs.say(program, Says::Round(round));
         }
         self.waits_for = Some(round);
-        self.players.iter_mut().try_for_each(|one| one.wait_to_come(program))
+        self.players.all_mut().try_for_each(|one| one.wait_to_come(program))
     }
 
     /// They are going to talk before the first round, which does not start until [`end_talk`](Self::end_talk).
     pub fn wait_to_talk(&mut self, program: &Memory) -> Result<(), DataError> {
-        let others = [1, 0].map(|side: usize| self.players[side].character.index);
+        let others = [1, 0, 0].map(|side: usize| self.players[side].character.index);
         self.players
             .iter_mut()
             .zip(others)
@@ -221,12 +243,12 @@ impl Fight {
 
     /// Both of them are where they talk.
     pub fn can_talk(&self) -> bool {
-        self.players.iter().all(Player::has_come)
+        self.players.all().all(Player::has_come)
     }
 
     /// They have ended, and the round starts.
     pub fn end_talk(&mut self) {
-        self.players.iter_mut().for_each(|one| one.will_talk = false);
+        self.players.all_mut().for_each(|one| one.will_talk = false);
     }
 
     /// The players are still coming in, or have just done it.
@@ -256,7 +278,7 @@ impl Fight {
         controls: [Controls; 2],
         mut place: Option<(&mut Stage, Turn)>,
     ) -> Result<(), DataError> {
-        self.players.iter_mut().for_each(Player::see_whether_has_come);
+        self.players.all_mut().for_each(Player::see_whether_has_come);
         self.shakes = None;
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
@@ -265,7 +287,7 @@ impl Fight {
         self.signs.news.is_safe = self.round.is_safe();
         self.signs.news.is_covered = self.cover().is_some();
         self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
-        for (player, told) in self.players.iter_mut().zip(self.signs.news.points) {
+        for (player, told) in self.players.all_mut().zip(self.signs.news.points) {
             player.earn(told);
         }
         self.flash();
@@ -297,17 +319,19 @@ impl Fight {
         {
             knife.step(program, &mut self.players, &self.view)?;
         }
-        let [first, second] = &mut self.players;
+        let [first, second] = &mut *self.players;
         moves::move_rope(first, second, &self.view);
         moves::move_rope(second, first, &self.view);
         self.push(program)?;
         self.shots.bounce(&self.players, stops);
-        for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
+        for (player, worn) in self.players.all_mut().zip(&mut self.worn) {
             if let Some(worn) = worn {
                 worn.fall(program, player, is_still, is_frozen, &mut self.random)?;
             }
         }
         self.collect_effects();
+        let [first, second] = self.worn.each_ref().map(Option::as_ref);
+        let worn = [first, second, None];
         let around = effects::Around {
             players: &self.players,
             view: &self.view,
@@ -316,8 +340,8 @@ impl Fight {
             is_still,
             is_frozen,
             knife: self.knife.as_ref(),
-            loose: self.worn.each_ref().map(|one| one.as_ref().map_or([None; 2], Worn::loose)),
-            has_metal: self.worn.each_ref().map(|one| one.as_ref().is_some_and(Worn::has_claw)),
+            loose: worn.map(|one| one.map_or([None; 2], Worn::loose)),
+            has_metal: worn.map(|one| one.is_some_and(Worn::has_claw)),
         };
         let mut said = Vec::new();
         self.effects.step(program, &around, &mut self.random, &mut said)?;
@@ -325,11 +349,11 @@ impl Fight {
         if let Some((stage, _)) = &mut place {
             stage.shake = stage.shake.wrapping_add(self.shakes_more);
         }
-        for (player, told) in self.players.iter_mut().zip(&mut self.effects.told) {
+        for (player, told) in self.players.all_mut().zip(&mut self.effects.told) {
             player.hear(core::mem::take(told));
         }
         sound::ask(program, said, &self.view, &mut self.sounds)?;
-        for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
+        for (player, worn) in self.players.all_mut().zip(&mut self.worn) {
             if let Some(worn) = worn
                 && !stops
             {
@@ -340,7 +364,7 @@ impl Fight {
             let [player, other] = [&self.players[index], &self.players[1 - index]];
             wears.step(program, player, other.doing.is_freezing)?;
         }
-        self.players.iter_mut().for_each(Player::swing_in);
+        self.players.all_mut().for_each(Player::swing_in);
         self.step_hud(program)?;
         self.view.steps = self.view.steps.wrapping_add(1);
         self.random.skip(core::mem::take(&mut self.others_take));
@@ -350,10 +374,11 @@ impl Fight {
         }
         if !stops && !self.round.is_safe() && self.round.phase != Phase::Opening {
             self.hit(program)?;
+            self.players.share_meter();
             self.collect_effects();
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
-        for player in &mut self.players {
+        for player in self.players.all_mut() {
             if let Some(kind) = player.finish.take()
                 && self.round.finish.is_none()
             {
@@ -367,14 +392,16 @@ impl Fight {
 
     /// The last one who makes the picture shake says for how long.
     fn collect_shakes(&mut self) {
-        let shakes = self.players.iter_mut().map(|player| core::mem::take(&mut player.shakes));
-        self.shakes = shakes.filter(|one| *one != 0).last();
+        let shakes = self.players.all_mut().map(|player| core::mem::take(&mut player.shakes));
+        // All of them are taken, and the last one is the one that counts.
+        self.shakes = shakes.fold(None, |last, one| if one == 0 { last } else { Some(one) });
     }
 
     /// What the signs have to say of what the players have done (`0x2E8E0`).
     fn collect_calls(&mut self) {
-        for side in 0..2 {
-            let player = &mut self.players[side];
+        for number in 0..self.players.count() {
+            let side = self.players.side_of(number);
+            let player = &mut self.players[number];
             let [own, mut other] = core::mem::take(&mut player.calls);
             if core::mem::take(&mut player.can_be_first) && !self.has_first {
                 self.has_first = true;
@@ -384,57 +411,82 @@ impl Fight {
                 self.signs.news.calls[whose] = call.or(self.signs.news.calls[whose]);
             }
         }
-        self.signs.news.counts = [self.players[1].combo, self.players[0].combo];
+        const MOST: u8 = 0x63;
+        let players = &self.players;
+        let theirs = players.foes().map(|foe| players[foe].combo).sum::<u8>().min(MOST);
+        self.signs.news.counts = [theirs; 2];
+        self.signs.news.counts[1 - players.alone()] = players[players.alone()].combo;
     }
 
     /// The points of the combos that have ended.
     fn collect_points(&mut self, program: &Memory) -> Result<(), DataError> {
         for side in 0..2 {
-            let combo = self.players[1 - side].combo;
+            let combo = self.signs.news.counts[side];
             let longest = &mut self.players[side].longest_combo;
             *longest = combo.max(*longest);
-            let blows = core::mem::take(&mut self.players[1 - side].ended_combo);
-            self.players[side].earn(score::of_combo(program, blows)?);
+            let is_foe =
+                |one: &usize| (side == self.players.alone()) == (*one != self.players.alone());
+            for other in (0..self.players.count()).filter(is_foe).collect::<Vec<_>>() {
+                let blows = core::mem::take(&mut self.players[other].ended_combo);
+                self.players[side].earn(score::of_combo(program, blows)?);
+            }
         }
         Ok(())
     }
 
     /// The bars see how the players are before the blows of this step.
     fn step_hud(&mut self, program: &Memory) -> Result<(), DataError> {
-        for (side, player) in self.players.iter_mut().enumerate() {
+        for player in self.players.all_mut() {
             if core::mem::take(&mut player.has_posed) {
-                self.round.mark(side, player.victory);
+                self.round.mark(player.team.into(), player.victory);
             }
         }
         let shown = self.shown();
-        let breaking = |one: &Player| u8::from(one.breaks_guard) << one.side;
+        let breaking = |one: &Player| u8::from(one.breaks_guard) << one.team;
         let around = hud::Around {
             steps: self.view.steps,
             pictures: self.view.pictures,
             time: self.round.time,
-            breaking: if self.flash == 0 { 0 } else { self.players.iter().map(breaking).sum() },
+            breaking: if self.flash == 0 {
+                0
+            } else {
+                self.players.all().map(breaking).fold(0, |all, one| all | one)
+            },
         };
         self.hud.step(program, &shown, around)?;
-        self.players.iter_mut().for_each(|one| one.has_paid = false);
+        self.players.all_mut().for_each(|one| one.has_paid = false);
         Ok(())
     }
 
     /// What the bars see of each player now.
     pub fn shown(&self) -> [Shown; 2] {
+        let third = self.players.third.as_deref();
         [0, 1].map(|side| {
             let player = &self.players[side];
+            let partner = third.filter(|one| usize::from(one.team) == side);
+            // They share the meter, which shows the super combo of either of them.
+            let freezing = partner
+                .filter(|one| one.doing.is_freezing && !player.doing.is_freezing)
+                .unwrap_or(player);
             let is_scored = self.players[1 - side].is_alone() && !player.is_alone();
             Shown {
                 character: player.character,
                 health: player.health,
+                partner: partner.map(|one| one.health),
                 meter: player.meter,
                 is_free: player.shadows.is_some(),
-                is_freezing: player.doing.is_freezing,
-                strength: player.last_strength,
-                guard: [player.guard.size, player.guard.used],
+                has_whole_meter: player.has_whole_meter(),
+                is_freezing: freezing.doing.is_freezing,
+                strength: freezing.last_strength,
+                // They have no bar for it when there are three.
+                guard: if third.is_some() {
+                    [0; 2]
+                } else {
+                    [player.guard.size, player.guard.used]
+                },
                 guard_before: player.guard_before,
                 has_broken: player.has_paid,
-                is_lying: player.harm.is_lying,
+                is_lying: player.harm.is_lying && third.is_none(),
                 marks: self.round.marks[side],
                 streak: self.round.streaks[side],
                 score: is_scored.then_some(player.score),
@@ -444,7 +496,7 @@ impl Fight {
 
     /// The new effects of the players.
     fn collect_effects(&mut self) {
-        for made in self.players.iter_mut().map(|one| &mut one.made).rev() {
+        for made in self.players.all_mut().map(|one| &mut one.made).rev() {
             self.effects.extend(made);
         }
     }
@@ -480,7 +532,7 @@ impl Fight {
 
     /// Somebody does a super combo, and nothing else moves.
     fn is_frozen(&self) -> bool {
-        self.players.iter().any(|one| one.doing.is_freezing)
+        self.players.all().any(|one| one.doing.is_freezing)
     }
 
     /// The clock goes on, and maybe somebody has won.
@@ -506,15 +558,15 @@ impl Fight {
     fn move_round(&mut self) {
         let is_covered = self.cover().is_some();
         let waits = is_covered || self.is_frozen();
-        self.round.are_done = self.players.each_ref().map(|one| one.is_done);
+        self.round.are_done = self.players.are_sides(|one| one.is_done);
         let was_finishing = self.round.finish.is_some();
         self.round.step(&mut self.players, self.signs.cue, is_covered, waits);
         if was_finishing && self.round.finish.is_none() {
             self.sounds.push(sound::orders::FINISH_ENDS);
         }
         let is_covered = self.cover().is_some();
-        for player in &mut self.players {
-            player.ending = self.round.ending(player.side, is_covered);
+        for player in self.players.all_mut() {
+            player.ending = self.round.ending(player.team, is_covered);
         }
     }
 
@@ -534,7 +586,7 @@ impl Fight {
         let is_pressed = held.iter().zip(self.held).any(|(now, before)| now & !before != 0);
         self.held = held;
         if let Some(round) = self.waits_for {
-            if !self.players.iter().any(|one| one.is_coming() || one.will_talk) {
+            if !self.players.all().any(|one| one.is_coming() || one.will_talk) {
                 self.waits_for = None;
                 self.signs.say(program, Says::Round(round))?;
             }
@@ -576,10 +628,13 @@ impl Fight {
 
     fn how_it_ended(&self) -> Ended {
         let is_draw = self.round.winner == Some(Winner::Nobody);
-        let is_perfect = self
-            .players
-            .iter()
-            .any(|one| self.round.winner == Some(Winner::Player(one.side)) && one.health == HEALTH);
+        // It is not told if there were three.
+        let can_be_perfect = [self.players.third.is_none(), true];
+        let is_perfect = (0..2).any(|side| {
+            self.round.winner == Some(Winner::Player(side as u8))
+                && self.players[side].health == HEALTH
+                && can_be_perfect[side]
+        });
         match (self.round.is_time_over, is_draw) {
             (true, _) => Ended::Time { is_draw, is_perfect },
             (false, true) => Ended::Both,
@@ -595,13 +650,15 @@ impl Fight {
     }
 
     fn move_players(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
+        self.players.choose_target();
         self.face();
-        for (player, controls) in self.players.iter_mut().zip(controls) {
+        let controls = [controls[0], controls[1], Controls::default()];
+        for (player, controls) in self.players.all_mut().zip(controls) {
             player.read(controls);
             player.is_waiting = self.round.phase == Phase::Opening;
             player.see_time(self.round.time);
         }
-        for index in self.random.order(program)? {
+        for index in self.random.order(program, &self.players)?.into_iter().flatten() {
             // With a super combo, only who does it moves for a while.
             if self.is_frozen() && !self.players[index].doing.is_freezing {
                 continue;
@@ -616,7 +673,8 @@ impl Fight {
                 if !was_holding {
                     self.step_one(program, controls, index)?;
                 }
-                self.step_one(program, controls, 1 - index)?;
+                let other = self.players.other_of(index);
+                self.step_one(program, controls, other)?;
             }
         }
         self.measure(program)?;
@@ -630,11 +688,11 @@ impl Fight {
         if self.flash != 0 {
             self.flash -= 1;
             if self.flash == 0 {
-                for player in &mut self.players {
+                for player in self.players.all_mut() {
                     player.breaks_guard = false;
                 }
             }
-        } else if self.cover().is_none() && self.players.iter().any(|one| one.breaks_guard) {
+        } else if self.cover().is_none() && self.players.all().any(|one| one.breaks_guard) {
             self.flash = STEPS - 1;
         }
     }
@@ -647,7 +705,7 @@ impl Fight {
     /// The color that hides the stage, if any.
     pub fn cover(&self) -> Option<u16> {
         const BLUE: u16 = 0xF00F;
-        let by_players = self.players.iter().find_map(|one| one.covers);
+        let by_players = self.players.all().find_map(|one| one.covers);
         const BLACK: u16 = 0xF000;
         let by_round = self.round.finish.map(|_| BLACK);
         by_players.or(by_round).or((self.flash != 0).then_some(BLUE))
@@ -656,11 +714,25 @@ impl Fight {
     fn step_one(
         &mut self,
         program: &Memory,
-        controls: [Controls; 2],
+        controls: [Controls; 3],
         index: usize,
     ) -> Result<(), DataError> {
-        let [first, second] = &mut self.players;
-        let (player, other) = if index == 0 { (first, second) } else { (second, first) };
+        // The other two know each other, who may do something together.
+        self.players.meet_partner(index);
+        let done = self.step_alone(program, controls, index);
+        self.players.leave_partner(index);
+        done?;
+        self.players.share_meter();
+        Ok(())
+    }
+
+    fn step_alone(
+        &mut self,
+        program: &Memory,
+        controls: [Controls; 3],
+        index: usize,
+    ) -> Result<(), DataError> {
+        let [player, other] = self.players.couple(index);
         let is_hurt = player.action == Action::Hurt(Hurt::Start);
         player.step(
             program,
@@ -670,7 +742,8 @@ impl Fight {
             &mut self.random,
             &mut self.shots,
         )?;
-        for made in [&mut player.made, &mut other.made] {
+        let partner = player.partner.as_deref_mut().map(|one| &mut one.made);
+        for made in [&mut player.made, &mut other.made].into_iter().chain(partner) {
             self.effects.extend(made);
         }
         if player.has_reset {
@@ -685,40 +758,46 @@ impl Fight {
         if !other.is_in_air || bounces {
             other.x += i32::from(back) << 16;
         }
+        if is_hurt {
+            self.players.keeps_target = 0;
+        }
         Ok(())
     }
 
     /// An attack that has ended can hit again (`0x27884`).
     fn forget_hits(&mut self) {
-        let is_hitting = self.players.each_ref().map(|one| one.animation.frame.attack != 0);
-        for (player, is_hit) in self.players.iter_mut().zip(is_hitting.into_iter().rev()) {
-            if !is_hit {
-                player.last_hit = 0;
+        for foe in self.players.foes() {
+            self.players.swap_for(foe);
+            let [first, second] = self.players.lone_first();
+            let is_hitting = [&*first, &*second].map(|one| one.animation.frame.attack != 0);
+            for (player, is_hit) in [second, first].into_iter().zip(is_hitting) {
+                if !is_hit {
+                    player.last_hit = 0;
+                }
             }
+            self.players.swap_for(foe);
         }
     }
 
     /// Each one wants to look at the other, unless they are too near (`0x279CA`).
     fn face(&mut self) {
         const NEAR: i16 = 0x18;
-        let [first, second] = &mut self.players;
-        let distance = first.column().wrapping_sub(second.column());
-        // It is not the same at both sides.
-        if !(-NEAR..=NEAR).contains(&distance) {
-            first.wants_right = distance < 0;
-        }
-        let distance = distance.wrapping_neg();
-        if !(-NEAR..=NEAR).contains(&distance) {
-            second.wants_right = distance < 0;
+        for index in 0..self.players.count() {
+            let [player, other] = self.players.couple(index);
+            // It is not the same at both sides.
+            let distance = player.column().wrapping_sub(other.column());
+            if !(-NEAR..=NEAR).contains(&distance) {
+                player.wants_right = distance < 0;
+            }
         }
     }
 
     /// How far each one is from the box of the other that pushes (`0x278FA`).
     fn measure(&mut self, program: &Memory) -> Result<(), DataError> {
-        for index in 0..2 {
-            let boxes = self.players[1 - index].boxes(program)?;
-            let other = self.players[1 - index].column();
-            let player = &mut self.players[index];
+        for index in 0..self.players.count() {
+            let [player, other] = self.players.couple(index);
+            let boxes = other.boxes(program)?;
+            let other = other.column();
             // Without one, it is to their middle.
             let start = boxes.push.map_or(0, |area| area.x.wrapping_sub(area.width as i16));
             let start = if player.wants_right { start } else { start.wrapping_neg() };
@@ -730,11 +809,18 @@ impl Fight {
 
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
-        let [mut first, mut second] = self.players.each_mut();
-        [first.touches, second.touches] = [false; 2];
-        if core::mem::take(&mut first.stays) {
-            [first, second] = [second, first];
+        self.players.all_mut().for_each(|one| one.touches = false);
+        if self.players.third.is_none() && core::mem::take(&mut self.players[0].stays) {
+            let [first, second] = self.players.each_mut();
+            return Self::push_two(program, [second, first]);
         }
+        for foe in self.players.foes() {
+            Self::push_two(program, self.players.with(foe))?;
+        }
+        Ok(())
+    }
+
+    fn push_two(program: &Memory, [first, second]: [&mut Player; 2]) -> Result<(), DataError> {
         if first.hold.link != Link::None || first.is_beaten() || second.is_beaten() {
             return Ok(());
         }
@@ -821,13 +907,20 @@ impl Random {
     }
 
     /// In which order the players go (`0x277EE`).
-    fn order(&mut self, program: &Memory) -> Result<[usize; 2], DataError> {
-        // Each entry has an order for the four players that a fight can have in other modes.
+    fn order(
+        &mut self,
+        program: &Memory,
+        players: &Players,
+    ) -> Result<[Option<usize>; 4], DataError> {
+        // Each entry has an order for four players. The second and the third of those are never there at once.
+        const OF_TWO: [Option<usize>; 4] = [Some(0), Some(1), None, None];
+        const OF_THREE: [[Option<usize>; 4]; 2] =
+            [[Some(0), None, Some(1), Some(2)], [None, Some(1), Some(0), Some(2)]];
         const ORDERS: u32 = Memory::encrypted(0x2_7804);
         let address = ORDERS + u32::from(self.roll() & 0x3C);
         let all: [u8; 4] = program.bytes(address).ok_or(DataError { address })?;
-        let first = all.iter().position(|one| *one == 0);
-        Ok(if first < all.iter().position(|one| *one == 1) { [0, 1] } else { [1, 0] })
+        let players = if players.count() == 2 { OF_TWO } else { OF_THREE[players.alone()] };
+        Ok(all.map(|one| players.get(usize::from(one)).copied().flatten()))
     }
 }
 
@@ -1009,7 +1102,7 @@ mod tests {
             fight.step(&program, sticks([if i < 5 { jump } else { NONE }, NONE])).unwrap();
             highest = highest.max(fight.players[0].row());
         }
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert_eq!((first.y, first.is_in_air), (FLOOR, false));
         assert!(highest > 0x60, "{highest}");
         assert!(first.x > second.x);
@@ -1033,7 +1126,7 @@ mod tests {
         for _ in 0..4 {
             fight.step(&program, [punch, away]).unwrap();
         }
-        assert_eq!(fight.players.map(|one| one.action), [Action::Stand, Action::Walk]);
+        assert_eq!(fight.players.each_ref().map(|one| one.action), [Action::Stand, Action::Walk]);
     }
 
     /// The same, and all their blows hit from the first step.
@@ -1089,7 +1182,7 @@ mod tests {
         let mut fight = start_near(&program);
         let before = columns(&fight);
         fight.step(&program, [PUNCH, Controls::default()]).unwrap();
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert_eq!((first.health, second.health), (HEALTH, HEALTH - 10));
         assert_eq!((first.stop, second.stop), (2, 2));
         assert_eq!(second.action, Action::Hurt(Hurt::Start));
@@ -1097,7 +1190,7 @@ mod tests {
         for _ in 0..12 {
             fight.step(&program, [PUNCH, Controls::default()]).unwrap();
         }
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert_eq!(second.health, HEALTH - 10, "the same blow does not hit again");
         assert_eq!((first.action, second.action), (Action::Stand, Action::Stand));
         assert_eq!(second.combo, 0);
@@ -1156,7 +1249,7 @@ mod tests {
         fight.players[1].character.style = Style::V;
         fight.players[1].animation.frame.guard = 5;
         fight.step(&program, [PUNCH, Controls::default()]).unwrap();
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert_eq!((second.health, second.guard.used), (HEALTH, 0));
         assert_eq!((first.stop, first.has_hit), (0, false));
         assert_eq!(second.action, Action::Dodge { is_low: false, is_going: false });
@@ -1209,7 +1302,7 @@ mod tests {
     fn who_is_held_goes_with_the_other_until_they_are_thrown() {
         let program = program_with_holds();
         let mut fight = start_hold(&program);
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert_eq!(second.health, HEALTH, "it does not hurt yet");
         assert_eq!(second.column(), first.column() + if first.looks_right { 48 } else { -48 });
         assert_eq!(second.y, FLOOR + (8 << 16));
@@ -1221,7 +1314,7 @@ mod tests {
 
         fight.players[0].animation.frame.mark = 1;
         fight.step(&program, sticks([NONE; 2])).unwrap();
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert!(matches!(first.action, Action::Throw { part: 8, .. }));
         assert!(matches!(second.action, Action::Hurt(_)));
         assert!(second.health < HEALTH, "{}", second.health);
@@ -1266,7 +1359,7 @@ mod tests {
         let mut fight = start_near(&program);
         fight.players[1].animation.frame.guard = 1;
         fight.step(&program, [PUNCH, Controls::default()]).unwrap();
-        let [_, second] = &fight.players;
+        let [_, second] = &*fight.players;
         assert_eq!((second.health, second.harm.reaction), (HEALTH, GUARDED));
         assert_eq!(second.guard.used, 10);
         assert_eq!(second.guard.size, 0x38, "the style A has less of it");
@@ -1276,7 +1369,7 @@ mod tests {
         fight.players[1].guard.used = 0x30;
         fight.step(&program, [PUNCH, Controls::default()]).unwrap();
         fight.step(&program, [Controls::default(); 2]).unwrap();
-        let [_, second] = &fight.players;
+        let [_, second] = &*fight.players;
         assert!(second.guard.broken > 0);
         assert_eq!((second.guard.used, second.guard.breaks), (0, 1));
         assert!(second.guard.size < 0x38);
@@ -1308,7 +1401,7 @@ mod tests {
             fight.step(&program, [PUNCH, Controls::default()]).unwrap();
             highest = highest.max(fight.players[1].row());
         }
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert!(second.is_beaten() && !first.is_beaten());
         assert_eq!(second.action, Action::Hurt(Hurt::Dead));
         assert!(highest > (FLOOR >> 16) as i16);
@@ -1459,7 +1552,7 @@ mod tests {
         let mut fight = start_near(&program);
         fight.step(&program, [PUNCH; 2]).unwrap();
         // Each one was stopped while hitting, so it hurts more, but the second one is already hurt when their blow lands.
-        let [first, second] = &fight.players;
+        let [first, second] = &*fight.players;
         assert!(first.health < HEALTH && second.health < HEALTH);
         assert!(first.harm.is_counter && second.harm.is_counter);
         // When each one starts to be hurt, the other one can recover in the air.

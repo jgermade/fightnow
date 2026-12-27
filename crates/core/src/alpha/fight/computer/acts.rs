@@ -392,7 +392,7 @@ impl Player {
         (computer.is_chosen, computer.is_busy) = (true, true);
         computer.goal = Goal::Act;
         computer.has_recovered = true;
-        computer.ask(computer.numbers[0]);
+        self.last_strength = computer.ask(computer.numbers[0]);
         computer.aim_jump();
         Ok(())
     }

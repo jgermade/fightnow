@@ -493,11 +493,68 @@ impl Stun {
 impl Fight {
     /// Looks for the attacks that touch the other one, and applies them (`0x22DAE`).
     pub(super) fn hit(&mut self, program: &Memory) -> Result<(), DataError> {
-        let [first, second] = &self.players;
         // Those of each player go first against those of the other one.
         self.shots.meet(program, &self.view)?;
-        let by_first = first.touches(program, second)?;
-        let by_second = second.touches(program, first)?;
+        // If both of the others touch the first one, only the last one counts.
+        let (mut by_first, mut by_others, mut last) = ([None; 2], None, 0);
+        for (foe, by_first) in self.players.foes().zip(&mut by_first) {
+            self.players.swap_for(foe);
+            let [first, second] = self.players.lone_first();
+            *by_first = first.touches(program, second)?;
+            if let Some(contact) = second.touches(program, first)? {
+                (by_others, last) = (Some(contact), foe);
+            }
+            self.players.swap_for(foe);
+        }
+        for (foe, by_first) in self.players.foes().zip(by_first) {
+            self.players.swap_for(foe);
+            self.settle(program, by_first, by_others, foe == last)?;
+            self.players.swap_for(foe);
+            self.players.share_meter();
+        }
+        // Then the projectiles, those of the first player first. Nobody is touched twice in a step.
+        let alone = self.players.alone();
+        let mut is_free = [by_others.is_none(); 3];
+        for (foe, by_first) in self.players.foes().zip(by_first) {
+            is_free[foe] = by_first.is_none();
+        }
+        let Self { players, random, view, shots, .. } = self;
+        for team in 0..2 {
+            for shot in shots.of(team) {
+                for who in 0..players.count() {
+                    if players.side_of(who) == team {
+                        continue;
+                    }
+                    let Some((strike, source)) =
+                        shot.attack(program, view)?.filter(|_| is_free[who])
+                    else {
+                        continue;
+                    };
+                    let center = shot.center(&strike.area);
+                    let to = &players[who];
+                    let Some(contact) = to.is_touched(program, strike, source, center)? else {
+                        continue;
+                    };
+                    is_free[who] = false;
+                    let foe = if who == alone { shot.owner.into() } else { who };
+                    let [first, second] = players.with(foe);
+                    let [by, to] = if team == alone { [first, second] } else { [second, first] };
+                    let is_avoided = contact.apply(program, by, to, random, view.x)?;
+                    shot.has_touched(is_avoided);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What comes of the blows of two players that touch each other.
+    fn settle(
+        &mut self,
+        program: &Memory,
+        by_first: Option<Contact>,
+        by_second: Option<Contact>,
+        is_by_second: bool,
+    ) -> Result<(), DataError> {
         let (goes_first, goes_second) = match (by_first, by_second) {
             (Some(a), Some(b)) => match self.random.winner(program, a.strike, b.strike)? {
                 None => (true, true),
@@ -505,36 +562,21 @@ impl Fight {
             },
             _ => (true, true),
         };
+        // When it does not matter which one is better, the original does not look at who touches.
+        let is_draw = by_first.is_some() && goes_first && goes_second;
         if goes_first != goes_second {
-            let glow = &mut self.players[usize::from(goes_second)].glow;
+            let [first, second] = self.players.lone_first();
+            let glow = &mut if goes_second { second } else { first }.glow;
             glow.flash(glows::WINS, 6);
             glow.trembles = 0xC;
         }
-        let is_free = [by_second.is_none(), by_first.is_none()];
-        let Self { players: [first, second], random, view, shots, .. } = self;
+        let Self { players, random, view, .. } = self;
+        let [first, second] = players.lone_first();
         if let Some(contact) = by_first.filter(|_| goes_first) {
             contact.apply(program, first, second, random, view.x)?;
         }
-        if let Some(contact) = by_second.filter(|_| goes_second) {
+        if let Some(contact) = by_second.filter(|_| goes_second && (is_by_second || is_draw)) {
             contact.apply(program, second, first, random, view.x)?;
-        }
-        // Then the projectiles, those of the first player first. Nobody is touched twice in a step.
-        for (owner, is_free) in [(0, is_free[1]), (1, is_free[0])] {
-            let [by, to] =
-                if owner == 0 { [&mut *first, &mut *second] } else { [&mut *second, &mut *first] };
-            let mut is_free = is_free;
-            for shot in shots.of(owner) {
-                let Some((strike, source)) = shot.attack(program, view)?.filter(|_| is_free) else {
-                    continue;
-                };
-                let center = shot.center(&strike.area);
-                let Some(contact) = to.is_touched(program, strike, source, center)? else {
-                    continue;
-                };
-                is_free = false;
-                let is_avoided = contact.apply(program, by, to, random, view.x)?;
-                shot.has_touched(is_avoided);
-            }
         }
         Ok(())
     }
@@ -937,6 +979,9 @@ impl Contact {
     ) -> Result<bool, DataError> {
         const SAFE: u8 = 1;
         let strike = self.strike;
+        if by.is_of_three {
+            return Ok(false);
+        }
         let mut worn = match strike.guard_damage {
             0 => strike.damage,
             other => other,

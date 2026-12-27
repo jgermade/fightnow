@@ -306,7 +306,7 @@ fn start_waiting(
     const SECOND: i32 = 0x180 << 16;
     let program = world.program;
     effect.turns[0] ^= world.owner(effect).looks_right;
-    paint(effect, 1 - effect.side);
+    paint(effect, world.around.players.against(effect.side).side);
     let from = |table: u32| -> Result<i32, DataError> {
         Ok(i32::from(word(program, table + 2 * u32::from(place))? as i16) << 16)
     };

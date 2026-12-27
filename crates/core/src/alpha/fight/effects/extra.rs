@@ -11,6 +11,7 @@ mod flames;
 mod friend;
 mod karin;
 mod others;
+mod partners;
 mod rolento;
 mod rose;
 mod sodom;
@@ -33,6 +34,7 @@ pub(in crate::alpha::fight) use {
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
         stars,
     },
+    partners::{blow_of_both, gets_health, gets_meter, lights_feet},
     rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
     rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},
@@ -71,6 +73,7 @@ enum What {
     Unmasks,
     Karin(karin::Karin),
     Other(others::Other),
+    Partner(partners::Partner),
     Rolento(rolento::Rolento),
     Rose(rose::Rose),
     Sodom(sodom::Sodom),
@@ -204,6 +207,7 @@ impl Extra {
             What::Flame(which) => which.step(&mut self, effect, world, is_new)?,
             What::Karin(which) => which.step(&mut self, effect, world, is_new)?,
             What::Other(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Partner(which) => which.step(&mut self, effect, world, is_new)?,
             What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,
             What::Start(which) => which.step(&mut self, effect, world, is_new)?,
             What::Cody(which) => which.step(&mut self, effect, world, is_new)?,

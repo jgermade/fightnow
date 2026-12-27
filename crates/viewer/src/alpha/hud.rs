@@ -40,8 +40,12 @@ fn objects(dump: &Dump, kind: u8) -> Vec<[u16; 4]> {
 
 /// What its parts saw of a player. The rest of the memory may have changed later in the same step.
 pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
-    let at = |offset| PLAYER * (side + 1) + offset;
+    // Two of them at once are in other places.
+    let has_pair = side == 1 && dump.low(0x138) == 2;
+    let at = |offset| PLAYER * if has_pair { 3 } else { side + 1 } + offset;
     let byte = |offset| dump.byte(at(offset));
+    let is_partner = has_pair && byte(0xAB) & 0x80 == 0 && dump.byte(4 * PLAYER + 0xAB) & 0x80 != 0;
+    let freezing = if is_partner { 4 * PLAYER } else { at(0) };
     let [health, guards, meters] = [HEALTH, GUARDS, METERS].map(|kind| part(dump, kind));
     let size = byte(0x24C);
     Some(Shown {
@@ -55,10 +59,12 @@ pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
             is_bare: false,
         },
         health: dump.low(health? + [0x28, 0x2C][side]),
+        partner: has_pair.then(|| dump.low(4 * PLAYER + 0x50)),
         meter: dump.low(meters? + 0x28 + 2 * side) as u8,
         is_free: byte(0xB9) != 0,
-        is_freezing: byte(0xAB) & 0x80 != 0,
-        strength: byte(0x82),
+        has_whole_meter: byte(0x123) == 2,
+        is_freezing: dump.byte(freezing + 0xAB) & 0x80 != 0,
+        strength: dump.byte(freezing + 0x82),
         guard: [0, 1].map(|of| dump.byte(guards.unwrap_or_default() + 0x28 + 2 * side + of)),
         guard_before: byte(0x296),
         has_broken: size < before.byte(at(0x24C)),
@@ -191,6 +197,10 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
                 theirs.guard_before
             },
             character: ours.character,
+            health: if ours.partner.is_some() { ours.health } else { theirs.health },
+            partner: ours.partner,
+            // The bar of a whole meter writes there that it is full.
+            meter: if ours.is_freezing { ours.meter } else { theirs.meter },
             ..theirs
         };
         if *ours != theirs {

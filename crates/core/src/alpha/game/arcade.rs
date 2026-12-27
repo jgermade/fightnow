@@ -450,8 +450,14 @@ impl Game {
                             seat.ladder = Some(Ladder::new(program, player.index, random)?);
                         }
                     }
-                    self.current =
-                        Bout { players, kicks, stage, computer: None, is_special: false };
+                    self.current = Bout {
+                        players,
+                        partner: None,
+                        kicks,
+                        stage,
+                        computer: None,
+                        is_special: false,
+                    };
                     return self.open(Next::Versus);
                 };
                 arcade.champion = side;
@@ -473,6 +479,7 @@ impl Game {
                 kicks[1 - side] = opponent == own.character && !own.has_kick_colors;
                 self.current = Bout {
                     players,
+                    partner: super::partner(&ladder),
                     kicks,
                     stage: ladder.stage(),
                     computer: Some(1 - side),

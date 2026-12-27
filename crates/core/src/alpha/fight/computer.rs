@@ -106,6 +106,8 @@ pub struct Computer {
     pub level: u8,
     /// 0, 2, 4 or 6: the less time or health there is, the higher (`$205`).
     pub(super) hurry: u8,
+    /// Which of the three rows of its lists it chooses from: 0, 0x20 or 0x40 (`$213`).
+    pub row: u8,
     mood: Mood,
     /// It has a script for its mood (`$200`), and is following an order (`$201`).
     is_chosen: bool,
@@ -198,7 +200,7 @@ struct Sight<'a> {
 impl Sight<'_> {
     /// How far from the box of its projectile, if there is one.
     fn shot(&self) -> Option<&Shot> {
-        (self.other.shots != 0).then(|| self.shots.last_of(self.other.side)).flatten()
+        (self.other.shots != 0).then(|| self.shots.last_of(self.other.team)).flatten()
     }
 
     fn rows_up(&self) -> i16 {
@@ -269,6 +271,7 @@ impl Computer {
         Self {
             level: byte(0x127),
             hurry: byte(0x205),
+            row: byte(0x213),
             mood: match byte(0x204) {
                 0 => Mood::Waits,
                 2 => Mood::Attacks,
@@ -379,7 +382,7 @@ impl Computer {
         let list = long(program, SCRIPTS[self.mood as usize] + 4 * u32::from(who))?;
         let offset = word(program, list.wrapping_add_signed(entry))? as i16;
         let set = list.wrapping_add_signed(offset.into());
-        let index = byte(program, set + u32::from(random.roll() & 0x1F))? as i8;
+        let index = byte(program, set + u32::from((random.roll() & 0x1F) + self.row))? as i8;
         let place = set.wrapping_add_signed(2 * i32::from(index)) + CHANCES;
         let offset = word(program, place)? as i16;
         self.take_script(program, set.wrapping_add_signed(offset.into()))
@@ -487,6 +490,12 @@ impl Computer {
         Ok(())
     }
 
+    /// The other one that the computer moves makes it do something (`0x6F040`).
+    pub(super) fn be_led(&mut self) {
+        [self.is_chosen, self.is_busy] = [true; 2];
+        self.goal = Goal::Act;
+    }
+
     /// How long it doubts (`0x3284E`).
     fn doubt(&mut self, program: &Memory, random: &mut Random, who: u8) -> Result<(), DataError> {
         const BY_LEVEL: u32 = 0x3_2D9C;
@@ -505,8 +514,8 @@ impl Computer {
         self.wait == 0
     }
 
-    /// The blow that a word asks for (`0x328B0`).
-    fn ask(&mut self, order: u16) {
+    /// The blow that a word asks for (`0x328B0`), with its strength for who is going to do it.
+    fn ask(&mut self, order: u16) -> u8 {
         const IS_SPECIAL: u16 = 0x800;
         self.way = (order & 1) as i8;
         self.blow.stick = (order & 0xF) as u8;
@@ -520,6 +529,7 @@ impl Computer {
             self.blow.is_kick = order >> 9 & 2 != 0;
             self.blow.strength = (order >> 12 & 0xE) as u8;
         }
+        self.blow.strength
     }
 
     /// Whether it still wants to press again in what it does, which has a number of times (`$83`).
@@ -625,7 +635,7 @@ fn has_whole_meter(who: u8) -> bool {
 }
 
 impl Player {
-    pub(super) fn is_alone(&self) -> bool {
+    pub(in crate::alpha) fn is_alone(&self) -> bool {
         self.computer.is_some()
     }
 
@@ -695,7 +705,8 @@ impl Player {
             2 * limits.into_iter().filter(|limit| value < *limit).count() as u8
         };
         let health = self.health as u16;
-        if let Some(computer) = &mut self.computer {
+        // The other two of three never do.
+        if let Some(computer) = self.computer.as_mut().filter(|_| !self.is_of_three) {
             computer.hurry =
                 step(time.into(), [0x50, 0x3C, 0x28]).max(step(health, [0x70, 0x48, 0x20]));
         }
@@ -704,7 +715,10 @@ impl Player {
     /// How well the computer plays, or what counts for a person (`$127`).
     pub(super) fn level(&self) -> u32 {
         const PERSON: u8 = 0x10;
-        self.computer.as_ref().map_or(PERSON, |one| one.level).into()
+        /// Against two at once.
+        const ALONE: u8 = 0x18;
+        let person = if self.is_of_three { ALONE } else { PERSON };
+        self.computer.as_ref().map_or(person, |one| one.level).into()
     }
 
     /// If the computer plays, how well it does from now on.
@@ -826,15 +840,15 @@ impl Player {
                 computer.repeats = which != 0 && (!is_x || self.character.index == OTHER_GEN);
                 let order = computer.word(sight.program)?;
                 computer.numbers[0] = order;
-                computer.ask(order);
+                self.last_strength = computer.ask(order);
                 self.start_blow(computer);
                 Ok(Read::Goes)
             }
             8 => {
                 let order = computer.word(sight.program)?;
                 computer.numbers[0] = order;
-                computer.ask(order);
-                if !self.prepare(computer) {
+                self.last_strength = computer.ask(order);
+                if !self.prepare(sight.program, computer)? {
                     return Ok(Read::Next);
                 }
                 self.call_reversal();
@@ -996,7 +1010,11 @@ impl Player {
             }
             0x10 | 0x16 => {
                 let is_calm = computer.mood == Mood::Waits && computer.hurry == 0;
-                computer.doubt(program, random, self.character.index)?;
+                if self.is_of_three {
+                    computer.wait = 0;
+                } else {
+                    computer.doubt(program, random, self.character.index)?;
+                }
                 if computer.wait == 0 {
                     return Ok(Read::Next);
                 }
@@ -1106,15 +1124,15 @@ impl Player {
         computer.goal = Goal::Act;
         match which {
             0 => {
-                computer.ask(order);
+                self.last_strength = computer.ask(order);
                 computer.aim_jump();
             }
             2 => {
                 /// The jump with a move of its own.
                 const JUMP: u8 = 6;
-                computer.ask(order);
+                self.last_strength = computer.ask(order);
                 computer.blow.special = JUMP;
-                if !self.prepare(computer) {
+                if !self.prepare(sight.program, computer)? {
                     return Ok(Read::Next);
                 }
                 self.start_asked(computer.blow, false);
@@ -1166,7 +1184,7 @@ impl Player {
             computer.goal = Goal::Act;
             return Ok(Read::Goes);
         }
-        computer.ask(order);
+        self.last_strength = computer.ask(order);
         match self.character.style {
             Style::V => {
                 computer.wait = 1;
@@ -1187,7 +1205,7 @@ impl Player {
             Style::X => computer.blow.strength = 4,
             Style::A => {}
         }
-        if !self.prepare(computer) {
+        if !self.prepare(sight.program, computer)? {
             return Ok(Read::Next);
         }
         self.start_asked(computer.blow, true);
@@ -1387,7 +1405,8 @@ impl Player {
         if feared.are_near(self.column()) {
             return Ok(true);
         }
-        if self.is_in_air && !other.is_in_air {
+        // When there are three, what the original looks at is a player that is not there (`0x308E2`).
+        if self.is_of_three || self.is_in_air && !other.is_in_air {
             return Ok(false);
         }
         if other.doing.is_threat {
@@ -1414,7 +1433,7 @@ impl Player {
     }
 
     fn fears(&self, sight: &Sight<'_>) -> Result<bool, DataError> {
-        self.fears_from(sight.program, sight.other, sight.shots.feared(self.side))
+        self.fears_from(sight.program, sight.other, sight.shots.feared(self.team))
     }
 
     /// What the frame of what they do says.

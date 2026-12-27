@@ -10,7 +10,7 @@ use super::{
     fight::{Buttons, Computer, Controls, Fight, Phase, Random, Stick, Turn, Winner},
     ladder::Ladder,
     picture::Frame,
-    rank::{HARDEST, Rank},
+    rank::{HARDEST, HARDEST_ROW, Rank},
     scene, sound,
     stage::{STAGES, Stage},
 };
@@ -99,6 +99,7 @@ impl Match {
         let players = players.map(|(index, style)| Character { index, style, is_bare: false });
         Bout {
             players,
+            partner: ladder.and_then(|one| partner(&one)),
             kicks: [false, players[0].index == players[1].index],
             stage,
             computer: self.computer.map(|_| 1),
@@ -116,10 +117,17 @@ impl Match {
     }
 }
 
+/// Who comes with the current opponent.
+fn partner(ladder: &Ladder) -> Option<Character> {
+    ladder.partner().map(|(index, style)| Character { index, style, is_bare: false })
+}
+
 /// Who fights now.
 #[derive(Debug, Clone, Copy)]
 struct Bout {
     players: [Character; 2],
+    /// Who fights with the one that the computer moves.
+    partner: Option<Character>,
     /// They have the colors of the kicks.
     kicks: [bool; 2],
     stage: u8,
@@ -130,14 +138,31 @@ struct Bout {
 }
 
 impl Bout {
-    fn start(self, program: &Memory, random: Random, round: u8) -> Result<Fight, DataError> {
+    fn start(
+        self,
+        program: &Memory,
+        random: Random,
+        round: u8,
+        rank: Option<(Rank, usize)>,
+    ) -> Result<Fight, DataError> {
         let mut fight = Fight::new(program, self.players)?;
+        if let Some((side, partner)) = self.computer.zip(self.partner) {
+            fight.join(program, 1 - side, partner)?;
+        }
         fight.come_to(self.stage, self.is_special);
         fight.random = random;
         fight.open(program, round)?;
         if let Some(side) = self.computer {
             // The level comes with the first step.
-            fight.players[side].play_alone(Some(Computer::new(0)));
+            let mut computer = Computer::new(0);
+            if let Some((rank, beaten)) = rank.filter(|_| self.partner.is_none()) {
+                computer.row = rank.row(program, beaten, round, &mut fight.random)?;
+            }
+            if let Some(third) = &mut fight.players.third {
+                computer.row = HARDEST_ROW;
+                third.play_alone(Some(computer.clone()));
+            }
+            fight.players[side].play_alone(Some(computer));
         }
         for (player, has_kick_colors) in fight.players.iter_mut().zip(self.kicks) {
             player.has_kick_colors = has_kick_colors;
@@ -204,7 +229,7 @@ impl Game {
             rank.meet(&set.program, 0)?;
         }
         let current = playing.against(ladder);
-        let mut fight = current.start(&set.program, random, 0)?;
+        let mut fight = current.start(&set.program, random, 0, rank.map(|rank| (rank, 0)))?;
         fight.players.iter_mut().for_each(|one| one.meter = 0);
         let stage = new_stage(&set.program, current, &mut fight, 0)?;
         let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
@@ -320,7 +345,8 @@ impl Game {
         }
         let (streaks, clean) = (self.fight.round.streaks, self.fight.round.clean);
         let scores = self.fight.players.each_ref().map(|one| one.score);
-        self.fight = self.current.start(program, self.fight.random, 0)?;
+        let rank = self.rank.map(|rank| (rank, beaten));
+        self.fight = self.current.start(program, self.fight.random, 0, rank)?;
         self.fight.round.streaks = streaks;
         self.fight.round.clean = clean;
         for (player, score) in self.fight.players.iter_mut().zip(scores) {
@@ -336,8 +362,10 @@ impl Game {
     fn start_round(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
         let round = self.round.saturating_add(1);
-        let mut next = self.current.start(program, self.fight.random, round)?;
-        for (player, before) in next.players.iter_mut().zip(&self.fight.players) {
+        let beaten = self.ladder().map_or(0, |ladder| ladder.beaten());
+        let rank = self.rank.map(|rank| (rank, beaten));
+        let mut next = self.current.start(program, self.fight.random, round, rank)?;
+        for (player, before) in next.players.iter_mut().zip(self.fight.players.iter()) {
             player.meter = before.meter;
             (player.score, player.score_before) = (before.score, before.score);
             player.longest_combo = before.longest_combo;
@@ -403,12 +431,15 @@ impl Game {
                 && self.round == 0
                 && !self.fight.is_coming_in()
             {
-                for player in &mut self.fight.players {
+                for player in self.fight.players.all_mut() {
                     player.meter = (player.meter + FILLS).min(FULL_METER);
                 }
             }
-            if let (Some(rank), Some(side)) = (self.rank, self.current.computer) {
-                self.fight.players[side].set_level(rank.level());
+            if let Some(rank) = self.rank {
+                // Two at once know half as much each (`0x20522`).
+                let half = u8::from(self.fight.players.third.is_some());
+                let foes = self.fight.players.all_mut().filter(|one| one.is_alone());
+                foes.for_each(|one| one.set_level(rank.level() >> half));
             }
             self.step_chat()?;
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
@@ -604,7 +635,7 @@ mod tests {
             let players = [(*one, Style::V), (*other, Style::A)];
             let playing = Match { players, computer, ..Match::default() }.against(None);
             let mut random = Random(u16::from(*one));
-            let mut fight = playing.start(&set.program, random, 0).unwrap();
+            let mut fight = playing.start(&set.program, random, 0, None).unwrap();
             let mut stage = new_stage(&set.program, playing, &mut fight, 0).unwrap();
             assert!(fight.is_coming_in());
             let pictures = (0..LONGEST).take_while(|_| {

@@ -1,0 +1,233 @@
+//! Who is in a fight. Before the last one of some stories, *Juni* and *Juli* come at once.
+
+use super::{Player, hold::Link};
+use alloc::boxed::Box;
+use core::ops::{Deref, DerefMut, Index, IndexMut};
+
+/// The two players, and maybe a third one who goes with one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Players {
+    pair: [Player; 2],
+    /// The third one, whose number is 2.
+    pub third: Option<Box<Player>>,
+    /// Who of the first two is alone, and whom both of the others fight against.
+    alone: usize,
+    /// Which of the other two they look at (`$38`).
+    pub target: usize,
+    /// For how long, if both of them can still fight (`$25E`).
+    pub keeps_target: u8,
+    /// What who is alone keeps of the third one while they are with the other one.
+    apart: Apart,
+}
+
+/// What is not the same with each of the other two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Apart {
+    last_hit: u8,
+    /// That of the other two.
+    meter: u8,
+}
+
+impl From<[Player; 2]> for Players {
+    fn from(pair: [Player; 2]) -> Self {
+        Self { pair, third: None, alone: 0, target: 1, keeps_target: 0, apart: Apart::default() }
+    }
+}
+
+impl Deref for Players {
+    type Target = [Player; 2];
+
+    fn deref(&self) -> &Self::Target {
+        &self.pair
+    }
+}
+
+impl DerefMut for Players {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.pair
+    }
+}
+
+/// By their number.
+impl Index<usize> for Players {
+    type Output = Player;
+
+    fn index(&self, number: usize) -> &Player {
+        match &self.third {
+            Some(third) if self.is_apart(number) => third,
+            _ => &self.pair[self.place(number)],
+        }
+    }
+}
+
+impl IndexMut<usize> for Players {
+    fn index_mut(&mut self, number: usize) -> &mut Player {
+        let (is_apart, place) = (self.is_apart(number), self.place(number));
+        match &mut self.third {
+            Some(third) if is_apart => third,
+            _ => &mut self.pair[place],
+        }
+    }
+}
+
+impl Players {
+    /// Somebody else fights against one of the first two.
+    pub(super) fn join(&mut self, alone: usize, third: Player) {
+        [self.alone, self.target] = [alone, 1 - alone];
+        self.third = Some(third.into());
+    }
+
+    /// Who is alone, if there are three.
+    pub fn alone(&self) -> usize {
+        self.alone
+    }
+
+    /// The numbers of the others.
+    pub fn foes(&self) -> impl Iterator<Item = usize> + Clone + use<> {
+        core::iter::once(1 - self.alone).chain(self.third.as_ref().map(|_| 2))
+    }
+
+    /// The side of somebody, who can be the third one.
+    pub fn side_of(&self, number: usize) -> usize {
+        if number == 2 { 1 - self.alone } else { number }
+    }
+
+    /// Whether it is the one who is not in the pair now.
+    fn is_apart(&self, number: usize) -> bool {
+        number != self.alone && usize::from(self.pair[1 - self.alone].side) != number
+    }
+
+    /// Where in the pair the others are.
+    fn place(&self, number: usize) -> usize {
+        if number == self.alone { self.alone } else { 1 - self.alone }
+    }
+
+    /// All of them, in order.
+    pub fn all(&self) -> impl DoubleEndedIterator<Item = &Player> {
+        self.pair.iter().chain(self.third.as_deref())
+    }
+
+    /// All of them, in order, to change them.
+    pub fn all_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Player> {
+        self.pair.iter_mut().chain(self.third.as_deref_mut())
+    }
+
+    /// How many there are.
+    pub fn count(&self) -> usize {
+        2 + usize::from(self.third.is_some())
+    }
+
+    /// Who somebody looks at.
+    pub(super) fn other_of(&self, number: usize) -> usize {
+        if number == self.alone { self.target } else { self.alone }
+    }
+
+    /// The same, for what belongs to a side.
+    pub(super) fn against(&self, side: u8) -> &Player {
+        &self[self.other_of(side.into())]
+    }
+
+    /// Somebody, and who they look at.
+    pub(super) fn couple(&mut self, number: usize) -> [&mut Player; 2] {
+        let is_third = self.other_of(number).max(number) == 2;
+        let alone = self.alone;
+        let [first, second] = &mut self.pair;
+        let [first, second] = if alone == 0 { [first, second] } else { [second, first] };
+        let second = match &mut self.third {
+            Some(third) if is_third && second.side != 2 => &mut **third,
+            _ => second,
+        };
+        if number == alone { [first, second] } else { [second, first] }
+    }
+
+    /// The pair, with who is alone before the other one.
+    pub(super) fn lone_first(&mut self) -> [&mut Player; 2] {
+        let [first, second] = &mut self.pair;
+        if self.alone == 0 { [first, second] } else { [second, first] }
+    }
+
+    /// Puts the third one in the place of the second, or back.
+    pub(super) fn swap(&mut self) {
+        if let Some(third) = &mut self.third {
+            core::mem::swap(&mut self.pair[1 - self.alone], third);
+            core::mem::swap(&mut self.pair[self.alone].last_hit, &mut self.apart.last_hit);
+        }
+    }
+
+    /// The same, if it is about the third one.
+    pub(super) fn swap_for(&mut self, foe: usize) {
+        if foe == 2 {
+            self.swap();
+        }
+    }
+
+    /// Who is alone, and one of the others.
+    pub(super) fn with(&mut self, foe: usize) -> [&mut Player; 2] {
+        let alone = self.alone;
+        let [first, second] = &mut self.pair;
+        let [first, second] = if alone == 0 { [first, second] } else { [second, first] };
+        match &mut self.third {
+            Some(third) if foe == 2 => [first, third],
+            _ => [first, second],
+        }
+    }
+
+    /// The two foes know each other while this one moves, or not any more.
+    pub(super) fn meet_partner(&mut self, number: usize) {
+        if number != self.alone && self.third.is_some() {
+            self.swap_for(number);
+            self.pair[1 - self.alone].partner = self.third.take();
+        }
+    }
+    pub(super) fn leave_partner(&mut self, number: usize) {
+        if let Some(partner) = self.pair[1 - self.alone].partner.take() {
+            self.third = Some(partner);
+            self.swap_for(number);
+        }
+    }
+
+    /// The other two have the same meter: that of who has just got or used some (`0x2F004`).
+    pub(super) fn share_meter(&mut self) {
+        let Some(third) = &mut self.third else { return };
+        let second = &mut self.pair[1 - self.alone];
+        let meter = &mut self.apart.meter;
+        *meter = if second.meter == *meter { third.meter } else { second.meter };
+        [second.meter, third.meter] = [*meter; 2];
+    }
+
+    /// Whether each side is beaten.
+    pub(super) fn beaten(&self) -> [bool; 2] {
+        self.are_sides(Player::is_beaten)
+    }
+
+    /// Whether something is true for all of those of each side.
+    pub(super) fn are_sides(&self, is_so: impl Fn(&Player) -> bool) -> [bool; 2] {
+        [0, 1].map(|side| self.all().filter(|one| one.team == side).all(&is_so))
+    }
+
+    /// Who is alone looks at the nearest of the other two from time to time (`0x279F8`).
+    pub(super) fn choose_target(&mut self) {
+        const KEEPS: u8 = 0x1E;
+        let Some(third) = &self.third else { return };
+        let near = 1 - self.alone;
+        let [first, second] = [self.alone, near].map(|place| &self.pair[place]);
+        if first.hold.link != Link::None {
+            self.target = if second.hold.link != Link::None { near } else { 2 };
+            return;
+        }
+        let is_beaten = [second.is_beaten(), third.is_beaten()];
+        if is_beaten == [false; 2] && self.keeps_target != 0 {
+            self.keeps_target -= 1;
+            return;
+        }
+        self.keeps_target = KEEPS;
+        let apart = |one: &Player| one.column().wrapping_sub(first.column()).wrapping_abs();
+        let is_second_near = apart(third) >= apart(second);
+        match is_beaten {
+            [false, true] => self.target = near,
+            [true, false] => self.target = 2,
+            [false, false] => self.target = if is_second_near { near } else { 2 },
+            [true, true] => {}
+        }
+    }
+}
