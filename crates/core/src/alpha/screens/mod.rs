@@ -4,7 +4,9 @@
 //! what covers one screen before the next one.
 
 mod around;
+mod backdrop;
 mod body;
+mod choose;
 mod going_on;
 mod map;
 mod piece;
@@ -14,6 +16,8 @@ mod text;
 mod versus;
 mod wipe;
 
+pub use backdrop::Backdrop;
+pub use choose::{Choose, Enters};
 pub use going_on::{GoingOn, Over};
 pub use map::{Map, Route};
 pub use prologue::Prologue;

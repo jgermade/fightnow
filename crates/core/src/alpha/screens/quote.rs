@@ -3,7 +3,7 @@
 use super::{
     around::{Kind, Thing},
     darken,
-    piece::{self, BEHIND, ONE, PORTRAITS, put_colors, put_look},
+    piece::{BEHIND, ONE, PORTRAITS, put_colors, put_look},
     text::Text,
     wipe::{Tint, Wipe, tiles},
 };
@@ -13,6 +13,7 @@ use crate::{
         character::{Character, byte, long, word},
         fight::Random,
         sound::orders::{self, announcer},
+        sprite::{ADDED_PART, ADDED_TILES, Block, Sprite},
         stage::Animation,
     },
     rom::Memory,
@@ -34,6 +35,8 @@ pub struct Won {
     pub streak: u8,
     /// Who has lost is asked afterwards whether they go on (`$B8`).
     pub asks: bool,
+    /// Who has lost is also a player.
+    pub has_beaten_player: bool,
 }
 
 /// The screen.
@@ -200,11 +203,19 @@ impl Quote {
         const NAME: i16 = 0x168;
         let name = byte(program, NAMES + u32::from(index))?;
         self.things.push(Thing::band(program, name, FALLS, NAME, -ONE)?);
+        let is_counted = self.won.has_beaten_player && !self.won.asks;
         if !self.won.asks {
             let other = 0x20 + (random.roll() & 1);
             self.things.push(Thing::band(program, other, FALLS, RIGHT, -0x1_8000)?);
         }
-        self.things.push(Thing::band(program, 0x25, Kind::Rising, LEFT, ONE)?);
+        let index = match (is_counted, self.won.streak) {
+            (false, _) => 0x25,
+            (_, 0 | 1) => 0x22,
+            _ => 0x23,
+        };
+        let mut left = Thing::band(program, index, Kind::Rising, LEFT, ONE)?;
+        left.picture = (index == 0x23).then(|| wins(program, self.won.streak)).transpose()?;
+        self.things.push(left);
         self.things.extend(Thing::edges(program)?);
         self.things[0].piece.row = BEHIND;
         Ok(())
@@ -216,8 +227,15 @@ impl Quote {
             return Ok([Vec::new(), Vec::new()]);
         }
         let list = |is_behind| {
-            let pieces = self.things.iter().map(|one| &one.piece);
-            piece::list(program, pieces.filter(move |one| (one.row == BEHIND) == is_behind))
+            let mut objects = Vec::new();
+            for Thing { piece, picture, .. } in self.things.iter().rev() {
+                match picture {
+                    _ if (piece.row == BEHIND) != is_behind => {}
+                    Some(picture) => objects.extend(piece.draw(picture)),
+                    None => objects.extend(piece.list(program)?),
+                }
+            }
+            Ok(objects)
         };
         let behind = list(true)?;
         let mut front = list(false)?;
@@ -254,4 +272,28 @@ impl Quote {
     pub fn is_white(&self) -> bool {
         self.wipe.as_ref().is_some_and(|wipe| wipe.tint() == Tint::White)
     }
+}
+
+/// The band that tells how many players somebody has beaten without losing, which has no picture of its own (`0x8B5E4`).
+fn wins(program: &Memory, count: u8) -> Result<Sprite, DataError> {
+    const PLACES: u32 = 0x8_D67E;
+    const DIGITS: u16 = 0x1B;
+    const FIRST: [u16; 2] = [0x906, 0x11B];
+    const WORDS: [[u16; 2]; 3] = [[0x8D0, 0x711B], [0x950, 0x111B], [0x8D6, 0x311B]];
+    const MOST: u8 = 99;
+    let [tens, ones] = [count.min(MOST) / 10, count.min(MOST) % 10].map(u16::from);
+    // The two halves of a single digit, or two of them.
+    let digits = if tens == 0 {
+        [0x8C2 + 0x10 * ones, 0x8C3 + 0x10 * ones]
+    } else {
+        [0x8C4 + 0x10 * tens, 0x962 + ones]
+    };
+    let words = [FIRST].into_iter().chain(WORDS).chain(WORDS);
+    let digits = digits.into_iter().cycle().take(4).map(|code| [code, DIGITS]);
+    let block = |(at, [code, attributes]): (u32, [u16; 2])| {
+        let [x, y] = [word(program, PLACES + 4 * at)?, word(program, PLACES + 4 * at + 2)?];
+        Ok(Block { x: x as i16, y: y as i16, code: code.wrapping_add(ADDED_TILES), attributes })
+    };
+    let blocks = (0..).zip(words.chain(digits)).map(block).collect::<Result<_, _>>()?;
+    Ok(Sprite { x: 0, y: 0, part: Some(ADDED_PART), blocks })
 }

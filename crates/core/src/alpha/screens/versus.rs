@@ -1,6 +1,7 @@
 //! Who fights now (`0x1F0EA`): the two portraits come from both sides, the letters fall between them, and then the names.
 
 use super::{
+    backdrop::put_fight_colors,
     body::Body,
     piece::{self, COMMON, ONE, PORTRAITS, Path, Piece, Trip, put_colors},
     wipe::{Tint, Wipe, tiles},
@@ -88,6 +89,7 @@ struct Thing {
 pub struct Versus {
     contenders: [Contender; 2],
     champion: usize,
+    look: u8,
     things: Vec<Thing>,
     /// What has already come (`$13`).
     come: u8,
@@ -108,12 +110,13 @@ const COLORS: usize = 4;
 
 impl Versus {
     /// The one of two characters. There are four ways of coming, and what covers it at the end has the style of who won the last
-    /// match, or of the first one.
+    /// match, or of the first one. The background has a look.
     pub fn new(
         program: &Memory,
         contenders: [Contender; 2],
         champion: usize,
         way: u8,
+        look: u8,
     ) -> Result<Self, DataError> {
         const PORTRAIT_HEIGHT: i16 = 0x88;
         // Of each side.
@@ -121,10 +124,8 @@ impl Versus {
             [[-0x40, 0x40, 0xF0F, -0xF0], [0x1C0, 0x140, -0xF0F, 0xF0]],
             [[0x1C0, 0x40, -0x2D2D, 0x2D2], [-0x40, 0x140, 0x2D2D, -0x2D2]],
         ];
-        const UPRIGHT: [[Path; 2]; 2] = [
-            [[0x40, 0x188, -0x1E1E, 0x1E1], [0x140, -0x78, 0x1E1E, -0x1E1]],
-            [[0x40, -0x78, 0x1E1E, -0x1E1], [0x140, 0x188, -0x1E1E, 0x1E1]],
-        ];
+        // The fourth way should have been the opposite one, but its table is never read (`0x8436A`).
+        const UPRIGHT: [Path; 2] = [[0x40, 0x188, -0x1E1E, 0x1E1], [0x140, -0x78, 0x1E1E, -0x1E1]];
         const BAND_HEIGHT: i16 = 0x1C;
         const BANDS_ACROSS: [Path; 2] =
             [[-0x50, 0x50, 0x12D2, -0x12D], [0x1D0, 0x130, -0x12D2, 0x12D]];
@@ -179,7 +180,7 @@ impl Versus {
         for (side, one) in (0..).zip(contenders) {
             let at = usize::from(side);
             let trip = if is_upright {
-                Trip::upright(UPRIGHT[usize::from(way & 1)][at], PORTRAIT_HEIGHT)
+                Trip::upright(UPRIGHT[at], PORTRAIT_HEIGHT)
             } else {
                 Trip::across(ACROSS[usize::from(way & 1)][at], PORTRAIT_HEIGHT)
             };
@@ -206,6 +207,7 @@ impl Versus {
         Ok(Self {
             contenders,
             champion: champion & 1,
+            look,
             things,
             come: 0,
             left: None,
@@ -272,7 +274,7 @@ impl Versus {
                 const DOWN: i32 = 0x60;
                 let mut piece = Piece { priority: BEHIND, ..thing.piece.clone() };
                 piece.y -= DOWN * ONE;
-                objects.extend(body.list(program, &piece)?);
+                objects.extend(body.list(program, &piece, true)?);
             }
         }
         if let Some(wipe) = &self.wipe {
@@ -285,6 +287,7 @@ impl Versus {
     pub fn paint(&self, program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
         const STYLES: u32 = 0x35_CC34 + 0x125 * 32;
         const STYLE: usize = 12;
+        put_fight_colors(program, colors, self.look)?;
         for (side, one) in self.contenders.iter().enumerate() {
             one.paint(program, colors, COLORS * side)?;
             let from = STYLES + 32 * one.character.style.colors() - 32;

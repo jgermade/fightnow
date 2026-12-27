@@ -13,6 +13,7 @@
 # With `intros`, it is how the players come in, until the first round starts. With 0-10:1:computer, the second one is the computer.
 # With `screens`, it is what there is around the fights, of a player against the computer. Something like 5:1 is the character with number 5
 # and style V (0 is A, and 255 is X), who lets each screen go on alone, and 5:1:quick goes through them with a button and wins the fights.
+# What is pressed to choose depends on them. With 5:1:two, there are two players, and each one is who they choose.
 # It writes around 200 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
@@ -51,14 +52,14 @@ elif [[ ${1:-} == intros ]]; then
 elif [[ ${1:-} == screens ]]; then
   mode=screens script=alpha_screens command=alpha-screens
   shift
-  [[ $# -gt 0 ]] || set -- 0:0:quick 5:1 21:0 30:1
+  [[ $# -gt 0 ]] || set -- 0:0:quick 5:1 21:0 28:1 30:1 2:1:two
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= seconds=85
+  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= two= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -76,6 +77,8 @@ compare() {
     seconds=90
     [[ $1 == *:quick ]] || quiet=1
     IFS=: read -r who style _ <<< "$1:0"
+    seed=$((who * 3 + style))
+    [[ $1 != *:two ]] || two=1 who= style=
   fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
@@ -85,7 +88,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

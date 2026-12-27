@@ -5,17 +5,28 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Style},
         fight::Random,
-        screens::{Contender, GoingOn, Map, Over, Prologue, Quote, Route, Versus, Won},
+        picture::Seen,
+        screens::{
+            Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route,
+            Versus, Won,
+        },
     },
-    video::Object,
+    video::{Object, SCREEN},
 };
 
-/// What `tools/mame/alpha_screens.lua` writes of each step: the picture, the memory, the list of objects, and the colors.
+/// What `tools/mame/alpha_screens.lua` writes of each step: the picture, the memory, the list of objects, the colors, the registers of the
+/// layers, and the tiles that are seen of each one.
 const PICTURE: usize = 4;
 const MEMORY: usize = 0x8000;
 const LIST: usize = 0x2000;
 const COLORS: usize = 0x1000;
-const RECORD: usize = PICTURE + MEMORY + LIST + COLORS;
+const REGISTERS: usize = PICTURE + MEMORY + LIST + COLORS;
+const TILES: usize = REGISTERS + 0x80;
+const RECORD: usize = TILES + 4 * (tiles(8) + tiles(16) + tiles(32));
+
+const fn tiles(side: usize) -> usize {
+    (SCREEN.0 / side + 1) * (SCREEN.1 / side + 1)
+}
 
 /// A step.
 #[derive(Clone, Copy)]
@@ -103,6 +114,39 @@ fn differs(ours: &[Object], theirs: &[Object]) -> Option<String> {
     ))
 }
 
+/// Whether the layers were not these ones. What is written of them is what the hardware has, from before the step.
+fn differ_behind(ours: &[Seen<'_>; 3], dump: Dump) -> Option<String> {
+    let mut at = TILES;
+    // The game keeps the second one.
+    let order = [dump.word(REGISTERS + 0x66), dump.low(0x3A)];
+    if order != Backdrop::ORDER {
+        return Some(format!("the layers have the order {order:04X?} in MAME"));
+    }
+    for (index, layer) in ours.iter().enumerate() {
+        let side = layer.map.side();
+        let place = [(12, 64), (14, 16)]
+            .map(|(register, more)| dump.word(REGISTERS + register + 4 * index).wrapping_add(more));
+        let mine = [layer.x, layer.y].map(|at| at as u16);
+        if place.map(|at| at % 0x400) != mine.map(|at| at % 0x400) {
+            return Some(format!("layer {index} is at {mine:04X?}, and at {place:04X?} in MAME"));
+        }
+        let [left, top] = place.map(|at| usize::from(at) / side);
+        for column in 0..=SCREEN.0 / side {
+            for row in 0..=SCREEN.1 / side {
+                let tile = layer.map.tile((left + column) % 64, (top + row) % 64);
+                let theirs = [dump.word(at), dump.word(at + 2)];
+                at += 4;
+                if tile.map(|tile| [tile.code, tile.attributes]) != Some(theirs) {
+                    return Some(format!(
+                        "tile {column}, {row} of layer {index}: {tile:04X?}, and {theirs:04X?} in MAME"
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn differ(ours: &[u16], theirs: &[u16]) -> Option<String> {
     let at = ours.iter().zip(theirs).position(|(ours, theirs)| ours != theirs)?;
     Some(format!(
@@ -119,10 +163,21 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
         return Err("not a dump made with tools/mame/alpha_screens.lua".into());
     }
-    let all: Vec<_> = dump.chunks_exact(RECORD).map(Dump).collect();
+    // Without what is shown when nobody plays.
+    const PLAYS: u16 = 2;
+    let all = dump.chunks_exact(RECORD).map(Dump).filter(|dump| dump.low(0) == PLAYS);
+    let all: Vec<_> = all.collect();
     let mut told = Vec::new();
     let mut opponents = [0; 10];
     for at in 1..all.len() {
+        let is_choice = |dump: &Dump| {
+            let is_put = dump.low(8) == COMES_IN && dump.byte(0x3F80) != 0;
+            dump.low(4) == CHOOSES && (is_put || matches!(dump.low(8), 4 | 6))
+        };
+        if is_choice(&all[at]) && !is_choice(&all[at - 1]) || at == 1 && is_choice(&all[0]) {
+            let from = if at == 1 { 0 } else { at };
+            told.push(format!("choice of {} steps", choose(set, &all[from..])?));
+        }
         const QUOTE: [u16; 2] = [8, 2];
         if all[at].state() == QUOTE && all[at - 1].state() != QUOTE {
             told.push(format!("quote of {} steps", quote(set, &all[at..])?));
@@ -169,10 +224,13 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         is_computer: first.byte(side + 0x125) != 0,
         streak: first.byte(side + 0x130),
         asks: first.byte(0xB8) != 0,
+        has_beaten_player: first.byte(0x141) != 0,
     };
     let fail = |step: usize, e: String| format!("picture {}: quote, {e}", all[step].picture());
     let error = |step| move |e| fail(step, format!("{e}"));
-    let mut random = first.random();
+    // Its look can be any of them, with a number at random that comes before what is known: it starts with one that gives the same.
+    let gives_it = |random: &Random| u16::from({ *random }.roll() & 3) == first.low(0x176);
+    let mut random = (0..=u16::MAX).map(Random).find(gives_it).unwrap_or_default();
     let mut quote = Quote::new(program, won, &mut 0xFF, &mut random).map_err(error(0))?;
     let mut random = first.random();
     let mut steps = 0;
@@ -225,6 +283,60 @@ fn contender(first: Dump, side: usize) -> Contender {
     }
 }
 
+fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+    let program = &set.program;
+    let first = all[0];
+    let fail = |step: usize, e: String| format!("picture {}: choice, {e}", all[step].picture());
+    // Who chooses, and where they start (`$8D` and `$102`), and who was already playing (`$AC`).
+    let is_there = |players: usize, side: usize| first.byte(players) >> side & 1 != 0;
+    let choosers = [0, 1].map(|side| match (is_there(0x8D, side), is_there(0xAC, side)) {
+        (true, _) => Some(Enters::Chooses(first.byte([0x502, 0x902][side]))),
+        (_, true) => Some(Enters::Has(contender(first, [0x400, 0x800][side]))),
+        _ => None,
+    });
+    let is_back = first.low(8) == COMES_IN;
+    let clock = first.byte(0x81).wrapping_sub(1);
+    let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
+    let mut screen =
+        Choose::new(choosers, first.low(0x176) as u8, clock, first.byte(0xEE) != 0, is_back);
+    let mut steps = 0;
+    for (step, dump) in all.iter().enumerate() {
+        let step_at = |e| fail(step, format!("{e}"));
+        let pads = [0x51A, 0x91A].map(|at| [dump.low(at), dump.low(at + 2)]);
+        let mut random = if step == 0 { dump.random() } else { all[step - 1].random() };
+        if step == 1 && is_back {
+            const WAITS: usize = 0x10;
+            for _ in 0..WAITS {
+                screen.step(program, pads, &mut random).map_err(step_at)?;
+            }
+        }
+        screen.step(program, pads, &mut random).map_err(step_at)?;
+        if screen.is_over() != (dump.low(4) != CHOOSES) {
+            return Err(fail(step, "it does not end at the same time".into()));
+        }
+        if screen.is_over() {
+            break;
+        }
+        steps += 1;
+        let ours = screen.list(program).map_err(step_at)?;
+        if let Some(e) = differs(&ours, &dump.objects()) {
+            return Err(fail(step, e));
+        }
+        if step == 0 {
+            continue;
+        }
+        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
+            return Err(fail(step, e));
+        }
+        let mut colors = all[step - 1].colors();
+        screen.paint(program, &mut colors).map_err(step_at)?;
+        if let Some(e) = differ(&colors, &dump.colors()) {
+            return Err(fail(step, e));
+        }
+    }
+    Ok(steps)
+}
+
 /// Those of the fight that is behind are not compared.
 fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let (before, all) = all.split_at(1);
@@ -242,11 +354,15 @@ fn going_on(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let mut steps = 0;
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
-        // There is a step without a picture while it puts everything there, and at first it says how many are left.
+        // What is pressed counts a step later. There is a step without a picture while it puts everything there, and at first it says how many are left.
         let before = all[step - 1].low(0xA);
         let times = if dump.low(8) == 4 { before - dump.low(0xA) } else { 1 };
         for _ in 0..times {
-            screen.step(program, dump.is_pressed()).map_err(step_at)?;
+            screen.step(program, all[step - 1].is_pressed()).map_err(step_at)?;
+        }
+        const GOES_ON: u16 = 8;
+        if dump.low(8) == GOES_ON {
+            break;
         }
         let is_over = dump.byte(0x8E) == 0;
         if screen.is_over() != is_over {
@@ -283,7 +399,9 @@ fn over(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     }
     let mut steps = 0;
     for (step, dump) in all.iter().enumerate().skip(1) {
-        screen.step(dump.is_pressed());
+        // Those of anybody, from what each player keeps: the others are forgotten when it ends.
+        let presses = |at| dump.low(at) & !dump.low(at + 2) & 0x7700 != 0;
+        screen.step(presses(0x51A) || presses(0x91A));
         if screen.is_over() != (dump.low(4) != OVER) {
             return Err(fail(step, "it does not end at the same time".into()));
         }
@@ -306,16 +424,19 @@ fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
     let side = 1 - (first.byte(0xAC) & 1);
     let player = contender(first, [0x400, 0x800][usize::from(side)]);
     let fail = |step: usize, e: String| format!("picture {}: prologue, {e}", all[step].picture());
-    // The number is the last one of this step.
+    // The number is the last one of this step, and says how the portrait comes.
+    const PORTRAIT: u16 = 0x0E04;
+    let way = (0x3000..0x4000).step_by(0x80).find(|thing| first.low(thing + 2) == PORTRAIT);
+    let way = way.map_or(0, |thing| first.byte(thing + 0xA));
     let mut random = (0..=u16::MAX)
         .map(Random)
         .find(|random| {
             let mut next = *random;
-            next.roll();
-            next.0 == first.random().0
+            next.roll() & 3 == way && next.0 == first.random().0
         })
         .ok_or_else(|| fail(0, "no random number".into()))?;
     let look = first.low(0x176) as u8;
+    let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
     let mut prologue = Prologue::new(program, player, side, look, &mut random)
         .map_err(|e| fail(0, format!("{e}")))?;
     let mut steps = 0;
@@ -332,6 +453,9 @@ fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         steps += 1;
         let ours = prologue.list(program).map_err(step_at)?;
         if let Some(e) = differs(&ours, &dump.objects()) {
+            return Err(fail(step, e));
+        }
+        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
             return Err(fail(step, e));
         }
         let mut colors = all[step - 1].colors();
@@ -361,10 +485,12 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, 
     };
     let fail = |step: usize, e: String| format!("picture {}: map, {e}", all[step].picture());
     let mut last = String::new();
+    let backdrop = Backdrop::new(program, true).map_err(|e| fail(0, format!("{e}")))?;
     // Which one it is depends on the number of the picture, which goes on during this step.
     'ways: for way in 0..2 {
         let mut map = Map::new(program, route, way).map_err(|e| fail(0, format!("{e}")))?;
         let mut steps = 0;
+        let mut seen = [(0, false); 2];
         for (step, dump) in all.iter().enumerate().skip(1) {
             let step_at = |e| fail(step, format!("{e}"));
             map.step(program, dump.is_pressed()).map_err(step_at)?;
@@ -375,10 +501,14 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, 
             let ours = map.list(program).map_err(step_at)?;
             let mut colors = all[step - 1].colors();
             map.paint(program, &mut colors).map_err(step_at)?;
+            // The hardware still has it as it was two steps before.
+            let [(height, is_other), last_seen] = seen;
+            let behind = (step > 2).then(|| differ_behind(&backdrop.seen(height, is_other), *dump));
+            seen = [last_seen, (map.height(), map.is_other())];
             let height = (map.height() as u16 != dump.low(0x214)).then(|| {
                 format!("the layer at {:X}, and {:X} in MAME", map.height(), dump.low(0x214))
             });
-            let e = differs(&ours, &dump.objects()).or(height);
+            let e = differs(&ours, &dump.objects()).or(height).or(behind.flatten());
             if let Some(e) = e.or_else(|| differ(&colors, &dump.colors())) {
                 last = format!("{last} / {}", fail(step, e));
                 continue 'ways;
@@ -403,8 +533,10 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         _ => 3,
     };
     let champion = usize::from(first.byte(0x130) != 0);
-    let mut versus =
-        Versus::new(program, contenders, champion, way).map_err(|e| fail(0, format!("{e}")))?;
+    let look = first.low(0x176) as u8;
+    let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
+    let mut versus = Versus::new(program, contenders, champion, way, look)
+        .map_err(|e| fail(0, format!("{e}")))?;
     let mut steps = 0;
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
@@ -419,6 +551,9 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         steps += 1;
         let ours = versus.list(program).map_err(step_at)?;
         if let Some(e) = differs(&ours, &dump.objects()) {
+            return Err(fail(step, e));
+        }
+        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
             return Err(fail(step, e));
         }
         if versus.is_white() {
@@ -460,7 +595,9 @@ fn uncovers(set: &AlphaSet, mut versus: Versus, all: &[Dump]) -> Result<usize, S
     Ok(steps)
 }
 
-/// Where another state says that somebody is asked whether they go on, and that it is over.
+/// Where another state says that somebody chooses, that they are asked whether they go on, and that it is over.
+const CHOOSES: u16 = 2;
+const COMES_IN: u16 = 2;
 const ASKS: u16 = 6;
 const OVER: u16 = 8;
 /// Where the state says that the map is.

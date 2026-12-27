@@ -269,6 +269,35 @@ const FIRST_CODES: [u16; 3] = [0, 0x6C00, 0xB00];
 /// Where the graphics of all of them start.
 pub(crate) const GRAPHICS: usize = 0x80_0000;
 
+/// A tile of one of the pages of 256 pixels of a layer (`0x18CDC`, `0x18F20` and `0x190D2`), which repeats.
+pub(super) fn page_tile(
+    program: &Memory,
+    layer: usize,
+    page: u32,
+    [column, row]: [u32; 2],
+) -> Result<Tile, DataError> {
+    // The attributes come after all the codes, but in the first layer.
+    let big = |at: u32, side: u32| {
+        let place = column % side * side + row % side;
+        let attributes = at + 2 * side * side + place;
+        Ok(Tile {
+            code: word(program, at + 2 * place)?.wrapping_add(FIRST_CODES[layer]),
+            attributes: u16::from(byte(program, attributes)?),
+        })
+    };
+    match layer {
+        0 => {
+            // Each one has blocks of 4 by 4 tiles.
+            let blocks = 0x36_7494 + 0x80 * page;
+            let block = word(program, blocks + 2 * (column / 4 % 8 * 8 + row / 4 % 8))?;
+            let at = 0x36_A394 + 0x40 * u32::from(block) + 4 * (column % 4 * 4 + row % 4);
+            Ok(Tile { code: word(program, at)?, attributes: word(program, at + 2)? })
+        }
+        1 => big(0x39_1014 + 0x300 * page, 16),
+        _ => big(0x3A_C614 + 0xC0 * page, 8),
+    }
+}
+
 /// Reads the tiles of the layers, which are made of pages (`0x188F6`, `0x18DA4` and `0x18F56`).
 fn read_maps(program: &Memory, number: u8) -> Result<[Vec<TileLayer>; 3], DataError> {
     const WIDE: u32 = 0x1_9106;
@@ -287,30 +316,18 @@ fn read_maps(program: &Memory, number: u8) -> Result<[Vec<TileLayer>; 3], DataEr
     // The pages go row by row, and everything inside of them column by column.
     let pages_wide = if is_wide { 4 } else { 2 };
     let small = new(8, (32 * pages_wide as usize, 64), &|column, row| {
-        // Each one has blocks of 4 by 4 tiles.
-        let blocks = 0x36_7494 + 0x80 * page(first + row / 32 * pages_wide + column / 32)?;
-        let block = word(program, blocks + 2 * (column / 4 % 8 * 8 + row / 4 % 8))?;
-        let at = 0x36_A394 + 0x40 * u32::from(block) + 4 * (column % 4 * 4 + row % 4);
-        Ok(Tile { code: word(program, at)?, attributes: word(program, at + 2)? })
+        let page = page(first + row / 32 * pages_wide + column / 32)?;
+        page_tile(program, 0, page, [column, row])
     })?;
-    // In the other ones, the attributes come after all the codes.
-    let big = |layer: usize, at: u32, side: u32, column: u32, row: u32| {
-        let place = column % side * side + row % side;
-        let attributes = at + 2 * side * side + place;
-        Ok(Tile {
-            code: word(program, at + 2 * place)?.wrapping_add(FIRST_CODES[layer]),
-            attributes: u16::from(byte(program, attributes)?),
-        })
-    };
     let medium = |start: u32| {
         new(16, (64, 64), &|column, row| {
-            let at = 0x39_1014 + 0x300 * page(start + row / 16 * 4 + column / 16)?;
-            big(1, at, 16, column, row)
+            let page = page(start + row / 16 * 4 + column / 16)?;
+            page_tile(program, 1, page, [column, row])
         })
     };
     let large = new(32, (64, 64), &|column, row| {
-        let at = 0x3A_C614 + 0xC0 * page(third + row / 8 * 8 + column / 8)?;
-        big(2, at, 8, column, row)
+        let page = page(third + row / 8 * 8 + column / 8)?;
+        page_tile(program, 2, page, [column, row])
     })?;
     // Only one of the stages has two pictures in the second layer.
     let mut mediums = vec![medium(second)?];

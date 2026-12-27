@@ -3,6 +3,7 @@
 use super::{
     Contender,
     around::{Kind, Thing},
+    backdrop::put_fight_colors,
     body::Body,
     piece::{self, ONE, PORTRAITS, Path, Piece, Trip, put_colors, put_look},
     text::Text,
@@ -74,10 +75,8 @@ impl Prologue {
             [[-0x40, 0x70, 0x1515, -0x150], [0x1C0, 0x110, -0x1515, 0x150]],
             [[0x1C0, 0x70, -0x2B2B, 0x2B2], [-0x40, 0x110, 0x2B2B, -0x2B2]],
         ];
-        const UPRIGHT: [[Path; 2]; 2] = [
-            [[0x70, 0x188, -0x1E1E, 0x1E1], [0x110, -0x78, 0x1E1E, -0x1E1]],
-            [[0x70, -0x78, 0x1E1E, -0x1E1], [0x110, 0x188, -0x1E1E, 0x1E1]],
-        ];
+        // The fourth way should have been the opposite one, but its table is never read (`0x8436A`).
+        const UPRIGHT: [Path; 2] = [[0x70, 0x188, -0x1E1E, 0x1E1], [0x110, -0x78, 0x1E1E, -0x1E1]];
         const STANDS: [[i16; 2]; 2] = [[0x100, 0x50], [0x80, 0x50]];
         const WAITS: i16 = 0x17;
         const LISTS: u32 = 0x30_1FA2;
@@ -90,7 +89,7 @@ impl Prologue {
         let (place, trip) = if way & 2 == 0 {
             Trip::across(ACROSS[usize::from(way)][own], HEIGHT)
         } else {
-            Trip::upright(UPRIGHT[usize::from(way & 1)][own], HEIGHT)
+            Trip::upright(UPRIGHT[own], HEIGHT)
         };
         let mut portrait = Piece::new(animation, place, PORTRAITS);
         portrait.looks_right = side == 0;
@@ -221,7 +220,7 @@ impl Prologue {
 
     /// The objects that draw it.
     pub fn list(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
-        let mut objects = self.body.list(program, &self.stands)?;
+        let mut objects = self.body.list(program, &self.stands, true)?;
         let around = self.around.iter().map(|one| &one.piece);
         objects.extend(piece::list(program, around.chain([&self.portrait]))?);
         objects.extend(self.text.iter().flat_map(Text::list));
@@ -230,6 +229,7 @@ impl Prologue {
 
     /// Puts its colors over the ones that there are.
     pub fn paint(&self, program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
+        put_fight_colors(program, colors, self.look)?;
         self.player.paint(program, colors, usize::from(PORTRAIT * self.side))?;
         let Contender { character, has_kick_colors, .. } = self.player;
         let from = character.colors_at(program, has_kick_colors)?;

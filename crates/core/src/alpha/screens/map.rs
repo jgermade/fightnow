@@ -195,6 +195,8 @@ pub struct Map {
     height: i32,
     speed: i32,
     is_hurried: bool,
+    /// It has two pictures, one in each step.
+    is_other: bool,
 }
 
 /// What each phase waits for.
@@ -216,6 +218,7 @@ impl Map {
             height: BOTTOM * ONE,
             speed: SPEED,
             is_hurried: false,
+            is_other: true,
         };
         Ok(map)
     }
@@ -228,6 +231,11 @@ impl Map {
     /// Where the first layer of the background is (`$214`).
     pub fn height(&self) -> i16 {
         (self.height >> 16) as i16
+    }
+
+    /// Whether it is the turn of the second picture of the [backdrop](super::Backdrop).
+    pub fn is_other(&self) -> bool {
+        self.is_other
     }
 
     /// Goes on for a step.
@@ -284,6 +292,7 @@ impl Map {
             }
             Step::Over => {}
         }
+        self.is_other = !self.is_other;
         let origin = [FIRST_LAYER[0], self.height()];
         for thing in self.things.iter_mut().rev() {
             if matches!(thing.kind, Kind::Portrait | Kind::Crossing(_)) {

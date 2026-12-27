@@ -4,8 +4,9 @@ use super::piece::Piece;
 use crate::{
     DataError,
     alpha::{
-        character::{Character, Frame, List},
+        character::{Character, Frame, List, word},
         sprite::Sprite,
+        stage::Animation,
     },
     rom::Memory,
     video::Object,
@@ -17,13 +18,17 @@ pub(super) struct Body {
     frame: Frame,
     left: u8,
     part: u16,
+    /// It is *Vega*, who has a mask and a claw.
+    is_masked: bool,
 }
 
 impl Body {
     /// The start of one of the animations that all of them have.
     pub fn new(program: &Memory, character: Character, animation: u8) -> Result<Self, DataError> {
         let frame = character.first_frame(program, List::Common, animation)?;
-        Ok(Self { frame, left: frame.steps, part: character.part(program)? })
+        const VEGA: u8 = 28;
+        let is_masked = character.index == VEGA;
+        Ok(Self { frame, left: frame.steps, part: character.part(program)?, is_masked })
     }
 
     pub fn step(&mut self, program: &Memory) -> Result<(), DataError> {
@@ -37,9 +42,33 @@ impl Body {
         Ok(())
     }
 
-    /// It goes where a piece is, and like it.
-    pub fn list(&self, program: &Memory, piece: &Piece) -> Result<Vec<Object>, DataError> {
-        let piece = Piece { part: self.part, ..piece.clone() };
-        Ok(piece.draw(&Sprite::read(program, self.frame.sprite)?))
+    /// It goes where a piece is, and like it. The claw of *Vega* is in front of the mask, or behind it.
+    pub fn list(
+        &self,
+        program: &Memory,
+        piece: &Piece,
+        is_claw_ahead: bool,
+    ) -> Result<Vec<Object>, DataError> {
+        let mut piece = Piece { part: self.part, ..piece.clone() };
+        let mut objects = piece.draw(&Sprite::read(program, self.frame.sprite)?);
+        if self.is_masked {
+            // Which ones, for each pair of them (`0xB2786`).
+            const PAIR: u32 = 0x12;
+            const PAIRS: u32 = 0xB_1910;
+            const LISTS: [u32; 2] = [0x2B_55B0, 0x2B_634E];
+            let pair = PAIRS + 4 * u32::from(word(program, self.frame.address + PAIR)?);
+            let mut both = [0, 1].map(|one| (pair + 2 * one, LISTS[one as usize]));
+            if is_claw_ahead {
+                both.reverse();
+            }
+            for (at, list) in both {
+                let number = word(program, at)?;
+                if pair != PAIRS && number != 0 {
+                    piece.animation = Animation::row(program, list, number.into(), 0)?;
+                    objects.extend(piece.list(program)?);
+                }
+            }
+        }
+        Ok(objects)
     }
 }

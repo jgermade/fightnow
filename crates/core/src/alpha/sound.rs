@@ -134,6 +134,13 @@ pub(super) fn collect(
     Ok(())
 }
 
+/// A sound that comes from a column of the picture.
+pub(super) fn at_column(program: &Memory, sound: u16, column: i16) -> Result<Order, DataError> {
+    let column = column.clamp(0, View::WIDTH - 1);
+    let pan = byte(program, Memory::encrypted(PANS + column as u32))?;
+    Ok(Order { sounds: [0, sound], pan, ..Order::default() })
+}
+
 /// Leaves in `orders` some sounds.
 pub(super) fn ask(
     program: &Memory,
@@ -142,10 +149,8 @@ pub(super) fn ask(
     orders: &mut Vec<Order>,
 ) -> Result<(), DataError> {
     for Said { sound, x, side } in said {
-        let column = (x - view.x).clamp(0, View::WIDTH - 1);
-        let pan = byte(program, Memory::encrypted(PANS + column as u32))?;
         let sound = sound + if side == 0 { 0 } else { SECOND };
-        orders.push(Order { sounds: [0, sound], pan, ..Order::default() });
+        orders.push(at_column(program, sound, x - view.x)?);
     }
     Ok(())
 }

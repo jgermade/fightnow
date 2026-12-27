@@ -1,5 +1,6 @@
--- Writes what Street Fighter Alpha 3 has after every step of the screens around the fights: the picture, the memory, the list of objects
--- and the colors. A player starts a game against the computer with somebody (FN_WHO) and a style (FN_STYLE). Unless FN_QUIET is set, they
+-- Writes what Street Fighter Alpha 3 has after every step of the screens around the fights: the picture, the memory, the list of objects,
+-- the colors, the registers of the layers and the tiles of each one that are seen. A player starts a game against the computer, or two of them against each other with FN_TWO, and they choose at random
+-- (FN_SEED). When all have chosen, the first one is changed for somebody (FN_WHO) with a style (FN_STYLE). Unless FN_QUIET is set, they
 -- press a button now and then, which makes the screens go on, and win the fights soon.
 local machine = manager.machine
 local memory = machine.devices[":maincpu"].spaces["program"]
@@ -9,10 +10,12 @@ for _, port in pairs(machine.ioport.ports) do
 end
 local out = assert(io.open(os.getenv("FN_OUT"), "wb"))
 local who, style = tonumber(os.getenv("FN_WHO") or ""), tonumber(os.getenv("FN_STYLE") or "")
+local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_TWO") or "") ~= ""
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
 
--- When the game has already started, in pictures, and while a character is chosen.
-local FROM, CHOSEN = 1440, 1700
+-- When the game has already started, in pictures.
+local FROM = 1440
+local PART, CHOOSING, GAME = 0xFF8004, 2, 4
 local STATE, SUBSTATE = 0xFF8008, 0xFF800C
 local FIGHT = 0x00060000
 local PLAYERS = { 0xFF8400, 0xFF8800 }
@@ -23,16 +26,42 @@ local function tap(name, from)
   if frame == from then press(name, true) elseif frame == from + 6 then press(name, false) end
 end
 
+local function random(below)
+  seed = (seed * 1103515245 + 12345) % 0x80000000
+  return (seed // 0x10000) % below
+end
+
+-- The cursor of a player goes anywhere, and they press a button now and then.
+local WAYS = { "Up", "Down", "Left", "Right" }
+local is_choosing = false
+local function choose(player)
+  for _, way in ipairs(WAYS) do press(player .. " " .. way, false) end
+  for button = 1, 6 do press(player .. " Button " .. button, false) end
+  if not is_choosing then return end
+  local way = WAYS[1 + random(6)]
+  if way then press(player .. " " .. way, true) end
+  if random(9) == 0 then press(player .. " Button " .. 1 + random(6), true) end
+end
+
+chosen = memory:install_write_tap(PART, PART + 1, "chosen", function(_, data)
+  if data ~= GAME or memory:read_u16(PART) ~= CHOOSING then return end
+  if who then memory:write_u8(PLAYERS[1] + 0x102, who) end
+  if style then memory:write_u8(PLAYERS[1] + 0x132, style) end
+end)
+
 controls = emu.add_machine_frame_notifier(function()
   frame = frame + 1
   for i = 0, 3 do tap("Coin 1", 1100 + 60 * i) end
   tap("1 Player Start", 1400)
   local state = memory:read_u32(STATE)
-  if frame > FROM and frame < CHOSEN then
-    if who then memory:write_u8(PLAYERS[1] + 0x102, who) end
-    if style then memory:write_u8(PLAYERS[1] + 0x132, style) end
+  if has_two then tap("2 Players Start", 1400) end
+  local was_choosing = is_choosing
+  is_choosing = frame > FROM and memory:read_u16(PART) == CHOOSING
+  if (is_choosing or was_choosing) and (frame % 7 == 0 or not is_choosing) then
+    choose("P1")
+    if has_two then choose("P2") end
   end
-  if not is_quiet and frame > FROM + 10 then
+  if not is_quiet and frame > FROM + 10 and not is_choosing then
     if frame % 40 == 0 and state ~= FIGHT then press("P1 Button 1", true)
     elseif frame % 40 == 4 then press("P1 Button 1", false) end
   end
@@ -57,10 +86,41 @@ local function read(from, size)
   return table.concat(parts)
 end
 
+-- They can only be written.
+local REGISTERS, COUNT = 0x804100, 0x40
+local written = {}
+for address = REGISTERS, REGISTERS + 2 * COUNT - 2, 2 do written[address] = 0 end
+registers = memory:install_write_tap(REGISTERS, REGISTERS + 2 * COUNT - 1, "registers", function(address, data, mask)
+  written[address] = written[address] & ~mask | data & mask
+end)
+
+-- The tiles of a layer, column by column, from the one that is at the corner of the picture.
+local function tiles(layer, side)
+  local start = written[REGISTERS + 2 * layer] << 8
+  local left = (written[REGISTERS + 8 + 4 * layer] + 64) // side
+  local top = (written[REGISTERS + 10 + 4 * layer] + 16) // side
+  local rows = 256 // side
+  local words = {}
+  for column = left, left + 384 // side do
+    for row = top, top + 224 // side do
+      local x, y = column % 64, row % 64
+      local at = start + 4 * (y % rows + x * rows + y // rows * rows * 64)
+      words[#words + 1] = memory:read_u32(at)
+    end
+  end
+  return string.pack(">" .. string.rep("I4", #words), table.unpack(words))
+end
+
+local function layers()
+  local words = {}
+  for address = REGISTERS, REGISTERS + 2 * COUNT - 2, 2 do words[#words + 1] = written[address] end
+  return string.pack(">" .. string.rep("I2", COUNT), table.unpack(words)) .. tiles(1, 8) .. tiles(2, 16) .. tiles(3, 32)
+end
+
 -- The game says there that the list of objects is ready, at the end of each step.
 steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, mask)
   if frame < FROM or data & mask & 0xFF == 0 then return end
   local substate = memory:read_u16(SUBSTATE)
   if memory:read_u32(STATE) == FIGHT and substate >= 6 and substate ~= 0xE then return end
-  out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000))
+  out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
 end)

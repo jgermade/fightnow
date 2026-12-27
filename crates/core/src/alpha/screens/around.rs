@@ -1,7 +1,11 @@
 //! What goes around a portrait: a line that comes down, what there is above and below, and bands that never stop.
 
 use super::piece::{COMMON, ONE, PORTRAITS, Piece};
-use crate::{DataError, alpha::stage::Animation, rom::Memory};
+use crate::{
+    DataError,
+    alpha::{sprite::Sprite, stage::Animation},
+    rom::Memory,
+};
 
 /// The list with what goes around.
 const FRAMES: u32 = 0x2F_407C;
@@ -16,6 +20,8 @@ pub(super) struct Thing {
     pub speed: i32,
     /// It also goes to a side: how far in each step, and for how many.
     pub across: Option<(i32, u8)>,
+    /// What is drawn, if it is made here.
+    pub picture: Option<Sprite>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +43,7 @@ pub(super) enum Kind {
 
 impl Thing {
     pub fn new(kind: Kind, animation: Animation, place: [i16; 2], part: u16, speed: i32) -> Self {
-        Self { kind, piece: Piece::new(animation, place, part), speed, across: None }
+        Self { kind, piece: Piece::new(animation, place, part), speed, across: None, picture: None }
     }
 
     /// One of the bands. They go up or down.
@@ -122,7 +128,7 @@ impl Thing {
             }
             Kind::Falling { floor, has_others } => {
                 piece.y += self.speed;
-                if piece.y >> 16 <= floor.into() {
+                if piece.y <= i32::from(floor) * ONE {
                     piece.y += height;
                     if has_others {
                         piece.animation.left = 1;

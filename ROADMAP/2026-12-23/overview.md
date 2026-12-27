@@ -214,7 +214,9 @@ although the file is called `ssf2.zip`.
   [record](../../RECORD/2026-12-26.alpha-3-screens.WIP.md).)
   - [x] What the winner says, the versus, and what covers a screen before the next one, still out of the game.
   - [x] The prologue, the map, going on, and the end when nobody does, still out of the game too.
-  - [ ] The map, the prologue, going on, choosing, the title and the endings, and all of them in the game.
+  - [x] Choosing the character, the style and the speed, still out of the game too.
+  - [x] The backdrop of those that are not over a stage.
+  - [ ] The title and the endings, and all of them in the game.
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [ ] The effects and voices that are still missing in the intros and in the fights.
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
