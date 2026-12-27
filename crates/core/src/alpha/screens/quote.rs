@@ -239,6 +239,17 @@ impl Quote {
 
     /// The objects that go before what is in front in the stage, and those that go after it. Those of the stage have so many tiles.
     pub fn lists(&self, program: &Memory, others: usize) -> Result<[Vec<Object>; 2], DataError> {
+        let [behind, mut front] = self.words(program)?;
+        if let Some(wipe) = &self.wipe
+            && !matches!(self.state, State::Comes | State::Starts)
+        {
+            front.extend(wipe.list(program, others + tiles(&behind) + tiles(&front))?);
+        }
+        Ok([behind, front])
+    }
+
+    /// The same before something covers it.
+    pub fn words(&self, program: &Memory) -> Result<[Vec<Object>; 2], DataError> {
         if matches!(self.state, State::Comes | State::Starts) {
             return Ok([Vec::new(), Vec::new()]);
         }
@@ -256,9 +267,6 @@ impl Quote {
         let behind = list(true)?;
         let mut front = list(false)?;
         front.extend(self.text.iter().flat_map(Text::list));
-        if let Some(wipe) = &self.wipe {
-            front.extend(wipe.list(program, others + tiles(&behind) + tiles(&front))?);
-        }
         Ok([behind, front])
     }
 

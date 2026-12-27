@@ -1,17 +1,18 @@
 //! What is seen of a fight: the list of objects, from back to front, as the game leaves it for the hardware (`0x20C4A`).
 
 use super::{
+    AlphaSet,
     character::{byte, long, word},
-    fight::{Accessory, Effect, FLOOR, Fight, Player, Shot},
-    picture::{Picture, Seen},
+    fight::{Accessory, Effect, FLOOR, Fight, Player, Shot, View},
+    picture::{Frame, Picture, Seen},
     sprite::Sprite,
     stage::{Stage, Thing},
 };
 use crate::{
     DataError,
-    palette::Rgb,
     rom::Memory,
-    video::{FLIP_X, FLIP_Y, Object},
+    smooth::Canvas,
+    video::{FLIP_X, FLIP_Y, Object, SCREEN, SCREEN_ORIGIN, WIDE_SCREEN},
 };
 use alloc::vec::Vec;
 
@@ -314,23 +315,70 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, 
     Ok(pieces)
 }
 
-/// The objects that draw it.
-pub fn list(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Object>, DataError> {
+/// The bits of the column of an object that say where it is.
+const POSITION: u16 = 0x3FF;
+
+/// Moves to the side what always is in the same place of the picture.
+pub(super) fn moved(mut objects: Vec<Object>, columns: i16) -> Vec<Object> {
+    for object in &mut objects {
+        object.x = object.x & !POSITION | object.x.wrapping_add_signed(columns) & POSITION;
+    }
+    objects
+}
+
+/// Goes on to both sides with the bands that a sign has from one side of the picture to the other one.
+pub(super) fn widened(mut objects: Vec<Object>) -> Vec<Object> {
+    const TILE: u16 = 16;
+    let extra = (WIDE_SCREEN.0 - SCREEN.0) as u16 / 2;
+    let first = SCREEN_ORIGIN.0 as u16;
+    let last = first + SCREEN.0 as u16 - TILE;
+    // The tiles that end exactly at the edges are those of the bands.
+    for place in 0..objects.len() {
+        let object = objects[place];
+        let is_one = object.columns() == 1;
+        let column = object.x & POSITION;
+        for away in (TILE..=extra).step_by(TILE.into()) {
+            if is_one && column == first {
+                objects.push(Object { x: object.x - away, ..object });
+            } else if is_one && column == last {
+                objects.push(Object { x: object.x + away, ..object });
+            }
+        }
+    }
+    objects
+}
+
+/// The objects that draw it. In a wide view, what does not move with the stage goes so many columns to the right of its
+/// place.
+pub fn list(
+    program: &Memory,
+    fight: &Fight,
+    stage: &Stage,
+    wide: Option<i16>,
+) -> Result<Vec<Object>, DataError> {
+    let columns = wide.unwrap_or(0);
     let compose = |pieces: Vec<Drawn>| {
         let mut objects = Vec::new();
         for piece in pieces {
-            objects.extend(piece.compose(program, stage)?);
+            let own = piece.compose(program, stage)?;
+            objects.extend(if piece.layer.is_none() { moved(own, columns) } else { own });
         }
         Ok(objects)
     };
     let mut objects = compose(backs(program, fight, stage)?)?;
-    let bars = |is_front| if fight.shows_hud() { fight.hud.list(is_front) } else { Vec::new() };
-    objects.extend(fight.signs.list(program, true)?);
+    let signs = |are_behind| {
+        let own = fight.signs.list(program, are_behind)?;
+        Ok(moved(if wide.is_some() { widened(own) } else { own }, columns))
+    };
+    let bars = |is_front| {
+        moved(if fight.shows_hud() { fight.hud.list(is_front) } else { Vec::new() }, columns)
+    };
+    objects.extend(signs(true)?);
     objects.extend(compose(floor(program, fight)?)?);
     objects.extend(bars(false));
     objects.extend(compose(fronts(program, fight, stage)?)?);
     objects.extend(bars(true));
-    objects.extend(fight.signs.list(program, false)?);
+    objects.extend(signs(false)?);
     Ok(objects)
 }
 
@@ -389,33 +437,29 @@ pub fn stage_list(
     Ok(objects)
 }
 
-/// The picture of a fight.
-pub fn draw(
-    program: &Memory,
-    graphics: &[u8],
-    fight: &Fight,
-    stage: &Stage,
-) -> Result<Vec<Rgb>, DataError> {
-    let objects = list(program, fight, stage)?;
-    let colors = colors(program, fight, stage)?;
-    draw_objects(program, graphics, stage, fight.cover(), &objects, colors)
+/// The first column of a wide view, from the one that the original shows. It stops at the ends of the stage, because there is
+/// nothing more there.
+pub(super) fn wide_left(fight: &Fight) -> i32 {
+    let extra = (WIDE_SCREEN.0 - SCREEN.0) as i16;
+    let first = fight.view.x - extra / 2;
+    i32::from(first.min(View::RIGHT - extra).max(View::LEFT) - fight.view.x)
 }
 
-/// The picture of some objects over a stage, or over the color that hides it.
-pub fn draw_objects(
-    program: &Memory,
-    graphics: &[u8],
-    stage: &Stage,
-    cover: Option<u16>,
-    objects: &[Object],
+/// Paints some objects over a stage, or over the color that hides it. `over` are those that hide it while the screen changes.
+pub(super) fn paint(
+    set: &AlphaSet,
+    (stage, cover): (&Stage, Option<u16>),
+    [objects, over]: [&[Object]; 2],
     mut colors: Vec<u16>,
-) -> Result<Vec<Rgb>, DataError> {
+    frame: Frame,
+    canvas: &mut impl Canvas,
+) -> Result<(), DataError> {
     /// The part of the third layer that hides the rest (`0x17FFC`), and the order of all of them then.
     const COVER: [i32; 2] = [0x640, 0x710];
     const COVERED: [u16; 2] = [0x3900, 0x1111];
     /// The color that is behind everything.
     const BACKGROUND: usize = 0x7F0;
-    let lines = crate::video::SCREEN.1 as i32;
+    let lines = SCREEN.1 as i32;
     /// How far down the hardware has each layer when it is at the start.
     const HEIGHTS: [i32; 3] = [0x100, 0x300, 0x700];
     /// The line of the floor that is at the top, when the layer is at the start.
@@ -423,19 +467,41 @@ pub fn draw_objects(
     let mut shifts = Vec::with_capacity(lines as usize);
     for line in 0..lines {
         let row = HEIGHTS[1] - i32::from(stage.layers[1].place(stage.shaken).1) + 16 + line;
-        shifts.push(stage.floor.shift(program, HIGHEST - (row & 0x3FF))?);
+        shifts.push(stage.floor.shift(&set.program, HIGHEST - (row & 0x3FF))?);
     }
     let layer = |index: usize, shifts| {
         let (x, y) = stage.layers[index].place(stage.shaken);
         Seen { map: stage.map(index), x: x.into(), y: HEIGHTS[index] - i32::from(y) + 16, shifts }
     };
     let mut layers = [layer(0, Vec::new()), layer(1, shifts), layer(2, Vec::new())];
-    let mut order = stage.order(program)?;
+    let mut order = stage.order(&set.program)?;
     if let Some(color) = cover {
         [layers[2].x, layers[2].y] = COVER;
         order = COVERED;
         colors[BACKGROUND] = color;
     }
     let picture = Picture { layers, order, objects, colors: &colors };
-    Ok(picture.draw(graphics))
+    picture.paint(&set.graphics, frame, over, canvas);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_reaches_the_edges_goes_on() {
+        const LEFT: u16 = 64;
+        const RIGHT: u16 = LEFT + 384 - 16;
+        let columns = |x| -> Vec<u16> {
+            let object = Object { x, y: 0, code: 1, attributes: 0 };
+            widened(alloc::vec![object]).iter().map(|one| one.x).collect()
+        };
+        assert_eq!(columns(LEFT), [64, 48, 32, 16, 0]);
+        assert_eq!(columns(RIGHT), [432, 448, 464, 480, 496]);
+        assert_eq!(columns(200), [200]);
+        // The other bits are the same.
+        let object = Object { x: 0x6000 | 100, y: 0, code: 1, attributes: 0 };
+        assert_eq!(moved(alloc::vec![object], -20)[0].x, 0x6000 | 80);
+    }
 }

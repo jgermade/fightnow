@@ -13,6 +13,7 @@ use fightnow_core::{
     game::View,
     smooth::{Smoother, Smoothing},
 };
+use std::ops::Range;
 
 /// Pictures for which the same inputs are held.
 const HELD: u32 = 6;
@@ -49,7 +50,10 @@ pub fn play(
         game.step(inputs).map_err(|e| format!("picture {picture}: {e}"))?;
         samples.extend(game.take_samples());
     }
-    Ok([small(&game, 1)?.file(), wav(&samples, game.sound_format())])
+    Ok([
+        small(&game, (View::Original, Smoothing::Off), 1)?.file(),
+        wav(&samples, game.sound_format()),
+    ])
 }
 
 /// Plays the game of the arcade with inputs at random, for so many players, or for one who does not go on after losing if
@@ -84,21 +88,45 @@ pub fn arcade(
         game.step(now).map_err(|e| format!("picture {picture}: {e}"))?;
         game.take_samples();
         if picture % every == 0 {
-            pictures.push(small(&game, SMALLER)?);
+            pictures.push(small(&game, (View::Wide, Smoothing::Off), SMALLER)?);
         }
     }
+    Ok(sheet(&pictures, COLUMNS).file())
+}
+
+/// The wide view of some stages, one in each row: at its left end, in the middle, and at its right end.
+pub fn stages(set: &AlphaSet, stages: Range<u8>, smoothing: Smoothing) -> Result<Vec<u8>, String> {
+    const PICTURES: u32 = 660;
+    let mut pictures = Vec::new();
+    for stage in stages {
+        for held in [input::LEFT, 0, input::RIGHT] {
+            let error = |e: fightnow_core::DataError| format!("stage {stage}: {e}");
+            let playing = Match { stage, ..Match::default() };
+            let mut game = Game::new(set.clone(), playing, stage.into()).map_err(error)?;
+            for _ in 0..PICTURES {
+                game.step(u32::from(held) | (u32::from(held) << 16)).map_err(error)?;
+                game.take_samples();
+            }
+            pictures.push(small(&game, (View::Wide, smoothing), 1)?);
+        }
+    }
+    Ok(sheet(&pictures, 3).file())
+}
+
+/// All of them in only one picture, from left to right and from top to bottom.
+fn sheet(pictures: &[Picture], columns: usize) -> Picture {
     let (width, height) = (pictures[0].width, pictures[0].dots.len() / pictures[0].width);
-    let rows = pictures.len().div_ceil(COLUMNS);
-    let mut sheet = Picture { width: width * COLUMNS, dots: Vec::new() };
+    let rows = pictures.len().div_ceil(columns);
+    let mut sheet = Picture { width: width * columns, dots: Vec::new() };
     for y in 0..rows * height {
-        for column in 0..COLUMNS {
-            match pictures.get(y / height * COLUMNS + column) {
+        for column in 0..columns {
+            match pictures.get(y / height * columns + column) {
                 Some(one) => sheet.dots.extend(&one.dots[y % height * width..][..width]),
                 None => sheet.dots.extend(vec![[0; 3]; width]),
             }
         }
     }
-    Ok(sheet.file())
+    sheet
 }
 
 /// What a player holds.
@@ -125,10 +153,15 @@ impl Picture {
 }
 
 /// What is seen now, with one dot of each so many.
-fn small(game: &Game, smaller: usize) -> Result<Picture, String> {
-    let (width, height) = View::Original.size();
+fn small(
+    game: &Game,
+    (view, smoothing): (View, Smoothing),
+    smaller: usize,
+) -> Result<Picture, String> {
+    let (width, height) = view.size();
+    let [width, height] = [width, height].map(|size| size * smoothing.scale());
     let mut picture = vec![0; width * height * 4];
-    game.draw_smooth(View::Original, Smoothing::Off, &mut Smoother::default(), &mut picture)
+    game.draw_smooth(view, smoothing, &mut Smoother::default(), &mut picture)
         .map_err(|e| e.to_string())?;
     let lines = picture.chunks_exact(4 * width).step_by(smaller);
     let dots = lines.flat_map(|line| line.chunks_exact(4).step_by(smaller));

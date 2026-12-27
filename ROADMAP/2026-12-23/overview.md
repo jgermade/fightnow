@@ -223,7 +223,7 @@ although the file is called `ssf2.zip`.
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
 - [x] Play it in the desktop and the web, also with mods.
 - [x] The list of moves in the web page, with what each style has.
-- [ ] The wide view.
+- [x] The wide view, and smooth edges by elements. (See the [record](../../RECORD/2026-12-27.wide-and-soft-alpha-3.completed.md).)
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the
 two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.

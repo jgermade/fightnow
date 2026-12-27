@@ -772,11 +772,16 @@ impl Choose {
 
     /// The objects that draw it.
     pub fn list(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
+        self.sides(program, 0)
+    }
+
+    /// The same with what each side has so many columns farther from the middle, and with the bands going on until there.
+    pub fn sides(&self, program: &Memory, columns: i16) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
         for row in [BEHIND, FRONT] {
             for thing in self.things.iter().rev() {
                 if thing.is_seen && thing.piece.row == row {
-                    objects.extend(thing.list(program, &self.choosers)?);
+                    objects.extend(thing.list(program, &self.choosers, columns)?);
                 }
             }
         }
@@ -1103,9 +1108,7 @@ impl Thing {
     }
 
     fn show_band(&mut self, back: Option<Closes>, program: &Memory) -> Result<(), DataError> {
-        const BANDS: [u32; 2] = [4, 6];
         const MIDDLE: u32 = 8;
-        const OPEN: u32 = 7;
         self.kind = Kind::Band { back };
         let index = match back {
             // It is as it came again when it has gone, for a step.
@@ -1113,8 +1116,7 @@ impl Thing {
                 self.piece.animation = Animation::of(program, NAMES, MIDDLE as u8)?;
                 return Ok(());
             }
-            Some(_) => OPEN,
-            None => BANDS[self.side],
+            _ => band_index(back, self.side),
         };
         self.piece.x = i32::from((self.round >> 16) as i16 % ROW) * ONE;
         let row = (self.round >> 16) as u32 / ROW as u32;
@@ -1420,10 +1422,13 @@ impl Thing {
         &self,
         program: &Memory,
         choosers: &[Option<Chooser>; 2],
+        columns: i16,
     ) -> Result<Vec<Object>, DataError> {
         const NUDGE: i32 = 4 * ONE;
         let ahead = if self.side == 0 { 1 } else { -1 };
-        let mut piece = self.piece.clone();
+        let is_apart =
+            matches!(self.kind, Kind::Label | Kind::Name { .. } | Kind::Body | Kind::Portrait);
+        let mut piece = self.piece.away(if is_apart { columns } else { 0 }, self.side == 1);
         if self.is_nudged {
             piece.x += ahead * NUDGE;
         }
@@ -1441,6 +1446,21 @@ impl Thing {
             {
                 let blocks = Sprite::read(program, piece.animation.content(program)?)?.blocks;
                 turned(program, &piece, blocks, [0, back.size], 0)
+            }
+            (Kind::Band { back }, _) if columns != 0 => {
+                // Each of its pictures is the same text some tiles farther on.
+                let count = (self.mark() as i16 / ROW).max(1);
+                let row = (self.round >> 16) as i16 / ROW;
+                let index = band_index(back, self.side);
+                let mut objects = piece.list(program)?;
+                for is_right in [false, true] {
+                    let away = if is_right { -columns } else { columns } / ROW;
+                    let row = (row + away).rem_euclid(count);
+                    let animation = Animation::row(program, NAMES, index, row as u32)?;
+                    let more = Piece { animation, ..piece.away(columns, is_right) };
+                    objects.extend(more.list(program)?);
+                }
+                Ok(objects)
             }
             (Kind::Body, CHARACTER) => match &self.body {
                 Some(body) => body.list(program, &piece, false),
@@ -1480,6 +1500,13 @@ impl Thing {
             _ => piece.list(program),
         }
     }
+}
+
+/// Which one of the lists has the pictures of a band that goes on and on.
+fn band_index(back: Option<Closes>, side: usize) -> u32 {
+    const BANDS: [u32; 2] = [4, 6];
+    const OPEN: u32 = 7;
+    if back.is_some() { OPEN } else { BANDS[side] }
 }
 
 /// What is behind each face (`0x85CE0`).

@@ -71,6 +71,12 @@ impl Piece {
         Ok(self.draw(&Sprite::read(program, self.animation.content(program)?)?))
     }
 
+    /// The same so many columns away from the middle, at the left side or at the right one.
+    pub fn away(&self, columns: i16, is_right: bool) -> Self {
+        let columns = if is_right { columns } else { -columns };
+        Self { x: self.x + i32::from(columns) * ONE, ..self.clone() }
+    }
+
     /// The same with another picture.
     pub fn draw(&self, picture: &Sprite) -> Vec<Object> {
         let flip = if self.looks_right { FLIP_X } else { 0 };

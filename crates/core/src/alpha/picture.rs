@@ -2,9 +2,10 @@
 
 use crate::{
     palette::{Rgb, decode_color},
+    smooth::{Canvas, Plain},
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, TileLayer},
 };
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 /// A layer as it is seen.
 pub struct Seen<'a> {
@@ -75,39 +76,143 @@ fn masks([order, priorities]: [u16; 2]) -> ([Option<usize>; 3], [u8; 8]) {
     (layers, core::array::from_fn(|priority| mask(priority as u16)))
 }
 
+/// What part of a picture is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Frame {
+    /// How many columns it has.
+    pub width: usize,
+    /// The first one, from the left of what the original shows, so it is negative when there is something more there.
+    pub left: i32,
+    /// There is nothing more at the sides, so they are as the last column that there is.
+    pub is_only: bool,
+    /// How much light there is, and how much there can be.
+    pub light: [u16; 2],
+}
+
+impl Frame {
+    /// What the original shows.
+    pub(crate) const ORIGINAL: Self =
+        Self { width: SCREEN.0, left: 0, is_only: false, light: [1; 2] };
+
+    /// In a wide one, how far to the right what is always in the same place goes to stay in the middle.
+    pub(crate) fn columns(&self) -> Option<i16> {
+        (self.width > SCREEN.0).then(|| (self.left + (self.width - SCREEN.0) as i32 / 2) as i16)
+    }
+
+    fn lit(&self, color: Rgb) -> Rgb {
+        let [light, full] = self.light;
+        color.map(|channel| (u16::from(channel) * light / full) as u8)
+    }
+}
+
+/// Which palettes are drawn as only one thing when the edges are smooth: the five of each player.
+fn element(palette: u8) -> u8 {
+    use super::scene::PALETTES;
+    if palette < 2 * PALETTES { palette / PALETTES * PALETTES } else { palette }
+}
+
+/// Some stages have nothing where the original never gets, which are the first columns of this line: there, what is beside
+/// is seen as in a mirror. Each one has what is seen, and in which layers there is something.
+fn fill_holes(line: &mut [(usize, usize)], columns: usize) {
+    const FARTHEST: usize = 0x80;
+    let has_something = |one: &(usize, usize)| one.1 != 0;
+    let mut place = 0;
+    while place < columns {
+        let farthest = (place + FARTHEST).min(line.len());
+        let Some(hole) = line[place..farthest].iter().position(has_something) else {
+            // Only what is farther could have something for the next ones.
+            place += 1;
+            continue;
+        };
+        let end = place + hole;
+        for at in place..end.min(columns) {
+            let there = line.get(2 * end - at).filter(|one| has_something(one));
+            line[at] = *there.unwrap_or(&line[end]);
+        }
+        place = end + 1;
+    }
+}
+
 impl Picture<'_> {
-    /// Its pixels, row by row.
-    pub fn draw(&self, graphics: &[u8]) -> Vec<Rgb> {
-        let (width, height) = SCREEN;
-        let objects = ObjectLayer::with_priorities(graphics, self.objects);
+    /// Paints a part of it. `over` are the objects that cover the picture while the screen changes, as wide as it is.
+    pub(crate) fn paint(
+        &self,
+        graphics: &[u8],
+        frame: Frame,
+        over: &[Object],
+        canvas: &mut impl Canvas,
+    ) {
+        /// The priority of the players and almost everything else.
+        const USUAL: usize = 7;
+        let left = frame.left as i16 + SCREEN_ORIGIN.0 as i16;
+        let objects = ObjectLayer::with_priorities(graphics, self.objects, left);
+        let over = (!over.is_empty()).then(|| ObjectLayer::with_priorities(graphics, over, 0));
         let (order, masks) = masks(self.order);
-        let mut pixels = Vec::with_capacity(width * height);
-        for line in 0..height {
-            for column in 0..width {
-                let mut color = BACKGROUND;
-                let mut has = 0;
-                for (place, layer) in order.into_iter().enumerate() {
-                    let Some(index) = layer else { continue };
-                    let layer = &self.layers[index];
-                    let shift = layer.shifts.get(line).copied().unwrap_or(0);
-                    let x = layer.x + i32::from(shift) + column as i32;
-                    let y = (layer.y + line as i32).rem_euclid(layer.map.height() as i32);
-                    if let Some((palette, pen)) = layer.map.get(graphics, x, y) {
-                        color =
-                            16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
-                        has |= 1 << place;
-                    }
-                }
-                let at = (column + SCREEN_ORIGIN.0, line + SCREEN_ORIGIN.1);
-                if let Some((palette, pen, priority)) = objects.get_with_priority(at.0, at.1)
-                    && masks[usize::from(priority)] >> has & 1 == 0
+        let mut lit: Vec<_> = self.colors.iter().map(|one| frame.lit(decode_color(*one))).collect();
+        lit.resize(lit.len().max(BACKGROUND + 1), frame.lit(decode_color(0)));
+        let color = |index: usize| lit[index];
+        let of_object = |palette: u8, pen: u8| color(16 * usize::from(palette) + usize::from(pen));
+        // What there is of the layers, and in which of them.
+        let read = |line: usize, stage: &mut [(usize, usize)]| {
+            stage.fill((BACKGROUND, 0));
+            for (place, layer) in order.into_iter().enumerate() {
+                let Some(index) = layer else { continue };
+                let layer = &self.layers[index];
+                let shift = layer.shifts.get(line).copied().unwrap_or(0);
+                let x = layer.x + i32::from(shift) + frame.left;
+                let y = (layer.y + line as i32).rem_euclid(layer.map.height() as i32);
+                layer.map.read_line(graphics, (x, y), stage.len(), |x, palette, pen| {
+                    let (top, has) = &mut stage[x];
+                    *top = 16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
+                    *has |= 1 << place;
+                });
+            }
+        };
+        let mut stage = vec![(BACKGROUND, 0); frame.width];
+        for line in 0..SCREEN.1 {
+            read(line, &mut stage);
+            if !frame.is_only {
+                let start = (-frame.left).clamp(0, frame.width as i32) as usize;
+                let end = (SCREEN.0 as i32 - frame.left).clamp(0, frame.width as i32) as usize;
+                fill_holes(&mut stage, start);
+                stage.reverse();
+                fill_holes(&mut stage, frame.width - end);
+                stage.reverse();
+            }
+            for x in 0..frame.width {
+                let place = line * frame.width + x;
+                let column = frame.left + x as i32;
+                let y = line + SCREEN_ORIGIN.1;
+                let covered = x * SCREEN.0 / frame.width + SCREEN_ORIGIN.0;
+                if let Some(over) = &over
+                    && let Some((palette, pen)) = over.get(covered, y)
                 {
-                    color = 16 * usize::from(palette) + usize::from(pen);
+                    canvas.put(place, of_object(palette, pen));
+                    continue;
                 }
-                pixels.push(decode_color(self.colors.get(color).copied().unwrap_or(0)));
+                let column =
+                    if frame.is_only { column.clamp(0, SCREEN.0 as i32 - 1) } else { column };
+                let x = (column - frame.left) as usize;
+                let (top, has) = stage[x];
+                let object = objects
+                    .get_with_priority(x, y)
+                    .filter(|(_, _, priority)| masks[usize::from(*priority)] >> has & 1 == 0);
+                let hides = object.is_none() && masks[USUAL] >> has & 1 != 0;
+                canvas.put_layers(
+                    place,
+                    || hides.then(|| color(top)),
+                    || object.map(|(palette, pen, _)| (of_object(palette, pen), element(palette))),
+                    || color(top),
+                );
             }
         }
-        pixels
+    }
+
+    /// Its pixels, row by row.
+    pub fn draw(&self, graphics: &[u8]) -> Vec<Rgb> {
+        let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+        self.paint(graphics, Frame::ORIGINAL, &[], &mut Plain(&mut picture));
+        picture.chunks_exact(4).map(|dot| [dot[0], dot[1], dot[2]]).collect()
     }
 }
 

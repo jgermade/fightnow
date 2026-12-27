@@ -596,7 +596,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         }
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
-        Item::Wide => ("Wide view", is(settings.wide).into()),
+        Item::Wide => ("Widescreen", is(settings.wide).into()),
         Item::Smooth => {
             let value = match settings.smoothing {
                 Smoothing::Off => "off",
@@ -605,7 +605,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
                 Smoothing::Triple => "3x",
                 Smoothing::Quadruple => "4x",
             };
-            ("Smooth edges", value.into())
+            ("Soft edges", value.into())
         }
         Item::AddMod => ("Add a mod", String::new()),
         _ => ("", String::new()),
@@ -643,7 +643,6 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
         Item::AddMod => "A zip file with changes to the game",
-        Item::Wide if settings.is_alpha => "This game does not have it yet",
         Item::Wide => "16:9, with more of the stage at the sides",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
@@ -738,12 +737,12 @@ mod tests {
         times(&mut menu, &mut settings, 1, Press::Picture);
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(menu.bar && settings.wide);
-        assert_eq!(chosen(&menu, &settings), "Wide view on < >");
+        assert_eq!(chosen(&menu, &settings), "Widescreen on < >");
         times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 2, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Smooth edges 2x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 2x < >");
         times(&mut menu, &mut settings, 3, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Smooth edges 4x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 4x < >");
         times(&mut menu, &mut settings, 2, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Volume 70 < >");

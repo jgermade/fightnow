@@ -220,9 +220,20 @@ impl Prologue {
 
     /// The objects that draw it.
     pub fn list(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
-        let mut objects = self.body.list(program, &self.stands, true)?;
-        let around = self.around.iter().map(|one| &one.piece);
-        objects.extend(piece::list(program, around.chain([&self.portrait]))?);
+        self.sides(program, 0)
+    }
+
+    /// The same with what each side has so many columns farther from the middle.
+    pub fn sides(&self, program: &Memory, columns: i16) -> Result<Vec<Object>, DataError> {
+        let is_right = self.side == 1;
+        let mut objects = self.body.list(program, &self.stands.away(columns, !is_right), true)?;
+        let around = self.around.iter().map(|one| match one.kind {
+            Kind::Falling { .. } => one.piece.away(columns, false),
+            Kind::Rising => one.piece.away(columns, true),
+            _ => one.piece.clone(),
+        });
+        let all: Vec<_> = around.chain([self.portrait.away(columns, is_right)]).collect();
+        objects.extend(piece::list(program, all.iter())?);
         objects.extend(self.text.iter().flat_map(Text::list));
         Ok(objects)
     }

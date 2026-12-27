@@ -7,7 +7,7 @@ use crate::{
         AlphaSet,
         character::{Character, Style},
         ladder::Ladder,
-        picture::{Picture, Seen},
+        picture::{Frame, Picture, Seen},
         scene,
         screens::{
             Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route, Tint,
@@ -17,8 +17,8 @@ use crate::{
         stage::Mode,
     },
     fight::input,
-    palette::Rgb,
     rom::Memory,
+    smooth::Canvas,
     sound::second,
     video::{Object, SCREEN},
 };
@@ -577,9 +577,13 @@ impl Game {
     }
 
     /// The picture of a screen, or of what covers a fight. Nothing if there is only the fight.
-    pub(super) fn draw_screen(&self) -> Result<Option<Vec<Rgb>>, DataError> {
-        let AlphaSet { program, graphics, .. } = &self.set;
-        let Some(arcade) = &self.arcade else { return Ok(None) };
+    pub(super) fn paint_screen(
+        &self,
+        mut frame: Frame,
+        canvas: &mut impl Canvas,
+    ) -> Result<bool, DataError> {
+        let program = &self.set.program;
+        let Some(arcade) = &self.arcade else { return Ok(false) };
         let (fight, stage) = (&self.fight, &self.stage);
         let is_white = match &arcade.screen {
             Some(Screen::Versus(screen)) => screen.is_white(),
@@ -589,26 +593,50 @@ impl Game {
         };
         let is_covered_white = arcade.wipe.as_ref().is_some_and(|one| one.tint() == Tint::White);
         if is_white || is_covered_white {
-            return Ok(Some(vec![[0xFF; 3]; SCREEN.0 * SCREEN.1]));
+            for place in 0..frame.width * SCREEN.1 {
+                canvas.put(place, [0xFF; 3]);
+            }
+            return Ok(true);
         }
+        // Only a stage has ends that the view does not go beyond.
+        let is_stage = matches!(
+            &arcade.screen,
+            None | Some(Screen::Quote(_) | Screen::GoingOn(_) | Screen::Over(_))
+        );
+        if !is_stage {
+            frame.left = -((frame.width - SCREEN.0) as i32 / 2);
+        }
+        frame.is_only = matches!(&arcade.screen, Some(Screen::Title(_)));
+        let columns = frame.columns().unwrap_or(0);
+        let is_wide = frame.columns().is_some();
+        // How much farther from the middle what each side has goes then.
+        let apart = if is_wide { (frame.width - SCREEN.0) as i16 / 2 } else { 0 };
+        let fixed = |list: Vec<Object>| {
+            if is_wide { scene::moved(scene::widened(list), columns) } else { list }
+        };
         let mut colors = arcade.colors.clone();
-        let over_stage = |[behind, front]: [Vec<Object>; 2]| {
+        let over_stage = |lists: [Vec<Object>; 2]| {
+            let [behind, front] = lists.map(fixed);
             let mut objects = scene::stage_list(program, stage, true)?;
             objects.extend(behind);
             objects.extend(scene::stage_list(program, stage, false)?);
             objects.extend(front);
             Ok::<_, DataError>(objects)
         };
+        let mut own_wipe = None;
         let (mut objects, behind) = match &arcade.screen {
             None => {
                 colors = scene::colors(program, fight, stage)?;
-                (scene::list(program, fight, stage)?, None)
+                (scene::list(program, fight, stage, frame.columns())?, None)
             }
             Some(Screen::Quote(screen)) => {
                 colors = scene::colors(program, fight, stage)?;
                 screen.paint(program, &mut colors)?;
+                own_wipe = screen.wipe().filter(|_| is_wide);
                 let others = tiles(&over_stage([Vec::new(), Vec::new()])?);
-                (over_stage(screen.lists(program, others)?)?, None)
+                let lists =
+                    if is_wide { screen.words(program) } else { screen.lists(program, others) };
+                (over_stage(lists?)?, None)
             }
             Some(Screen::GoingOn(screen)) => {
                 screen.paint(program, &mut colors)?;
@@ -624,38 +652,55 @@ impl Game {
             }
             Some(Screen::Choose(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.list(program)?, Some((&arcade.backdrop, (0x100, false))))
+                (screen.sides(program, apart)?, Some((&arcade.backdrop, (0x100, false))))
             }
             Some(Screen::Prologue(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.list(program)?, Some((&arcade.backdrop, (0x100, false))))
+                (fixed(screen.sides(program, apart)?), Some((&arcade.backdrop, (0x100, false))))
             }
             Some(Screen::Map(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.list(program)?, Some((&arcade.map_backdrop, arcade.map_before[0])))
+                (fixed(screen.list(program)?), Some((&arcade.map_backdrop, arcade.map_before[0])))
             }
             Some(Screen::Versus(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.list(program)?, Some((&arcade.backdrop, (0x100, false))))
+                own_wipe = screen.wipe().filter(|_| is_wide);
+                let list =
+                    if is_wide { screen.sides(program, apart) } else { screen.list(program) };
+                (fixed(list?), Some((&arcade.backdrop, (0x100, false))))
             }
         };
+        let mut over = Vec::new();
         if let Some(wipe) = &arcade.wipe {
-            objects.extend(wipe.list(program, tiles(&objects))?);
+            if is_wide {
+                over = wipe.list(program, 0)?;
+            } else {
+                objects.extend(wipe.list(program, tiles(&objects))?);
+            }
             wipe.paint(program, &mut colors)?;
+        } else if let Some(wipe) = own_wipe {
+            over = wipe.list(program, 0)?;
         }
-        objects.extend(arcade.asks(program)?);
-        Ok(Some(match behind {
+        objects.extend(scene::moved(arcade.asks(program)?, columns));
+        match behind {
             None => {
                 let is_seen = arcade.screen.is_none();
                 let cover = fight.cover().filter(|_| is_seen);
-                scene::draw_objects(program, graphics, stage, cover, &objects, colors)?
+                let objects = [&objects[..], &over[..]];
+                scene::paint(&self.set, (stage, cover), objects, colors, frame, canvas)?;
             }
             Some((backdrop, (height, is_other))) => {
                 let layers: [Seen; 3] = backdrop.seen(height, is_other);
-                Picture { layers, order: backdrop.order, objects: &objects, colors: &colors }
-                    .draw(graphics)
+                let order = backdrop.order;
+                Picture { layers, order, objects: &objects, colors: &colors }.paint(
+                    &self.set.graphics,
+                    frame,
+                    &over,
+                    canvas,
+                );
             }
-        }))
+        }
+        Ok(true)
     }
 }
 
@@ -676,7 +721,8 @@ mod tests {
     use super::*;
     use crate::{
         alpha::{fight::Phase, game::Match},
-        game::SECOND_PLAYER,
+        game::{SECOND_PLAYER, View},
+        smooth::{Smoother, Smoothing},
     };
     extern crate std;
 
@@ -717,7 +763,7 @@ mod tests {
             assert!(pictures < 5000, "{now} does not end");
             game.step(if pictures % 20 == 10 { buttons } else { 0 }).unwrap();
             if pictures % 32 == 0 {
-                game.draw_screen().unwrap();
+                draw(game, View::Wide);
             }
             pictures += 1;
         }
@@ -833,5 +879,55 @@ mod tests {
         assert_eq!(go_on(&mut game, START), "choose");
         assert_eq!(come(&mut game, both), ["versus", "fight"]);
         assert_eq!(plays(&game), [true; 2]);
+    }
+
+    fn draw(game: &Game, view: View) -> Vec<u32> {
+        let (width, height) = view.size();
+        let mut picture = std::vec![0; 4 * width * height];
+        game.draw_smooth(view, Smoothing::Off, &mut Smoother::default(), &mut picture).unwrap();
+        picture.as_chunks::<4>().0.iter().map(|dot| u32::from_be_bytes(*dot)).collect()
+    }
+
+    /// Whether the middle of the wide view is what the original shows, and whether each side has more than one color.
+    fn compare_views(game: &Game) -> (bool, [bool; 2]) {
+        const WIDE: usize = 512;
+        const SIDE: usize = (WIDE - SCREEN.0) / 2;
+        let wide = draw(game, View::Wide);
+        let has = |from: usize| {
+            let mut dots = wide.chunks_exact(WIDE).flat_map(|line| &line[from..][..SIDE]);
+            let first = dots.next().unwrap();
+            dots.any(|dot| dot != first)
+        };
+        let middle: Vec<_> =
+            wide.chunks_exact(WIDE).flat_map(|line| line[SIDE..][..SCREEN.0].to_vec()).collect();
+        (middle == draw(game, View::Original), [has(0), has(WIDE - SIDE)])
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_wide_view_has_more_at_the_sides() {
+        let mut game = game();
+        // The title is only a drawing on a plain color.
+        assert_eq!(compare_views(&game), (true, [false; 2]));
+        while screen(&game) != "fight" {
+            go_on(&mut game, START | BUTTON);
+            // Until something covers it, or it is seen.
+            for _ in 0..64 {
+                game.step(0).unwrap();
+            }
+            assert_eq!(compare_views(&game).1, [true; 2], "{}", screen(&game));
+        }
+        while game.fight.round.phase != Phase::Fight || game.arcade.as_ref().unwrap().wipe.is_some()
+        {
+            game.step(0).unwrap();
+        }
+        while !game.fight.signs.is_empty() {
+            game.step(0).unwrap();
+        }
+        assert_eq!(scene::wide_left(&game.fight), -64);
+        assert_eq!(compare_views(&game), (true, [true; 2]));
     }
 }

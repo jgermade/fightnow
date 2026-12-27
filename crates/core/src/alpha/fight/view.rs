@@ -10,9 +10,6 @@ const MARGIN: i16 = 0x60;
 const APART: u16 = 0xC0;
 /// How much it moves in a step at most.
 const FASTEST: [i16; 2] = [5, 1];
-/// Where it can be, which is the same in every stage (`0x18E20`).
-const LEFT: i16 = 0x100;
-const RIGHT: i16 = 0x280;
 const TOP: i16 = 0x10;
 
 /// What is seen of the stage.
@@ -40,6 +37,10 @@ impl Default for View {
 impl View {
     /// How wide it is.
     pub const WIDTH: i16 = WIDTH;
+    /// Where it can be, which is the same in every stage (`0x18E20`).
+    pub const LEFT: i16 = 0x100;
+    /// See [`LEFT`](Self::LEFT).
+    pub const RIGHT: i16 = 0x280;
 
     /// Follows the players for a step.
     pub(super) fn follow(&mut self, players: &[Player; 2]) {
@@ -62,7 +63,7 @@ impl View {
             let after = right - self.x - (WIDTH - MARGIN);
             if after >= 0 { after } else { (left - self.x - MARGIN).min(0) }
         };
-        self.x = (self.x + wanted.clamp(-fastest, fastest)).clamp(LEFT, RIGHT);
+        self.x = (self.x + wanted.clamp(-fastest, fastest)).clamp(Self::LEFT, Self::RIGHT);
 
         let highest = a.row().max(b.row());
         let wanted = highest - self.y - MARGIN;
@@ -89,10 +90,10 @@ mod tests {
         for _ in 0..100 {
             view.follow(&at([0x3E0, 0x3E8]));
         }
-        assert_eq!(view.x, RIGHT);
+        assert_eq!(view.x, View::RIGHT);
         for _ in 0..100 {
             view.follow(&at([0x120, 0x130]));
         }
-        assert_eq!(view.x, LEFT);
+        assert_eq!(view.x, View::LEFT);
     }
 }

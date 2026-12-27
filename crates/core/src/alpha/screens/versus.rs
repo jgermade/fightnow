@@ -271,19 +271,27 @@ impl Versus {
 
     /// The objects that draw it.
     pub fn list(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
+        let mut objects = self.sides(program, 0)?;
+        if let Some(wipe) = &self.wipe {
+            objects.extend(wipe.list(program, tiles(&objects))?);
+        }
+        Ok(objects)
+    }
+
+    /// Those that draw it before something covers it, with what each side has so many columns farther from the middle.
+    pub fn sides(&self, program: &Memory, columns: i16) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
         for thing in self.things.iter().rev().filter(|one| one.is_seen) {
-            objects.extend(piece::list(program, core::iter::once(&thing.piece))?);
+            let is_apart = matches!(thing.kind, Kind::Portrait | Kind::Name | Kind::Style);
+            let away = thing.piece.away(if is_apart { columns } else { 0 }, thing.side == 1);
+            objects.extend(piece::list(program, core::iter::once(&away))?);
             if let Some(body) = &thing.body {
                 const BEHIND: u16 = 0x2000;
                 const DOWN: i32 = 0x60;
-                let mut piece = Piece { priority: BEHIND, ..thing.piece.clone() };
+                let mut piece = Piece { priority: BEHIND, ..away };
                 piece.y -= DOWN * ONE;
                 objects.extend(body.list(program, &piece, true)?);
             }
-        }
-        if let Some(wipe) = &self.wipe {
-            objects.extend(wipe.list(program, tiles(&objects))?);
         }
         Ok(objects)
     }

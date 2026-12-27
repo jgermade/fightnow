@@ -122,9 +122,10 @@ impl ObjectLayer {
     }
 
     /// Draws a list where the last ones end up in front, and the three highest bits of the column are a priority, as in the
-    /// second board.
-    pub fn with_priorities(graphics: &[u8], objects: &[Object]) -> Self {
-        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE], left: None };
+    /// second board. `left` is how far from the usual place the first column is.
+    pub fn with_priorities(graphics: &[u8], objects: &[Object], left: i16) -> Self {
+        let left = Some(left).filter(|left| *left != 0);
+        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE], left };
         for &object in objects {
             layer.draw_with(graphics, object, (object.x >> 13) << 9);
         }
@@ -165,6 +166,11 @@ impl ObjectLayer {
                 if let Some(pens) = sprite_tile(graphics, code) {
                     let x = object.x.wrapping_add(column * 16);
                     let x = match self.left {
+                        // Its columns come back, and half of a tile can be before the first one.
+                        Some(left) if mask > 0x1FF => {
+                            i32::from(x.wrapping_add_signed(TILE as i16 - left) & mask)
+                                - TILE as i32
+                        }
                         Some(left) => i32::from(x as i16) - i32::from(left),
                         None => i32::from(x & mask),
                     };
@@ -275,6 +281,42 @@ impl TileLayer {
     /// Palette and pen of a pixel, or `None` where nothing is drawn.
     pub fn get(&self, graphics: &[u8], x: i32, y: i32) -> Option<(u8, u8)> {
         let x = x.rem_euclid((self.columns * self.side) as i32) as usize;
+        let (palette, planes) = self.eight(graphics, x, y)?;
+        let pen = pen(planes, x);
+        (pen != TRANSPARENT_PEN).then_some((palette, pen))
+    }
+
+    /// Says the place, the palette and the pen of every pixel with something in a line that starts there.
+    pub fn read_line(
+        &self,
+        graphics: &[u8],
+        (x, y): (i32, i32),
+        count: usize,
+        mut put: impl FnMut(usize, u8, u8),
+    ) {
+        const NOTHING: [u8; 4] = [0xFF; 4];
+        let width = self.columns * self.side;
+        let mut x = x.rem_euclid(width as i32) as usize;
+        let mut place = 0;
+        while place < count {
+            let together = (8 - x % 8).min(count - place);
+            if let Some((palette, planes)) = self.eight(graphics, x, y)
+                && planes != NOTHING
+            {
+                for at in 0..together {
+                    let pen = pen(planes, x + at);
+                    if pen != TRANSPARENT_PEN {
+                        put(place + at, palette, pen);
+                    }
+                }
+            }
+            place += together;
+            x = (x + together) % width;
+        }
+    }
+
+    /// The palette and the four planes of the eight pixels around one of the columns that there are, from left to right.
+    fn eight(&self, graphics: &[u8], x: usize, y: i32) -> Option<(u8, [u8; 4])> {
         let y = usize::try_from(y - self.top).ok()?;
         let (column, row) = (x / self.side, y / self.side);
         if row >= self.rows {
@@ -297,9 +339,16 @@ impl TileLayer {
         let at = start + usize::from(code) * tile_bytes;
         let at = at + y * width / 2 + 4 * (half + x / 8);
         let planes: [u8; 4] = *graphics.get(at..)?.first_chunk()?;
-        let pen = (0..4).fold(0, |pen, plane| pen | (planes[plane] >> (7 - x % 8) & 1) << plane);
-        (pen != TRANSPARENT_PEN).then_some(((attributes & 0x1F) as u8, pen))
+        let is_flipped = attributes & FLIP_X != 0;
+        let planes = if is_flipped { planes.map(u8::reverse_bits) } else { planes };
+        Some(((attributes & 0x1F) as u8, planes))
     }
+}
+
+/// The pen of one of the eight pixels.
+fn pen(planes: [u8; 4], x: usize) -> u8 {
+    let bit = 7 - x % 8;
+    (0..4).fold(0, |pen, plane| pen | (planes[plane] >> bit & 1) << plane)
 }
 
 #[cfg(test)]

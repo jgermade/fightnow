@@ -8,6 +8,7 @@ use super::{
     character::{Character, Style},
     fight::{Buttons, Computer, Controls, Fight, Phase, Random, Stick, Turn, Winner},
     ladder::Ladder,
+    picture::Frame,
     rank::{HARDEST, Rank},
     scene, sound,
     stage::{STAGES, Stage},
@@ -24,7 +25,7 @@ use crate::{
         qsound::Tables,
         second::{self, SecondBoard},
     },
-    video::{SCREEN, WIDE_SCREEN},
+    video::SCREEN,
 };
 
 use alloc::{boxed::Box, vec, vec::Vec};
@@ -472,23 +473,17 @@ impl Game {
     }
 
     fn paint(&self, view: game::View, canvas: &mut impl Canvas) -> Result<(), DataError> {
-        let AlphaSet { program, graphics, .. } = &self.set;
-        let screen = self.draw_screen()?;
-        let light = if screen.is_some() { FULL_LIGHT } else { self.light() };
-        let colors = match screen {
-            Some(colors) => colors,
-            None => scene::draw(program, graphics, &self.fight, &self.stage)?,
-        };
-        let faded = |channel: u8| (u16::from(channel) * light / FULL_LIGHT) as u8;
         let width = view.size().0;
-        let margin = (width.min(WIDE_SCREEN.0) - SCREEN.0) / 2;
-        for (y, line) in colors.chunks_exact(SCREEN.0).enumerate() {
-            for x in 0..width {
-                let color = x.checked_sub(margin).and_then(|x| line.get(x));
-                canvas.put(y * width + x, color.copied().unwrap_or_default().map(faded));
-            }
+        let left = if width > SCREEN.0 { scene::wide_left(&self.fight) } else { 0 };
+        let mut frame = Frame { width, left, ..Frame::ORIGINAL };
+        if self.paint_screen(frame, canvas)? {
+            return Ok(());
         }
-        Ok(())
+        frame.light = [self.light(), FULL_LIGHT];
+        let Self { set, fight, stage, .. } = self;
+        let objects = scene::list(&set.program, fight, stage, frame.columns())?;
+        let colors = scene::colors(&set.program, fight, stage)?;
+        scene::paint(set, (stage, fight.cover()), [&objects, &[]], colors, frame, canvas)
     }
 }
 
@@ -627,9 +622,10 @@ mod tests {
             assert_eq!(states[0], states[1], "{frame}");
         }
         for (green, game) in green.iter_mut().zip(&games) {
-            let AlphaSet { program, graphics, .. } = &game.set;
-            let picture = scene::draw(program, graphics, &game.fight, &game.stage).unwrap();
-            *green = picture.iter().filter(|one| **one == [0, 255, 0]).count();
+            let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+            let none = &mut Smoother::default();
+            game.draw_smooth(game::View::Original, Smoothing::Off, none, &mut picture).unwrap();
+            *green = picture.chunks_exact(4).filter(|one| one[..3] == [0, 255, 0]).count();
         }
         // Its music is silence, so only what they do is heard.
         assert!(loud[1] < loud[0] / 4 * 3, "{loud:?}");

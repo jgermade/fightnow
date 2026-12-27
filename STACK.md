@@ -81,6 +81,7 @@ With `computer`, the original plays against somebody at random (`RECORD/2026-12-
 come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one played by the computer (`RECORD/2026-12-26.alpha-3-intros`).
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
 `alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm` does it with the game of the arcade, and writes small pictures of all of it.
+`alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]` writes the wide view of some stages, at both ends and in the middle.
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 
 `tools/alpha/` has what helps to read the program of *Street Fighter Alpha 3*, and is not one of the checks. `listing.py` lists the code

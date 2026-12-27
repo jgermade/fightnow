@@ -1,7 +1,10 @@
 //! Command line of the viewer. Everything it writes is derived from the user's ROM set:
 //! keep it out of the repository.
 
-use fightnow_core::sound::{Format, SAMPLE_RATE};
+use fightnow_core::{
+    smooth::Smoothing,
+    sound::{Format, SAMPLE_RATE},
+};
 use fightnow_viewer::{
     alpha,
     compare::compare,
@@ -32,6 +35,9 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
+       fightnow-viewer alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]
+  Writes the wide view of some stages of Street Fighter Alpha 3, at both ends and in the middle, with
+  the edges smoothed if SMOOTH goes from 1 to 4.
        fightnow-viewer program ROM CODE DATA
   Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
        fightnow-viewer compare ROM TRACE
@@ -78,6 +84,16 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let set = load_alpha(Path::new(rom))?;
             let every = number(every)?.max(1);
             let sheet = alpha::play::arcade(set, players, count, every, number(luck)? as u16)?;
+            fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
+            Ok(true)
+        }
+        ["alpha-wide", rom, first, last, path, smoothing @ ..] if smoothing.len() < 2 => {
+            let number = |text: &str| text.parse::<u8>().map_err(|e| format!("{text}: {e}"));
+            let set = load_alpha(Path::new(rom))?;
+            let smoothing = number(smoothing.first().unwrap_or(&"0"))?;
+            let smoothing = Smoothing::ALL.get(usize::from(smoothing)).copied();
+            let smoothing = smoothing.ok_or("SMOOTH goes from 0 to 4")?;
+            let sheet = alpha::play::stages(&set, number(first)?..number(last)? + 1, smoothing)?;
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
