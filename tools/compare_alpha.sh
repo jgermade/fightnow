@@ -17,12 +17,15 @@
 # It writes around 200 MB for each one.
 # With `endings`, it is how the story of each character ends, one of every 4 steps. The first fight is won and taken as the last
 # but one. With 9:4, the seed is 4. It writes around 60 MB for each one.
+# With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
+# number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves | computer] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 #        tools/compare_alpha.sh screens [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh endings [CHARACTERS...]                       (default: some of them)
+#        tools/compare_alpha.sh talks [CHARACTER:BEATEN...]                   (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
@@ -60,13 +63,17 @@ elif [[ ${1:-} == endings ]]; then
   mode=endings script=alpha_screens command=alpha-ending
   shift
   [[ $# -gt 0 ]] || set -- 0 3 14 16
+elif [[ ${1:-} == talks ]]; then
+  mode=talks script=alpha_screens command=alpha-talk
+  shift
+  [[ $# -gt 0 ]] || set -- 0:4 1:8 0:9 8:9
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= two= ending= seconds=85
+  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= two= ending= talk= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -91,6 +98,9 @@ compare() {
     seconds=800 ending=4 style=0 who=${1%:*}
     [[ $1 == *:* ]] || seed=1
   fi
+  if [[ $mode == talks ]]; then
+    seconds=800 seed=1 style=0 who=${1%:*} talk=${1##*:}
+  fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/roms/sfa3" "$work/roms/qsound_hle" "$work/home"
@@ -99,7 +109,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

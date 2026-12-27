@@ -18,11 +18,17 @@ pub struct Ladder {
     /// The last two are in a stage that is not their own.
     are_special: [bool; OPPONENTS],
     beaten: usize,
+    /// Who comes before the last one for some characters, if nobody has beaten them yet (`0xD254`).
+    guard: Option<u8>,
     /// Which of the lists it has, and which one of the styles.
     lists: [u8; 2],
     /// Everybody who has been beaten, as a bit for each one (`$140`).
     defeated: u32,
 }
+
+/// Who works for the last one, and where they fight.
+const BALROG: u8 = 0x15;
+const BALROG_STAGE: u8 = 0xA;
 
 impl Ladder {
     /// In whose stage somebody fights: usually it is their own.
@@ -54,6 +60,8 @@ impl Ladder {
         /// The last two are in another one for some of them, or this for none.
         const LAST_STAGES: u32 = Memory::encrypted(0xB86E);
         const NONE: u8 = 0xFF;
+        // For others they are *Juni* and *Juli* together, who need a fight of three.
+        const GUARDS: u32 = Memory::encrypted(0xD254);
         const CHARACTERS: u32 = 0x20;
         let who = u32::from(character);
         let own = LISTS + u32::from(word(program, LISTS + 2 * who)?);
@@ -64,6 +72,7 @@ impl Ladder {
             stages: [0; OPPONENTS],
             are_special: [false; OPPONENTS],
             beaten: 0,
+            guard: Some(byte(program, GUARDS + who)?).filter(|guard| *guard == BALROG),
             lists,
             defeated,
         };
@@ -95,12 +104,12 @@ impl Ladder {
 
     /// Who comes now, and how they fight.
     pub fn opponent(&self) -> (u8, Style) {
-        self.opponents[self.beaten]
+        if self.is_guarded() { (BALROG, Style::A) } else { self.opponents[self.beaten] }
     }
 
     /// Where they fight.
     pub fn stage(&self) -> u8 {
-        self.stages[self.beaten]
+        if self.is_guarded() { BALROG_STAGE } else { self.stages[self.beaten] }
     }
 
     /// They are in a stage that is not their own, to which there is no way on the map (`$111`).
@@ -108,9 +117,14 @@ impl Ladder {
         self.are_special[self.beaten]
     }
 
+    /// It is the turn of the last one, but somebody else comes before.
+    pub fn is_guarded(&self) -> bool {
+        self.beaten + 1 == OPPONENTS && self.guard.is_some_and(|one| self.defeated >> one & 1 == 0)
+    }
+
     /// Nobody comes after the current one.
     pub fn is_last(&self) -> bool {
-        self.beaten + 1 == OPPONENTS
+        self.beaten + 1 == OPPONENTS && !self.is_guarded()
     }
 
     /// All of them, in order.
@@ -131,5 +145,42 @@ impl Ladder {
         let who = SAME.iter().find(|one| one.0 == who).map_or(who, |one| one.1);
         let next = Self { defeated: self.defeated | 1 << who, ..self };
         (!self.is_last()).then(|| Self { beaten: next.first(), ..next })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::alpha::AlphaSet;
+    extern crate std;
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn balrog_comes_before_the_last_one_only_for_some() {
+        const BIRDIE: u8 = 8;
+        const KEN: u8 = 1;
+        let read = |path| std::fs::read(path).unwrap();
+        let data = read(env!("FIGHTNOW_ALPHA_ROM_PATH"));
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let set = AlphaSet::from_zip_with(&data, &keys).unwrap_or_else(|e| panic!("{e}"));
+        let count = |who| {
+            let mut ladder = Ladder::new(&set.program, who, &mut Random(1)).unwrap();
+            let mut fights = 1;
+            let mut guard = None;
+            while let Some(next) = ladder.next() {
+                ladder = next;
+                fights += 1;
+                if ladder.is_guarded() {
+                    assert!(!ladder.is_last());
+                    guard = Some((ladder.opponent(), ladder.stage()));
+                }
+            }
+            (fights, guard)
+        };
+        assert_eq!(count(KEN), (OPPONENTS, None));
+        assert_eq!(count(BIRDIE), (OPPONENTS + 1, Some(((BALROG, Style::A), BALROG_STAGE))));
     }
 }

@@ -15,6 +15,7 @@ mod hurt;
 mod intro;
 mod knife;
 mod looks;
+mod meet;
 mod motion;
 mod moves;
 mod own;
@@ -178,6 +179,25 @@ impl Fight {
         self.players.iter_mut().try_for_each(|one| one.wait_to_come(program))
     }
 
+    /// They are going to talk before the first round, which does not start until [`end_talk`](Self::end_talk).
+    pub fn wait_to_talk(&mut self, program: &Memory) -> Result<(), DataError> {
+        let others = [1, 0].map(|side: usize| self.players[side].character.index);
+        self.players
+            .iter_mut()
+            .zip(others)
+            .try_for_each(|(one, other)| one.wait_to_talk(program, other))
+    }
+
+    /// Both of them are where they talk.
+    pub fn can_talk(&self) -> bool {
+        self.players.iter().all(Player::has_come)
+    }
+
+    /// They have ended, and the round starts.
+    pub fn end_talk(&mut self) {
+        self.players.iter_mut().for_each(|one| one.will_talk = false);
+    }
+
     /// The players are still coming in, or have just done it.
     pub fn is_coming_in(&self) -> bool {
         self.waits_for.is_some()
@@ -205,6 +225,7 @@ impl Fight {
         controls: [Controls; 2],
         mut place: Option<(&mut Stage, Turn)>,
     ) -> Result<(), DataError> {
+        self.players.iter_mut().for_each(Player::see_whether_has_come);
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
@@ -450,7 +471,7 @@ impl Fight {
         let is_pressed = held.iter().zip(self.held).any(|(now, before)| now & !before != 0);
         self.held = held;
         if let Some(round) = self.waits_for {
-            if !self.players.iter().any(Player::is_coming) {
+            if !self.players.iter().any(|one| one.is_coming() || one.will_talk) {
                 self.waits_for = None;
                 self.signs.say(program, Says::Round(round))?;
             }

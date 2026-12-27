@@ -2,7 +2,7 @@
 
 use super::{
     AlphaSet,
-    character::{Character, byte, long, word},
+    character::{self, Character, byte, long, word},
     fight::{Accessory, Effect, FLOOR, Fight, Player, Shot, View},
     picture::{Frame, Picture, Seen},
     sprite::Sprite,
@@ -169,13 +169,13 @@ impl Drawn {
             Some(side) => fight.players[usize::from(side)].character.part(program)?,
             None => PART,
         };
+        let part = match effect.whose {
+            Some(who) => character::part(program, who)?,
+            None => part,
+        };
         let [x, y] = [effect.x, effect.y].map(|at| (at >> 16) as i16);
         let paint = effect.palette.map_or(Paint::Own, Paint::Further);
-        Ok(Self {
-            turns: effect.turns,
-            part,
-            ..Self::new(effect.animation.content(program)?, x, y, paint)
-        })
+        Ok(Self { turns: effect.turns, part, ..Self::new(effect.sprite(program)?, x, y, paint) })
     }
 
     fn thing(thing: &Thing, program: &Memory) -> Result<Option<Self>, DataError> {
@@ -246,7 +246,7 @@ fn things(program: &Memory, stage: &Stage, is_behind: bool) -> Result<Vec<Drawn>
 pub fn pieces(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
     let mut pieces = backs(program, fight, stage)?;
     pieces.extend(floor(program, fight)?);
-    pieces.extend(fronts(program, fight, stage)?);
+    pieces.extend(fronts(program, fight, stage)?.into_iter().flatten());
     Ok(pieces)
 }
 
@@ -291,7 +291,8 @@ fn floor(program: &Memory, fight: &Fight) -> Result<Vec<Drawn>, DataError> {
     Ok(pieces)
 }
 
-fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, DataError> {
+/// The players and what goes with them, the front of the stage, and what is over it.
+fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<[Vec<Drawn>; 3], DataError> {
     let mut pieces = Vec::new();
     for index in order(fight, program)? {
         if let Some(player) = Some(&fight.players[index]).filter(|one| !one.is_unseen) {
@@ -308,11 +309,9 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, 
     }
     pieces.extend(shots(program, fight, false)?);
     pieces.extend(effects(program, fight, 2)?);
-    if fight.cover().is_none() {
-        pieces.extend(things(program, stage, false)?);
-    }
-    pieces.extend(effects(program, fight, 0)?);
-    Ok(pieces)
+    let is_covered = fight.cover().is_some();
+    let stages = if is_covered { Vec::new() } else { things(program, stage, false)? };
+    Ok([pieces, stages, effects(program, fight, 0)?])
 }
 
 /// The bits of the column of an object that say where it is.
@@ -356,6 +355,18 @@ pub fn list(
     stage: &Stage,
     wide: Option<i16>,
 ) -> Result<Vec<Object>, DataError> {
+    list_with(program, fight, stage, wide, [Vec::new(), Vec::new()])
+}
+
+/// The same with something else, already in its place: what goes behind the front of the stage, and what is over it but for
+/// the bars.
+pub(super) fn list_with(
+    program: &Memory,
+    fight: &Fight,
+    stage: &Stage,
+    wide: Option<i16>,
+    [behind, front]: [Vec<Object>; 2],
+) -> Result<Vec<Object>, DataError> {
     let columns = wide.unwrap_or(0);
     let compose = |pieces: Vec<Drawn>| {
         let mut objects = Vec::new();
@@ -376,7 +387,12 @@ pub fn list(
     objects.extend(signs(true)?);
     objects.extend(compose(floor(program, fight)?)?);
     objects.extend(bars(false));
-    objects.extend(compose(fronts(program, fight, stage)?)?);
+    let [players, stages, lights] = fronts(program, fight, stage)?;
+    objects.extend(compose(players)?);
+    objects.extend(behind);
+    objects.extend(compose(stages)?);
+    objects.extend(compose(lights)?);
+    objects.extend(front);
     objects.extend(bars(true));
     objects.extend(signs(false)?);
     Ok(objects)

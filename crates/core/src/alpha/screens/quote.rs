@@ -37,6 +37,8 @@ pub struct Won {
     pub asks: bool,
     /// Who has lost is also a player.
     pub has_beaten_player: bool,
+    /// They say nothing, because they have already talked (`$163`).
+    pub is_silent: bool,
 }
 
 /// The screen.
@@ -149,7 +151,7 @@ impl Quote {
             State::Comes => {
                 self.from = self.choose(program, random)?;
                 self.start(program, random)?;
-                self.state = State::Starts;
+                self.state = if self.won.is_silent { State::Leaves } else { State::Starts };
                 return Ok(());
             }
             State::Starts => {

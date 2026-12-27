@@ -1,8 +1,10 @@
 //! Compares the screens around the fights of *Street Fighter Alpha 3* with those of MAME after every step.
 
 mod ending;
+mod talk;
 
 pub use ending::check as check_ending;
+pub use talk::check as check_talk;
 
 use fightnow_core::{
     alpha::{
@@ -276,6 +278,7 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         streak: first.byte(side + 0x130),
         asks: first.byte(0xB8) != 0,
         has_beaten_player: first.byte(0x141) != 0,
+        is_silent: first.byte(0x163) >> 7 != 0,
     };
     let fail = |step: usize, e: String| format!("picture {}: quote, {e}", all[step].picture());
     let error = |step| move |e| fail(step, format!("{e}"));

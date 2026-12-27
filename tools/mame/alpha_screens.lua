@@ -14,6 +14,9 @@ local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
 -- With this (FN_ENDING), the first fight that they win is taken as the last but one, and only their ending is written: one of each so many pictures.
 local every = tonumber(os.getenv("FN_ENDING") or "")
+-- With this (FN_TALK), the game starts with this opponent, from 0 to 9, and only what is said before and after the fight is written, with how
+-- they come in.
+local talk = tonumber(os.getenv("FN_TALK") or "")
 
 -- When the title is still seen, in pictures.
 local FROM = 1390
@@ -74,7 +77,7 @@ controls = emu.add_machine_frame_notifier(function()
       memory:write_u16(health + 2, 4)
     end
     -- To see the ending they have to win.
-    if every and memory:read_i16(PLAYERS[1] + 0x50) > 0 then
+    if (every or talk) and memory:read_i16(PLAYERS[1] + 0x50) > 0 then
       memory:write_u16(PLAYERS[1] + 0x50, 0x60)
       memory:write_u16(PLAYERS[1] + 0x52, 0x60)
     end
@@ -136,9 +139,28 @@ steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, m
     out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(colors, 0x1000), layers())
     return
   end
-  if memory:read_u32(STATE) == FIGHT and substate >= 6 and substate ~= 0xE then return end
+  local is_fight = memory:read_u32(STATE) == FIGHT
+  if talk then
+    if not is_fight or substate ~= 2 and substate ~= 4 and substate ~= 0xC then return end
+  elseif is_fight and substate >= 6 and substate ~= 0xE then
+    return
+  end
   out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
 end)
+
+if talk then
+  local OPPONENT, QUOTE = 0xFF8114, 8
+  local has_set, has_fought = false, false
+  story = emu.add_machine_frame_notifier(function()
+    if frame < FROM + 100 or memory:read_u16(PART) ~= GAME then return end
+    if not has_set then
+      has_set = true
+      memory:write_u16(OPPONENT, talk)
+    end
+    has_fought = has_fought or memory:read_u32(STATE) == FIGHT
+    if has_fought and memory:read_u16(0xFF8008) >= QUOTE then machine:exit() end
+  end)
+end
 
 if every then
   local BEATEN, OPPONENTS, FIGHTING, OVER = 0xFF8540, 0xFF0F82, 6, 6

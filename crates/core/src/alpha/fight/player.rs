@@ -620,6 +620,11 @@ pub struct Player {
     /// How they have won (`$B4`), as the bars say it, and whether they have just started to do what they do then.
     pub(super) victory: u8,
     pub(super) has_posed: bool,
+    /// They are going to talk before the first round, the way in which they come in if they have something to settle, and
+    /// whether they are already where they talk (`$159`, `$32B` and `$124`).
+    pub(super) will_talk: bool,
+    pub(super) meets: Option<u8>,
+    pub(super) has_met: bool,
     /// They have done what they do at the end of the round.
     pub(super) is_done: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
@@ -694,6 +699,9 @@ impl Default for Player {
             is_unseen: false,
             victory: 0,
             has_posed: false,
+            will_talk: false,
+            meets: None,
+            has_met: false,
             covers: None,
             flashes: 0,
             breaks_guard: false,

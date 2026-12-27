@@ -39,6 +39,7 @@ usage: fightnow-viewer html ROM OUT.html
   Writes the wide view of some stages of Street Fighter Alpha 3, at both ends and in the middle, with
   the edges smoothed if SMOOTH goes from 1 to 4.
        fightnow-viewer alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]
+       fightnow-viewer alpha-dialogue ROM WHO BEATEN COUNT EVERY OUT.ppm
   Writes the wide view of how the story of a character of Street Fighter Alpha 3 ends, one of EVERY pictures.
        fightnow-viewer program ROM CODE DATA
   Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
@@ -100,6 +101,15 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
+        ["alpha-dialogue", rom, who, beaten, count, every, path] => {
+            let number = |text: &str| text.parse::<u16>().map_err(|e| format!("{text}: {e}"));
+            let set = load_alpha(Path::new(rom))?;
+            let who = u8::try_from(number(who)?).map_err(|e| format!("{who}: {e}"))?;
+            let times = [number(count)?, number(every)?.max(1)];
+            let sheet = alpha::play::dialogue(set, who, number(beaten)?.into(), times)?;
+            fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
+            Ok(true)
+        }
         ["alpha-wide", rom, first, last, path, smoothing @ ..] if smoothing.len() < 2 => {
             let number = |text: &str| text.parse::<u8>().map_err(|e| format!("{text}: {e}"));
             let set = load_alpha(Path::new(rom))?;
@@ -119,7 +129,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
         [
             command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
             | "alpha-signs" | "alpha-hud" | "alpha-intros" | "alpha-screens"
-            | "alpha-ending"),
+            | "alpha-ending" | "alpha-talk"),
             rom,
             paths @ ..,
         ] => {
@@ -132,6 +142,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 "alpha-signs" => alpha::signs::check,
                 "alpha-screens" => alpha::screens::check,
                 "alpha-ending" => alpha::screens::check_ending,
+                "alpha-talk" => alpha::screens::check_talk,
                 _ => alpha::scene::check,
             };
             let rom = load_alpha(Path::new(rom))?;

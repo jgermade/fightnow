@@ -103,6 +103,9 @@ impl Player {
             part = 0;
             self.action = Action::Intro { part };
         }
+        if self.meet(&mut scene, part)? {
+            return Ok(());
+        }
         let script = script(self.character.index);
         if let Some(list) = script.get(usize::from(part / 2)) {
             self.follow(&mut scene, list)?;
@@ -159,11 +162,12 @@ fn script(who: u8) -> Script {
 /// They stand from the next step on.
 fn stand(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.action = Action::Start;
+    player.meet_at_once();
     player.is_in_air = false;
     player.show(scene.program, animations::STAND)?;
     Ok(false)
 }
-const READY: Do = Call(stand);
+pub(super) const READY: Do = Call(stand);
 /// When the animation ends.
 const ENDS: Part = &[When(Over, &[READY]), Step];
 
@@ -1095,7 +1099,7 @@ const BLANKA_COMES: Script = &[
     &[When(TimeIsOut, &[Next, StopUp, Pull(-0x5800), Voice(0x18)])],
     &[Also(TouchesStraight, &[Next, Call(roll_back), Rise(4 << 16), Voice(0x1F)]), Step],
     &[Also(LandsStraight, &[Next, LandQuietly]), Step],
-    &[When(Is(has_come_back), &[Call(go_back_whole), WholeRow, All(BLANKA_IS_READY)]), Step],
+    &[When(Is(has_come_back), &[Call(go_back), WholeRow, All(BLANKA_IS_READY)]), Step],
     BLANKA_ROLLS,
     &[
         When(
@@ -1211,7 +1215,6 @@ fn fall_near(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
     player.follow_one(scene, ShowUsual(0x41 + u8::from(is_behind)))
 }
 fn roll_back(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.y = FLOOR | player.y & 0xFFFF;
     player.motion.x = (player.goes_to - player.x) >> 4;
     player.motion.more_x = 0;
     Ok(false)

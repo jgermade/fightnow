@@ -54,6 +54,11 @@ pub(in crate::alpha::fight) fn carrier(by: &Player) -> [Effect; 3] {
     [0, 1, 2].map(|piece| Effect::new(Kind::Prop(prop(What::Carrier, piece)), by))
 }
 
+/// One of the petals that fall from there.
+pub(super) fn petal(place: u8) -> Kind {
+    Kind::Prop(prop(What::Petal(place), 0))
+}
+
 /// What the rest of the world has to know.
 pub(super) struct World<'a> {
     pub random: &'a mut Random,

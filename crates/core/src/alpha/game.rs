@@ -2,6 +2,7 @@
 //! again.
 
 mod arcade;
+mod chat;
 
 use super::{
     AlphaSet, Version,
@@ -256,6 +257,12 @@ impl Game {
         Ok(self.arcade.is_some())
     }
 
+    /// In the arcade, the first player is with a character, in style A, in front of the opponent who comes after having beaten
+    /// so many. Returns false if there is none.
+    pub fn see_opponent(&mut self, who: u8, beaten: usize) -> Result<bool, DataError> {
+        self.meet_opponent(who, beaten)
+    }
+
     /// It waits for somebody to press [`input::START`].
     pub fn waits_for_start(&self) -> bool {
         self.arcade.as_ref().is_some_and(|arcade| arcade.waits_for_start())
@@ -359,14 +366,16 @@ impl Game {
         }
         self.pictures = self.pictures.saturating_add(1);
         if self.fight.round.phase == Phase::Over {
-            if self.ended == 0 && self.fight.round.is_last() {
+            let is_last = self.ended == 0 && self.fight.round.is_last();
+            let is_talking = self.is_chatting() || is_last && self.chat_after()?;
+            if is_last && !is_talking {
                 self.sound.send(sound::orders::FADE_MUSIC);
                 if self.arcade.is_some() {
                     self.sound.frame();
                     return self.end_bout();
                 }
             }
-            self.ended += 1;
+            self.ended += u16::from(!is_talking);
         }
         // The one who has not started does nothing.
         let controls = [0, 1].map(|side| {
@@ -392,6 +401,7 @@ impl Game {
             if let (Some(rank), Some(side)) = (self.rank, self.current.computer) {
                 self.fight.players[side].set_level(rank.level());
             }
+            self.step_chat()?;
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
             let credits = self.fight.players.each_mut().map(|one| core::mem::take(&mut one.credit));
             if let (Some(rank), Some(side)) = (&mut self.rank, self.current.computer) {

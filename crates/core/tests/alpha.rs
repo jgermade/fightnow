@@ -145,14 +145,15 @@ fn the_computer_has_ten_opponents_for_everybody() {
         for luck in 0..64 {
             let start = Ladder::new(program, character, &mut Random(luck * 0x101)).unwrap();
             let all: Vec<_> = std::iter::successors(Some(start), |one| one.next()).collect();
-            assert_eq!(all.len(), OPPONENTS);
+            let guards = all.iter().filter(|one| one.is_guarded()).count();
+            assert_eq!(all.len(), OPPONENTS + guards);
             for one in &all {
                 assert!(CHARACTERS_TO_CHOOSE.contains(&one.opponent().0), "{character}: {all:?}");
                 assert!(one.stage() < STAGES);
             }
             // *M. Bison* is the last one, if it is not him or one of those with him.
             let last = if [10, 21, 30, 31].contains(&character) { 0 } else { 10 };
-            assert_eq!(all[OPPONENTS - 1].opponent().0, last, "{character}");
+            assert_eq!(all.last().unwrap().opponent().0, last, "{character}");
         }
     }
 }

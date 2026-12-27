@@ -48,7 +48,10 @@ pub(super) mod orders {
     pub const STOP_MUSIC: Order = order([0xFFFF, 0xFF07]);
     pub const STOP_ALL: Order = order([0, 0xFF05]);
     pub const FADE_MUSIC: Order = order([0xDA, 0xFF07]);
-    /// The same, before a fight.
+    /// A talk ends, before the fight or after it.
+    pub const TALK_ENDS: Order = order([0x1B4, 0xFF07]);
+    pub const LAST_TALK_ENDS: Order = order([0x222, 0xFF07]);
+    /// The music fades before a fight.
     pub const FADE_SCREEN: Order = order([0xCC, 0xFF07]);
 
     const fn order(sounds: [u16; 2]) -> Order {

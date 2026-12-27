@@ -116,6 +116,30 @@ pub fn ending(set: AlphaSet, who: u8, every: u32, smoothing: Smoothing) -> Resul
     Ok(sheet(&pictures, COLUMNS).file())
 }
 
+/// The wide view of what comes before the fight with an opponent: so many pictures, one of every some.
+pub fn dialogue(
+    set: AlphaSet,
+    who: u8,
+    beaten: usize,
+    [count, every]: [u16; 2],
+) -> Result<Vec<u8>, String> {
+    const COLUMNS: usize = 6;
+    let error = |e: fightnow_core::DataError| e.to_string();
+    let mut game = Game::new(set, Match::arcade(0), 1).map_err(error)?;
+    if !game.see_opponent(who, beaten).map_err(error)? {
+        return Err("there is no such opponent".into());
+    }
+    let mut pictures = Vec::new();
+    for picture in 0..count {
+        game.step(0).map_err(|e| format!("picture {picture}: {e}"))?;
+        game.take_samples();
+        if picture % every == 0 {
+            pictures.push(small(&game, (View::Wide, Smoothing::Off), 1)?);
+        }
+    }
+    Ok(sheet(&pictures, COLUMNS).file())
+}
+
 /// The wide view of some stages, one in each row: at its left end, in the middle, and at its right end.
 pub fn stages(set: &AlphaSet, stages: Range<u8>, smoothing: Smoothing) -> Result<Vec<u8>, String> {
     const PICTURES: u32 = 660;

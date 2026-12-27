@@ -2,12 +2,16 @@
 //! make sounds and take random numbers.
 
 mod flash;
+mod friend;
 mod prop;
 mod trail;
 
 pub(super) use flash::flash;
-pub(super) use prop::{carrier, rope};
 pub(super) use trail::{shadows, trail};
+pub(super) use {
+    friend::friend,
+    prop::{carrier, rope},
+};
 
 use super::{FLOOR, Player, Random, View, hits::Strike, shot::Trail};
 use crate::{
@@ -53,6 +57,8 @@ enum Kind {
     Flash(flash::Flash),
     /// Something that they come in with.
     Prop(prop::Prop),
+    /// Somebody who comes with one of the players.
+    Friend(friend::Friend),
     /// One that is not done yet. It takes a random number.
     Other,
 }
@@ -113,6 +119,8 @@ pub struct Effect {
     side: u8,
     /// The player whose graphics it uses, if they are not those of all the effects.
     pub(in crate::alpha) of: Option<u8>,
+    /// Or the character who uses them, if it is somebody else.
+    pub(in crate::alpha) whose: Option<u8>,
     /// Its place among all of them.
     place: u8,
     is_new: bool,
@@ -122,6 +130,14 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// The picture that is seen.
+    pub(in crate::alpha) fn sprite(&self, program: &Memory) -> Result<u32, DataError> {
+        match self.kind {
+            Kind::Friend(friend) => Ok(friend.look.frame.sprite),
+            _ => self.animation.content(program),
+        }
+    }
+
     fn new(kind: Kind, player: &Player) -> Self {
         Self {
             kind,
@@ -134,6 +150,7 @@ impl Effect {
             palette: None,
             side: player.side,
             of: None,
+            whose: None,
             place: 0,
             is_new: true,
             is_last: false,
@@ -181,6 +198,14 @@ impl Effects {
     /// All that are seen, in the order of their places.
     pub(in crate::alpha) fn iter(&self) -> impl Iterator<Item = &Effect> {
         self.all.iter().flatten().filter(|one| one.is_seen)
+    }
+
+    /// Where each one of those who come with the players is, with the frame that is seen and to where they look.
+    pub fn friends(&self) -> impl Iterator<Item = ([i32; 2], u32, [bool; 2])> {
+        self.iter().filter_map(|one| match one.kind {
+            Kind::Friend(friend) => Some(([one.x, one.y], friend.look.frame.address, one.turns)),
+            _ => None,
+        })
     }
 
     /// Those that a player has made.
@@ -270,6 +295,7 @@ impl Effect {
                 return Ok(());
             }
             Kind::Flash(flash) => return (*flash).start(self, program),
+            Kind::Friend(friend) => return friend.start(self, program, around, more),
             Kind::Still | Kind::Prop(_) => {}
             Kind::Other => {
                 random.roll();
@@ -304,6 +330,7 @@ impl Effect {
             Kind::Other | Kind::Prop(_) => return Ok(false),
             Kind::Trail(image) => return Ok((*image).step(self, around, false)),
             Kind::Flash(flash) => return (*flash).step(self, program, around),
+            Kind::Friend(friend) => return friend.step(self, program, around),
             Kind::Still => {
                 // It is seen once more after it has ended.
                 self.animation.step(program)?;
