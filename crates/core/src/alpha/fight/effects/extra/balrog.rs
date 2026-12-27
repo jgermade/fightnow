@@ -4,7 +4,7 @@ use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
     alpha::{
-        fight::{FLOOR, Player},
+        fight::{Action, FLOOR, Player},
         scene::Paint,
         stage::Animation,
     },
@@ -19,6 +19,12 @@ pub(super) enum Balrog {
     /// What it hung from.
     Chain,
     Dust,
+    /// The fists of his last super combo.
+    Fist {
+        is_second: bool,
+    },
+    /// What goes ahead of him in it.
+    Wave,
 }
 use Balrog::*;
 
@@ -30,6 +36,20 @@ pub(in crate::alpha::fight) fn bag(by: &Player) -> [Effect; 2] {
 /// What he raises while he runs (`0x5AC38`).
 pub(in crate::alpha::fight) fn raised(by: &Player) -> [Effect; 1] {
     [extra(What::Balrog(Dust), by)]
+}
+
+/// They are there from when he starts his last super combo (`0x5A8F0`).
+pub(in crate::alpha::fight) fn fists(by: &Player) -> [Effect; 2] {
+    [false, true].map(|is_second| extra(What::Balrog(Fist { is_second }), by))
+}
+
+pub(in crate::alpha::fight) fn wave(by: &Player) -> Effect {
+    extra(What::Balrog(Wave), by)
+}
+
+/// He is still in it.
+fn goes_on(by: &Player) -> bool {
+    matches!(by.action, Action::Special { special, .. } if special.is_super)
 }
 
 impl Balrog {
@@ -47,7 +67,7 @@ impl Balrog {
         if is_new {
             effect.is_seen = false;
             effect.row = 4;
-            if self != Dust {
+            if matches!(self, Bag | Chain) {
                 effect.turns = [by.looks_right, false];
                 effect.of = Some(effect.side);
                 effect.palette = Some(Paint::of(effect.side));
@@ -61,6 +81,16 @@ impl Balrog {
                 Chain => {
                     effect.x = world.view() + MIDDLE - ahead(by, 0x40);
                     effect.animation = Animation::of(program, ANIMATIONS, 3)?;
+                }
+                Fist { is_second } => {
+                    effect.row = 2;
+                    effect.turns = [false; 2];
+                    let show = 0x48 + u8::from(is_second);
+                    effect.animation = Animation::of(program, super::super::ANIMATIONS, show)?;
+                }
+                Wave => {
+                    effect.row = 0;
+                    effect.animation = Animation::of(program, super::super::ANIMATIONS, 0xF)?;
                 }
                 Dust => {
                     const SHOW: u8 = 0x15;
@@ -115,6 +145,36 @@ impl Balrog {
                     effect.is_seen = world.is_turn(effect);
                 }
                 return Ok(());
+            }
+            (Fist { .. }, _) => {
+                let frame = &by.animation.frame;
+                if extra.part == 0 {
+                    if frame.stride == 0 {
+                        return Ok(());
+                    }
+                    extra.next();
+                    extra.count = 0x3C;
+                }
+                if frame.stride < 0 || !goes_on(by) || extra.has_counted() {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                /// Behind and up, for each mark of his.
+                const PLACES: [[i16; 2]; 5] =
+                    [[-0x70, 0x37], [-0x67, 0x56], [-0x51, 0x38], [-0x3F, 0x4C], [-0x24, 0x3F]];
+                let [x, y] = PLACES[usize::from(frame.mark / 4).min(PLACES.len() - 1)];
+                effect.is_seen = true;
+                effect.turns[0] = (frame.stride & 1 != 0) != by.looks_right;
+                effect.x = near(by.column() + if by.looks_right { -x } else { x });
+                effect.y = near(by.row() + y);
+            }
+            (Wave, _) => {
+                if by.motion.x < 0 || !goes_on(by) {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                effect.x = near(by.column()) + ahead(by, 0x50);
+                effect.is_seen = world.is_turn(effect);
             }
             (Dust, _) => {
                 extra.go(effect);

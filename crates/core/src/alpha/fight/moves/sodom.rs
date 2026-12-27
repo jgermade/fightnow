@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Action, Player,
+        Action, Player, effects,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -73,6 +73,9 @@ const TAKE_UP: Script = &[
             Is(is_down),
             &[
                 Next,
+                Puff(0xA, [0x60, 0x24]),
+                Puff(0xA, [0x80, 0x10]),
+                Puff(0xA, [0x40, 0x10]),
                 Shakes([0x10, 0x15, 0x1A]),
                 HurtWith(0x4E),
                 NotInAir,
@@ -264,7 +267,7 @@ const RUN_WITH_THEM: Script = &[
     &[Next, Bind, Gain(8), All(HOP), Attack, Show(0x11)],
     GO_AT_THEM,
     &[ACROSS, MoveStraight, When(WaitEnds, RUN_STARTS), When(Is(is_down), RUN_STARTS)],
-    &[Next, Call(forget_hit), SlideBy(0x4_051C), Show(0x12)],
+    &[Next, Call(forget_hit), Puff(0xF, [-0x1B, 0]), SlideBy(0x4_051C), Show(0x12)],
     &[When(GoesBack, SLOW_DOWN), ACROSS, Call(look_at_hit), Step],
     &[When(GoesBack, MISS), ACROSS, Step],
     END,
@@ -317,14 +320,20 @@ fn drag_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     player.follow(scene, &[DRAG, Show(0x15 + is_odd)])?;
     Ok(true)
 }
-/// It is only seen, but it takes random numbers.
 fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let times = player.doing.times;
     if scene.view.all_pictures & 1 == 0 && player.last_strength / 2 + 3 > times {
-        scene.random.skip(2);
+        let luck = [scene.random.roll(), scene.random.roll()];
+        player.made.push(effects::chip(player, luck));
     }
     if scene.view.all_pictures & 3 == 0 {
-        scene.random.skip(if times == 1 { 2 } else { 3 });
+        let [ahead, up] = [(); 2].map(|()| i16::from(scene.random.roll() & 0xF));
+        let show = match times {
+            1 => 0x30,
+            _ if scene.random.roll() & 0xF == 0 => effects::DUST,
+            _ => effects::LOW_DUST,
+        };
+        player.made.push(effects::puff_at(player, show, [0x68 + ahead, up]));
     }
     Ok(false)
 }

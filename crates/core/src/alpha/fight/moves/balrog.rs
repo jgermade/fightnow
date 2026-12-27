@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Edge, Player,
+        Edge, Player, effects,
         hurt::{End, Hurt as Suffers},
         player::Action,
         script::{
@@ -20,6 +20,10 @@ use crate::DataError;
 fn run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if player.hold.count != 0 {
         player.hold.count -= 1;
+        if player.hold.count & 3 == 0 {
+            let raised = effects::raised(player);
+            player.made.extend(raised);
+        }
     }
     Ok(false)
 }
@@ -223,14 +227,23 @@ fn next_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 
 /// Only one blow, which also stops projectiles.
 const SUPER_PUNCH: Script = &[
-    &[Next, NotLow, SafeFromHolds(2), Call(pay), Threaten, Show(0x31)],
+    &[Next, NotLow, SafeFromHolds(2), Call(pay), Threaten, Call(show_fists), Show(0x31)],
     FREEZE,
     &[SafeFromHolds(2), Step, When(HighMark, &[]), Next, Unfreeze, Safe([0, 0, 9])],
-    &[When(Marked, &[Step]), Next, Cast(&FIST), SlideBy(0x5_A9F8), Step],
+    &[When(Marked, &[Step]), Next, Call(show_wave), Cast(&FIST), SlideBy(0x5_A9F8), Step],
     &[Also(HasSlowed, &[Next]), When(Marked, &[]), Step],
     FINISH,
 ];
 const FIST: Cast = Cast { class: Class::Heavy, ..Cast::new(GLOVE, 0, 0) };
+fn show_fists(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    let fists = effects::fists(player);
+    player.made.extend(fists);
+    Ok(false)
+}
+fn show_wave(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::wave(player));
+    Ok(false)
+}
 fn pay(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     const PRICE: u16 = 0x90;
     player.hold.count = 0xFF;

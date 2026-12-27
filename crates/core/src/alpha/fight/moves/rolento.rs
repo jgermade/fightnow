@@ -4,7 +4,7 @@ use super::{
     super::{
         FLOOR, Player,
         computer::Computer,
-        effects::LOW_DUST,
+        effects::{self, LOW_DUST},
         motion::{Eye, P236},
         player::{Action, Animation, Jump},
         script::{
@@ -446,13 +446,19 @@ const SUPER_WIRE: Script = &[
     &[Call(pull), Put(Place::Still)],
     FINISH,
 ];
-const WIRE_ENDS: &[Do] = &[Part(8), Show(0x38)];
+const WIRE_ENDS: &[Do] = &[Part(8), Call(show_wire_end), Show(0x38)];
+fn show_wire_end(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::wire_ends(player, wire_column(player)));
+    Ok(false)
+}
 fn start_wire(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.reaches = 0;
     Ok(false)
 }
-fn send_wire(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn send_wire(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.reaches += player.motion.x;
+    let wire = effects::wire(player, wire_column(player), scene.asked.view.pictures);
+    player.made.extend(wire);
     Ok(false)
 }
 fn wire_column(player: &Player) -> i16 {
@@ -484,6 +490,7 @@ fn take_with_wire(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
             let index = (away.wrapping_sub(NEAREST) as u16 >> 3).min(LAST);
             let frame = Frame::read(scene.program, PULLS + 0x14 * u32::from(index))?;
             player.animation = Animation::new(frame);
+            player.made.push(effects::pole(player));
             player.follow_one(scene, Put(Place::Still))
         }
     }
@@ -675,9 +682,13 @@ fn goes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
 
 const PROVOKE: Script = &[
     &[Next, NotLow, Bind, Taunt, Show(0x2E)],
-    &[Also(Mark(1), &[Next, ClearMark, Cast(&BOMB)]), Step],
+    &[Also(Mark(1), &[Next, ClearMark, Call(show_bomb), Cast(&BOMB)]), Step],
     &[When(Playing, &[Step]), Unbind, Stand],
 ];
+fn show_bomb(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::bomb(player, effects::Falls::Bounces));
+    Ok(false)
+}
 const BOMB: Cast = Cast { hits: [0xFFF; 3], fades: [0; 2], ..Cast::new(WHISTLE, 0, 0) };
 
 const ANSWER: Script =

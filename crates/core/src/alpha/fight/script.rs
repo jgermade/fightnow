@@ -116,6 +116,10 @@ pub(super) enum Do {
     Shakes([u8; 3]),
     ShakeByLevel(u8),
     ShakeByStrength(u8),
+    /// What is seen when they fall on the other one.
+    Slam,
+    /// Something that is only seen once, with its number and how far ahead and up.
+    Puff(u8, [i16; 2]),
     /// A sound.
     Say(u16),
     /// One of the sounds of their own list.
@@ -506,6 +510,8 @@ impl Player {
             Do::Glow(kind) => self.glow.kind = kind,
             Do::GlowByStride => self.glow.kind = self.animation.frame.stride as u8,
             Do::GlowOther(kind) => scene.other.glow.kind = kind,
+            Do::Slam => self.made.extend(effects::slam(self, scene.other)),
+            Do::Puff(show, at) => self.made.push(effects::puff_at(self, show, at)),
             Do::Say(sound) => self.say(sound),
             Do::Voice(number) => self.say_voice(program, number)?,
             Do::Smoke(ahead) => {

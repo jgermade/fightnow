@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Player,
+        Player, effects,
         glow::glows,
         hold::Reach,
         script::{
@@ -57,13 +57,13 @@ fn is_late(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 
 // She jumps, holds the other one in the air and throws them. What all the moves like this have in common.
-const FLIES: &[Do] = &[Also(GoesBack, &[StopAcross]), Move];
+const FLIES: &[Do] = &[Also(GoesBack, &[StopAcross]), Move, Call(sparkle)];
 const MISSES: &[Do] = &[StopAcross, Show(0xB)];
 /// Slowly up, without a whole row in a step, or down.
 fn is_at_top(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.y >> 16 == 0
 }
-const TAKEN: Part = &[When(HasWaited, &[Halve, Next, Step])];
+const TAKEN: Part = &[Call(sparkle), When(HasWaited, &[Halve, Next, Step])];
 const TURNS: Part =
     &[All(FLIES), When(Over, &[Next, Show(0xA)]), When(Falling, &[Next, Show(0xA)]), Step];
 const THROW_THEM: &[Do] = &[Speed([2 << 16, 4 << 16, 0, -0x4000])];
@@ -160,17 +160,40 @@ const PROVOKE: Script = &[
 
 const SLIDE_AWAY: Script = &[
     &[Next, Bind, Gain(6), Call(start_to_slide), ShowBy(0x10)],
-    &[Call(count_step), Step, Also(HighMark, &[Next]), When(NoMark, &[]), Call(go_by_mark)],
+    &[
+        Call(count_step),
+        Step,
+        Call(sparkle_behind),
+        Also(HighMark, &[Next]),
+        When(NoMark, &[]),
+        Call(go_by_mark),
+    ],
     &[
         Call(count_step),
         When(Is(is_too_late), &[Next, ShowBy(0x13)]),
         Move,
         Also(Is(has_nearly_stopped), &[StopAcross]),
         Also(Marked, &[Unbind, AllowBlows]),
+        Also(NoMark, &[Call(sparkle_behind)]),
         Step,
     ],
     &[When(Playing, &[Step]), LandQuietlyWhole, Stand],
 ];
+fn sparkle(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    sparkle_from(player, scene, effects::From::Body)
+}
+fn sparkle_behind(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    sparkle_from(player, scene, effects::From::Behind)
+}
+fn sparkle_from(
+    player: &mut Player,
+    scene: &mut Scene<'_>,
+    from: effects::From,
+) -> Result<bool, DataError> {
+    let sparks = effects::sparks(player, from, scene.asked.view.pictures);
+    player.made.extend(sparks);
+    Ok(false)
+}
 fn start_to_slide(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let index = usize::from(player.last_strength / 2);
     let (x, slows, steps) =

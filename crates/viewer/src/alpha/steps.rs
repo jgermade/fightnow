@@ -548,7 +548,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
 pub fn follow_intros(
     set: &AlphaSet,
     dump: &[u8],
-    look: &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+    look: &mut dyn FnMut(usize, &mut Fight) -> Result<(), String>,
 ) -> Result<String, String> {
     let program: &Memory = &set.program;
     let error = |e: DataError| e.to_string();
@@ -588,7 +588,7 @@ pub fn follow_intros(
             ));
         }
         shakes.see(&fight, *before, *after);
-        look(index + 1, &fight)?;
+        look(index + 1, &mut fight)?;
     }
     Ok(format!("OK: {steps} steps{}", shakes.told()))
 }
@@ -603,7 +603,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
 pub fn follow(
     set: &AlphaSet,
     dump: &[u8],
-    look: &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+    look: &mut dyn FnMut(usize, &mut Fight) -> Result<(), String>,
 ) -> Result<String, String> {
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
         return Err("not a dump of steps made with tools/mame/alpha_steps.lua".into());
@@ -779,7 +779,7 @@ pub fn follow(
                 ));
             }
         }
-        if let Some(now) = &fight {
+        if let Some(now) = &mut fight {
             shakes.see(now, before, after);
             look(record + 1, now)?;
         }

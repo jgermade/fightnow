@@ -4,16 +4,19 @@
 //! cannot, they go to the third one.
 
 use super::{
-    super::script::{
-        Do::*,
-        If::*,
-        Part,
-        Place::{self, ByMark, ByStride, Held, Holder, Nothing, SameFrame, Still},
-        Script,
+    super::{
+        effects,
+        script::{
+            Do::*,
+            If::*,
+            Part,
+            Place::{self, ByMark, ByStride, Held, Holder, Nothing, SameFrame, Still},
+            Scene, Script,
+        },
     },
     From, Player,
 };
-use crate::alpha::sound::common;
+use crate::{DataError, alpha::sound::common};
 
 /// How much is added to their speed up in each step.
 const FALLS: i32 = -0x6000;
@@ -563,8 +566,12 @@ const SAKURA: [Script; 3] = [
     ],
 ];
 
+fn leave_grenades(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.extend(effects::grenades(player));
+    Ok(false)
+}
 const ROLENTO_KICK: [Part; 4] = [
-    &[Step, When(Marked, &[Put(Holder)]), Next, LookAtBoth, Put(Nothing)],
+    &[Step, When(Marked, &[Put(Holder)]), Next, LookAtBoth, Call(leave_grenades), Put(Nothing)],
     &[
         Put(Still),
         Step,

@@ -224,7 +224,8 @@ although the file is called `ssf2.zip`.
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [x] The blows that shake the picture. (See the `2026-12-27.alpha-3-shakes` record.)
 - [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)
-- [ ] The effects and voices that are still missing in the fights.
+- [ ] The effects and voices that are still missing in the fights. (Most of the effects are done: see the
+  `2026-12-27.alpha-3-fight-effects` record.)
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
 - [x] Play it in the desktop and the web, also with mods.
 - [x] The list of moves in the web page, with what each style has.

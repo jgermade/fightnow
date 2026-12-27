@@ -147,6 +147,8 @@ pub struct Harm {
     /// The other one, while they roll (`$3A`, which is then not the same as the timer).
     pub(super) more_roll: u8,
     pub(super) bounces: u8,
+    /// There are flames around them, or sparks (`$250` to `$252`).
+    pub(super) is_burning: bool,
     /// They fly without control: `$31` is `0xFF`.
     pub is_thrown: bool,
     /// They will come to the floor lying, or have done it (`$2CA`).
@@ -251,7 +253,7 @@ impl Player {
 
     /// Nothing of what happened to them counts any more (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
-        self.glow.kind = glows::NONE;
+        self.stop_burning();
         self.trembles = 0;
         self.has_teleported = false;
         self.has_reset = true;
@@ -518,13 +520,34 @@ impl Player {
                     // One of two things jumps from them.
                     const DROPS: [u8; 2] = [0x10, 0x11];
                     let show = DROPS[usize::from(random.roll() & 1)];
-                    self.made.push(effects::loose(program, self, show, 0, 0, random)?);
+                    /// How far behind and up their head is.
+                    const HEADS: u32 = Memory::encrypted(0x2_C186);
+                    let place = HEADS + 4 * u32::from(self.character.index);
+                    let [behind, up] = [word(program, place)?, word(program, place + 2)?];
+                    let mut drop =
+                        effects::loose(program, self, show, 0, -(behind as i16), random)?;
+                    drop.y += i32::from(up) << 16;
+                    self.made.push(drop);
                 }
                 true
             }
         };
         if let 0x13..=0x18 = self.harm.reaction {
             self.say(common::BURN);
+        }
+        let cause = match self.harm.reaction {
+            0x13..=0x15 => Some(effects::Cause::Fire),
+            0x16..=0x18 => Some(effects::Cause::Shock),
+            0x1A => Some(effects::Cause::Launch),
+            _ => None,
+        };
+        if let Some(cause) = cause {
+            // The same fire goes on, except when they are thrown up again.
+            if !self.harm.is_burning || cause == effects::Cause::Launch {
+                let flames = effects::flames(self, cause);
+                self.made.extend(flames);
+            }
+            self.harm.is_burning = true;
         }
         match self.harm.reaction {
             0x13..=0x15 => self.glow.kind = glows::BURNS,
@@ -732,9 +755,15 @@ impl Player {
         Ok(false)
     }
 
+    /// Neither the fire nor its colors go on.
+    pub(super) fn stop_burning(&mut self) {
+        self.glow.kind = glows::NONE;
+        self.harm.is_burning = false;
+    }
+
     fn start_recover(&mut self) {
         self.action = Action::Hurt(Hurt::Recover);
-        self.glow.kind = glows::NONE;
+        self.stop_burning();
         self.harm.has_fallen = false;
         self.harm.is_sliding = false;
     }
@@ -985,7 +1014,7 @@ impl Player {
                 }
                 self.end(4);
                 self.land();
-                self.glow.kind = glows::NONE;
+                self.stop_burning();
                 self.harm.timer = ON_FLOOR;
                 self.harm.cannot_recover = false;
                 if !self.is_beaten() {
@@ -1074,7 +1103,7 @@ impl Player {
             }
             self.end(4);
             self.land();
-            self.glow.kind = glows::NONE;
+            self.stop_burning();
             self.harm.timer = 4;
             self.harm.is_after_wall = true;
             self.harm.is_out = true;
@@ -1206,7 +1235,7 @@ impl Player {
         asked: Asked<'_>,
         random: &mut Random,
     ) -> Result<(), DataError> {
-        self.glow.kind = glows::NONE;
+        self.stop_burning();
         self.glow.flash(glows::RECOVERS, 4);
         self.looks_right = self.wants_right;
         self.way = Way::Back;
@@ -1326,7 +1355,7 @@ impl Player {
                 self.looks_right = self.wants_right;
                 self.harm.timer = WAIT;
                 self.harm.more_roll = MORE;
-                self.glow.kind = glows::NONE;
+                self.stop_burning();
                 let speed = match self.character.index {
                     SODOM => 5,
                     BIRDIE | ZANGIEF => 4,
@@ -1381,7 +1410,7 @@ impl Player {
         self.harm.safe_from_holds = if self.harm.was_counter { 2 } else { SAFE_FROM_HOLDS };
         self.harm.was_counter = false;
         self.harm.just_up = 2;
-        self.glow.kind = glows::NONE;
+        self.stop_burning();
         self.looks_right = self.wants_right;
         if self.computer().is_some() {
             self.recover_alone(program, asked, random)

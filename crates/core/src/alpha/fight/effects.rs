@@ -11,9 +11,11 @@ pub(super) use flash::flash;
 pub(super) use trail::{run, shadows, trail};
 pub(super) use {
     extra::{
-        armour_of_cody, armour_of_guy, bag, cape, cape_of_cammy, cape_of_sodom, dusts,
-        falling_bison, falls, fan, friends, glint, glowing_bison, images, knife, landing_bison,
-        leaves, mask, plane, raised, ribbon, ring, seat, servants, stars, thrown, waves,
+        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, bag, bomb, calls_shadows, cape,
+        cape_of_cammy, cape_of_sodom, chip, dusts, explodes, falling_bison, falls, falls_off, fan,
+        fists, flames, friends, glint, glowing_bison, grenades, images, knife, landing_bison,
+        leaves, mask, plane, pole, puff, raised, ribbon, ring, seat, servants, sparks, stars,
+        streaks, thrown, wave, waves, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
@@ -139,6 +141,8 @@ pub struct Effect {
     pub(in crate::alpha) whose: Option<u8>,
     /// Its place among all of them.
     place: u8,
+    /// What is left in the fraction of its speed, which is also what the next one in its place finds.
+    rest: i32,
     is_new: bool,
     /// It has already been seen for the last time.
     is_last: bool,
@@ -172,6 +176,7 @@ impl Effect {
             of: None,
             whose: None,
             place: 0,
+            rest: 0,
             is_new: true,
             is_last: false,
             is_seen: false,
@@ -186,7 +191,7 @@ pub struct Effects {
     /// The places that nobody uses. The last one is the next one.
     free: Vec<u8>,
     /// The game leaves the fractions of where the last one was in each place, and the next one starts with them.
-    left: [[i32; 2]; PLACES],
+    left: [[i32; 3]; PLACES],
     /// How far what brings each player is, for them.
     pub(super) told: [i16; 2],
     /// For how many steps more the picture shakes, because something has fallen.
@@ -198,7 +203,7 @@ impl Default for Effects {
         Self {
             all: [const { None }; PLACES],
             free: (0..PLACES as u8).collect(),
-            left: [[0; 2]; PLACES],
+            left: [[0; 3]; PLACES],
             told: [0; 2],
             shakes: 0,
         }
@@ -252,6 +257,13 @@ impl Effects {
             images.by_ref().for_each(|image| self.add(image));
         }
     }
+    /// Goes on from somewhere that is known: which place is taken next, and the fractions that are left
+    /// in each one: of the column, the row and the speed.
+    pub fn follow_on(&mut self, free: Vec<u8>, left: [[i32; 3]; PLACES]) {
+        self.free = free;
+        self.left = left.map(|place| place.map(|at| at & FRACTION));
+    }
+
     /// Which places are taken, for whom looks at how it goes on.
     pub fn taken(&self) -> [bool; PLACES] {
         self.all.each_ref().map(Option::is_some)
@@ -260,9 +272,9 @@ impl Effects {
     /// A new one, if there is a place for it.
     fn add(&mut self, effect: Effect) {
         if let Some(place) = self.free.pop() {
-            let [x, y] = self.left[usize::from(place)];
+            let [x, y, rest] = self.left[usize::from(place)];
             let [x, y] = [effect.x & !FRACTION | x, effect.y & !FRACTION | y];
-            self.all[usize::from(place)] = Some(Effect { place, x, y, ..effect });
+            self.all[usize::from(place)] = Some(Effect { place, x, y, rest, ..effect });
         }
     }
 
@@ -308,7 +320,7 @@ impl Effects {
                 effect.step(program, around)?
             };
             if !goes_on {
-                self.left[place] = [effect.x, effect.y].map(|at| at & FRACTION);
+                self.left[place] = [effect.x, effect.y, effect.rest].map(|at| at & FRACTION);
                 self.all[place] = None;
                 self.free.push(place as u8);
             }
@@ -342,7 +354,7 @@ impl Effect {
                 return Ok(());
             }
             Kind::Dust { more, from, .. } => {
-                *from = self.x;
+                *from = self.x & !FRACTION | self.rest;
                 *more = i32::from(random.roll() & 0x30) << 8;
                 self.y += 8 << 16;
             }
@@ -471,6 +483,10 @@ impl Effect {
         let is_exact = light::STILL.contains(&number)
             || [light::FROM_FLOOR, light::OVER_FLOOR].contains(&number);
         if light::ON_THEM.contains(&number) {
+            // The list that says where, in the same place as the speeds.
+            const LISTS: u32 = 0xD_F692;
+            self.rest =
+                long(program, LISTS + 4 * u32::from(who.character.index))? as i32 & FRACTION;
             self.go_with(program, who)?;
         } else if light.is_loose && !is_exact {
             self.x += away(program, random)?;
@@ -739,6 +755,25 @@ pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataEr
 /// One that is not done yet, which takes a random number when it starts.
 pub(super) fn other(by: &Player) -> Effect {
     Effect::new(Kind::Other, by)
+}
+
+/// Somebody falls on the floor, with the other one below (`0x80E70`).
+pub(super) fn slam(by: &Player, other: &Player) -> [Effect; 2] {
+    [(0x1E, 2), (0x1F, 4)].map(|(show, row)| Effect {
+        side: by.side,
+        y: FLOOR,
+        ..still(other, show, row)
+    })
+}
+
+/// So far ahead and up (`0x8105A`).
+pub(super) fn puff_at(by: &Player, show: u8, [ahead, up]: [i16; 2]) -> Effect {
+    let effect = still(by, show, 2);
+    Effect {
+        x: effect.x + by.ahead(i32::from(ahead) << 16),
+        y: effect.y + (i32::from(up) << 16),
+        ..effect
+    }
 }
 
 /// The same, but not exactly where they are (`0x80FD4`).

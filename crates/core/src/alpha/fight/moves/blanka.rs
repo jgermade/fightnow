@@ -327,6 +327,7 @@ const SUPER_FRUIT: Script = &[
         When(Stays, &[Step]),
         Lower,
         Shake(0x10),
+        Slam,
         All(FRUIT_ENDS),
     ],
     FALLS_AFTER_FRUIT,

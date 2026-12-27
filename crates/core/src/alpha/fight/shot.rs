@@ -669,8 +669,8 @@ impl Shots {
                 continue;
             }
             let theirs = players[1 - usize::from(shot.owner)].x;
-            let said = &mut players[usize::from(shot.owner)].said;
-            if shot.go_as_grenade(program, view, random, said, is_frozen)?
+            let owner = &mut players[usize::from(shot.owner)];
+            if shot.go_as_grenade(program, view, random, owner, is_frozen)?
                 || shot.go_as_whistle(program, is_frozen)?
             {
                 continue;

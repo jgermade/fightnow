@@ -378,7 +378,10 @@ const LEAP: Script = &[
     &[Move, When(Falling, &[Next, StopAcross, StopUp, Pull(-0x9000), Show(0x3D)]), Step],
     &[
         Move,
-        When(Is(is_on_floor), &[Next, LandQuietlyAsIs, ShakeByLevel(0x14), Hurt(0x62), Show(0x3E)]),
+        When(
+            Is(is_on_floor),
+            &[Next, LandQuietlyAsIs, Slam, ShakeByLevel(0x14), Hurt(0x62), Show(0x3E)],
+        ),
         Step,
     ],
     &[Step, Also(Marked, &[Next, Throw(0x5F), Speed([0x2_8000, 7 << 16, 0, -0x5400])])],

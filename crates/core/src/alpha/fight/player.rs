@@ -1474,6 +1474,11 @@ impl Player {
         } else if self.has_to_guard(program, asked)? {
             self.start_guard(program, asked)
         } else {
+            const SODOM: u8 = 6;
+            if self.character.index == SODOM && self.animation.frame.mark != 0 {
+                self.animation.frame.mark = 0;
+                self.made.push(effects::falls_off(self, effects::Thing::Drops));
+            }
             self.animation.step(program)
         }
     }

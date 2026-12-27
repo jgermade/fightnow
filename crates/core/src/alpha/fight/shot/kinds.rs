@@ -11,11 +11,9 @@ use crate::{
             hits::Strike,
             knife::Hand,
         },
-        sound::{Said, common},
     },
     rom::Memory,
 };
-use alloc::vec::Vec;
 
 /// The usual ones, of *Ryu* and others.
 pub(crate) const WAVE: u8 = 0;
@@ -1340,7 +1338,7 @@ impl Shot {
         program: &Memory,
         view: &View,
         random: &mut Random,
-        said: &mut Vec<Said>,
+        owner: &mut Player,
         is_frozen: bool,
     ) -> Result<bool, DataError> {
         // The parts: it falls, it is on the floor, and it explodes.
@@ -1375,13 +1373,7 @@ impl Shot {
                     }
                     self.go_and_fall();
                     self.part += 1;
-                    said.push(Said {
-                        sound: common::EXPLODES,
-                        x: (self.x >> 16) as i16,
-                        side: self.owner,
-                    });
-                    // Two of the pieces that are seen take one each.
-                    random.skip(2);
+                    effects::explodes(program, owner, [self.x, self.y], random)?;
                     self.show(program, 0xC + self.number / 2)?;
                 } else {
                     if self.part <= LIES {

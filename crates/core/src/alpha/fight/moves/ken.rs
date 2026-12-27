@@ -3,6 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
+        effects::DUST,
         script::{Do::*, If::*, Part, Scene, Script},
         shot::Cast,
     },
@@ -162,7 +163,18 @@ const ANSWER: Script =
 /// Goes over the other one.
 const LEAP: Script = &[
     &[Next, Bind, Weaken(2), WholeRow, Fly, SpeedAcross([4 << 16, 0]), Show(0x2D)],
-    &[Step, When(Marked, &[GoAcross]), Next, Dash(0x14), Say(common::FALL), GoAcross],
+    &[
+        Step,
+        When(Marked, &[GoAcross]),
+        Next,
+        Dash(0x14),
+        Dust(DUST, -0x18),
+        Dust(DUST, -0xC),
+        Dust(DUST, 0),
+        Dust(DUST, 0xC),
+        Say(common::FALL),
+        GoAcross,
+    ],
     &[Step, When(NoMark, &[]), Next, SpeedAcross([-0x3_8000, 0]), Rise(3 << 16), Pull(FALLS)],
     &[GoAcross, PullFirst, When(IsUp, &[Step]), Next, Land, ShowUsual(0x11)],
     FINISH,

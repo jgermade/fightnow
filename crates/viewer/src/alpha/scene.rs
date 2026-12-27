@@ -158,7 +158,7 @@ pub fn check_intros(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
 type Follow = fn(
     &AlphaSet,
     &[u8],
-    &mut dyn FnMut(usize, &Fight) -> Result<(), String>,
+    &mut dyn FnMut(usize, &mut Fight) -> Result<(), String>,
 ) -> Result<String, String>;
 
 /// Follows the fight of a dump.
@@ -195,7 +195,8 @@ fn compare(
     let mut sounds = Sounds::default();
     let result = follow(set, &parts, &mut |index, fight| {
         let seen = &records[index];
-        if stage.is_none() {
+        let is_first = stage.is_none();
+        if is_first {
             stage = Some(
                 Stage::new(program, number, Mode::Versus, true, &fight.view, &mut Random(0))
                     .map_err(error)?,
@@ -213,10 +214,34 @@ fn compare(
             hud::compare_seen(before, seen, &fight.hud)?;
         }
         signs::compare_calls(before, seen, fight)?;
+        const PLACES: usize = 0x3000;
+        const SIZE: usize = 0x80;
+        let taken = fight.effects.taken();
+        let is_free = |place: usize| seen.low(PLACES + SIZE * place) == 0;
+        let is_same = (0..taken.len()).all(|place| is_free(place) != taken[place]);
+        if is_same && (is_first || !taken.contains(&true)) {
+            const NEXT: usize = 0x6E8A;
+            const COUNT: usize = 0x6EB9;
+            let first = seen.word(PICTURE + NEXT) as usize & 0x7FFF;
+            let count = usize::from(seen.byte(COUNT));
+            let place = |at: usize| {
+                (seen.word(PICTURE + first + 2 * at) as usize & 0x7FFF).wrapping_sub(PLACES) / SIZE
+            };
+            let free: Vec<_> =
+                (0..count).rev().map(place).filter(|place| *place < taken.len()).collect();
+            let at = |place: usize| {
+                [0x12, 0x16, 0x42]
+                    .map(|part| i32::from(seen.low(PLACES + SIZE * place + part) as u16))
+            };
+            if free.len() == taken.iter().filter(|one| !*one).count() {
+                fight.effects.follow_on(
+                    free.into_iter().map(|one| one as u8).collect(),
+                    core::array::from_fn(at),
+                );
+            }
+        }
         // The places of what is only seen for a while: which ones are taken only in the game.
         for (place, taken) in fight.effects.taken().into_iter().enumerate() {
-            const PLACES: usize = 0x3000;
-            const SIZE: usize = 0x80;
             let at = PLACES + SIZE * place;
             let theirs = seen.low(at) != 0;
             let is_new = before.low(at) == 0 || before.low(at + 2) != seen.low(at + 2);

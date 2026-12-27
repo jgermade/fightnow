@@ -19,9 +19,20 @@ pub(super) enum Rose {
     /// One of the two ends of what she waves.
     Waves { is_second: bool, blinks: u8, is_bright: bool },
     /// What falls from it.
-    Sparks([Spark; 4], u8),
+    Sparks([Spark; 4], u8, From),
     /// It flies over the other one, and falls.
     Thrown,
+}
+
+/// Where they fall from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::alpha::fight) enum From {
+    /// Around her, while she holds.
+    Body,
+    /// What she waves.
+    Waves,
+    /// From behind, while she slides.
+    Behind,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +52,13 @@ pub(in crate::alpha::fight) fn waves(by: &Player) -> [Effect; 2] {
         wave.y += 0x54 << 16;
         wave
     })
+}
+
+/// They fall now and then (`0x9723C`, `0x97274` and `0x972AC`).
+pub(in crate::alpha::fight) fn sparks(by: &Player, from: From, pictures: u8) -> Option<Effect> {
+    let every = if from == From::Waves { 8 } else { 4 };
+    let what = Rose::Sparks([Spark::default(); 4], 0, from);
+    pictures.is_multiple_of(every).then(|| extra(What::Rose(what), by))
 }
 
 /// What she throws (`0x97AFE`).
@@ -74,7 +92,9 @@ impl Rose {
             Self::Waves { is_second, blinks, is_bright } => {
                 return wave(extra, effect, world, [is_second, is_bright], blinks);
             }
-            Self::Sparks(sparks, turn) => spark(extra, effect, world, is_new, sparks, turn)?,
+            Self::Sparks(sparks, turn, from) => {
+                spark(extra, effect, world, is_new, (sparks, turn, from))?;
+            }
             Self::Thrown if is_new => {
                 effect.row = 2;
                 effect.of = Some(effect.side);
@@ -142,9 +162,7 @@ fn wave(
                 extra.count = TURNS;
                 extra.faster = extra.faster.map(|one| -one);
             }
-            if world.around.view.pictures & 7 == 0 {
-                let what = What::Rose(Rose::Sparks([Spark::default(); 4], 0));
-                let mut sparks = super::extra(what, by);
+            if let Some(mut sparks) = sparks(by, From::Waves, world.around.view.pictures) {
                 [sparks.x, sparks.y] = [effect.x, effect.y];
                 sparks.turns = effect.turns;
                 world.more.push(sparks);
@@ -168,11 +186,11 @@ fn spark(
     effect: &mut Effect,
     world: &mut World<'_>,
     is_new: bool,
-    mut sparks: [Spark; 4],
-    turn: u8,
+    (mut sparks, turn, from): ([Spark; 4], u8, From),
 ) -> Result<(), DataError> {
     const SHOWS: u32 = Memory::encrypted(0x9_7138);
-    const SPEEDS: u32 = Memory::encrypted(0x9_7192);
+    const SPEEDS: u32 = Memory::encrypted(0x9_7190);
+    const AWAY: u32 = Memory::encrypted(0x9_7202);
     let program = world.program;
     if is_new {
         effect.row = 2;
@@ -182,11 +200,23 @@ fn spark(
             let show = byte(program, SHOWS + u32::from(world.random.roll() & 0xF))?;
             spark.animation = Animation::of(program, super::super::ANIMATIONS, show)?;
             let number = world.random.roll();
-            let speed = word(program, SPEEDS + u32::from(number & 0x1C))? as i16;
-            spark.speed = [0, speed];
-            spark.at = [x + i16::from(number & 7), y];
+            let speed = |place: u32| Ok(word(program, place)? as i16);
+            let turned = |speed: i16| if effect.turns[0] { -speed } else { speed };
+            let place = SPEEDS + u32::from(number & 0x1C);
+            [spark.speed, spark.at] = match from {
+                From::Body => [
+                    [turned(speed(place)?), speed(place + 2)?],
+                    [x + i16::from(number & 0xF), y + 0x30],
+                ],
+                From::Waves => [[0, speed(place + 2)?], [x + i16::from(number & 7), y]],
+                From::Behind => [
+                    [turned(speed(AWAY + u32::from(number & 0xE))?), 0],
+                    [x, y + 0x40 + i16::from(number & 0xF)],
+                ],
+            };
         }
-        extra.what = What::Rose(Rose::Sparks(sparks, 3));
+        effect.rest = sparks[0].animation.frame as i32 & super::super::FRACTION;
+        extra.what = What::Rose(Rose::Sparks(sparks, 3, from));
         effect.is_seen = false;
         return Ok(());
     }
@@ -202,6 +232,7 @@ fn spark(
     spark.at = [0, 1].map(|one| spark.at[one] + spark.speed[one]);
     [effect.x, effect.y] = spark.at.map(near);
     effect.animation = spark.animation;
-    extra.what = What::Rose(Rose::Sparks(sparks, turn));
+    effect.rest = sparks[0].animation.frame as i32 & super::super::FRACTION;
+    extra.what = What::Rose(Rose::Sparks(sparks, turn, from));
     Ok(())
 }

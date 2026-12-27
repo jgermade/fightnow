@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Edge, Player,
+        Edge, Player, effects,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -43,6 +43,7 @@ const RUN: Script = &[
     &[Next, Bind, Gain(9), Call(aim), GoBy(0x4_3B04), Slow(-0xC000), ShowBy(5), GlowByStride],
     WAIT_TO_RUN,
     &[
+        Call(leave_puff),
         GoAcross,
         When(Is(has_arrived), &[Next, Wait(8), Call(keep_speed), ShowBy(8), GlowByStride]),
         Step,
@@ -58,7 +59,8 @@ const KEPT_RUN: Script = &[
     SLOW_DOWN,
     LAST_STEPS,
 ];
-const WAIT_TO_RUN: Part = &[Also(Marked, &[Next, Call(forget_steps)]), Step, GlowByStride];
+const WAIT_TO_RUN: Part =
+    &[Also(Marked, &[Next, Call(forget_steps), Call(streak)]), Step, GlowByStride];
 const SLOW_DOWN: Part = &[Also(HasWaited, &[Unbind]), Also(HasSlowed, &[Next]), Step, GlowByStride];
 const LAST_STEPS: Part =
     &[Also(HasWaited, &[Unbind]), When(Over, &[Stand]), AllowBlows, Step, GlowByStride];
@@ -78,6 +80,20 @@ fn aim_kept(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn forget_steps(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[STEPS] = 0;
+    Ok(false)
+}
+fn streak(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    let streaks = effects::streaks(player);
+    player.made.extend(streaks);
+    Ok(false)
+}
+fn leave_puff(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    const EACH: i16 = 8;
+    let more = &mut player.doing.more[STEPS];
+    *more += 1;
+    if *more % EACH == 0 {
+        player.made.push(effects::puff(player));
+    }
     Ok(false)
 }
 /// It is only seen, but it takes random numbers.

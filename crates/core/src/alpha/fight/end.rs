@@ -2,7 +2,7 @@
 //! (`0xDCE12`), or the shame of losing without falling (`0xDCE92`).
 
 use super::{
-    FLOOR, HEALTH, Random, View,
+    FLOOR, HEALTH, Random, View, effects,
     glow::glows,
     player::{Action, Player, animations},
 };
@@ -11,6 +11,7 @@ use crate::{
     alpha::{
         character::{Motion, Style, word},
         hud::won,
+        sound::common,
     },
     rom::Memory,
 };
@@ -296,6 +297,7 @@ impl Player {
         let index = self.character.index;
         let is_marked = self.animation.frame.mark != 0;
         let mut goes_on = true;
+        self.show_posing(&end);
         if index != ROSE {
             self.glow_posing(&end, other);
         }
@@ -399,6 +401,11 @@ impl Player {
                 self.hang(program, &mut end, other)?;
                 self.count_end(&mut end, false);
             }
+            // Or he does it to himself.
+            (ROLENTO, 0x30, ..) => {
+                self.blow_up(program, &mut end)?;
+                self.count_end(&mut end, false);
+            }
             // *Dhalsim* floats.
             (DHALSIM, 0x23 | 0x25 | 0x26, part, _) => {
                 self.float(&mut end, part);
@@ -490,6 +497,30 @@ impl Player {
         Ok(())
     }
 
+    /// What falls from them in some of the poses.
+    fn show_posing(&mut self, end: &End) {
+        use effects::Thing;
+        let things: &[Thing] = match (self.character.index, end.has_won, end.pose) {
+            _ if self.animation.frame.mark == 0 => return,
+            (SODOM, false, _) => &[Thing::Drops],
+            (DAN, false, _) => &[Thing::Other],
+            (SODOM, _, 0x24) => &[Thing::Stays],
+            (SODOM, _, 0x25) => &[Thing::Floats, Thing::FloatsToo],
+            (SODOM, _, 0x26) if self.character.style == Style::X => &[Thing::Once],
+            (SODOM, _, 0x26) => {
+                self.animation.frame.mark = 0;
+                self.made.push(effects::puff_at(self, 0xD, [7, 0x47]));
+                return;
+            }
+            (SODOM, _, 0x27) => &[Thing::Bounces, Thing::BouncesToo],
+            _ => return,
+        };
+        self.animation.frame.mark = 0;
+        for thing in things {
+            self.made.push(effects::falls_off(self, *thing));
+        }
+    }
+
     /// The colors of some of the poses.
     fn glow_posing(&mut self, end: &End, other: &mut Self) {
         const AKUMA: u8 = 2;
@@ -504,6 +535,9 @@ impl Player {
             (ROLENTO, 0x24, 2) if frame.mark == 2 => 0x2E,
             (ROLENTO, 0x24, 4) if frame.mark == 3 => {
                 other.glow.kind = glows::BURNS;
+                let flames = effects::flames(other, effects::Cause::Wire);
+                other.made.extend(flames);
+                self.say(common::BURN);
                 return;
             }
             (ROLENTO, 0x24, 6) if other.y.wrapping_add(self.motion.y) < FLOOR => {
@@ -559,6 +593,61 @@ impl Player {
         }
     }
 
+    /// `0x4F4AE`.
+    fn blow_up(&mut self, program: &Memory, end: &mut End) -> Result<(), DataError> {
+        const BURNS: u8 = 0x13;
+        const LIES: u8 = 0x14;
+        const BOUNCES: u8 = 0x15;
+        const RESTS: u8 = 0x16;
+        /// Steps on the floor before bouncing.
+        const FLAT: u8 = 4;
+        let mark = self.animation.frame.mark;
+        match end.step {
+            0 | 2 | 4 if mark == end.step / 2 + 1 => {
+                self.animation.frame.mark = 0;
+                match end.step {
+                    0 => self.made.push(effects::bomb(self, effects::Falls::OnHim)),
+                    2 => self.glow.kind = 0x2E,
+                    _ => {
+                        let flames = effects::flames(self, effects::Cause::Wire);
+                        self.made.extend(flames);
+                        self.say(common::BURN);
+                        self.motion = Motion { x: 0, y: 0x5_C000, more_x: 0, more_y: -0x5400 };
+                        self.is_in_air = true;
+                        self.glow.kind = glows::BURNS;
+                        self.show_own(program, BURNS)?;
+                    }
+                }
+                end.step += 2;
+            }
+            6 | 10 => {
+                self.y = self.y.wrapping_add(self.motion.y);
+                self.motion.y += self.motion.more_y;
+                if self.row() < (FLOOR >> 16) as i16 {
+                    self.is_in_air = false;
+                    self.y = FLOOR;
+                    if end.step == 6 {
+                        self.glow.kind = glows::NONE;
+                        end.button = FLAT;
+                    }
+                    self.show_own(program, if end.step == 6 { LIES } else { RESTS })?;
+                    end.step += 2;
+                }
+            }
+            8 => {
+                end.button -= 1;
+                if end.button == 0 {
+                    end.step = 10;
+                    self.is_in_air = true;
+                    [self.motion.y, self.motion.more_y] = [0x2_8000, -0x4800];
+                    self.show_own(program, BOUNCES)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// `0x4F2AC`.
     fn hang(&mut self, program: &Memory, end: &mut End, other: &mut Self) -> Result<(), DataError> {
         const HELD: u8 = 0x13;
@@ -570,6 +659,9 @@ impl Player {
         let mark = self.animation.frame.mark;
         match end.step {
             0 | 2 | 4 if mark == end.step / 2 + 1 => {
+                if end.step == 0 {
+                    self.made.push(effects::bomb(self, effects::Falls::OnThem));
+                }
                 if end.step == 4 {
                     [self.motion.y, self.motion.more_y] = [0x5_C000, -0x5400];
                     other.is_in_air = true;

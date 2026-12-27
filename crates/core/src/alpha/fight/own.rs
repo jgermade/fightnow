@@ -5,6 +5,7 @@
 use super::{
     FLOOR, Player,
     blows::{Blow, Buttons, Side},
+    effects,
     knife::{CODY, Hand},
     player::{Action, Asked, Jump},
 };
@@ -909,6 +910,9 @@ impl Player {
             (Slide::Whole(..) | Slide::WholeStill(..), 6) => {
                 self.slide_forward();
                 let is_still = matches!(kind, Slide::WholeStill(..));
+                if !is_still && asked.view.pictures & 3 == 0 {
+                    self.made.push(effects::puff_at(self, effects::DUST, [-0x30, 0]));
+                }
                 if self.motion.x == 0 {
                     self.change_part(8);
                     self.x &= !0xFFFF;

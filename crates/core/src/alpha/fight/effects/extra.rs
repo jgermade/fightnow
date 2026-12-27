@@ -5,22 +5,30 @@ mod armour;
 mod balrog;
 mod blanka;
 mod bosses;
+mod flames;
 mod karin;
 mod others;
+mod rolento;
 mod rose;
+mod sodom;
+mod starts;
 
 pub(super) use blanka::splinters;
 pub(in crate::alpha::fight) use {
     armour::{armour_of_cody, armour_of_guy, images, leaves},
-    balrog::{bag, raised},
+    balrog::{bag, fists, raised, wave},
     blanka::{dusts, falls},
     bosses::{cape, falling_bison, glowing_bison, landing_bison},
+    flames::{Cause, flames},
     karin::servants,
     others::{
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
         stars,
     },
-    rose::{thrown, waves},
+    rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
+    rose::{From, sparks, thrown, waves},
+    sodom::{Thing, chip, falls_off},
+    starts::{calls_shadows, puff, streaks},
 };
 
 use super::{Around, Effect, Kind};
@@ -45,9 +53,13 @@ enum What {
     Balrog(balrog::Balrog),
     Blanka(blanka::Blanka),
     Boss(bosses::Boss),
+    Flame(flames::Flame),
     Karin(karin::Karin),
     Other(others::Other),
+    Rolento(rolento::Rolento),
     Rose(rose::Rose),
+    Sodom(sodom::Sodom),
+    Start(starts::Start),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,9 +185,16 @@ impl Extra {
             What::Balrog(which) => which.step(&mut self, effect, world, is_new)?,
             What::Blanka(which) => which.step(&mut self, effect, world, is_new)?,
             What::Boss(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Flame(which) => which.step(&mut self, effect, world, is_new)?,
             What::Karin(which) => which.step(&mut self, effect, world, is_new)?,
             What::Other(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Start(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Rolento(which) => which.step(&mut self, effect, world, is_new)?,
             What::Rose(which) => which.step(&mut self, effect, world, is_new)?,
+        }
+        if self.speed[0] != 0 {
+            effect.rest = self.speed[0] & super::FRACTION;
         }
         effect.kind = Kind::Extra(self);
         Ok(!self.vanishes)

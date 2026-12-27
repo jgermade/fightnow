@@ -151,7 +151,7 @@ const SPIN: Script = &[
     &[When(Floats, &[Step]), Next, LandQuietly, Show(6)],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Step, HurtWith(0x4A)]),
+        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtWith(0x4A)]),
         Next,
         Fly,
         ClearMark,
@@ -194,7 +194,7 @@ const BACK_THROW: Script = &[
     &[
         Step,
         When(NoMark, &[]),
-        When(Mark(1), &[HurtWith(0x52), ClearMark, Shake(0x3C)]),
+        When(Mark(1), &[HurtWith(0x52), ClearMark, Shake(0x3C), Slam]),
         When(NotMark(2), &[]),
         Next,
         ClearMark,
@@ -202,7 +202,15 @@ const BACK_THROW: Script = &[
     ],
     &[Step, When(NotMark(3), &[]), Next, Fly, ClearMark, Call(jump_with_other)],
     &[Move, When(Falling, &[Next, Call(fall_with_other), Show(0xB)])],
-    &[When(Floats, &[Step]), Next, LandQuietly, ShakeByStrength(0x3C), Show(0xC), HurtWith(0x55)],
+    &[
+        When(Floats, &[Step]),
+        Next,
+        LandQuietly,
+        ShakeByStrength(0x3C),
+        Slam,
+        Show(0xC),
+        HurtWith(0x55),
+    ],
     &[
         Step,
         When(NotMark(1), &[]),
@@ -269,6 +277,7 @@ const RUN_AND_HOLD: Script = &[
         Next,
         LandQuietly,
         ShakeByStrength(0x3C),
+        Slam,
         Voice(0xD),
         Show(0xF),
         HurtWith(0x59),
@@ -343,7 +352,10 @@ const SUPER_IN_AIR: Script = &[
     &[When(Floats, &[Step]), Next, Land, Show(0x1D)],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Step, HurtMore(0x5C), Hurt(0x5E)]),
+        When(
+            Mark(0xF),
+            &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtMore(0x5C), Hurt(0x5E)],
+        ),
         Next,
         Fly,
         ClearMark,
@@ -359,6 +371,7 @@ const SUPER_IN_AIR: Script = &[
         Next,
         LandQuietly,
         ShakeByStrength(0x3C),
+        Slam,
         Show(0x20),
         HurtMore(0x5C),
         Hurt(0x60),
@@ -417,7 +430,7 @@ const SUPER_SPIN: Script = &[
     ],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Step, HurtWith(0x68)]),
+        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtWith(0x68)]),
         Next,
         Fly,
         ClearMark,
@@ -430,7 +443,7 @@ const SUPER_SPIN: Script = &[
     FINISH,
     &[
         When(Over, &[Part(0xA), Fly, Times(2), Call(launch_up), Show(0x14)]),
-        Also(Mark(0xF), &[Hurt(0x6B), ClearMark, ShakeByStrength(0x3C)]),
+        Also(Mark(0xF), &[Hurt(0x6B), ClearMark, ShakeByStrength(0x3C), Slam]),
         Step,
     ],
 ];
@@ -445,7 +458,7 @@ fn is_first_time(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn hurt_before_jump(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const BLOWS: [[u8; 2]; 3] = [[0x63, 0], [0x64, 0x66], [0x65, 0x67]];
     let which = BLOWS[level(player)][usize::from(player.doing.times.min(1))];
-    player.follow(scene, &[Shake(0x3C), Hurt(which)])
+    player.follow(scene, &[Shake(0x3C), Slam, Hurt(which)])
 }
 fn jump_up(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = (player.last_strength == 4).into();
