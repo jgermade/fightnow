@@ -11,12 +11,13 @@ use crate::{
     },
     hud::{Hud, Record},
     ladder::Ladder,
-    palette::{self, Rgb, SPRITE_PALETTES},
+    mesh::blend,
+    palette::{self, Rgb, SHADOW_PALETTE, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, RomSet, Variant},
     scene::Scene,
     screens::Ending,
-    smooth::{Canvas, Plain, Smoother, Smoothing},
+    smooth::{Canvas, Look, Plain, Smoother, Smoothing},
     sound::{Format, Sound, orders},
     stage::{self, Stage},
     video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
@@ -632,7 +633,7 @@ impl Game {
 
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
-        self.paint(view, &mut Plain(picture))
+        self.paint(view, &mut Plain::new(picture, false))
     }
 
     /// The same with its edges smoothed. The picture has the size of the view, as many times as
@@ -640,14 +641,15 @@ impl Game {
     pub fn draw_smooth(
         &self,
         view: View,
-        smoothing: Smoothing,
+        look: impl Into<Look>,
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
+        let Look { smoothing, blends } = look.into();
         if smoothing == Smoothing::Off {
-            return self.draw(view, picture);
+            return self.paint(view, &mut Plain::new(picture, blends));
         }
-        smoother.clear(view.size());
+        smoother.clear(view.size(), blends);
         self.paint(view, smoother)?;
         smoother.finish(smoothing, picture);
         Ok(())
@@ -683,13 +685,21 @@ impl Game {
             let visitors = ending.visitors(&rom.program, camera, left.is_some())?;
             Scene::last(&rom.program, fight, stage, visitors, left)
         };
+        let blends = canvas.blends();
+        const SHADOW: (u8, u8) = (SHADOW_PALETTE as u8, 0);
         let (left, layer, origin) = match view {
             View::Original => {
                 let scene = match ending {
                     Some(ending) => last(ending, None),
                     None => Scene::new(&rom.program, fight, stage, hud),
                 }?;
-                (0, ObjectLayer::new(&rom.graphics, &scene.objects()), SCREEN_ORIGIN.0)
+                let objects = scene.objects();
+                let layer = if blends {
+                    ObjectLayer::blended(&rom.graphics, &objects, None, SHADOW)
+                } else {
+                    ObjectLayer::new(&rom.graphics, &objects)
+                };
+                (0, layer, SCREEN_ORIGIN.0)
             }
             View::Wide => {
                 let left = stage.wide_left();
@@ -698,7 +708,13 @@ impl Game {
                     None => Scene::wide(&rom.program, fight, stage, hud, left),
                 }?;
                 let first = left as i16 + SCREEN_ORIGIN.0 as i16;
-                (left, ObjectLayer::wide(&rom.graphics, &scene.objects(), first), 0)
+                let objects = scene.objects();
+                let layer = if blends {
+                    ObjectLayer::blended(&rom.graphics, &objects, Some(first), SHADOW)
+                } else {
+                    ObjectLayer::wide(&rom.graphics, &objects, first)
+                };
+                (left, layer, 0)
             }
         };
         let margin = (width - SCREEN.0) / 2;
@@ -727,14 +743,18 @@ impl Game {
                 canvas.put(i, word().unwrap_or_default());
                 continue;
             }
+            let veiled = |behind: Rgb| {
+                let veils = layer.veils(x + origin, y + SCREEN_ORIGIN.1);
+                veils.fold(behind, |behind, (palette, pen, _)| blend(behind, color((palette, pen))))
+            };
             let front = || Some(stage.pixel_in_front(&rom.graphics, column, y)?.map(faded));
             let sprite = || {
                 let dot = layer.get(x + origin, y + SCREEN_ORIGIN.1)?;
-                Some((color(dot), dot.0))
+                Some((veiled(color(dot)), dot.0))
             };
             let back = || {
                 let color = stage.pixel(&rom.graphics, column, y).map(|color| color.map(faded));
-                color.or_else(word).unwrap_or_default()
+                veiled(color.or_else(word).unwrap_or_default())
             };
             canvas.put_layers(i, front, sprite, back);
         }

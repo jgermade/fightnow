@@ -20,7 +20,7 @@ use crate::{
     fight::input,
     game,
     rom::Memory,
-    smooth::{Canvas, Plain, Smoother, Smoothing},
+    smooth::{Canvas, Look, Plain, Smoother, Smoothing},
     sound::{
         Format,
         qsound::Tables,
@@ -476,14 +476,15 @@ impl Game {
     pub fn draw_smooth(
         &self,
         view: game::View,
-        smoothing: Smoothing,
+        look: impl Into<Look>,
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
+        let Look { smoothing, blends } = look.into();
         if smoothing == Smoothing::Off {
-            return self.paint(view, &mut Plain(picture));
+            return self.paint(view, &mut Plain::new(picture, blends));
         }
-        smoother.clear(view.size());
+        smoother.clear(view.size(), blends);
         self.paint(view, smoother)?;
         smoother.finish(smoothing, picture);
         Ok(())

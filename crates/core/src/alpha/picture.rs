@@ -1,6 +1,7 @@
 //! What the second board of Capcom draws: three layers of tiles and a list of objects among them, each one with its priority.
 
 use crate::{
+    mesh::blend,
     palette::{Rgb, decode_color},
     smooth::{Canvas, Plain},
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, TileLayer},
@@ -144,9 +145,13 @@ impl Picture<'_> {
     ) {
         /// The priority of the players and almost everything else.
         const USUAL: usize = 7;
+        /// The palette and the pen of the shadows on the floor.
+        const SHADOW: (u8, u8) = (0x14, 14);
+        let shadow = canvas.blends().then_some(SHADOW);
         let left = frame.left as i16 + SCREEN_ORIGIN.0 as i16;
-        let objects = ObjectLayer::with_priorities(graphics, self.objects, left);
-        let over = (!over.is_empty()).then(|| ObjectLayer::with_priorities(graphics, over, 0));
+        let objects = ObjectLayer::with_priorities(graphics, self.objects, left, shadow);
+        let over =
+            (!over.is_empty()).then(|| ObjectLayer::with_priorities(graphics, over, 0, shadow));
         let (order, masks) = masks(self.order);
         let mut lit: Vec<_> = self.colors.iter().map(|one| frame.lit(decode_color(*one))).collect();
         lit.resize(lit.len().max(BACKGROUND + 1), frame.lit(decode_color(0)));
@@ -184,25 +189,41 @@ impl Picture<'_> {
                 let column = frame.left + x as i32;
                 let y = line + SCREEN_ORIGIN.1;
                 let covered = x * SCREEN.0 / frame.width + SCREEN_ORIGIN.0;
+                let covers = |behind: Rgb| {
+                    let veils = over.iter().flat_map(|over| over.veils(covered, y));
+                    veils.fold(behind, |behind, (palette, pen, _)| {
+                        blend(behind, of_object(palette, pen))
+                    })
+                };
                 if let Some(over) = &over
                     && let Some((palette, pen)) = over.get(covered, y)
                 {
-                    canvas.put(place, of_object(palette, pen));
+                    canvas.put(place, covers(of_object(palette, pen)));
                     continue;
                 }
                 let column =
                     if frame.is_only { column.clamp(0, SCREEN.0 as i32 - 1) } else { column };
                 let x = (column - frame.left) as usize;
                 let (top, has) = stage[x];
-                let object = objects
-                    .get_with_priority(x, y)
-                    .filter(|(_, _, priority)| masks[usize::from(*priority)] >> has & 1 == 0);
+                let is_seen = |priority: u8| masks[usize::from(priority)] >> has & 1 == 0;
+                let object =
+                    objects.get_with_priority(x, y).filter(|(_, _, priority)| is_seen(*priority));
+                let veiled = |behind: Rgb| {
+                    let veils = objects.veils(x, y).filter(|(_, _, priority)| is_seen(*priority));
+                    covers(veils.fold(behind, |behind, (palette, pen, _)| {
+                        blend(behind, of_object(palette, pen))
+                    }))
+                };
                 let hides = object.is_none() && masks[USUAL] >> has & 1 != 0;
                 canvas.put_layers(
                     place,
-                    || hides.then(|| color(top)),
-                    || object.map(|(palette, pen, _)| (of_object(palette, pen), element(palette))),
-                    || color(top),
+                    || hides.then(|| veiled(color(top))),
+                    || {
+                        object.map(|(palette, pen, _)| {
+                            (veiled(of_object(palette, pen)), element(palette))
+                        })
+                    },
+                    || veiled(color(top)),
                 );
             }
         }
@@ -211,7 +232,7 @@ impl Picture<'_> {
     /// Its pixels, row by row.
     pub fn draw(&self, graphics: &[u8]) -> Vec<Rgb> {
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
-        self.paint(graphics, Frame::ORIGINAL, &[], &mut Plain(&mut picture));
+        self.paint(graphics, Frame::ORIGINAL, &[], &mut Plain::new(&mut picture, false));
         picture.chunks_exact(4).map(|dot| [dot[0], dot[1], dot[2]]).collect()
     }
 }

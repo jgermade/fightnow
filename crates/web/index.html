@@ -281,6 +281,7 @@
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
     <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Widescreen</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" data-note="Each fighter is smoothed apart from the stage. More points need a faster device."><span>Soft edges</span> <select id="smooth"><option value="0" selected>Off</option><option value="1">Soft</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+    <label class="row option" data-note="Lights, shadows and big letters are see-through."><span>Transparency</span> <select id="blend"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" id="fullscreen-row" data-note=""><span>Full screen</span> <select id="fullscreen-option"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" data-note=""><span>Volume</span> <select id="volume"><option>0</option><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option selected>100</option></select></label>
   </div>
@@ -789,7 +790,9 @@ const wide = document.getElementById("wide");
 wide.value = kept("wide", value => typeof value === "boolean", false) ? "on" : "";
 const smooth = document.getElementById("smooth");
 smooth.value = kept("smooth", value => [0, 1, 2, 3, 4].includes(value), 0);
-const setView = () => core.set_view(wide.value ? 1 : 0, Number(smooth.value));
+const blend = document.getElementById("blend");
+blend.value = kept("blend", value => typeof value === "boolean", false) ? "on" : "";
+const setView = () => core.set_view(wide.value ? 1 : 0, Number(smooth.value), blend.value ? 1 : 0);
 function drawPicture() {
   context.putImageData(new ImageData(
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
@@ -805,6 +808,10 @@ function useView() {
 useView();
 wide.addEventListener("change", () => {
   keep("wide", !!wide.value);
+  useView();
+});
+blend.addEventListener("change", () => {
+  keep("blend", !!blend.value);
   useView();
 });
 smooth.addEventListener("change", () => {

@@ -8,7 +8,7 @@ use fightnow_core::{
     game::{ARCADE, EVERYONE, HARDEST, Match, View},
     mods::Mod,
     rom::{Kind, Variant, is_key},
-    smooth::{Smoother, Smoothing},
+    smooth::{Look, Smoother, Smoothing},
 };
 use std::cell::RefCell;
 
@@ -27,7 +27,7 @@ struct State {
     /// What was asked for, which can wait for a game that has it.
     choice: Option<Choice>,
     view: View,
-    smoothing: Smoothing,
+    look: Look,
     smoother: Smoother,
     picture: Vec<u8>,
     sound: Vec<i16>,
@@ -51,9 +51,9 @@ impl Choice {
 impl State {
     fn draw(&mut self) -> Result<(), String> {
         let (width, height) = self.view.size();
-        self.picture.resize(width * height * 4 * self.smoothing.scale().pow(2), 0);
+        self.picture.resize(width * height * 4 * self.look.smoothing.scale().pow(2), 0);
         let Some(game) = &self.game else { return Ok(()) };
-        game.draw_smooth(self.view, self.smoothing, &mut self.smoother, &mut self.picture)
+        game.draw_smooth(self.view, self.look, &mut self.smoother, &mut self.picture)
             .map_err(|e| e.to_string())
     }
 }
@@ -289,16 +289,17 @@ pub extern "C" fn waits_for_start() -> u32 {
 }
 
 /// Chooses the wide view, or the original one with a zero, and how its edges are smoothed, by the
-/// place in [`Smoothing::ALL`]. Returns how many columns the picture has.
+/// place in [`Smoothing::ALL`], and whether there are transparent things. Returns how many columns the picture has.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_view(wide: u32, smoothing: usize) -> usize {
+pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
-        state.smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
+        let smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
+        state.look = Look { smoothing, blends: blends != 0 };
         if let Err(error) = state.draw() {
             state.error = error;
         }
-        state.view.size().0 * state.smoothing.scale()
+        state.view.size().0 * smoothing.scale()
     })
 }
 
@@ -376,10 +377,10 @@ mod tests {
     #[test]
     fn smooth_pictures_can_be_larger() {
         let size = || STATE.with_borrow(|s| s.picture.len());
-        assert_eq!((set_view(0, 0), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(0, 1), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(1, 3), size()), (1536, 1536 * 672 * 4));
-        assert_eq!(set_view(1, 9), 512);
+        assert_eq!((set_view(0, 0, 0), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(0, 1, 1), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(1, 3, 0), size()), (1536, 1536 * 672 * 4));
+        assert_eq!(set_view(1, 9, 0), 512);
     }
 
     #[test]

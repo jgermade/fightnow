@@ -821,6 +821,10 @@ impl<C> Middle<'_, C> {
 }
 
 impl<C: Canvas> Canvas for Middle<'_, C> {
+    fn blends(&self) -> bool {
+        self.canvas.blends()
+    }
+
     fn put(&mut self, place: usize, color: Rgb) {
         self.canvas.put(self.place(place), color);
     }

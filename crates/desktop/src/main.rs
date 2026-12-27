@@ -16,7 +16,7 @@ use fightnow_core::{
     game::View,
     mods::Mod,
     rom::{Kind, is_key},
-    smooth::{Smoother, Smoothing},
+    smooth::{Look, Smoother},
 };
 use menu::{Menu, Press, Request, Style};
 use sdl3::{
@@ -449,9 +449,10 @@ impl App {
         self.menu.press(press, &mut self.settings, self.gamepads.len())
     }
 
-    fn view(&self) -> (View, Smoothing) {
+    fn view(&self) -> (View, Look) {
         let view = if self.settings.wide { View::Wide } else { View::Original };
-        (view, self.settings.smoothing)
+        let Settings { smoothing, blends, .. } = self.settings;
+        (view, Look { smoothing, blends })
     }
 
     fn draw(
@@ -466,7 +467,7 @@ impl App {
         let (width, height) = canvas.output_size()?;
         let (width, height) = (width as f32, height as f32);
         if self.game.is_some() {
-            let (view, smoothing) = self.view();
+            let (view, Look { smoothing, .. }) = self.view();
             let columns = view.size().0;
             let points = columns * smoothing.scale();
             texture.update(None, picture, points * 4)?;
@@ -535,7 +536,7 @@ fn run() -> Result<(), Failure> {
         .build()?;
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
-    let screen = |(view, smoothing): (View, Smoothing)| -> Result<_, Failure> {
+    let screen = |(view, Look { smoothing, .. }): (View, Look)| -> Result<_, Failure> {
         let (width, height) = view.size();
         let [width, height] = [width, height].map(|side| side * smoothing.scale());
         let (columns, rows) = (width as u32, height as u32);

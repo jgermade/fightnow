@@ -18,6 +18,7 @@ pub mod game;
 pub mod hud;
 pub mod inflate;
 pub mod ladder;
+mod mesh;
 pub mod mods;
 pub mod palette;
 pub mod png;

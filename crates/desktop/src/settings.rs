@@ -24,6 +24,8 @@ pub struct Settings {
     pub wide: bool,
     /// How the edges are drawn.
     pub smoothing: Smoothing,
+    /// What the arcade draws with one point of every two is transparent, and so are the shadows.
+    pub blends: bool,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
     /// Which one the last game was, of those that came from *Street Fighter II*.
@@ -55,6 +57,7 @@ impl Default for Settings {
             fullscreen: false,
             wide: false,
             smoothing: Smoothing::Off,
+            blends: false,
             arcade: true,
             variant: Variant::default(),
             is_alpha: false,
@@ -83,6 +86,7 @@ impl Settings {
                     let one = value.parse().ok().and_then(|place: usize| all.get(place));
                     settings.smoothing = one.copied().unwrap_or_default();
                 }
+                "transparent" => settings.blends = value == "1",
                 "arcade" => settings.arcade = value != "0",
                 "variant" => {
                     let one = value.parse().ok().and_then(|place: usize| Variant::ALL.get(place));
@@ -225,6 +229,7 @@ impl Settings {
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
         lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
+        lines.push(("transparent".into(), u32::from(self.blends).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
         lines.push(("variant".into(), (self.variant as usize).to_string()));
         lines.push(("alpha".into(), u32::from(self.is_alpha).to_string()));
@@ -275,6 +280,7 @@ mod tests {
         (settings.volume, settings.fullscreen) = (30, true);
         settings.wide = true;
         settings.smoothing = Smoothing::Triple;
+        settings.blends = true;
         settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], 1);

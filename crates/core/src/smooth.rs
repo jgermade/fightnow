@@ -40,8 +40,26 @@ impl Smoothing {
     }
 }
 
+/// How a picture is seen, besides how much of the stage. The game is the same in all of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Look {
+    /// How the edges are drawn.
+    pub smoothing: Smoothing,
+    /// What the arcade draws with one point of every two is transparent, and so are the shadows.
+    pub blends: bool,
+}
+
+impl From<Smoothing> for Look {
+    fn from(smoothing: Smoothing) -> Self {
+        Self { smoothing, blends: false }
+    }
+}
+
 /// Where a picture is drawn, pixel by pixel.
 pub(crate) trait Canvas {
+    /// Whether there are transparent things.
+    fn blends(&self) -> bool;
+
     /// A pixel with only one thing.
     fn put(&mut self, place: usize, color: Rgb);
 
@@ -57,11 +75,24 @@ pub(crate) trait Canvas {
 }
 
 /// A picture as the arcade shows it, in RGBA.
-pub(crate) struct Plain<'a>(pub(crate) &'a mut [u8]);
+pub(crate) struct Plain<'a> {
+    picture: &'a mut [u8],
+    blends: bool,
+}
+
+impl<'a> Plain<'a> {
+    pub(crate) fn new(picture: &'a mut [u8], blends: bool) -> Self {
+        Self { picture, blends }
+    }
+}
 
 impl Canvas for Plain<'_> {
+    fn blends(&self) -> bool {
+        self.blends
+    }
+
     fn put(&mut self, place: usize, [red, green, blue]: Rgb) {
-        self.0[4 * place..][..4].copy_from_slice(&[red, green, blue, 255]);
+        self.picture[4 * place..][..4].copy_from_slice(&[red, green, blue, 255]);
     }
 
     fn put_layers(
@@ -469,13 +500,15 @@ impl Layer {
 /// Makes smooth pictures. It keeps its memory from one to the next.
 #[derive(Debug, Clone, Default)]
 pub struct Smoother {
+    blends: bool,
     size: (usize, usize),
     layers: [Layer; LAYERS],
 }
 
 impl Smoother {
     /// Starts a picture with nothing.
-    pub(crate) fn clear(&mut self, (width, height): (usize, usize)) {
+    pub(crate) fn clear(&mut self, (width, height): (usize, usize), blends: bool) {
+        self.blends = blends;
         self.size = (width, height);
         for layer in &mut self.layers {
             layer.clear(width, height);
@@ -569,6 +602,10 @@ fn put_block<const SCALE: usize>(rows: &mut [u8], stride: usize, x: usize, block
 }
 
 impl Canvas for Smoother {
+    fn blends(&self) -> bool {
+        self.blends
+    }
+
     fn put(&mut self, place: usize, color: Rgb) {
         self.set(BACK, place, color, 0);
     }
@@ -602,7 +639,7 @@ mod tests {
     /// A picture of 8 by 8 with some pixels of a sprite over blue.
     fn sprite(is_there: impl Fn(usize, usize) -> bool) -> Smoother {
         let mut smoother = Smoother::default();
-        smoother.clear((8, 8));
+        smoother.clear((8, 8), false);
         for place in 0..64 {
             smoother.set(BACK, place, BLUE, 0);
             if is_there(place % 8, place / 8) {
@@ -666,7 +703,7 @@ mod tests {
     #[test]
     fn two_elements_are_not_mixed() {
         let mut smoother = Smoother::default();
-        smoother.clear((8, 8));
+        smoother.clear((8, 8), false);
         for place in 0..64 {
             let first = place % 8 >= place / 8;
             smoother.set(SPRITES, place, if first { RED } else { GREEN }, first.into());

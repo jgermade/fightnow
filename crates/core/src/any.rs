@@ -5,7 +5,7 @@ use crate::{
     alpha::{self, AlphaSet, ladder},
     game::{self, View},
     rom::{Kind, RomError, RomSet},
-    smooth::{Smoother, Smoothing},
+    smooth::{Look, Smoother},
     sound::Format,
 };
 use alloc::{boxed::Box, vec::Vec};
@@ -115,13 +115,13 @@ impl AnyGame {
     pub fn draw_smooth(
         &self,
         view: View,
-        smoothing: Smoothing,
+        look: impl Into<Look>,
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
         match self {
-            Self::Street(game) => game.draw_smooth(view, smoothing, smoother, picture),
-            Self::Alpha(game) => game.draw_smooth(view, smoothing, smoother, picture),
+            Self::Street(game) => game.draw_smooth(view, look, smoother, picture),
+            Self::Alpha(game) => game.draw_smooth(view, look, smoother, picture),
         }
     }
 

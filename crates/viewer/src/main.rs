@@ -2,7 +2,7 @@
 //! keep it out of the repository.
 
 use fightnow_core::{
-    smooth::Smoothing,
+    smooth::{Look, Smoothing},
     sound::{Format, SAMPLE_RATE},
 };
 use fightnow_viewer::{
@@ -32,14 +32,14 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer alpha-intros ROM DUMP...
   Follows how the players come in, in a dump made with tools/compare_alpha.sh intros, and stops at the first difference.
        fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm|OUT.wav
-       fightnow-viewer alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm
+       fightnow-viewer alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm [SMOOTH]
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
        fightnow-viewer alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]
   Writes the wide view of some stages of Street Fighter Alpha 3, at both ends and in the middle, with
-  the edges smoothed if SMOOTH goes from 1 to 4.
+  the edges smoothed if SMOOTH goes from 1 to 4. From 5 to 9 is the same with what is transparent.
        fightnow-viewer alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]
-       fightnow-viewer alpha-dialogue ROM WHO BEATEN COUNT EVERY OUT.ppm
+       fightnow-viewer alpha-dialogue ROM WHO BEATEN COUNT EVERY OUT.ppm [SMOOTH]
   Writes the wide view of how the story of a character of Street Fighter Alpha 3 ends, one of EVERY pictures.
        fightnow-viewer program ROM CODE DATA
   Writes the program of Street Fighter Alpha 3 decrypted, as code and as data, for tools/alpha/listing.py.
@@ -55,6 +55,17 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer tiles ROM KIND CODE COLUMNSxROWS OUT.png [COLORS]
   Writes some of the graphics as a picture that a mod can bring, as MODS.md explains.
 ROM is a zip file, which can have its key next to it, or a folder.";
+
+/// How the pictures are seen: how smooth they are, and five more if there are transparent things.
+fn read_look(texts: &[&str]) -> Result<Look, String> {
+    const ERROR: &str = "SMOOTH goes from 0 to 9";
+    let number: usize = texts.first().unwrap_or(&"0").parse().map_err(|_| ERROR)?;
+    let count = Smoothing::ALL.len();
+    if number / count > 1 {
+        return Err(ERROR.into());
+    }
+    Ok(Look { smoothing: Smoothing::ALL[number % count], blends: number >= count })
+}
 
 fn run(arguments: &[&str]) -> Result<bool, String> {
     match arguments {
@@ -81,42 +92,44 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 .map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
-        ["alpha-arcade", rom, players, count, every, luck, path] => {
+        ["alpha-arcade", rom, players, count, every, luck, path, look @ ..] if look.len() < 2 => {
             let number = |text: &str| text.parse::<u32>().map_err(|e| format!("{text}: {e}"));
             let [players, count] = [number(players)?, number(count)?];
             let set = load_alpha(Path::new(rom))?;
             let every = number(every)?.max(1);
-            let sheet = alpha::play::arcade(set, players, count, every, number(luck)? as u16)?;
+            let sheet = alpha::play::arcade(
+                set,
+                players,
+                [count, every],
+                number(luck)? as u16,
+                read_look(look)?,
+            )?;
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
-        ["alpha-epilogue", rom, who, every, path, smoothing @ ..] if smoothing.len() < 2 => {
+        ["alpha-epilogue", rom, who, every, path, look @ ..] if look.len() < 2 => {
             let number = |text: &str| text.parse::<u8>().map_err(|e| format!("{text}: {e}"));
             let set = load_alpha(Path::new(rom))?;
-            let smoothing = number(smoothing.first().unwrap_or(&"0"))?;
-            let smoothing = Smoothing::ALL.get(usize::from(smoothing)).copied();
-            let smoothing = smoothing.ok_or("SMOOTH goes from 0 to 4")?;
             let every = number(every)?.max(1);
-            let sheet = alpha::play::ending(set, number(who)?, every.into(), smoothing)?;
+            let sheet = alpha::play::ending(set, number(who)?, every.into(), read_look(look)?)?;
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
-        ["alpha-dialogue", rom, who, beaten, count, every, path] => {
+        ["alpha-dialogue", rom, who, beaten, count, every, path, look @ ..] if look.len() < 2 => {
             let number = |text: &str| text.parse::<u16>().map_err(|e| format!("{text}: {e}"));
             let set = load_alpha(Path::new(rom))?;
             let who = u8::try_from(number(who)?).map_err(|e| format!("{who}: {e}"))?;
             let times = [number(count)?, number(every)?.max(1)];
-            let sheet = alpha::play::dialogue(set, who, number(beaten)?.into(), times)?;
+            let sheet =
+                alpha::play::dialogue(set, who, number(beaten)?.into(), times, read_look(look)?)?;
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
-        ["alpha-wide", rom, first, last, path, smoothing @ ..] if smoothing.len() < 2 => {
+        ["alpha-wide", rom, first, last, path, look @ ..] if look.len() < 2 => {
             let number = |text: &str| text.parse::<u8>().map_err(|e| format!("{text}: {e}"));
             let set = load_alpha(Path::new(rom))?;
-            let smoothing = number(smoothing.first().unwrap_or(&"0"))?;
-            let smoothing = Smoothing::ALL.get(usize::from(smoothing)).copied();
-            let smoothing = smoothing.ok_or("SMOOTH goes from 0 to 4")?;
-            let sheet = alpha::play::stages(&set, number(first)?..number(last)? + 1, smoothing)?;
+            let sheet =
+                alpha::play::stages(&set, number(first)?..number(last)? + 1, read_look(look)?)?;
             fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }

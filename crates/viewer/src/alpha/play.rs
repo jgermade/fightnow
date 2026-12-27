@@ -11,7 +11,7 @@ use fightnow_core::{
     },
     fight::input,
     game::View,
-    smooth::{Smoother, Smoothing},
+    smooth::{Look, Smoother},
 };
 use std::ops::Range;
 
@@ -51,7 +51,7 @@ pub fn play(
         samples.extend(game.take_samples());
     }
     Ok([
-        small(&game, (View::Original, Smoothing::Off), 1)?.file(),
+        small(&game, (View::Original, Look::default()), 1)?.file(),
         wav(&samples, game.sound_format()),
     ])
 }
@@ -61,15 +61,16 @@ pub fn play(
 pub fn arcade(
     set: AlphaSet,
     players: u32,
-    count: u32,
-    every: u32,
+    [count, every]: [u32; 2],
     luck: u16,
+    look: Look,
 ) -> Result<Vec<u8>, String> {
     /// How often the start is pressed, and from when by the second player.
     const STARTS: u32 = 150;
     const SECOND: u32 = 1500;
     const COLUMNS: usize = 8;
-    const SMALLER: usize = 2;
+    // What is transparent cannot be seen in small ones.
+    let smaller = if look == Look::default() { 2 } else { 1 };
     let error = |e: fightnow_core::DataError| e.to_string();
     let mut game = Game::new(set, Match::arcade(0), luck).map_err(error)?;
     let mut random = Random(luck);
@@ -88,14 +89,14 @@ pub fn arcade(
         game.step(now).map_err(|e| format!("picture {picture}: {e}"))?;
         game.take_samples();
         if picture % every == 0 {
-            pictures.push(small(&game, (View::Wide, Smoothing::Off), SMALLER)?);
+            pictures.push(small(&game, (View::Wide, look), smaller)?);
         }
     }
     Ok(sheet(&pictures, COLUMNS).file())
 }
 
 /// The wide view of how the story of a character ends: one of every some pictures.
-pub fn ending(set: AlphaSet, who: u8, every: u32, smoothing: Smoothing) -> Result<Vec<u8>, String> {
+pub fn ending(set: AlphaSet, who: u8, every: u32, look: Look) -> Result<Vec<u8>, String> {
     const LONGEST: u32 = 20_000;
     const COLUMNS: usize = 8;
     const SMALLER: usize = 2;
@@ -110,7 +111,7 @@ pub fn ending(set: AlphaSet, who: u8, every: u32, smoothing: Smoothing) -> Resul
             break;
         }
         if picture % every == 0 {
-            pictures.push(small(&game, (View::Wide, smoothing), SMALLER)?);
+            pictures.push(small(&game, (View::Wide, look), SMALLER)?);
         }
     }
     Ok(sheet(&pictures, COLUMNS).file())
@@ -122,6 +123,7 @@ pub fn dialogue(
     who: u8,
     beaten: usize,
     [count, every]: [u16; 2],
+    look: Look,
 ) -> Result<Vec<u8>, String> {
     const COLUMNS: usize = 6;
     let error = |e: fightnow_core::DataError| e.to_string();
@@ -134,14 +136,14 @@ pub fn dialogue(
         game.step(0).map_err(|e| format!("picture {picture}: {e}"))?;
         game.take_samples();
         if picture % every == 0 {
-            pictures.push(small(&game, (View::Wide, Smoothing::Off), 1)?);
+            pictures.push(small(&game, (View::Wide, look), 1)?);
         }
     }
     Ok(sheet(&pictures, COLUMNS).file())
 }
 
 /// The wide view of some stages, one in each row: at its left end, in the middle, and at its right end.
-pub fn stages(set: &AlphaSet, stages: Range<u8>, smoothing: Smoothing) -> Result<Vec<u8>, String> {
+pub fn stages(set: &AlphaSet, stages: Range<u8>, look: Look) -> Result<Vec<u8>, String> {
     const PICTURES: u32 = 660;
     let mut pictures = Vec::new();
     for stage in stages {
@@ -153,7 +155,7 @@ pub fn stages(set: &AlphaSet, stages: Range<u8>, smoothing: Smoothing) -> Result
                 game.step(u32::from(held) | (u32::from(held) << 16)).map_err(error)?;
                 game.take_samples();
             }
-            pictures.push(small(&game, (View::Wide, smoothing), 1)?);
+            pictures.push(small(&game, (View::Wide, look), 1)?);
         }
     }
     Ok(sheet(&pictures, 3).file())
@@ -199,15 +201,11 @@ impl Picture {
 }
 
 /// What is seen now, with one dot of each so many.
-fn small(
-    game: &Game,
-    (view, smoothing): (View, Smoothing),
-    smaller: usize,
-) -> Result<Picture, String> {
+fn small(game: &Game, (view, look): (View, Look), smaller: usize) -> Result<Picture, String> {
     let (width, height) = view.size();
-    let [width, height] = [width, height].map(|size| size * smoothing.scale());
+    let [width, height] = [width, height].map(|size| size * look.smoothing.scale());
     let mut picture = vec![0; width * height * 4];
-    game.draw_smooth(view, smoothing, &mut Smoother::default(), &mut picture)
+    game.draw_smooth(view, look, &mut Smoother::default(), &mut picture)
         .map_err(|e| e.to_string())?;
     let lines = picture.chunks_exact(4 * width).step_by(smaller);
     let dots = lines.flat_map(|line| line.chunks_exact(4).step_by(smaller));
