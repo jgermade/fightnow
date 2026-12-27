@@ -13,8 +13,8 @@ local who, style = tonumber(os.getenv("FN_WHO") or ""), tonumber(os.getenv("FN_S
 local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_TWO") or "") ~= ""
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
 
--- When the game has already started, in pictures.
-local FROM = 1440
+-- When the title is still seen, in pictures.
+local FROM = 1390
 local PART, CHOOSING, GAME = 0xFF8004, 2, 4
 local STATE, SUBSTATE = 0xFF8008, 0xFF800C
 local FIGHT = 0x00060000

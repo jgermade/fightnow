@@ -13,6 +13,7 @@ mod piece;
 mod prologue;
 mod quote;
 mod text;
+mod title;
 mod versus;
 mod wipe;
 
@@ -22,6 +23,7 @@ pub use going_on::{GoingOn, Over};
 pub use map::{Map, Route};
 pub use prologue::Prologue;
 pub use quote::{Quote, Won};
+pub use title::Title;
 pub use versus::{Contender, Versus};
 pub use wipe::{Tint, Wipe};
 

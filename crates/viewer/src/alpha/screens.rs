@@ -5,9 +5,8 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Style},
         fight::Random,
-        picture::Seen,
         screens::{
-            Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route,
+            Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route, Title,
             Versus, Won,
         },
     },
@@ -115,14 +114,14 @@ fn differs(ours: &[Object], theirs: &[Object]) -> Option<String> {
 }
 
 /// Whether the layers were not these ones. What is written of them is what the hardware has, from before the step.
-fn differ_behind(ours: &[Seen<'_>; 3], dump: Dump) -> Option<String> {
+fn differ_behind(backdrop: &Backdrop, height: i16, is_other: bool, dump: Dump) -> Option<String> {
     let mut at = TILES;
     // The game keeps the second one.
     let order = [dump.word(REGISTERS + 0x66), dump.low(0x3A)];
-    if order != Backdrop::ORDER {
+    if order != backdrop.order {
         return Some(format!("the layers have the order {order:04X?} in MAME"));
     }
-    for (index, layer) in ours.iter().enumerate() {
+    for (index, layer) in backdrop.seen(height, is_other).iter().enumerate() {
         let side = layer.map.side();
         let place = [(12, 64), (14, 16)]
             .map(|(register, more)| dump.word(REGISTERS + register + 4 * index).wrapping_add(more));
@@ -165,9 +164,15 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     }
     // Without what is shown when nobody plays.
     const PLAYS: u16 = 2;
-    let all = dump.chunks_exact(RECORD).map(Dump).filter(|dump| dump.low(0) == PLAYS);
-    let all: Vec<_> = all.collect();
+    const TITLE: u16 = 4;
+    let of =
+        |state: u16| dump.chunks_exact(RECORD).map(Dump).filter(move |one| one.low(0) == state);
     let mut told = Vec::new();
+    let first: Vec<_> = of(TITLE).collect();
+    if !first.is_empty() {
+        told.push(format!("title of {} steps", title(set, &first)?));
+    }
+    let all: Vec<_> = of(PLAYS).collect();
     let mut opponents = [0; 10];
     for at in 1..all.len() {
         let is_choice = |dump: &Dump| {
@@ -207,6 +212,48 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         }
     }
     Ok(format!("OK ({})", told.join(", ")))
+}
+
+/// The title, from when it is waiting until it is over. The credits that are left are not compared.
+fn title(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
+    const CREDITS: u16 = 0x20E8;
+    let program = &set.program;
+    let fail = |step: usize, e: String| format!("picture {}: title, {e}", all[step].picture());
+    let mut title = Title::new(program).map_err(|e| fail(0, format!("{e}")))?;
+    // Since when it has been there is not known.
+    const LASTS: usize = 14 * 4;
+    let is_same = |title: &Title| {
+        let mut colors = vec![0; COLORS / 2];
+        let is_done = title.paint(program, &mut colors).is_ok();
+        is_done && differ(&colors, &all[0].colors()).is_none()
+    };
+    let shown = |title: &Title| {
+        let mut next = title.clone();
+        next.step(false);
+        next
+    };
+    for _ in 0..LASTS {
+        if is_same(&shown(&title)) && !is_same(&title) {
+            break;
+        }
+        title.step(false);
+    }
+    for (step, dump) in all.iter().enumerate() {
+        let step_at = |e| fail(step, format!("{e}"));
+        let starts = dump.byte(0x60) & !dump.byte(0x61) & 3;
+        title.step(starts != 0);
+        let mut theirs = dump.objects();
+        theirs.retain(|one| one.y != CREDITS);
+        let mut colors = vec![0; COLORS / 2];
+        title.paint(program, &mut colors).map_err(step_at)?;
+        let e = differs(&title.list(program).map_err(step_at)?, &theirs)
+            .or_else(|| differ(&colors, &dump.colors()))
+            .or_else(|| differ_behind(title.backdrop(), 0x100, false, *dump));
+        if let Some(e) = e {
+            return Err(fail(step, e));
+        }
+    }
+    if title.is_over() { Ok(all.len()) } else { Err(fail(0, "it does not end".into())) }
 }
 
 fn quote(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
@@ -325,7 +372,7 @@ fn choose(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         if step == 0 {
             continue;
         }
-        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
+        if let Some(e) = differ_behind(&backdrop, 0x100, false, *dump).filter(|_| step > 1) {
             return Err(fail(step, e));
         }
         let mut colors = all[step - 1].colors();
@@ -455,7 +502,7 @@ fn prologue(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         if let Some(e) = differs(&ours, &dump.objects()) {
             return Err(fail(step, e));
         }
-        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
+        if let Some(e) = differ_behind(&backdrop, 0x100, false, *dump).filter(|_| step > 1) {
             return Err(fail(step, e));
         }
         let mut colors = all[step - 1].colors();
@@ -503,7 +550,7 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<usize, 
             map.paint(program, &mut colors).map_err(step_at)?;
             // The hardware still has it as it was two steps before.
             let [(height, is_other), last_seen] = seen;
-            let behind = (step > 2).then(|| differ_behind(&backdrop.seen(height, is_other), *dump));
+            let behind = (step > 2).then(|| differ_behind(&backdrop, height, is_other, *dump));
             seen = [last_seen, (map.height(), map.is_other())];
             let height = (map.height() as u16 != dump.low(0x214)).then(|| {
                 format!("the layer at {:X}, and {:X} in MAME", map.height(), dump.low(0x214))
@@ -553,7 +600,7 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<usize, String> {
         if let Some(e) = differs(&ours, &dump.objects()) {
             return Err(fail(step, e));
         }
-        if let Some(e) = differ_behind(&backdrop.seen(0x100, false), *dump).filter(|_| step > 1) {
+        if let Some(e) = differ_behind(&backdrop, 0x100, false, *dump).filter(|_| step > 1) {
             return Err(fail(step, e));
         }
         if versus.is_white() {
