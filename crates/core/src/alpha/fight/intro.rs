@@ -15,6 +15,16 @@ use super::{
 };
 use crate::{DataError, alpha::character::Style};
 
+/// Things that come in with them.
+macro_rules! brings {
+    ($what:expr) => {
+        Call(|player, _| {
+            player.made.extend(($what)(player));
+            Ok(false)
+        })
+    };
+}
+
 /// They show this until their intro says something else.
 const COMES: u8 = 0x22;
 /// The part of who has not started.
@@ -26,6 +36,7 @@ const AKUMA: u8 = 2;
 const CHARLIE: u8 = 3;
 const CHUN_LI: u8 = 4;
 const ADON: u8 = 5;
+const SODOM: u8 = 6;
 const GUY: u8 = 7;
 const BIRDIE: u8 = 8;
 const ROSE: u8 = 9;
@@ -42,8 +53,9 @@ const BALROG: u8 = 21;
 const CAMMY: u8 = 22;
 const HONDA: u8 = 24;
 const BLANKA: u8 = 25;
-const MIKA: u8 = 26;
+pub(super) const MIKA: u8 = 26;
 const CODY: u8 = 27;
+const VEGA: u8 = 28;
 const KARIN: u8 = 29;
 
 /// What the colors are for some of them.
@@ -78,6 +90,21 @@ impl Player {
         if told != 0 && self.is_coming() {
             self.doing.more[TOLD] = told;
         }
+    }
+
+    /// What they leave behind while they run goes on.
+    pub(super) fn is_running_in(&self) -> bool {
+        self.is_coming() && self.doing.more[TOLD] >= 0
+    }
+
+    /// *Mika* has jumped from the ring.
+    pub(super) fn has_left_ring(&self) -> bool {
+        self.doing.more[TOLD] != 0
+    }
+
+    /// How many blows they have given, for what waits for them.
+    pub(super) fn marks_told(&self) -> u8 {
+        self.doing.more[TOLD] as u8
     }
 
     /// The rope that *Mika* comes on takes her, after both of them have moved.
@@ -136,6 +163,7 @@ fn script(who: u8) -> Script {
         CHARLIE => CHARLIE_COMES,
         CHUN_LI => CHUN_LI_COMES,
         ADON => ADON_COMES,
+        SODOM => SODOM_COMES,
         GUY => GUY_COMES,
         BIRDIE => BIRDIE_COMES,
         ROSE => ROSE_COMES,
@@ -153,6 +181,7 @@ fn script(who: u8) -> Script {
         BLANKA => BLANKA_COMES,
         MIKA => MIKA_COMES,
         CODY => CODY_COMES,
+        VEGA => VEGA_COMES,
         KARIN => KARIN_COMES,
         30 | 31 => PARTNERS_COME,
         _ => &[ENDS],
@@ -453,7 +482,14 @@ const AKUMA_COMES: Script = &[
     &[When(Is(has_come_back), &[Next, Call(go_back_whole), Call(count::<0xF>), Show(0x2A)])],
     &[When(
         Is(has_counted),
-        &[Next, CoverAll(0xFFFF), Call(show_other), Call(count::<0x3E>), Wait(0)],
+        &[
+            Next,
+            CoverAll(0xFFFF),
+            Call(show_other),
+            Call(stop_running),
+            Call(count::<0x3E>),
+            Wait(0),
+        ],
     )],
     &[
         Call(light_often::<3, 0x68>),
@@ -467,8 +503,14 @@ const AKUMA_COMES: Script = &[
     ENDS,
     ENDS,
 ];
-const AKUMA_RUNS: &[Do] =
-    &[Next, Call(remember), Call(run_through::<-0x30, 0x1B0, 7>), Voice(0xF), Show(0x29)];
+const AKUMA_RUNS: &[Do] = &[
+    Next,
+    Call(remember),
+    Call(run_through::<-0x30, 0x1B0, 7>),
+    brings!(effects::run),
+    Voice(0xF),
+    Show(0x29),
+];
 /// They come running from out of the view, to the other side.
 fn run_through<const SECOND: i16, const FIRST: i16, const SPEED: i32>(
     player: &mut Player,
@@ -478,7 +520,12 @@ fn run_through<const SECOND: i16, const FIRST: i16, const SPEED: i32>(
     let speed = SPEED << 16;
     player.motion.x = if player.side != 0 { speed } else { -speed };
     player.motion.more_x = 0;
+    player.doing.more[TOLD] = 0;
     at::<FIRST, SECOND>(player, scene)
+}
+fn stop_running(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[TOLD] = -1;
+    Ok(false)
 }
 fn show_other(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     scene.other.is_unseen = false;
@@ -508,11 +555,23 @@ const GEN_COMES: Script = &[
         Step,
     ],
     &[Also(Is(has_counted), &[Next, Call(count::<0x100>), Call(remember_column)]), Step],
-    &[When(Is(shake_all), &[Next, Call(become_gen::<GEN>), ShowUsual(0x31)]), Step],
+    &[
+        When(
+            Is(shake_all),
+            &[
+                Next,
+                Call(become_gen::<GEN>),
+                Call(expect_marks),
+                brings!(effects::run),
+                ShowUsual(0x31),
+            ],
+        ),
+        Step,
+    ],
     &[When(Over, &[Next, SpeedAcross([0x20 << 16, -0x2_4000]), Light(0x54), Show(0x4D)]), Step],
     &[When(Is(has_come_ahead), &[Next, Call(go_back), Call(count::<0x28>), Wait(0)])],
     &[Also(LowMark, &[Step]), Call(light_often::<7, 0xDD>), When(Is(has_counted), &[Next])],
-    &[When(Over, &[Next, Turn, ShowUsual(0xA)]), Step],
+    &[When(Over, &[Next, Call(stop_running), Turn, ShowUsual(0xA)]), Step],
     &[When(Is(is_marked_to_end), &[READY]), Step],
 ];
 /// Before the last frame has ended.
@@ -543,6 +602,7 @@ const CHARLIE_COMES: Script = &[
                 Speed([0, 0, 0, -0x2400]),
                 LowerTo(0xF0 - FLOOR_ROW),
                 Glow(CHARLIE_IS_DARK),
+                brings!(effects::plane),
                 ShowUsual(0x32),
             ],
         ),
@@ -590,7 +650,7 @@ const ADON_COMES: Script = &[
     ADON_SHAKES,
     SLIDES,
     &[When(Over, &[Next, ShowUsual(0x39)]), Step],
-    &[Also(Marked, &[Next]), Step],
+    &[Also(Marked, &[Next, brings!(effects::glint::<-0x11, 0x67>)]), Step],
     &[When(Over, &[READY, Call(at_whole)]), Step],
 ];
 const ADON_MEETS: &[Do] = &[Part(8), Call(nearer::<0x14>), ShowUsual(0x38)];
@@ -608,10 +668,10 @@ const SAGAT_COMES: Script = &[
     &[When(Touches, &[Next, LandAsIs, AT_PLACE, ShowUsual(0x11)]), Step],
     &[When(Over, &[READY, Glow(0)]), Step],
     SAGAT_MEETS,
-    ADON_COMES[4],
+    &[Also(HasPositiveMark, &[Next, Wait(0x10), Call(remember_column)]), Step],
     ADON_SHAKES,
     SLIDES,
-    ADON_COMES[7],
+    &[Also(HasPositiveMark, &[Next, Wait(0x20), Call(remember_column)]), Step],
     ADON_SHAKES,
     SLIDES,
     &[Also(HasPositiveMark, &[Wait(0x30), Next, Call(remember_column)]), Step],
@@ -620,7 +680,7 @@ const SAGAT_COMES: Script = &[
     &[When(Over, &[Next, Wait(0x45), ShowUsual(0x23)]), Step],
     &[When(TimeIsOut, &[READY, Call(at_whole)]), Step],
     SAGAT_WAITS,
-    &[Also(Marked, &[Next, ClearMark]), Step],
+    &[Also(Marked, &[Next, ClearMark, brings!(effects::glint::<3, 0x7B>)]), Step],
     &[Also(HighMark, &[Next, Cover(0xF000)]), Step],
     &[
         Also(
@@ -648,6 +708,7 @@ const SAGAT_AND_RYU: &[Do] = &[
     Part(8),
     Call(nearer::<0x50>),
     Glow(SAGAT_GLOWS),
+    brings!(effects::cape),
     ShowUsual(0x30),
 ];
 const SAGAT_WAITS: &[Do] = &[Part(0x28), Glow(SAGAT_GLOWS), ShowUsual(0x41)];
@@ -693,7 +754,7 @@ const GUY_COMES: Script = &[
     &[
         Call(suffer),
         MoveStraight,
-        Also(Falling, &[Next, Call(count::<0x18>), Say(LEAPS)]),
+        Also(Falling, &[Next, Call(lose_armour), Call(count::<0x18>), Say(LEAPS)]),
         Call(step_slowly),
     ],
     &[When(Is(has_counted_and_marked), &[Next, StopUp, Pull(-0x4800), Show(0x16)]), Step],
@@ -707,6 +768,7 @@ const GUY_JUMPS: &[Do] = &[
     Call(farther::<0x90>),
     Raise(0x38),
     Speed([4 << 16, 1 << 16, 0, -0x2A00]),
+    brings!(effects::leaves),
     Say(LEAPS),
     ShowUsual(0x38),
 ];
@@ -716,17 +778,29 @@ const GUY_RUNS: &[Do] = &[
     Call(farther::<0x90>),
     SpeedAcross([8 << 16, 0]),
     Call(remember_view),
+    brings!(effects::images),
     ShowUsual(0x39),
 ];
 const GUY_MEETS: &[Do] = &[
     Part(0x10),
     Call(remember),
     Call(farther::<0x20>),
+    Call(expect_marks),
+    brings!(effects::armour_of_guy),
     StopUp,
     Wait(0x78),
     ShowUsual(0x24),
     Call(skip_frames::<2>),
 ];
+fn expect_marks(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[TOLD] = 0;
+    Ok(false)
+}
+/// What was around them has nothing else to wait for.
+fn lose_armour(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[TOLD] = -1;
+    Ok(false)
+}
 /// They start with another frame, which is seen for as long as the first one.
 fn skip_frames<const FRAMES: u32>(
     player: &mut Player,
@@ -808,11 +882,12 @@ const ROSE_COMES: Script = &[
         ),
         Next,
         Fly,
+        brings!(effects::waves),
         ShowUsual(COMES),
     ],
     &[When(Over, &[READY, LandQuietly]), Step],
     &[GoAcross, When(TimeIsOut, &[Next, ShowUsual(0x35)]), Step],
-    &[Also(Marked, &[ClearMark, Light(0x44)]), All(ENDS)],
+    &[Also(Marked, &[ClearMark, brings!(effects::thrown), Light(0x44)]), All(ENDS)],
 ];
 
 /// The one of the computer is the last one of the game, and he comes in in another way.
@@ -824,7 +899,7 @@ const BISON_COMES: Script = &[
         All(BISON_FALLS),
     ],
     BISON_FALLS,
-    &[Call(sink), Also(Is(is_under::<0x20>), &[Next]), Step],
+    &[Call(sink), Also(Is(is_under::<0x20>), &[Next, brings!(effects::landing_bison)]), Step],
     &[
         Call(sink),
         When(
@@ -860,14 +935,32 @@ const LAST_BISON_COMES: &[Do] = &[
     Also(Is(faces::<ROSE>), &[Call(remember), Dash(-0x30)]),
     LowerTo(0x60),
     ShowUsual(0x32),
+    brings!(effects::falling_bison),
     All(BISON_FALLS),
 ];
 const ABSORBS: u8 = 0x3E;
 const BISON_FALLS: Part = &[
     Call(sink),
-    When(Is(is_under::<0x28>), &[Next, When(Is(is_last), &[ShowUsual(0x34)]), Step]),
+    Call(flicker),
+    When(
+        Is(is_under::<0x28>),
+        &[
+            Next,
+            Call(stop_flicker),
+            When(Is(is_last), &[brings!(effects::glowing_bison), ShowUsual(0x34)]),
+            Step,
+        ],
+    ),
     Step,
 ];
+fn flicker(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.flickers = !player.flickers && player.is_last_bison();
+    Ok(false)
+}
+fn stop_flicker(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.flickers = false;
+    Ok(false)
+}
 fn is_last(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.is_last_bison()
 }
@@ -913,7 +1006,7 @@ const DAN_COMES: Script = &[
     )],
     &[When(Touches, &[LAND_WHOLE_AT, Show(3)]), Step],
     &[Also(Is(other_goes_up), &[Next]), Step],
-    &[Next, Call(count::<0x78>), Call(show_own::<0x1A>)],
+    &[Next, Call(see_stars), Call(count::<0x78>), Call(show_own::<0x1A>)],
     &[When(Is(has_counted), &[READY, Say(0x241)]), Step],
 ];
 const DAN_RUNS: &[Do] = &[
@@ -928,6 +1021,10 @@ const LAND_WHOLE_AT: Do = All(&[Next, LandQuietlyWhole, AT_PLACE]);
 fn has_counted_to_zero(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[COUNT] -= 1;
     player.doing.more[COUNT] == 0
+}
+fn see_stars(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.see_stars(scene.random);
+    Ok(false)
 }
 fn other_is_told(_: &mut Player, scene: &mut Scene<'_>) -> bool {
     scene.other.doing.more[TOLD] != 0
@@ -954,7 +1051,12 @@ const SAKURA_COMES: Script = &[
         ShowUsual(COMES),
     ],
     &[GoAcross, When(Is(is_at_middle), &[Next, ShowUsual(0x30)]), Step],
-    &[Call(run), When(Is(goes_back), &[Next, Call(stop_riding), ShowUsual(0x31)]), Step],
+    &[
+        Call(run),
+        When(Is(goes_back), &[Next, Call(stop_riding), ShowUsual(0x31)]),
+        Step,
+        Call(raise_dust),
+    ],
     ENDS,
     SAKURA_SLEEPS,
     &[When(TimeIsOut, &[Part(6), ShowUsual(0x36)]), Step],
@@ -972,6 +1074,15 @@ fn is_at_middle(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn goes_back(player: &mut Player, _: &mut Scene<'_>) -> bool {
     if player.side == 0 { player.motion.x > 0 } else { player.motion.x < 0 }
 }
+/// Twice in one of every four steps.
+fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.animation.frame.mark == 0 && scene.view.steps.wrapping_add(player.side) & 3 == 0 {
+        for _ in 0..2 {
+            player.raise_dust(scene.program, effects::DUST, 0, scene.random)?;
+        }
+    }
+    Ok(false)
+}
 fn stop_riding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x = (if player.side == 0 { 0x220 } else { 0x2E0 }) << 16;
     [player.motion.x, player.motion.more_x] = [0; 2];
@@ -984,7 +1095,7 @@ const ROLENTO_COMES: Script = &[
     &[When(TouchesStraight, &[Next, LandWhole, StopUp, Pull(0), ShowUsual(0x11)]), Step],
     ENDS,
 ];
-const DHALSIM_COMES: Script = &[&[Next, All(ENDS)], ENDS];
+const DHALSIM_COMES: Script = &[&[Next, brings!(effects::seat), All(ENDS)], ENDS];
 
 // ---- Zangief, who comes with his ring against Mika.
 
@@ -994,6 +1105,7 @@ const ZANGIEF_COMES: Script = &[
             Is(faces::<MIKA>),
             &[
                 Part(4),
+                brings!(effects::friends),
                 Call(remember),
                 Call(farther::<0xC0>),
                 Call(go_nearer::<0x7_0000>),
@@ -1023,6 +1135,13 @@ fn is_in_view<const START: i16, const WIDTH: u16>(
 
 // ---- Balrog, who runs through his gym if he is the computer.
 
+/// Once in every four steps, until it has counted them all.
+fn raises_dust(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    let count = &mut player.hold.count;
+    let goes_on = *count != 0;
+    *count = count.saturating_sub(1);
+    goes_on && *count & 3 == 0
+}
 const BALROG_COMES: Script = &[
     &[
         When(
@@ -1030,6 +1149,7 @@ const BALROG_COMES: Script = &[
             &[
                 Next,
                 Call(farther::<0xA0>),
+                brings!(effects::bag),
                 Call(count::<0x20>),
                 Call(remember_view),
                 Voice(0x11),
@@ -1040,7 +1160,10 @@ const BALROG_COMES: Script = &[
         Show(0x32),
     ],
     &[When(Is(has_counted), &[Next, Wait(0xFF), SpeedAcross([0xA << 16, 0])])],
-    &[When(Is(has_come_to_old::<0x30, 0x120>), &[Next, Slow(-0xA000)])],
+    &[
+        Also(Is(raises_dust), &[brings!(effects::raised)]),
+        When(Is(has_come_to_old::<0x30, 0x120>), &[Next, Slow(-0xA000)]),
+    ],
     &[
         Step,
         Also(NegativeStride, &[ClearStride, Light(0x40), Light(0x41)]),
@@ -1050,17 +1173,14 @@ const BALROG_COMES: Script = &[
     ENDS,
 ];
 
+const CAMMY_ARRIVES: &[Do] = &[Part(8), brings!(effects::cape_of_cammy), ShowUsual(COMES)];
 const CAMMY_COMES: Script = &[
     &[
         When(
             Is(faces::<BISON>),
-            &[
-                When(Is(faces_computer::<BISON>), &[Part(8), ShowUsual(COMES)]),
-                Part(0xC),
-                ShowUsual(0x32),
-            ],
+            &[When(Is(faces_computer::<BISON>), CAMMY_ARRIVES), Part(0xC), ShowUsual(0x32)],
         ),
-        When(Is(is_odd), &[Part(8), ShowUsual(COMES)]),
+        When(Is(is_odd), CAMMY_ARRIVES),
         Part(0xA),
         Show(0),
     ],
@@ -1072,7 +1192,8 @@ const CAMMY_COMES: Script = &[
     ENDS,
 ];
 
-const HONDA_COMES: Script = &[&[Next, NotLow, Show(0xE)], &[Also(Marked, &[Next]), Step], ENDS];
+const HONDA_COMES: Script =
+    &[&[Next, NotLow, Show(0xE)], &[Also(Marked, &[Next, brings!(effects::fan)]), Step], ENDS];
 
 // ---- Blanka, who can come in four ways.
 
@@ -1097,7 +1218,13 @@ const BLANKA_COMES: Script = &[
     &[When(Is(has_turned_enough), BLANKA_IS_READY), Step],
     BLANKA_FALLS,
     &[When(TimeIsOut, &[Next, StopUp, Pull(-0x5800), Voice(0x18)])],
-    &[Also(TouchesStraight, &[Next, Call(roll_back), Rise(4 << 16), Voice(0x1F)]), Step],
+    &[
+        Also(
+            TouchesStraight,
+            &[Next, Call(roll_back), Rise(4 << 16), brings!(effects::dusts), Voice(0x1F)],
+        ),
+        Step,
+    ],
     &[Also(LandsStraight, &[Next, LandQuietly]), Step],
     &[When(Is(has_come_back), &[Call(go_back), WholeRow, All(BLANKA_IS_READY)]), Step],
     BLANKA_ROLLS,
@@ -1108,6 +1235,8 @@ const BLANKA_COMES: Script = &[
                 Next,
                 Lower,
                 Shake(0x20),
+                brings!(effects::falls),
+                brings!(effects::dusts),
                 Speed([-0x1_2BB5, 0xA << 16, 0, -0x8000]),
                 Voice(0x1E),
                 ShowUsual(0x1F),
@@ -1144,7 +1273,7 @@ const BLANKA_HANGS: &[Do] = &[
     Glow(BLANKA_GLOWS),
     Voice(0x17),
     Wait(0x18),
-    Call(hang),
+    brings!(effects::rope),
 ];
 const BLANKA_FALLS: &[Do] = &[
     Part(0xE),
@@ -1154,6 +1283,7 @@ const BLANKA_FALLS: &[Do] = &[
     Call(fall_near),
     LowerTo(0xD8),
     Wait(0x28),
+    brings!(effects::falls),
     Shake(0x20),
 ];
 const BLANKA_ROLLS: &[Do] = &[
@@ -1174,16 +1304,12 @@ const BLANKA_AND_DAN: &[Do] = &[
     Wait(0x48),
     Glow(BLANKA_GLOWS),
     Voice(0x17),
-    Call(hang),
+    brings!(effects::rope),
 ];
 fn choose_way(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const WAYS: [&[Do]; 4] = [BLANKA_HANGS, BLANKA_FALLS, BLANKA_ROLLS, BLANKA_WAKES];
     let way = usize::from((scene.random.roll() / 2) & 3);
     player.follow(scene, WAYS[way])
-}
-fn hang(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.made.extend(effects::rope(player));
-    Ok(false)
 }
 fn is_told(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[TOLD] != 0
@@ -1232,11 +1358,15 @@ fn has_passed_other(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     (left ^ if player.looks_right { 0 } else { -1 }) < 0
 }
 
+fn leave_ring(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[TOLD] = 1;
+    Ok(false)
+}
 const MIKA_COMES: Script = &[
-    &[Next, Wait(0x12), Call(at::<-0x60, 0x1E0>), Raise(0x26), Step],
+    &[Next, brings!(effects::ring), Wait(0x12), Call(at::<-0x60, 0x1E0>), Raise(0x26), Step],
     &[When(HasWaited, &[Next])],
     &[
-        Also(Marked, &[ClearMark]),
+        Also(Marked, &[ClearMark, Call(leave_ring)]),
         When(
             Over,
             &[
@@ -1273,6 +1403,8 @@ const CODY_MEETS: &[Do] = &[
     Call(remember),
     Call(at::<-0x30, 0x1B0>),
     SpeedAcross([2 << 16, 0]),
+    Call(expect_marks),
+    brings!(effects::armour_of_cody),
     Call(show_fourth::<0x1F>),
 ];
 fn show_fourth<const INDEX: u8>(
@@ -1328,13 +1460,10 @@ const KARIN_COMES: Script = &[
     &[When(Touches, &[Next, Land, ShowUsual(0x11)]), Step],
     ENDS,
 ];
-const KARIN_IS_BROUGHT: &[Do] = &[Call(bring), Part(4), Call(hide), ShowUsual(0x40)];
-fn bring(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.made.extend(effects::carrier(player));
-    Ok(false)
-}
+const KARIN_IS_BROUGHT: &[Do] = &[brings!(effects::carrier), Part(4), Call(hide), ShowUsual(0x40)];
 const KARIN_LAUGHS: &[Do] = &[Part(0xE), LowerTo(0), Call(count::<6>), ShowUsual(COMES)];
-const KARIN_JUMPS: &[Do] = &[Part(0x14), Call(hide), Wait(0x80), ShowUsual(0x13)];
+const KARIN_JUMPS: &[Do] =
+    &[Part(0x14), brings!(effects::servants), Call(hide), Wait(0x80), ShowUsual(0x13)];
 /// The rest of the time she comes alone.
 fn is_followed(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     player.is_alone()
@@ -1344,6 +1473,14 @@ fn is_followed(player: &mut Player, scene: &mut Scene<'_>) -> bool {
 fn is_told_all(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[TOLD] < 0
 }
+
+/// *Vega* has the mask above him when he starts.
+const VEGA_COMES: Script = &[&[Also(Is(is_first_step), &[brings!(effects::mask)]), All(ENDS)]];
+fn is_first_step(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    core::mem::replace(&mut player.doing.more[TOLD], 1) == 0
+}
+const SODOM_COMES: Script =
+    &[&[Also(Marked, &[ClearMark, brings!(effects::cape_of_sodom)]), All(ENDS)]];
 
 const PARTNERS_COME: Script = &[&[Part(6), ShowUsual(COMES)], &[], &[], ENDS];
 

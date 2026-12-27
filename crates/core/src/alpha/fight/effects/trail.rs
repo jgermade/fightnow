@@ -1,7 +1,11 @@
 //! The images that somebody leaves behind during a super combo (`0x803C0`): how they were some steps before.
 
 use super::{Around, Effect, Kind, Player};
-use crate::alpha::{fight::Action, stage::Animation};
+use crate::alpha::{
+    fight::Action,
+    scene::{PALETTES, Paint},
+    stage::Animation,
+};
 
 /// One of the three images.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +29,8 @@ enum Until {
     Free,
     /// Their style V is active.
     Used,
+    /// They run while they come in.
+    Runs,
 }
 
 /// What they have to be doing.
@@ -35,6 +41,7 @@ fn goes_on(player: &Player, until: Until) -> bool {
         }
         Until::Free => matches!(player.action, Action::Held { .. }),
         Until::Used => player.shadows.is_some(),
+        Until::Runs => player.is_running_in(),
     }
 }
 
@@ -47,6 +54,16 @@ pub(in crate::alpha::fight) fn trail(of: &Player, is_held: bool, is_close: bool)
     [0, 1, 2].map(|index| {
         let image =
             Image { who: of.side, wait: LATE[usize::from(is_close)][index], at: None, until };
+        image.of(of, PALETTES[index])
+    })
+}
+
+/// The same while they come in (`0x83E72`).
+pub(in crate::alpha::fight) fn run(of: &Player) -> [Effect; 3] {
+    const LATE: [u8; 3] = [5, 0xA, 0xF];
+    const PALETTES: [u8; 3] = [3, 4, 4];
+    [0, 1, 2].map(|index| {
+        let image = Image { who: of.side, wait: LATE[index], at: None, until: Until::Runs };
         image.of(of, PALETTES[index])
     })
 }
@@ -69,7 +86,7 @@ impl Image {
         const ROW: u8 = 4;
         Effect {
             row: ROW,
-            palette: Some(palette + super::super::super::scene::PALETTES * player.side),
+            palette: Some(Paint::Further(palette + PALETTES * player.side)),
             of: Some(player.side),
             ..Effect::new(Kind::Trail(self), player)
         }

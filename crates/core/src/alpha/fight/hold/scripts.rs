@@ -395,7 +395,7 @@ const BIRDIE: [Script; 3] = [
 const ROSE: [Script; 2] = [
     &[
         start!(3, 0x25),
-        hold!(0x34, 0x26, [Part(6), Away, Show(0)]),
+        hold!(0x34, 0x26, [Part(6), Away, Say(0x23F), Show(0)]),
         MISSED,
         &[When(Playing, &[Step]), Next, Resist(0x3C), Show(1)],
         &[Orb, ThrowBy(0x34, 0x35), Next, Fly, Speed([4 << 16, 0, 0, FALLS]), TurnOther, Show(2)],

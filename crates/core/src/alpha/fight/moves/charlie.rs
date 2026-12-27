@@ -164,7 +164,7 @@ fn leap(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
 const RUN: Script = &[
     &[Next, Bind, SpeedAcross([0x8_8000, -0x4000]), Show(0x2F)],
     &[
-        When(Marked, &[Part(0xE), Dust(LOW_DUST, 0), Step]),
+        When(Marked, &[Part(0xE), Dust(LOW_DUST, 0), Say(0x22E), Step]),
         Also(HasSlowed, &[]),
         Call(looks_for_kick),
         Step,

@@ -138,12 +138,12 @@ const SUPER_TAKE_UP: Script = &[
     &[Also(HasWaited, &[Next]), Step],
     &[
         When(Playing, &[Step]),
-        When(IsStrength(4), &[Part(0x26), SpeedAcross([8 << 16, 0]), Show(0x2E)]),
+        When(IsStrength(4), &[Part(0x26), SpeedAcross([8 << 16, 0]), Say(0x20C), Show(0x2E)]),
         Throw(0x44),
         All(JUMP_BACK),
     ],
     COME_BACK,
-    &[When(Playing, &[ACROSS, Step]), Next, Show(0x14)],
+    &[When(Playing, &[ACROSS, Step]), Next, Say(0x20C), Show(0x14)],
     &[When(Playing, &[Step]), Throw(0x49), All(JUMP_BACK)],
     COME_BACK,
 ];

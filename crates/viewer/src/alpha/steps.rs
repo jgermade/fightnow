@@ -806,6 +806,7 @@ impl Shakes {
         let theirs = after.byte(Self::LEFT);
         // Ours is seen before the stage counts the step.
         let ours = fight.shakes.or(self.left).unwrap_or(before.byte(Self::LEFT)).saturating_sub(1);
+        let ours = ours + fight.shakes_more;
         // The dumps do not have some of the steps, in which it goes on too.
         const MOST: u8 = 3;
         let is_same = theirs <= ours && (fight.shakes.is_none() || ours - theirs < MOST);
@@ -815,7 +816,7 @@ impl Shakes {
             };
             let [from, to] = [state(before), state(after)];
             self.wrong.push(format!("{ours:x}/{theirs:x} {} {}", from.join(","), to.join(",")));
-        } else if fight.shakes.is_some() {
+        } else if fight.shakes.is_some() || fight.shakes_more != 0 {
             self.same += 1;
         }
         self.left = Some(theirs);

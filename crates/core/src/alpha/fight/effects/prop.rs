@@ -7,6 +7,7 @@ use crate::{
     alpha::{
         character::{long, word},
         fight::{FLOOR, Player, Random},
+        scene::Paint,
         stage::Animation,
     },
     rom::Memory,
@@ -20,7 +21,7 @@ const KARIN: u32 = 0x29_0590;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Prop {
     what: What,
-    /// The first one is what moves, and the others go with it.
+    /// The first one brings the others, which do the same a step later.
     piece: u8,
     part: u8,
     /// The animation of the first piece, which says when it changes.
@@ -29,6 +30,8 @@ pub(super) struct Prop {
     /// Across and up, and how much faster each time.
     speed: [i32; 2],
     faster: [i32; 2],
+    /// Its place is still taken for so many steps.
+    ends: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,17 +44,17 @@ enum What {
 
 const fn prop(what: What, piece: u8) -> Prop {
     const NOTHING: Animation = Animation { frame: 0, left: 0, flags: 0, mark: [0; 2] };
-    Prop { what, piece, part: 0, leads: NOTHING, count: 0, speed: [0; 2], faster: [0; 2] }
+    Prop { what, piece, part: 0, leads: NOTHING, count: 0, speed: [0; 2], faster: [0; 2], ends: 0 }
 }
 
 /// What *Blanka* hangs from.
-pub(in crate::alpha::fight) fn rope(by: &Player) -> [Effect; 3] {
-    [0, 1, 2].map(|piece| Effect::new(Kind::Prop(prop(What::Rope, piece)), by))
+pub(in crate::alpha::fight) fn rope(by: &Player) -> [Effect; 1] {
+    [Effect::new(Kind::Prop(prop(What::Rope, 0)), by)]
 }
 
 /// What brings *Karin*.
-pub(in crate::alpha::fight) fn carrier(by: &Player) -> [Effect; 3] {
-    [0, 1, 2].map(|piece| Effect::new(Kind::Prop(prop(What::Carrier, piece)), by))
+pub(in crate::alpha::fight) fn carrier(by: &Player) -> [Effect; 1] {
+    [Effect::new(Kind::Prop(prop(What::Carrier, 0)), by)]
 }
 
 /// One of the petals that fall from there.
@@ -83,6 +86,7 @@ impl Prop {
             What::Rope => {
                 const HEIGHT: i32 = 0x20;
                 effect.of = Some(effect.side);
+                effect.palette = Some(Paint::of(effect.side));
                 let (from, speed) =
                     if owner.looks_right { (0x10, -0x8000) } else { (0x170, 0x8000) };
                 effect.x = (view + from) << 16;
@@ -99,6 +103,7 @@ impl Prop {
             }
             What::Carrier => {
                 effect.of = Some(effect.side);
+                effect.palette = Some(Paint::of(effect.side));
                 let from = if effect.side == 0 { 0x30 } else { 0x150 };
                 effect.x = (view + from) << 16;
                 effect.y = FLOOR + if self.piece == 1 { 0 } else { 8 << 16 };
@@ -125,7 +130,7 @@ impl Prop {
                     effect.x -= across << 16;
                     (self.speed[0], self.faster[0]) = (-self.speed[0], -self.faster[0]);
                 }
-                effect.y = FLOOR + (up << 16);
+                effect.y = (FLOOR + (up << 16)) | effect.y & FRACTION;
                 let is_low = up < 0;
                 effect.row = if is_low { 2 } else { 4 };
                 effect.animation =
@@ -133,7 +138,16 @@ impl Prop {
                 effect.is_seen = false;
             }
         }
-        let _ = world;
+        if !matches!(self.what, What::Petal(_)) {
+            if self.piece == 0 {
+                // The others go with it, always a step later.
+                for piece in [1, 2] {
+                    world.more.push(Effect::new(Kind::Prop(prop(self.what, piece)), owner));
+                }
+            } else {
+                effect.is_seen = false;
+            }
+        }
         effect.kind = Kind::Prop(self);
         Ok(())
     }
@@ -146,13 +160,20 @@ impl Prop {
         around: &Around<'_>,
         world: World<'_>,
     ) -> Result<bool, DataError> {
+        if self.ends != 0 {
+            self.ends -= 1;
+            // The others still see that the first one has gone.
+            effect.is_seen &= self.ends != 0;
+            effect.kind = Kind::Prop(self);
+            return Ok(self.ends != 0);
+        }
         let goes_on = match self.what {
             What::Rope => self.swing(effect, program, around, world)?,
             What::Carrier => self.carry(effect, program, around, world)?,
             What::Petal(_) => {
                 self.go(effect);
-                effect.is_seen = effect.animation.flags & 0x80 == 0
-                    && around.view.pictures.wrapping_add(around.view.steps) & 1 != 0;
+                effect.is_seen =
+                    effect.animation.flags & 0x80 == 0 && effect.is_turn(around.view.pictures);
                 let is_over = effect.animation.is_over();
                 if effect.is_seen {
                     effect.animation.step(program)?;
@@ -160,8 +181,13 @@ impl Prop {
                 !is_over
             }
         };
+        if !goes_on {
+            let follows = self.piece != 0 && !matches!(self.what, What::Petal(_));
+            effect.is_seen &= follows;
+            self.ends = if follows { 2 } else { 1 };
+        }
         effect.kind = Kind::Prop(self);
-        Ok(goes_on)
+        Ok(true)
     }
 
     fn go(&mut self, effect: &mut Effect) {
@@ -193,6 +219,13 @@ impl Prop {
                 self.count = 0x40;
                 if self.piece == 0 {
                     world.told[usize::from(effect.side)] = 1;
+                    let owner = &around.players[usize::from(effect.side)];
+                    world.more.extend(super::extra::splinters(
+                        program,
+                        owner,
+                        effect.x,
+                        world.random,
+                    )?);
                 }
                 effect.y = HEIGHT << 16;
                 self.speed[0] *= 3;
@@ -251,7 +284,14 @@ impl Prop {
         let leads = self.piece == 0;
         let drops = |world: &mut World<'_>, effect: &Effect, place: u8| {
             let petal = Kind::Prop(prop(What::Petal(place), 0));
-            world.more.push(Effect { kind: petal, is_new: true, of: None, ..effect.clone() });
+            world.more.push(Effect {
+                kind: petal,
+                is_new: true,
+                of: None,
+                palette: None,
+                is_seen: false,
+                ..effect.clone()
+            });
         };
         let mut world = world;
         if self.part < 2 {
@@ -263,11 +303,11 @@ impl Prop {
             if leads {
                 let place = world.random.roll() & 0x7E;
                 // Every five steps. It has no other use for this.
-                if effect.show == 0 {
-                    effect.show = 5;
+                effect.show += 1;
+                if effect.show == 5 {
+                    effect.show = 0;
                     drops(&mut world, effect, place);
                 }
-                effect.show -= 1;
             }
         }
         let told = &mut world.told[usize::from(effect.side)];

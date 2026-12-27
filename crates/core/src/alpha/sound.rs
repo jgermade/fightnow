@@ -165,6 +165,12 @@ pub(super) fn at_column(program: &Memory, sound: u16, column: i16) -> Result<Ord
     Ok(Order { sounds: [0, sound], pan, ..Order::default() })
 }
 
+/// A sound that comes from the middle.
+pub(super) fn from_middle(sound: u16) -> Order {
+    const MIDDLE: u8 = 0x10;
+    Order { sounds: [0, sound], pan: MIDDLE, ..Order::default() }
+}
+
 /// Leaves in `orders` some sounds.
 pub(super) fn ask(
     program: &Memory,

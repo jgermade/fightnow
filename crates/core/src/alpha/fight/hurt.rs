@@ -213,6 +213,25 @@ impl Player {
         };
     }
 
+    /// The stars that go around their head (`0x83628`).
+    pub(super) fn see_stars(&mut self, random: &mut Random) {
+        const RARE: u8 = 0x25;
+        const SOUND: u16 = 0x240;
+        if self.is_beaten() {
+            return;
+        }
+        let number = random.roll();
+        let which = if number == RARE { 2 } else { number & 1 };
+        self.made.extend(effects::stars(self, false, which));
+        self.say(SOUND);
+    }
+
+    /// Whether they go on there.
+    pub(super) fn is_seeing_stars(&self) -> bool {
+        let is_dizzy = matches!(self.action, Action::Hurt(_)) && self.harm.end == End::Dizzy;
+        !self.is_beaten() && (self.is_coming() || self.stun.is_dizzy || is_dizzy)
+    }
+
     /// Whether they have lost.
     pub fn is_beaten(&self) -> bool {
         self.health < 0
@@ -681,7 +700,7 @@ impl Player {
             End::Wall if part != 0 => self.leave_wall(program, part),
             End::Wall => self.go_to_floor(program, asked, random, part),
             End::Dizzy => self.be_dizzy(program, asked, random),
-            End::OnFloor => self.lie(program, part),
+            End::OnFloor => self.lie(program, part, random),
         }
     }
 
@@ -948,8 +967,8 @@ impl Player {
                 if part == 0 {
                     self.start_fall(program)?;
                     self.cry_thrown(program)?;
-                    if self.stun.is_dizzy && !self.is_beaten() {
-                        random.roll();
+                    if self.stun.is_dizzy {
+                        self.see_stars(random);
                     }
                 }
                 if self.recovers_in_air(program, asked, random)? {
@@ -1116,12 +1135,15 @@ impl Player {
     }
 
     /// `0x29A52`.
-    fn lie(&mut self, program: &Memory, part: u8) -> Result<(), DataError> {
+    fn lie(&mut self, program: &Memory, part: u8, random: &mut Random) -> Result<(), DataError> {
         const LYING: u16 = 0x1E;
         const MORE_LYING: u8 = 8;
         if part == 0 {
             self.end(2);
             self.harm.timer = LYING;
+            if self.stun.is_dizzy {
+                self.see_stars(random);
+            }
             return Ok(());
         }
         self.harm.timer = self.harm.timer.wrapping_sub(1);

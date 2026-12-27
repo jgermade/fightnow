@@ -165,6 +165,8 @@ const FLOATING: [u8; 2] = [17, 19];
 const PASSING: u8 = 14;
 /// Where it falls at first.
 const FALLING: u8 = 28;
+/// The sound of what falls there.
+const LANDS: u16 = 0xE3;
 
 impl Layer {
     fn turn_page(&mut self, program: &Memory, pages: &Pages) -> Result<(), DataError> {
@@ -288,6 +290,7 @@ pub(super) fn step(
         if layer.own[1] >= 0 {
             layer.own[1] = 0;
             stage.shake = 0x40;
+            stage.sound = Some(LANDS);
         }
     }
 

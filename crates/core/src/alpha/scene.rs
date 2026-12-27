@@ -36,7 +36,7 @@ impl Paint {
         Self::Further(PALETTES * side)
     }
 
-    fn and(self, more: u8) -> Self {
+    pub(super) fn and(self, more: u8) -> Self {
         if let Self::Further(palettes) = self { Self::Further(palettes + more) } else { self }
     }
 
@@ -79,7 +79,7 @@ pub struct Drawn {
 /// Usual objects are over all the layers.
 pub const OVER_ALL: u16 = 0xE000;
 /// What moves with the players.
-const FIGHT_LAYER: u8 = 1;
+pub(super) const FIGHT_LAYER: u8 = 1;
 
 impl Drawn {
     /// Something that is where the players are, in the usual way.
@@ -103,7 +103,12 @@ impl Drawn {
         Ok(Self {
             turns: [player.looks_right, player.is_upside_down],
             part: player.character.part(program)?,
-            ..Self::new(player.animation.frame.sprite, x, y, Paint::of(player.side()))
+            ..Self::new(
+                player.animation.frame.sprite,
+                x,
+                y,
+                Paint::of(player.side()).and(player.flickers.into()),
+            )
         })
     }
 
@@ -164,18 +169,23 @@ impl Drawn {
     }
 
     fn effect(effect: &Effect, fight: &Fight, program: &Memory) -> Result<Self, DataError> {
-        const PART: u16 = 0x6000;
         let part = match effect.of {
             Some(side) => fight.players[usize::from(side)].character.part(program)?,
-            None => PART,
+            None => effect.part,
         };
         let part = match effect.whose {
             Some(who) => character::part(program, who)?,
             None => part,
         };
         let [x, y] = [effect.x, effect.y].map(|at| (at >> 16) as i16);
-        let paint = effect.palette.map_or(Paint::Own, Paint::Further);
-        Ok(Self { turns: effect.turns, part, ..Self::new(effect.sprite(program)?, x, y, paint) })
+        let paint = effect.palette.unwrap_or(Paint::Own);
+        Ok(Self {
+            turns: effect.turns,
+            part,
+            layer: effect.layer,
+            priority: effect.priority,
+            ..Self::new(effect.sprite(program)?, x, y, paint)
+        })
     }
 
     fn thing(thing: &Thing, program: &Memory) -> Result<Option<Self>, DataError> {

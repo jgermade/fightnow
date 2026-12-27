@@ -94,6 +94,8 @@ pub struct Stage {
     pub shake: u8,
     /// And how far down it is because of that (`$14E`).
     pub shaken: i16,
+    /// What something of it has just made sound.
+    pub sound: Option<u16>,
     /// The game goes through them in this order.
     pub things: [Option<Thing>; PLACES],
     /// The free places among them, and what is left in each one of who was there: the fraction of its column. The last one is
@@ -122,6 +124,7 @@ impl Stage {
             floor: Floor::default(),
             shake: 0,
             shaken: 0,
+            sound: None,
             things: Default::default(),
             free: (0..PLACES as u8).map(|place| (place, 0)).collect(),
             colors: vec![0; COLORS],

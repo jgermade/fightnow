@@ -223,7 +223,8 @@ although the file is called `ssf2.zip`.
   - [ ] *Juni* and *Juli* together before the last fight of some characters: a fight of three.
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [x] The blows that shake the picture. (See the `2026-12-27.alpha-3-shakes` record.)
-- [ ] The effects and voices that are still missing in the intros and in the fights.
+- [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)
+- [ ] The effects and voices that are still missing in the fights.
 - [ ] Its sound: which commands the screens ask for. (Those of the fights are done.)
 - [x] Play it in the desktop and the web, also with mods.
 - [x] The list of moves in the web page, with what each style has.

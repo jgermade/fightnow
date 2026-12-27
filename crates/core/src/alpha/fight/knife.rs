@@ -9,6 +9,8 @@ use crate::{
 };
 
 pub(super) const CODY: u8 = 27;
+/// What he says when he loses it.
+const LOSES: u8 = 0x22;
 
 /// What somebody has in their hand (`$1E4`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,7 +44,7 @@ pub struct Knife {
     /// Upwards, in the same way.
     pub y: i32,
     motion: Motion,
-    looks_right: bool,
+    pub(super) looks_right: bool,
 }
 
 impl Knife {
@@ -67,6 +69,11 @@ impl Knife {
         {
             *self = before;
         }
+    }
+
+    /// It is on the floor.
+    pub(super) fn lies(&self) -> bool {
+        self.state == State::Lies
     }
 
     /// Whether it can be seen by itself: nobody has it.
@@ -102,6 +109,9 @@ impl Knife {
                     self.state = State::Flies(index);
                 } else if loses(program, player)? {
                     player.hand = Hand::Empty;
+                    if matches!(player.action, Action::Hurt(_) | Action::Held { .. }) {
+                        player.say_voice(program, LOSES)?;
+                    }
                     self.looks_right = player.looks_right;
                     self.fall_from([player.x, player.y.wrapping_add(ROWS)], view);
                 }

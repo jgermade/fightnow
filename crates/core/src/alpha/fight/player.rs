@@ -519,6 +519,8 @@ pub struct Player {
     pub trembles: i16,
     /// Their colors.
     pub glow: Glow,
+    /// They are seen with the colors after theirs, as when *M. Bison* comes down.
+    pub flickers: bool,
     /// Nothing is seen of them (`$1`).
     pub is_unseen: bool,
     /// For how long they have just made the picture shake (`$123` of the game).
@@ -698,6 +700,7 @@ impl Default for Player {
             has_kick_colors: false,
             trembles: 0,
             glow: Glow::default(),
+            flickers: false,
             is_unseen: false,
             shakes: 0,
             victory: 0,
@@ -1244,6 +1247,7 @@ impl Player {
     fn suffer_curse(&mut self, other: &mut Self) {
         const FALLS: u8 = 0xD;
         const FREED: u8 = 0xF;
+        const GETS_DIZZY: u16 = 0x203;
         let Some(curse) = self.curse else { return };
         if self.is_beaten() || other.is_beaten() || self.ending.is_near() {
             return;
@@ -1263,6 +1267,7 @@ impl Player {
                 self.harm.to_right = other.looks_right;
                 self.harm.push = 0;
                 self.stun = Stun { amount: 0, wait: 0, is_dizzy: true, ..self.stun };
+                self.say(GETS_DIZZY);
             }
             return;
         }

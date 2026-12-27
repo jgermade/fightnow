@@ -120,6 +120,8 @@ pub struct Fight {
     pub others_take: u8,
     /// For how long the picture has started to shake in this step, if it has (`$123`).
     pub shakes: Option<u8>,
+    /// For how much longer it does from the next one, because something has fallen.
+    pub shakes_more: u8,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
     /// The first blow of the round has been told (`$135`).
@@ -143,10 +145,18 @@ impl Fight {
     /// Two characters that are ready.
     pub fn new(program: &Memory, characters: [Character; 2]) -> Result<Self, DataError> {
         let [first, second] = characters;
-        let players = [
+        let mut players = [
             Player::new(program, first, MIDDLE - START, true)?,
             Player::new(program, second, MIDDLE + START, false)?,
         ];
+        for player in &mut players {
+            let made = match player.character.index {
+                knife::CODY => effects::knife(player),
+                intro::MIKA => effects::ribbon(player),
+                _ => continue,
+            };
+            player.made.extend(made);
+        }
         Ok(Self {
             knife: Knife::new(&players),
             accessories: Default::default(),
@@ -160,6 +170,7 @@ impl Fight {
             round: Round::default(),
             others_take: 0,
             shakes: None,
+            shakes_more: 0,
             signs: Signs::default(),
             has_first: false,
             hud: Hud::default(),
@@ -257,6 +268,9 @@ impl Fight {
             }
             let around = self.around(*turn);
             stage.move_layers(program, &around, &mut self.random)?;
+            if let Some(sound) = stage.sound.take() {
+                self.sounds.push(sound::from_middle(sound));
+            }
         }
         let is_frozen = self.is_frozen();
         let stops = is_frozen || is_still;
@@ -277,10 +291,15 @@ impl Fight {
             view: &self.view,
             trails: self.shots.trails(),
             is_still,
+            knife: self.knife.as_ref(),
             has_metal: self.worn.each_ref().map(|one| one.as_ref().is_some_and(Worn::has_claw)),
         };
         let mut said = Vec::new();
         self.effects.step(program, &around, &mut self.random, &mut said)?;
+        self.shakes_more = core::mem::take(&mut self.effects.shakes);
+        if let Some((stage, _)) = &mut place {
+            stage.shake = stage.shake.wrapping_add(self.shakes_more);
+        }
         for (player, told) in self.players.iter_mut().zip(&mut self.effects.told) {
             player.hear(core::mem::take(told));
         }
@@ -871,6 +890,33 @@ mod tests {
 
     fn columns(fight: &Fight) -> [i16; 2] {
         [fight.players[0].column(), fight.players[1].column()]
+    }
+
+    #[test]
+    fn stars_go_around_who_is_dizzy_until_they_are_not() {
+        let program = program();
+        let mut fight = start(&program);
+        let stars = |fight: &Fight| fight.effects.taken().iter().filter(|one| **one).count();
+        fight.players[1].stun.is_dizzy = true;
+        fight.players[1].see_stars(&mut fight.random);
+        for _ in 0..0x50 {
+            fight.step(&program, sticks([NONE, NONE])).unwrap();
+        }
+        assert_eq!(stars(&fight), 3);
+        fight.players[1].stun.is_dizzy = false;
+        fight.step(&program, sticks([NONE, NONE])).unwrap();
+        assert_eq!(stars(&fight), 3, "their places are free a step later");
+        fight.step(&program, sticks([NONE, NONE])).unwrap();
+        assert_eq!(stars(&fight), 0);
+    }
+
+    #[test]
+    fn nobody_who_is_beaten_sees_stars() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.players[0].health = -1;
+        fight.players[0].see_stars(&mut fight.random);
+        assert!(fight.players[0].made.is_empty() && fight.players[0].said.is_empty());
     }
 
     #[test]

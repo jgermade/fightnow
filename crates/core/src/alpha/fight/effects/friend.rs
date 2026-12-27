@@ -7,6 +7,7 @@ use crate::{
     alpha::{
         character::{Frame, byte, long, word},
         fight::{FLOOR, Player, player::Animation},
+        scene::Paint,
     },
     rom::Memory,
 };
@@ -71,7 +72,7 @@ impl Friend {
         effect.turns = [owner.looks_right, false];
         effect.whose = Some(self.who);
         // Their colors are the second ones of the player.
-        effect.palette = Some(COLORS * effect.side + 1);
+        effect.palette = Some(Paint::Further(COLORS * effect.side + 1));
         effect.is_seen = true;
         effect.row = 4;
         effect.y = FLOOR;

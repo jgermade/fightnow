@@ -1,23 +1,30 @@
 //! What is only seen for a while: the lights of the blows, the dust (`0x3330E`). They do not change the fight, but they
 //! make sounds and take random numbers.
 
+mod extra;
 mod flash;
 mod friend;
 mod prop;
 mod trail;
 
 pub(super) use flash::flash;
-pub(super) use trail::{shadows, trail};
+pub(super) use trail::{run, shadows, trail};
 pub(super) use {
+    extra::{
+        armour_of_cody, armour_of_guy, bag, cape, cape_of_cammy, cape_of_sodom, dusts,
+        falling_bison, falls, fan, friends, glint, glowing_bison, images, knife, landing_bison,
+        leaves, mask, plane, raised, ribbon, ring, seat, servants, stars, thrown, waves,
+    },
     friend::friend,
     prop::{carrier, rope},
 };
 
-use super::{FLOOR, Player, Random, View, hits::Strike, shot::Trail};
+use super::{FLOOR, Knife, Player, Random, View, hits::Strike, shot::Trail};
 use crate::{
     DataError,
     alpha::{
         character::{Style, byte, long, word},
+        scene::{FIGHT_LAYER, OVER_ALL, Paint},
         sound::Said,
         stage::Animation,
     },
@@ -29,6 +36,8 @@ use alloc::vec::Vec;
 const PLACES: usize = 32;
 /// What is after the point in where they are.
 const FRACTION: i32 = 0xFFFF;
+/// The part of the graphics where most of them are.
+const PART: u16 = 0x6000;
 /// The list of animations that most of them use.
 const ANIMATIONS: u32 = 0x2E_50A0;
 
@@ -59,6 +68,7 @@ enum Kind {
     Prop(prop::Prop),
     /// Somebody who comes with one of the players.
     Friend(friend::Friend),
+    Extra(extra::Extra),
     /// One that is not done yet. It takes a random number.
     Other,
 }
@@ -113,8 +123,14 @@ pub struct Effect {
     pub(in crate::alpha) turns: [bool; 2],
     /// Which list it is seen in (`$9`): 0 is in front of everything, 2 only of the players, and 4 and 6 are behind them.
     pub(in crate::alpha) row: u8,
-    /// How many palettes further than those of its picture it goes.
-    pub(in crate::alpha) palette: Option<u8>,
+    /// Its palettes, if they are not those of its picture.
+    pub(in crate::alpha) palette: Option<Paint>,
+    /// The layer that it moves with. If it is none, it counts from the corner of the picture.
+    pub(in crate::alpha) layer: Option<u8>,
+    /// The part of the graphics where it is, if it is not of a character.
+    pub(in crate::alpha) part: u16,
+    /// For the hardware, before or after which layers it goes.
+    pub(in crate::alpha) priority: u16,
     /// Of whom it is.
     side: u8,
     /// The player whose graphics it uses, if they are not those of all the effects.
@@ -134,6 +150,7 @@ impl Effect {
     pub(in crate::alpha) fn sprite(&self, program: &Memory) -> Result<u32, DataError> {
         match self.kind {
             Kind::Friend(friend) => Ok(friend.look.frame.sprite),
+            Kind::Extra(extra::Extra { picture: Some(picture), .. }) => Ok(picture),
             _ => self.animation.content(program),
         }
     }
@@ -148,6 +165,9 @@ impl Effect {
             turns: [player.looks_right, false],
             row: 0,
             palette: None,
+            layer: Some(FIGHT_LAYER),
+            part: PART,
+            priority: OVER_ALL,
             side: player.side,
             of: None,
             whose: None,
@@ -169,6 +189,8 @@ pub struct Effects {
     left: [[i32; 2]; PLACES],
     /// How far what brings each player is, for them.
     pub(super) told: [i16; 2],
+    /// For how many steps more the picture shakes, because something has fallen.
+    pub(super) shakes: u8,
 }
 
 impl Default for Effects {
@@ -178,6 +200,7 @@ impl Default for Effects {
             free: (0..PLACES as u8).collect(),
             left: [[0; 2]; PLACES],
             told: [0; 2],
+            shakes: 0,
         }
     }
 }
@@ -192,6 +215,7 @@ pub(super) struct Around<'a> {
     pub is_still: bool,
     /// Whether each player still has something in their hands that sounds when it is hit.
     pub has_metal: [bool; 2],
+    pub knife: Option<&'a Knife>,
 }
 
 impl Effects {
@@ -212,22 +236,22 @@ impl Effects {
     pub(super) fn extend(&mut self, made: &mut Vec<Effect>) {
         let mut made = made.drain(..);
         while let Some(effect) = made.next() {
-            let Kind::Trail(image) = effect.kind else {
-                self.add(effect);
-                continue;
+            let [in_order, count] = match effect.kind {
+                Kind::Trail(image) => [image.count(); 2],
+                Kind::Extra(extra) => extra.group(),
+                _ => [1; 2],
             };
-            // The images are always from the last place to the first one, or there are none.
-            let count = image.count();
+            // Some are always from the last place to the first one, and without places for all of them there are none.
             let mut images = core::iter::once(effect).chain(made.by_ref().take(count - 1));
             let Some(first) = self.free.len().checked_sub(count) else {
                 images.for_each(drop);
                 continue;
             };
+            let first = first + count - in_order;
             self.free[first..].sort_unstable();
             images.by_ref().for_each(|image| self.add(image));
         }
     }
-
     /// Which places are taken, for whom looks at how it goes on.
     pub fn taken(&self) -> [bool; PLACES] {
         self.all.each_ref().map(Option::is_some)
@@ -250,10 +274,26 @@ impl Effects {
         said: &mut Vec<Said>,
     ) -> Result<(), DataError> {
         for place in 0..PLACES {
+            let parent = self.all[place].as_ref().and_then(|one| match one.kind {
+                Kind::Extra(extra) => extra.parent(),
+                _ => None,
+            });
+            let parent = parent.and_then(|place| self.all[usize::from(place)].clone());
             let Some(effect) = &mut self.all[place] else { continue };
             let mut more = Vec::new();
             let is_new = core::mem::take(&mut effect.is_new);
-            let goes_on = if let Kind::Prop(prop) = effect.kind {
+            let goes_on = if let Kind::Extra(extra) = effect.kind {
+                let mut world = extra::World {
+                    program,
+                    around,
+                    random,
+                    said,
+                    more: &mut more,
+                    shakes: &mut self.shakes,
+                    parent: parent.as_ref(),
+                };
+                extra.step(effect, &mut world, is_new)?
+            } else if let Kind::Prop(prop) = effect.kind {
                 let world = prop::World { random, more: &mut more, told: &mut self.told };
                 if is_new {
                     prop.start(effect, program, around, world)?;
@@ -296,7 +336,7 @@ impl Effect {
             }
             Kind::Flash(flash) => return (*flash).start(self, program),
             Kind::Friend(friend) => return friend.start(self, program, around, more),
-            Kind::Still | Kind::Prop(_) => {}
+            Kind::Still | Kind::Prop(_) | Kind::Extra(_) => {}
             Kind::Other => {
                 random.roll();
                 return Ok(());
@@ -327,7 +367,7 @@ impl Effect {
         const MIDDLE: [i32; 2] = [0xC0, 0x80];
         let has_ended = self.animation.is_over();
         match &mut self.kind {
-            Kind::Other | Kind::Prop(_) => return Ok(false),
+            Kind::Other | Kind::Prop(_) | Kind::Extra(_) => return Ok(false),
             Kind::Trail(image) => return Ok((*image).step(self, around, false)),
             Kind::Flash(flash) => return (*flash).step(self, program, around),
             Kind::Friend(friend) => return friend.step(self, program, around),
@@ -438,13 +478,13 @@ impl Effect {
         }
         let is_exact = is_exact || [light::BREAKS, light::PLAIN].contains(&number);
         if !is_exact && self.side == 0 {
-            self.palette = Some(2);
+            self.palette = Some(Paint::Further(2));
         }
         const ALMOST: i8 = 0x10;
         if light::GUARDS.contains(&number)
             && who.guard.size.wrapping_sub(who.guard.used) as i8 <= ALMOST
         {
-            self.palette = Some(1);
+            self.palette = Some(Paint::Further(1));
         }
         if light::ON_THEM.contains(&number) || number == light::OVER_FLOOR {
             self.row = 4;
@@ -470,6 +510,11 @@ impl Effect {
         let show = byte(program, SHOWS + u32::from(number))?;
         self.animation = Animation::of(program, ANIMATIONS, show)?;
         Ok(())
+    }
+
+    /// Whether it is its turn to be seen, or that of those in the places next to it.
+    fn is_turn(&self, pictures: u8) -> bool {
+        pictures.wrapping_add(self.place) & 1 != 0
     }
 
     fn see(&mut self, view: &View) {

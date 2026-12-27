@@ -382,7 +382,9 @@ fn leave_them(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     Ok(false)
 }
 fn make_dizzy(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const SOUND: u16 = 0x240;
     scene.other.stun.is_dizzy = true;
+    scene.other.say(SOUND);
     Ok(false)
 }
 fn wait_dizzy(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
