@@ -10,8 +10,8 @@ use crate::{
         picture::{Frame, Picture, Seen},
         scene,
         screens::{
-            Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route, Tint,
-            Title, Versus, Wipe, Won, ask, put_plain_colors, tiles,
+            Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Map, Over, Prologue,
+            Quote, Route, Tint, Title, Versus, Wipe, Won, ask, put_plain_colors, tiles,
         },
         sound::orders,
         stage::Mode,
@@ -35,6 +35,7 @@ enum Screen {
     Quote(Quote),
     GoingOn(GoingOn),
     Over(Over),
+    Ending(Box<Ending>),
 }
 
 /// What is kept of each player.
@@ -148,7 +149,9 @@ impl Arcade {
 
     pub(super) fn is_invited(&self, player: usize) -> bool {
         let is_open = match &self.screen {
-            Some(Screen::Title(_) | Screen::GoingOn(_) | Screen::Over(_)) => false,
+            Some(Screen::Title(_) | Screen::GoingOn(_) | Screen::Over(_) | Screen::Ending(_)) => {
+                false
+            }
             Some(Screen::Quote(_)) => self.asked.is_none(),
             _ => true,
         };
@@ -349,6 +352,12 @@ impl Game {
                 says.extend(screen.take_orders());
                 next = screen.is_over().then_some(Next::Title);
             }
+            Some(Screen::Ending(ending)) => {
+                ending.step(program, u16::from_be_bytes([arcade.clock; 2]), random)?;
+                says.extend(ending.take_sounds());
+                let is_skipped = starts[arcade.champion];
+                next = (ending.is_over() || is_skipped).then_some(Next::Title);
+            }
         }
         // One of them goes on, or the other one starts.
         let is_asked = matches!(arcade.screen, Some(Screen::GoingOn(_) | Screen::Quote(_)))
@@ -366,7 +375,7 @@ impl Game {
             self.open(next)?;
         } else if !matches!(
             self.arcade.as_ref().and_then(|arcade| arcade.screen.as_ref()),
-            Some(Screen::Title(_) | Screen::Choose(_))
+            Some(Screen::Title(_) | Screen::Choose(_) | Screen::Ending(_))
         ) {
             self.fight.rest_in(&self.set.program, &mut self.stage, true)?;
         }
@@ -527,7 +536,7 @@ impl Game {
         }
     }
 
-    /// The last round has ended: who has won talks.
+    /// The last round has ended: who has won talks, or their story ends if there is nobody else to beat.
     pub(super) fn end_bout(&mut self) -> Result<(), DataError> {
         let program = &self.set.program;
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
@@ -539,9 +548,13 @@ impl Game {
         if !is_duel && !has_computer_won {
             let seat = &mut arcade.seats[winner];
             let next = seat.ladder.and_then(Ladder::next);
-            // There is nobody else to beat.
             seat.is_playing = next.is_some();
             seat.ladder = next;
+            if next.is_none() {
+                arcade.champion = winner;
+                let who = self.current.players[winner].index;
+                return self.show_ending(who, winner);
+            }
         }
         arcade.seats[loser].is_playing = false;
         arcade.asked = has_computer_won.then_some(loser);
@@ -557,6 +570,21 @@ impl Game {
         let quote = Quote::new(program, won, &mut arcade.remark, &mut self.fight.random)?;
         arcade.look = quote.look();
         arcade.screen = Some(Screen::Quote(quote));
+        Ok(())
+    }
+
+    /// The story of a character ends, after having beaten who has lost the last fight.
+    pub(super) fn show_ending(&mut self, who: u8, winner: usize) -> Result<(), DataError> {
+        const MUSIC: u16 = 0xA0;
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let beaten = Beaten::new(program, &self.fight, winner)?;
+        let colors = scene::colors(program, &self.fight, &self.stage)?;
+        let ending = Ending::new(program, who, beaten, self.stage.clone(), colors)?;
+        arcade.wipe = None;
+        arcade.screen = Some(Screen::Ending(ending.into()));
+        self.sound.send(orders::STOP_ALL);
+        self.sound.send(orders::track(MUSIC));
         Ok(())
     }
 
@@ -607,6 +635,10 @@ impl Game {
             frame.left = -((frame.width - SCREEN.0) as i32 / 2);
         }
         frame.is_only = matches!(&arcade.screen, Some(Screen::Title(_)));
+        if let Some(Screen::Ending(ending)) = &arcade.screen {
+            ending.paint(&self.set, frame, canvas)?;
+            return Ok(true);
+        }
         let columns = frame.columns().unwrap_or(0);
         let is_wide = frame.columns().is_some();
         // How much farther from the middle what each side has goes then.
@@ -625,7 +657,7 @@ impl Game {
         };
         let mut own_wipe = None;
         let (mut objects, behind) = match &arcade.screen {
-            None => {
+            None | Some(Screen::Ending(_)) => {
                 colors = scene::colors(program, fight, stage)?;
                 (scene::list(program, fight, stage, frame.columns())?, None)
             }
@@ -748,6 +780,7 @@ mod tests {
             Some(Screen::Quote(_)) => "quote",
             Some(Screen::GoingOn(_)) => "going on",
             Some(Screen::Over(_)) => "over",
+            Some(Screen::Ending(_)) => "ending",
         }
     }
 
@@ -796,7 +829,6 @@ mod tests {
             game.step(0).unwrap();
             pictures += 1;
         }
-        assert_eq!(screen(game), "quote");
     }
 
     #[test]
@@ -822,11 +854,15 @@ mod tests {
             if beaten == 9 {
                 break;
             }
+            assert_eq!(screen(&game), "quote");
             let way = come(&mut game, BUTTON << SECOND_PLAYER);
             assert_eq!(way.last_chunk(), Some(&["versus", "fight"]), "{beaten}");
             assert!(way.len() == 3 || game.ladder().unwrap().is_special());
             assert_eq!(game.fight.round.streaks, [0, beaten as u8 + 1]);
         }
+        // Their story ends, and it all starts again.
+        assert_eq!(screen(&game), "ending");
+        assert!(!game.is_invited(0) && !game.waits_for_start());
         assert_eq!(go_on(&mut game, 0), "title");
         assert_eq!(plays(&game), [false; 2]);
     }

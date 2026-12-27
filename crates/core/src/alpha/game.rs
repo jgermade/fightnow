@@ -249,6 +249,13 @@ impl Game {
         self.arcade.as_ref().map_or(self.ladder, |arcade| arcade.ladder())
     }
 
+    /// In the arcade, the story of a character ends now, as if they had just beaten the last one. Returns false if it is not
+    /// the arcade.
+    pub fn see_ending(&mut self, who: u8) -> Result<bool, DataError> {
+        self.show_ending(who, 0)?;
+        Ok(self.arcade.is_some())
+    }
+
     /// It waits for somebody to press [`input::START`].
     pub fn waits_for_start(&self) -> bool {
         self.arcade.as_ref().is_some_and(|arcade| arcade.waits_for_start())

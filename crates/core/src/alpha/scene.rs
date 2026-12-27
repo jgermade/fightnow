@@ -2,7 +2,7 @@
 
 use super::{
     AlphaSet,
-    character::{byte, long, word},
+    character::{Character, byte, long, word},
     fight::{Accessory, Effect, FLOOR, Fight, Player, Shot, View},
     picture::{Frame, Picture, Seen},
     sprite::Sprite,
@@ -388,25 +388,44 @@ const FIXED: [(usize, u32, usize); 2] = [(21, 0x33_BB14, 9), (30, 0x33_C034, 2)]
 /// The palette of the big texts.
 const SIGNS: usize = 30;
 
+/// Puts some palettes with all of their light.
+fn paint_palettes(
+    program: &Memory,
+    colors: &mut [u16],
+    (to, from, count): (usize, u32, usize),
+) -> Result<(), DataError> {
+    for (color, at) in colors[16 * to..][..16 * count].iter_mut().zip((from..).step_by(2)) {
+        *color = word(program, at)? | 0xF000;
+    }
+    Ok(())
+}
+
+/// Puts the colors of the players, each one with whether they are those of the kicks, and those that are the same in every
+/// fight.
+pub fn paint_fixed(
+    program: &Memory,
+    colors: &mut [u16],
+    players: [(Character, bool); 2],
+) -> Result<(), DataError> {
+    for palettes in FIXED {
+        paint_palettes(program, colors, palettes)?;
+    }
+    for (side, (character, has_kick_colors)) in players.into_iter().enumerate() {
+        let from = character.colors_at(program, has_kick_colors)?;
+        let first = usize::from(PALETTES) * side;
+        paint_palettes(program, colors, (first, from, PALETTES.into()))?;
+    }
+    Ok(())
+}
+
 /// The colors of the hardware for a fight: those of the stage, with the players and what is always the same.
 pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>, DataError> {
     let mut colors = stage.colors.clone();
-    let mut paint = |to: usize, from: u32, count: usize| {
-        for (color, at) in colors[16 * to..][..16 * count].iter_mut().zip((from..).step_by(2)) {
-            *color = word(program, at)? | 0xF000;
-        }
-        Ok(())
-    };
-    for (to, from, count) in FIXED {
-        paint(to, from, count)?;
-    }
+    let players = fight.players.each_ref();
+    let players = players.map(|player| (player.character, player.has_kick_colors));
+    paint_fixed(program, &mut colors, players)?;
     if let Some(from) = fight.signs.colors(program, stage.number)? {
-        paint(SIGNS, from, 1)?;
-    }
-    for player in &fight.players {
-        let from = player.character.colors_at(program, player.has_kick_colors)?;
-        let first = usize::from(PALETTES * player.side());
-        paint(first, from, PALETTES.into())?;
+        paint_palettes(program, &mut colors, (SIGNS, from, 1))?;
     }
     for player in &fight.players {
         let first = 16 * usize::from(PALETTES * player.side());

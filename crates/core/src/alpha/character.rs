@@ -31,6 +31,11 @@ const JUMPS_START: u32 = 0xD_D792;
 const STUN_LIMITS: u32 = 0xD_F912;
 const GUARD_SIZES: u32 = 0xD_F932;
 
+/// The part of the graphics of a character, or of some other things that come after them (`0x2FC88`).
+pub(super) fn part(program: &Memory, number: u8) -> Result<u16, DataError> {
+    word(program, PARTS + 2 * u32::from(number))
+}
+
 pub(super) fn byte(program: &Memory, address: u32) -> Result<u8, DataError> {
     program.u8(address).ok_or(DataError { address })
 }
@@ -401,7 +406,7 @@ impl Character {
 
     /// The part of the graphics that their sprites use, as [`Sprite::compose`](super::sprite::Sprite::compose) takes it.
     pub fn part(self, program: &Memory) -> Result<u16, DataError> {
-        word(program, PARTS + 2 * u32::from(self.index))
+        part(program, self.index)
     }
 
     /// Where their [palettes](Self::colors) are.

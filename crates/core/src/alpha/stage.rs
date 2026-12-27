@@ -19,8 +19,8 @@ use crate::{
 use alloc::{vec, vec::Vec};
 pub use floor::Floor;
 pub use layers::Layer;
-pub(super) use things::Animation;
 pub use things::Thing;
+pub(super) use things::{Animation, change_colors};
 
 /// How many stages there are. Some of them are another one with something changed.
 pub const STAGES: u8 = 32;
@@ -140,6 +140,24 @@ impl Stage {
         Ok(stage)
     }
 
+    /// One that comes after another one that has not been a fight's. Some of what the last one had is still there.
+    pub(super) fn after(
+        &self,
+        program: &Memory,
+        number: u8,
+        view: &View,
+        random: &mut Random,
+    ) -> Result<Self, DataError> {
+        // The number that it takes when it starts is taken again if it depends on that.
+        let mut other = *random;
+        let mut stage = Self::new(program, number, Mode::Versus, false, view, &mut other)?;
+        stage.floor.keep(&self.floor);
+        if !layers::go_on(&mut stage, self, program, view, random)? {
+            *random = other;
+        }
+        Ok(stage)
+    }
+
     fn add(&mut self, mut thing: Thing) {
         if let Some((place, fraction)) = self.free.pop() {
             thing.x |= i32::from(fraction);
@@ -158,16 +176,6 @@ impl Stage {
         let colors = &mut self.colors[16 * to..16 * (to + palettes)];
         for (color, address) in colors.iter_mut().zip((from..).step_by(2)) {
             *color = word(program, address)? | 0xF000;
-        }
-        Ok(())
-    }
-
-    /// Copies one with the brightness that there was (`0x1B730`).
-    fn repaint(&mut self, program: &Memory, to: usize, from: u32) -> Result<(), DataError> {
-        let colors = self.colors.get_mut(to..to + 16).ok_or(DataError { address: from })?;
-        let brightness = colors[0] & 0xF000;
-        for (color, address) in colors.iter_mut().zip((from..).step_by(2)) {
-            *color = word(program, address)? & 0xFFF | brightness;
         }
         Ok(())
     }
@@ -205,6 +213,12 @@ impl Stage {
             }
         }
         Ok(())
+    }
+
+    /// All of its things go away.
+    pub(super) fn clear(&mut self) {
+        self.things = Default::default();
+        self.free = (0..PLACES as u8).map(|place| (place, 0)).collect();
     }
 
     /// The tiles of a layer that can be seen now: 0 for the one of 8 pixels, 1 for that of 16, and 2 for that of 32.

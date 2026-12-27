@@ -44,9 +44,16 @@ pub struct Floor {
     /// How far the waves are, with 16 bits of fraction, and how far they will be in the next step.
     wave: i32,
     next_wave: i32,
+    /// The wall that a stage without a floor like that has, which is the one of the last stage that had it.
+    old_wall: i32,
 }
 
 impl Floor {
+    /// Another stage has been there before.
+    pub(super) fn keep(&mut self, last: &Self) {
+        self.old_wall = last.wall();
+    }
+
     /// Goes on for a step, with the view in this column.
     pub(super) fn step(&mut self, number: u8, distance: i16, is_still: bool) {
         self.number = number;
@@ -60,7 +67,7 @@ impl Floor {
 
     /// How much the last line moves more than the view (`$398`). The other layers and the things take it as the wall.
     pub fn wall(&self) -> i32 {
-        let Some((_, lines)) = shape(self.number) else { return 0 };
+        let Some((_, lines)) = shape(self.number) else { return self.old_wall };
         -self.slope
             * match self.number {
                 11 | 28 => 2 * lines,

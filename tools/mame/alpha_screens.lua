@@ -12,10 +12,12 @@ local out = assert(io.open(os.getenv("FN_OUT"), "wb"))
 local who, style = tonumber(os.getenv("FN_WHO") or ""), tonumber(os.getenv("FN_STYLE") or "")
 local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_TWO") or "") ~= ""
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
+-- With this (FN_ENDING), the first fight that they win is taken as the last but one, and only their ending is written: one of each so many pictures.
+local every = tonumber(os.getenv("FN_ENDING") or "")
 
 -- When the title is still seen, in pictures.
 local FROM = 1390
-local PART, CHOOSING, GAME = 0xFF8004, 2, 4
+local PART, CHOOSING, GAME, ENDING = 0xFF8004, 2, 4, 0xA
 local STATE, SUBSTATE = 0xFF8008, 0xFF800C
 local FIGHT = 0x00060000
 local PLAYERS = { 0xFF8400, 0xFF8800 }
@@ -71,6 +73,11 @@ controls = emu.add_machine_frame_notifier(function()
       memory:write_u16(health, 4)
       memory:write_u16(health + 2, 4)
     end
+    -- To see the ending they have to win.
+    if every and memory:read_i16(PLAYERS[1] + 0x50) > 0 then
+      memory:write_u16(PLAYERS[1] + 0x50, 0x60)
+      memory:write_u16(PLAYERS[1] + 0x52, 0x60)
+    end
     if frame % 9 == 0 then press("P1 Button 3", true) elseif frame % 9 == 4 then press("P1 Button 3", false) end
     press("P1 Right", frame % 200 < 150)
   end
@@ -121,6 +128,29 @@ end
 steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, mask)
   if frame < FROM or data & mask & 0xFF == 0 then return end
   local substate = memory:read_u16(SUBSTATE)
+  if every then
+    local COUNTER = 0xFF81CC
+    if memory:read_u16(PART) ~= ENDING then return end
+    if memory:read_u16(COUNTER) % every ~= 0 then return end
+    local colors = written[REGISTERS + 10] << 8
+    out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(colors, 0x1000), layers())
+    return
+  end
   if memory:read_u32(STATE) == FIGHT and substate >= 6 and substate ~= 0xE then return end
   out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
 end)
+
+if every then
+  local BEATEN, OPPONENTS, FIGHTING, OVER = 0xFF8540, 0xFF0F82, 6, 6
+  local has_beaten = false
+  ending = emu.add_machine_frame_notifier(function()
+    local part = memory:read_u16(PART)
+    if not has_beaten and frame > FROM + 100 and part == GAME and memory:read_u16(0xFF8008) == FIGHTING then
+      has_beaten = true
+      local beaten = memory:read_u32(BEATEN)
+      for i = 0, 8 do beaten = beaten | 1 << memory:read_u8(OPPONENTS + i) end
+      memory:write_u32(BEATEN, beaten)
+    end
+    if part == ENDING and memory:read_u16(0xFF8008) >= OVER then machine:exit() end
+  end)
+end

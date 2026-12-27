@@ -121,11 +121,20 @@ impl Animation {
 
     /// Goes on for a step (`0x1B6B6`). It says whether there is another picture.
     pub(in crate::alpha) fn step(&mut self, program: &Memory) -> Result<bool, DataError> {
+        self.step_by(program, Self::FRAME)
+    }
+
+    /// The same with pictures that have more bytes (`0x1B692`).
+    pub(in crate::alpha) fn step_by(
+        &mut self,
+        program: &Memory,
+        bytes: u32,
+    ) -> Result<bool, DataError> {
         self.left = self.left.wrapping_sub(1);
         if self.left != 0 {
             return Ok(false);
         }
-        let next = self.frame + Self::FRAME;
+        let next = self.frame + bytes;
         // What it has now can say that it is over.
         let flags = Self::at(program, self.frame)?.flags;
         if flags & Self::JUMPS != 0 {
@@ -308,22 +317,8 @@ impl Scene<'_> {
 
     /// Changes the palettes that a picture of an animation says (`0x1B730`).
     fn color(&mut self, animation: &Animation) -> Result<(), DataError> {
-        let mut list = animation.content(self.program)?;
-        loop {
-            let [to, table, from] = [0, 2, 4].map(|at| word(self.program, list + at));
-            let (to, table, from) = (to?, table?, from?);
-            let mut start = long(self.program, PALETTES + u32::from(table))?;
-            if table < BY_STAGE {
-                let offset = word(self.program, start + 2 * u32::from(self.stage.number))?;
-                start += u32::from(offset);
-            }
-            let start = start + u32::from(from & !0x1F);
-            self.stage.repaint(self.program, usize::from(to / 2), start)?;
-            if from & 1 != 0 {
-                return Ok(());
-            }
-            list += 6;
-        }
+        let list = animation.content(self.program)?;
+        change_colors(self.program, &mut self.stage.colors, list, (PALETTES, self.stage.number), 0)
     }
 
     /// Starts an animation of colors.
@@ -364,6 +359,43 @@ impl Scene<'_> {
         let x = i32::from(MIDDLE - self.around.view.x) << 16;
         (x - self.stage.floor.wall(), -(i32::from(self.around.view.y) << 16))
     }
+}
+
+/// Changes the palettes that a list says. The tables have some of them for each stage. Those of the objects can be some palettes
+/// farther.
+pub(in crate::alpha) fn change_colors(
+    program: &Memory,
+    colors: &mut [u16],
+    mut list: u32,
+    (tables, stage): (u32, u8),
+    farther: u16,
+) -> Result<(), DataError> {
+    /// The colors of the objects, in bytes.
+    const OBJECTS: u16 = 0x400;
+    loop {
+        let [to, table, from] = [0, 2, 4].map(|at| word(program, list + at));
+        let (to, table, from) = (to?, table?, from?);
+        let mut start = long(program, tables + u32::from(table))?;
+        if table < BY_STAGE {
+            start += u32::from(word(program, start + 2 * u32::from(stage))?);
+        }
+        let to = if to < OBJECTS { to + 0x20 * farther } else { to };
+        repaint(program, colors, usize::from(to / 2), start + u32::from(from & !0x1F))?;
+        if from & 1 != 0 {
+            return Ok(());
+        }
+        list += 6;
+    }
+}
+
+/// Copies one with the brightness that there was (`0x1B730`).
+fn repaint(program: &Memory, colors: &mut [u16], to: usize, from: u32) -> Result<(), DataError> {
+    let colors = colors.get_mut(to..to + 16).ok_or(DataError { address: from })?;
+    let brightness = colors[0] & 0xF000;
+    for (color, address) in colors.iter_mut().zip((from..).step_by(2)) {
+        *color = word(program, address)? & 0xFFF | brightness;
+    }
+    Ok(())
 }
 
 /// Part of a distance (`0xAD6AC`), in sixteenths. Those that the game subtracts are rounded in another way.
@@ -948,7 +980,10 @@ impl Thing {
             let speed = SPEEDS + u32::from(number & 0x18);
             let speed = |at| word(scene.program, speed + at).map(|speed| i32::from(speed) << 16);
             self.speed = (speed(0)?, speed(4)?);
-            return scene.show(self, 3 + u8::from(is_other));
+            scene.show(self, 3 + u8::from(is_other))?;
+            // Not yet.
+            self.is_seen = false;
+            return Ok(());
         }
         let More::Swing(mut swing) = self.more else { return Ok(()) };
         if is_still {
@@ -962,6 +997,7 @@ impl Thing {
         self.faster.0 += swing;
         self.more = More::Swing(swing);
         scene.go_on(self)?;
+        self.is_seen = true;
         self.is_done = high(self.y) > FLOOR;
         Ok(())
     }
@@ -1078,7 +1114,12 @@ impl Thing {
             for (index, which) in [both >> 4, both & 0xF].into_iter().enumerate() {
                 if which != 0xF {
                     let to = 16 * (FIRST + 2 * pair as usize + index);
-                    scene.stage.repaint(scene.program, to, colors + 32 * u32::from(which))?;
+                    repaint(
+                        scene.program,
+                        &mut scene.stage.colors,
+                        to,
+                        colors + 32 * u32::from(which),
+                    )?;
                 }
             }
         }
@@ -1091,8 +1132,12 @@ impl Thing {
         if is_first {
             self.option = 0;
             self.wait_to_turn(scene)?;
-            return scene.show(self, FIRST);
+            scene.show(self, FIRST)?;
+            // Not yet.
+            self.is_seen = false;
+            return Ok(());
         }
+        self.is_seen = true;
         if !self.animation.is_over() {
             return scene.go_on(self);
         }
@@ -1174,7 +1219,11 @@ impl Thing {
             let table = long(scene.program, TABLES + u32::from(table))?;
             let offset = word(scene.program, table + 2 * u32::from(scene.stage.number))?;
             let from = table + u32::from(offset) + u32::from(from);
-            scene.stage.paint(scene.program, usize::from(to / 32), from, usize::from(last) + 1)?;
+            for palette in 0..=last {
+                let to = usize::from(to / 2 + 16 * palette);
+                let from = from + 32 * u32::from(palette);
+                repaint(scene.program, &mut scene.stage.colors, to, from)?;
+            }
             list += 8;
         }
         Ok(())
@@ -1363,7 +1412,7 @@ impl Thing {
         self.option = (self.option + 1) % 4;
         let offset = word(scene.program, COLORS + 2 * STAGE)?;
         let from = COLORS + u32::from(offset) + 32 * u32::from(self.option);
-        scene.stage.repaint(scene.program, 16 * PALETTE, from)
+        repaint(scene.program, &mut scene.stage.colors, 16 * PALETTE, from)
     }
 
     /// `0xAFB78`.
@@ -1468,6 +1517,6 @@ impl Cycle {
         self.place += 2;
         let offset = word(scene.program, COLORS + 2 * STAGE)?;
         let from = COLORS + u32::from(offset) + u32::from(from);
-        scene.stage.paint(scene.program, usize::from(FIRST + to / 32), from, 1)
+        repaint(scene.program, &mut scene.stage.colors, 16 * usize::from(FIRST + to / 32), from)
     }
 }

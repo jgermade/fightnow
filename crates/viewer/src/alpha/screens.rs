@@ -1,5 +1,9 @@
 //! Compares the screens around the fights of *Street Fighter Alpha 3* with those of MAME after every step.
 
+mod ending;
+
+pub use ending::check as check_ending;
+
 use fightnow_core::{
     alpha::{
         AlphaSet,

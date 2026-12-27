@@ -94,6 +94,28 @@ pub fn arcade(
     Ok(sheet(&pictures, COLUMNS).file())
 }
 
+/// The wide view of how the story of a character ends: one of every some pictures.
+pub fn ending(set: AlphaSet, who: u8, every: u32, smoothing: Smoothing) -> Result<Vec<u8>, String> {
+    const LONGEST: u32 = 20_000;
+    const COLUMNS: usize = 8;
+    const SMALLER: usize = 2;
+    let error = |e: fightnow_core::DataError| e.to_string();
+    let mut game = Game::new(set, Match::arcade(0), 1).map_err(error)?;
+    game.see_ending(who).map_err(error)?;
+    let mut pictures = Vec::new();
+    for picture in 0..LONGEST {
+        game.step(0).map_err(|e| format!("picture {picture}: {e}"))?;
+        game.take_samples();
+        if game.waits_for_start() {
+            break;
+        }
+        if picture % every == 0 {
+            pictures.push(small(&game, (View::Wide, smoothing), SMALLER)?);
+        }
+    }
+    Ok(sheet(&pictures, COLUMNS).file())
+}
+
 /// The wide view of some stages, one in each row: at its left end, in the middle, and at its right end.
 pub fn stages(set: &AlphaSet, stages: Range<u8>, smoothing: Smoothing) -> Result<Vec<u8>, String> {
     const PICTURES: u32 = 660;

@@ -9,7 +9,7 @@ A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
 *Street Fighter Alpha 3* can be played by two players or against the computer, with its own engine in `crates/core/src/alpha/`. It does not have
-yet its endings, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
+yet the dialogue before the last fight, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -82,6 +82,8 @@ come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
 `alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm` does it with the game of the arcade, and writes small pictures of all of it.
 `alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]` writes the wide view of some stages, at both ends and in the middle.
+`alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]` writes that of how the story of a character ends, and
+`tools/compare_alpha.sh endings` compares it with MAME.
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 
 `tools/alpha/` has what helps to read the program of *Street Fighter Alpha 3*, and is not one of the checks. `listing.py` lists the code

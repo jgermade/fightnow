@@ -46,6 +46,7 @@ pub(super) mod orders {
     /// All starts again, in silence.
     pub const START: Order = order([0, 0xFF00]);
     pub const STOP_MUSIC: Order = order([0xFFFF, 0xFF07]);
+    pub const STOP_ALL: Order = order([0, 0xFF05]);
     pub const FADE_MUSIC: Order = order([0xDA, 0xFF07]);
     /// The same, before a fight.
     pub const FADE_SCREEN: Order = order([0xCC, 0xFF07]);

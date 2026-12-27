@@ -223,6 +223,27 @@ pub(super) fn start(
     Ok(layers)
 }
 
+/// The first layer goes on up and down from where it was in the last stage. It says whether it does.
+pub(super) fn go_on(
+    stage: &mut Stage,
+    last: &Stage,
+    program: &Memory,
+    view: &View,
+    random: &mut Random,
+) -> Result<bool, DataError> {
+    if !FLOATING.contains(&stage.number) {
+        return Ok(false);
+    }
+    let [old, ..] = &last.layers;
+    // The place in the list of the pictures is counted by eights, and in that of the heights, by fours.
+    let is_paged = pages(0, last.number).is_some();
+    let layer = &mut stage.layers[0];
+    layer.phase = if is_paged { 2 * old.phase } else { old.phase };
+    layer.float(program, &Around { view: *view, ..Around::default() }, random)?;
+    layer.y = layer.start[1] + (layer.own[1] >> 16) as i16;
+    Ok(true)
+}
+
 /// Moves them for a step.
 pub(super) fn step(
     stage: &mut Stage,
