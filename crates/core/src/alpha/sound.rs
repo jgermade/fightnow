@@ -61,7 +61,12 @@ pub(super) mod orders {
         let index = if is_old { OLD_SODOM } else { owner.index };
         // It is in the program, among the code.
         let number = byte(program, Memory::encrypted(MUSIC + u32::from(index)))?;
-        Ok(order([0, number.into()]))
+        Ok(track(number.into()))
+    }
+
+    /// A piece of music by its number.
+    pub const fn track(number: u16) -> Order {
+        order([0, number])
     }
 
     /// The announcer.

@@ -79,7 +79,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
         }
         [
             command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
-            | "alpha-signs" | "alpha-hud" | "alpha-intros"),
+            | "alpha-signs" | "alpha-hud" | "alpha-intros" | "alpha-screens"),
             rom,
             paths @ ..,
         ] => {
@@ -90,6 +90,7 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
                 "alpha-hud" => alpha::hud::check,
                 "alpha-intros" => alpha::scene::check_intros,
                 "alpha-signs" => alpha::signs::check,
+                "alpha-screens" => alpha::screens::check,
                 _ => alpha::scene::check,
             };
             let rom = load_alpha(Path::new(rom))?;

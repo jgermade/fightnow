@@ -90,7 +90,7 @@ impl Animation {
     const JUMPS: u8 = 0x80;
     const ENDS: u8 = 0x40;
     /// Bytes of a picture.
-    const FRAME: u32 = 8;
+    pub(in crate::alpha) const FRAME: u32 = 8;
 
     pub(in crate::alpha) fn at(program: &Memory, frame: u32) -> Result<Self, DataError> {
         let address = frame;

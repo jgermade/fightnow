@@ -39,7 +39,7 @@ impl Paint {
         if let Self::Further(palettes) = self { Self::Further(palettes + more) } else { self }
     }
 
-    fn apply(self, attributes: u16) -> u16 {
+    pub(super) fn apply(self, attributes: u16) -> u16 {
         const PALETTE: u16 = 0x1F;
         let palette = match self {
             Self::Own => return attributes,

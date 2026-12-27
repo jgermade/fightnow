@@ -11,10 +11,14 @@
 # With `signs`, there are whole matches of three rounds, and the big texts and what the announcer says are compared. In the odd seeds,
 # the rounds end by the clock. It writes around 200 MB for each one.
 # With `intros`, it is how the players come in, until the first round starts. With 0-10:1:computer, the second one is the computer.
+# With `screens`, it is what there is around the fights, of a player against the computer. Something like 5:1 is the character with number 5
+# and style V (0 is A, and 255 is X), who lets each screen go on alone, and 5:1:quick goes through them with a button and wins the fights.
+# It writes around 200 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves | computer] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
+#        tools/compare_alpha.sh screens [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
@@ -44,13 +48,17 @@ elif [[ ${1:-} == signs ]]; then
 elif [[ ${1:-} == intros ]]; then
   mode=intros script=alpha_steps command=alpha-intros whole=1 intros=1
   shift
+elif [[ ${1:-} == screens ]]; then
+  mode=screens script=alpha_screens command=alpha-screens
+  shift
+  [[ $# -gt 0 ]] || set -- 0:0:quick 5:1 21:0 30:1
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= seconds=85
+  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -64,6 +72,11 @@ compare() {
   [[ -z $arcade ]] || level=$((${seed%-*} * 7 % 32))
   # With little health, so that there is time to see how the first round ends.
   [[ $mode != stage ]] || life=1
+  if [[ $mode == screens ]]; then
+    seconds=90
+    [[ $1 == *:quick ]] || quiet=1
+    IFS=: read -r who style _ <<< "$1:0"
+  fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/roms/sfa3" "$work/roms/qsound_hle" "$work/home"
@@ -72,7 +85,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

@@ -11,6 +11,7 @@ pub mod picture;
 pub mod rank;
 pub mod scene;
 pub mod score;
+pub mod screens;
 pub mod signs;
 mod sound;
 pub mod sprite;

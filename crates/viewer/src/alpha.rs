@@ -4,6 +4,7 @@ pub mod hud;
 pub mod picture;
 pub mod play;
 pub mod scene;
+pub mod screens;
 pub mod signs;
 pub mod stage;
 pub mod steps;
