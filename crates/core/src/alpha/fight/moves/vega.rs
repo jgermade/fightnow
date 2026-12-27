@@ -13,7 +13,11 @@ use super::{
     },
     ACROSS, CROUCH, forget_hit, has_hit, is_at_edge, touches,
 };
-use crate::{DataError, alpha::character::word, rom::Memory};
+use crate::{
+    DataError,
+    alpha::character::{Motion, word},
+    rom::Memory,
+};
 
 /// They end like this, unless a blow stops them.
 const STANDS: Part = &[When(Over, &[Stand]), AllowBlows, Step];
@@ -387,6 +391,80 @@ fn throw_down_more(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataE
     Ok(false)
 }
 
+/// He climbs the cage of his own stage, and falls on the other one from there, with the usual dive or with the super one.
+const CLIMB: Script = &[
+    &[Next, StopAttack, Bind, Show(0x39)],
+    &[Also(Marked, &[Next, Fly, Speed([0x3_8000, 8 << 16, -0x800, -0x5800])]), Step],
+    &[When(Playing, &[Move, Step]), Next, Wait(0x3C), Show(0xD)],
+    &[LETS_GO, When(Is(waits), &[]), Next, Call(choose_place)],
+    &[LETS_GO, When(Is(waits), &[Move, Step]), Next, Wait(0x14)],
+    &[
+        LETS_GO,
+        When(Is(waits), &[]),
+        When(Is(is_usual), &[Voice(0xF), Call(dive_from_cage), Gain(3)]),
+        Call(hold_view),
+        All(START),
+        Freeze,
+        Wait(0x32),
+        Show(0x21),
+    ],
+    &[When(Is(waits), &[]), Unfreeze, Call(leave_view), Voice(0xF), Call(dive_more_from_cage)],
+    &[Move, When(Is(is_high), &[Step]), Stand],
+];
+const CLIMBS: u8 = 0x1E;
+/// When the round has ended, he falls.
+const LETS_GO: Do = When(Is(has_ended), &[Part(0xE), Speed([0, 0, 0, -0xB000]), ShowUsual(0x21)]);
+fn has_ended(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.ending.is_near()
+}
+fn waits(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.hold.count = player.hold.count.wrapping_sub(1);
+    player.hold.count != 0
+}
+fn is_usual(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    matches!(player.action, Action::Special { special, .. } if !special.is_super)
+}
+/// Where he goes along the cage, near of the other one: at one of the sides or over them.
+fn choose_place(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const COLUMNS: [i16; 3] = [-0x50, 0x50, 0];
+    const ROWS: [i16; 4] = [0x70, 0x58, 0x40, 0x28];
+    const PLACES: u8 = 12;
+    let index = usize::from(scene.random.roll() & 0x1F) % usize::from(PLACES);
+    let x = scene.other.column() + COLUMNS[index / ROWS.len()] - player.column();
+    let y = (FLOOR >> 16) as i16 + ROWS[index % ROWS.len()] - player.row();
+    let (steps, faster) = match x.unsigned_abs() {
+        0x80.. => (0x80, 1),
+        0x40.. => (0x40, 2),
+        _ => (0x20, 3),
+    };
+    player.hold.count = steps;
+    let [x, y] = [x, y].map(|away| i32::from(away) << (faster + 8));
+    player.motion = Motion { x, y, more_x: 0, more_y: 0 };
+    Ok(false)
+}
+fn dive_from_cage(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.looks_right = player.wants_right;
+    player.action = Action::Special { special: Special { id: 6, is_super: false }, part: 8 };
+    Ok(false)
+}
+fn dive_more_from_cage(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.looks_right = player.wants_right;
+    player.action = Action::Special { special: Special { id: 0x12, is_super: true }, part: 0xC };
+    Ok(false)
+}
+/// Which line of the stage he moves with, while he is in the cage (`$26`).
+pub(in crate::alpha) fn line(player: &Player) -> i16 {
+    const CAGE: i16 = 7;
+    match player.action {
+        Action::Special { special: Special { id: CLIMBS, .. }, part: 6..0xE }
+            if player.character.index == 28 =>
+        {
+            CAGE
+        }
+        _ => 0,
+    }
+}
+
 const UP: &[Do] = &[Step, Move, Also(Is(falls_marked), &[Next, Raise(0x48)])];
 fn falls_marked(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.y < 0 && player.animation.frame.mark != 0
@@ -485,6 +563,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0x18 => FLIP_KICK,
         0x1A => SUPER_KICK,
         0x1C => SUPER_CLAW,
+        CLIMBS => CLIMB,
         _ => return None,
     })
 }

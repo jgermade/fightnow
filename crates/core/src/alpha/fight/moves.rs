@@ -27,7 +27,7 @@ mod ryu;
 mod sagat;
 mod sakura;
 mod sodom;
-mod vega;
+pub(super) mod vega;
 mod zangief;
 
 use super::glow::glows;

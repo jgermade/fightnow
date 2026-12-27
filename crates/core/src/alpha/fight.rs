@@ -184,9 +184,11 @@ impl Fight {
         })
     }
 
-    /// Where they fight. *Dhalsim* is not alone in his stage, but for the last fights of a story.
+    /// Where they fight. *Vega* climbs the cage of his own one, and *Dhalsim* is not alone in his, but for the last fights of a story.
     pub fn come_to(&mut self, stage: u8, is_last: bool) {
         const DHALSIM: u8 = 15;
+        const CAGE: u8 = 28;
+        self.players.iter_mut().for_each(|one| one.has_cage = stage == CAGE);
         const HIS: u8 = 15;
         if stage != HIS || is_last {
             return;

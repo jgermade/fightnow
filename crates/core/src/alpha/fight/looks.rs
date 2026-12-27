@@ -479,10 +479,10 @@ const CODY: &[Look] = &[
 ];
 
 const VEGA: &[Look] = &[
-    over(3, K1319, 0x12).not(V).kick(),
+    over(3, K1319, 0x12).not(V).kick().when(When::OrInCage(0x1E)),
     over(5, K4646, 0x1A).only(A).kick(),
     over(6, P4646, 0x1C).only(A).whole().when(When::HasClaw),
-    look(1, K28, 0x6).kick(),
+    look(1, K28, 0x6).kick().when(When::OrInCage(0x1E)),
     look(4, K16, 0x18).kick().only(V),
     look(0, P46, 0x4).punch(),
     look(2, P28, 0xA).punch(),
@@ -780,7 +780,10 @@ mod tests {
         for who in (0..32).filter(|who| !NOBODY.contains(who)) {
             for look in looks(who).iter().filter(|look| !matches!(look.when, When::Never)) {
                 let in_air = if let Place::Both(id) = look.place { Some(id) } else { None };
-                let or_kick = if let When::OrKick(id) = look.when { Some(id) } else { None };
+                let or_kick = match look.when {
+                    When::OrKick(id) | When::OrInCage(id) => Some(id),
+                    _ => None,
+                };
                 let other = look.other.map(|(_, id)| id);
                 for id in [Some(look.id), in_air, or_kick, other].into_iter().flatten() {
                     let who = look.who.unwrap_or(who);

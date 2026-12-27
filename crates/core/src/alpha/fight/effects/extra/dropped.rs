@@ -47,6 +47,7 @@ impl Dropped {
             effect.animation = Animation::of(world.program, LIST, self.show)?;
         }
         effect.animation.step(world.program)?;
+        effect.see(world.around.view);
         extra.what = What::Dropped(self);
         Ok(())
     }

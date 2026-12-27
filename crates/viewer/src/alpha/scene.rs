@@ -8,7 +8,7 @@ use fightnow_core::{
         scene,
         stage::{Mode, Stage},
     },
-    video::Object,
+    video::{Object, SCREEN},
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -206,7 +206,7 @@ fn compare(
         let Some(stage) = &mut stage else { return Ok(()) };
         // Only what moves the players matters here.
         stage.things = Default::default();
-        [stage.layers[1].x, stage.layers[1].y] = [seen.low(0x290), seen.low(0x294)];
+        stage.place_floor(number, seen.low(0x290), seen.low(0x294));
         stage.shaken = seen.low(0x14E);
         let before = &records[index - 1];
         sounds.compare(before, seen, fight);
@@ -275,6 +275,12 @@ fn compare(
                 continue;
             }
             left.retain(|one| !own.contains(one));
+            // The game does not always list what is out of the picture, which is not seen anyway.
+            if own.iter().all(is_outside)
+                && !theirs[from..].windows(own.len()).any(|some| some == own)
+            {
+                continue;
+            }
             // What is only seen for a while may be in another place, because the game shares the places between more
             // kinds of things and its random numbers.
             const EFFECTS: core::ops::Range<u32> = 0x2E_50A0..0x2F_0000;
@@ -342,4 +348,14 @@ fn compare(
                 format!("unseen {what:x?} {count} times, first in picture {picture}: {one:x?}\n")
             })
             .collect::<String>())
+}
+
+/// Whether nothing of it is in the picture, to the sides.
+fn is_outside(object: &Object) -> bool {
+    const LEFT: i16 = 0x40;
+    const POSITION: u16 = 0x3FF;
+    const SIGN: i16 = 0x200;
+    let x = (((object.x & POSITION) as i16) ^ SIGN) - SIGN;
+    let right = x + 16 * object.columns() as i16;
+    right <= LEFT || x >= LEFT + SCREEN.0 as i16
 }

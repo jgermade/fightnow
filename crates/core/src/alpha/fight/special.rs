@@ -50,6 +50,8 @@ pub(super) enum When {
     Demon,
     /// It is another one with a kick.
     OrKick(u8),
+    /// It is another one with the three kicks, in the stage of *Vega*.
+    OrInCage(u8),
     /// *Gen* changes from this character to the other one. If it cannot be now, it is after what they are doing.
     OtherStance(u8),
     /// With style X it starts in another part.
@@ -173,6 +175,9 @@ impl Player {
                 let part =
                     if one.when == When::LaterIfX && style == Style::X { 4 } else { one.part };
                 self.strength(one, input);
+                if matches!(one.when, When::OrInCage(climbs) if climbs == id) && !one.is_super {
+                    self.last_strength = 4;
+                }
                 self.call_reversal();
                 self.start_special(id, part, one.is_super);
                 self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
@@ -447,6 +452,7 @@ impl Player {
 
     /// The number of a special move, if it can start.
     fn can_do(&self, one: &Look, input: Input) -> Option<u8> {
+        const ALL_KICKS: u16 = 0x7000;
         /// What *Rose* cannot start again while she has them.
         const DOUBLES: u8 = 0xC;
         let style = self.character.style;
@@ -483,7 +489,9 @@ impl Player {
         let falls = self.motion.y < 0;
         let is_x = style == Style::X;
         let can = match one.when {
-            When::Always | When::LaterIfX | When::Demon | When::OrKick(_) => true,
+            When::Always | When::LaterIfX | When::Demon | When::OrKick(_) | When::OrInCage(_) => {
+                true
+            }
             When::OrBack(_) => {
                 input.held_by_look & BACK == 0 || self.stops_for[0] == 0 || is_active
             }
@@ -507,6 +515,11 @@ impl Player {
         }
         if let (When::OrKick(kick), true) = (one.when, input.moved() & 0x700 == 0) {
             id = kick;
+        }
+        if let (When::OrInCage(climbs), true) = (one.when, self.has_cage)
+            && input.moved() & ALL_KICKS == ALL_KICKS
+        {
+            id = climbs;
         }
         if let (When::OrBack(back), true) = (one.when, input.held_by_look & BACK != 0) {
             id = back;
@@ -599,3 +612,25 @@ const DHALSIM: u8 = 15;
 const ROLENTO: u8 = 14;
 /// The button that only provokes the other one.
 const TAUNT: u16 = 0x8000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::alpha::character::Character;
+
+    /// The dive of *Vega* is another one with the three kicks, in the stage that has a cage.
+    #[test]
+    fn only_three_kicks_in_the_cage_climb_it() {
+        const DIVE: u8 = 6;
+        const CLIMB: u8 = 0x1E;
+        let look = looks(28).iter().find(|one| one.id == DIVE).unwrap();
+        for (has_cage, kicks, id) in
+            [(true, 0x7000, CLIMB), (true, 0x3000, DIVE), (false, 0x7000, DIVE)]
+        {
+            let character = Character { index: 28, style: Style::A, is_bare: false };
+            let player = Player { character, has_cage, action: Action::Stand, ..Player::default() };
+            let input = Input { pressed: kicks, ..Input::default() };
+            assert_eq!(player.can_do(look, input), Some(id), "{has_cage} {kicks:x}");
+        }
+    }
+}

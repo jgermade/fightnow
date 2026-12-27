@@ -143,6 +143,12 @@ impl Stage {
         Ok(stage)
     }
 
+    /// The second layer goes to where the view is, with its floor. It is for comparisons.
+    pub fn place_floor(&mut self, number: u8, x: i16, y: i16) {
+        [self.layers[1].x, self.layers[1].y] = [x, y];
+        self.floor.step(number, x - MIDDLE, true);
+    }
+
     /// One that comes after another one that has not been a fight's. Some of what the last one had is still there.
     pub(super) fn after(
         &self,

@@ -473,11 +473,16 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
 type Things = (Option<Knife>, [Option<Worn>; 2]);
 
 /// A fight as it is when both players stand still.
+/// The stage, counted by two, and that of *Vega*.
+const STAGE: usize = 0x100;
+const CAGE: u16 = 2 * 28;
+
 fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight, DataError> {
     let mut fight = Fight::new(program, PLAYERS.map(|at| seen.character(at)))?;
     for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
         let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
         player.play_alone(seen.computer(at));
+        player.has_cage = seen.word(STAGE) == CAGE;
         player.x = seen.long(at + 0x10);
         player.looks_right = seen.byte(at + 0xB) & 1 != 0;
         player.wants_right = seen.byte(at + 0x2C9) != 0;

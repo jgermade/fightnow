@@ -113,6 +113,8 @@ impl Player {
             // Only while they get up, with style X.
             (4, 0xA) => return style != Style::X,
             (6, 0) => blow.strength = 2,
+            // The worst ones climb the cage first.
+            (28, 6 | 0x14) if self.has_cage && computer.level < 0x10 => blow.special = 0x1E,
             (6 | 15, 0xC) | (27, 0xA) => return false,
             (2 | 10, 0x10) | (10, 6) | (15, 0) => {
                 blow.goes_back = computer.way != 0;

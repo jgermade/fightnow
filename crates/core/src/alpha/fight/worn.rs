@@ -270,7 +270,9 @@ impl Loose {
                         self.state = State::Lies;
                         if !is_frozen {
                             let which = FIRST_SIGN + player.side;
-                            self.sign = Some(Animation::of(program, SIGNS, which)?);
+                            let mut sign = Animation::of(program, SIGNS, which)?;
+                            sign.step(program)?;
+                            self.sign = Some(sign);
                         }
                     }
                 }

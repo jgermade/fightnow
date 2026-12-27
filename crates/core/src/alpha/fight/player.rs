@@ -543,6 +543,8 @@ pub struct Player {
     pub guard: Guard,
     /// The last blow that they took.
     pub harm: Harm,
+    /// The fight is in the stage of *Vega*, which has a cage that he climbs.
+    pub has_cage: bool,
     /// The blow that they are doing has touched the other one (`$5B`).
     pub(super) has_hit: bool,
     /// It was guarded.
@@ -723,6 +725,7 @@ impl Default for Player {
             was_guarded: false,
             calls: [None; 2],
             credit: 0,
+            has_cage: false,
             can_be_first: false,
             links: 0,
             jabs: 0,
@@ -891,6 +894,11 @@ impl Player {
             self.made.extend(effects::flash(program, self, special.id)?);
         }
         Ok(())
+    }
+
+    /// Which line of the floor they move with, if any (`$26`).
+    pub fn line(&self) -> i16 {
+        super::moves::vega::line(self)
     }
 
     /// All stops because of a super combo.

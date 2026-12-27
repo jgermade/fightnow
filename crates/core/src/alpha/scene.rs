@@ -106,6 +106,7 @@ impl Drawn {
         Ok(Self {
             turns: [player.looks_right, player.is_upside_down],
             part: player.character.part(program)?,
+            line: player.line(),
             ..Self::new(
                 player.animation.frame.sprite,
                 x,
@@ -124,6 +125,7 @@ impl Drawn {
         Ok(Self {
             turns: [accessory.looks_right, false],
             part: player.character.part(program)?,
+            line: player.line(),
             ..Self::new(sprite, accessory.x, accessory.y, accessory.paint(player))
         })
     }
@@ -334,16 +336,17 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<[Vec<Drawn>;
             }
         }
     }
-    for worn in fight.worn.iter().flatten() {
-        for loose in worn.loose().iter().flatten() {
-            pieces.extend(Drawn::sign(loose, program)?);
-        }
-    }
     pieces.extend(shots(program, fight, false)?);
     pieces.extend(effects(program, fight, 2)?);
     let is_covered = fight.cover().is_some();
     let stages = if is_covered { Vec::new() } else { things(program, stage, false)? };
-    Ok([pieces, stages, effects(program, fight, 0)?])
+    let mut last = effects(program, fight, 0)?;
+    for worn in fight.worn.iter().flatten() {
+        for loose in worn.loose().iter().flatten() {
+            last.extend(Drawn::sign(loose, program)?);
+        }
+    }
+    Ok([pieces, stages, last])
 }
 
 /// The bits of the column of an object that say where it is.
