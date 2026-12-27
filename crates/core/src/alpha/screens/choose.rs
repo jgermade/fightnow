@@ -664,7 +664,7 @@ impl Choose {
             is_ready: false,
             left: None,
             paints: [Paints::default(); 2],
-            says: alloc::vec![orders::track(MUSIC)],
+            says: alloc::vec![orders::STOP_MUSIC, orders::track(MUSIC)],
         }
     }
 

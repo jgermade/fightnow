@@ -369,6 +369,17 @@ impl Fight {
         }
     }
 
+    /// The stage goes on alone, before the fight or after it.
+    pub(super) fn rest_in(
+        &mut self,
+        program: &Memory,
+        stage: &mut Stage,
+        is_frozen: bool,
+    ) -> Result<(), DataError> {
+        let around = self.around(Turn::Only);
+        stage.move_things(program, &Around { is_frozen, ..around }, &mut self.random)
+    }
+
     /// What the stage has to know.
     fn around(&self, turn: Turn) -> Around {
         let round = &self.round;

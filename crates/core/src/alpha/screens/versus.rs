@@ -217,6 +217,11 @@ impl Versus {
         })
     }
 
+    /// Something covers all of it.
+    pub fn is_over(&self) -> bool {
+        self.wipe.as_ref().is_some_and(Wipe::is_covered)
+    }
+
     /// What covers it at the end.
     pub fn wipe(&self) -> Option<&Wipe> {
         self.wipe.as_ref()

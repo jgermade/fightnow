@@ -410,7 +410,7 @@ impl Over {
             behind,
             look,
             left: LASTS,
-            says: alloc::vec![orders::track(MUSIC)],
+            says: alloc::vec![orders::STOP_MUSIC, orders::track(MUSIC)],
         })
     }
 

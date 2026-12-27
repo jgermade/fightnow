@@ -92,12 +92,13 @@ impl Rank {
         }
     }
 
-    /// A round has ended, with the health that the person has if they have won it (`0x205BE`).
+    /// A round has ended, with the health that the `person` has if they have won it (`0x205BE`).
     pub fn end_round(
         &mut self,
         program: &Memory,
         round: &Round,
-        health: [i16; 2],
+        person: usize,
+        health: i16,
         random: &mut Random,
     ) -> Result<(), DataError> {
         /// What is taken with each setting, and at random.
@@ -110,9 +111,9 @@ impl Rank {
             0x14.. => 6,
             _ => 0xA,
         });
-        let has_won = round.winner == Some(Winner::Player(0));
+        let has_won = round.winner == Some(Winner::Player(person as u8));
         if has_won {
-            self.change(match health[0] {
+            self.change(match health {
                 0x70.. => 0x10,
                 0x50.. => 0xA,
                 0x30.. => 8,
@@ -121,7 +122,7 @@ impl Rank {
             });
         }
         if round.is_time_over {
-            let has_lost = matches!(round.winner, Some(Winner::Player(1)));
+            let has_lost = matches!(round.winner, Some(Winner::Player(_))) && !has_won;
             self.change(if has_lost { -8 } else { 2 });
         }
         // They are taken together, without looking at the limits.

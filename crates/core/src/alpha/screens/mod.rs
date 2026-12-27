@@ -4,6 +4,7 @@
 //! what covers one screen before the next one.
 
 mod around;
+mod asks;
 mod backdrop;
 mod body;
 mod choose;
@@ -17,6 +18,7 @@ mod title;
 mod versus;
 mod wipe;
 
+pub use asks::ask;
 pub use backdrop::Backdrop;
 pub use choose::{Choose, Enters};
 pub use going_on::{GoingOn, Over};
@@ -26,6 +28,7 @@ pub use quote::{Quote, Won};
 pub use title::Title;
 pub use versus::{Contender, Versus};
 pub use wipe::{Tint, Wipe};
+pub(super) use {backdrop::put_plain_colors, wipe::tiles};
 
 use super::character::word;
 use crate::{DataError, rom::Memory};

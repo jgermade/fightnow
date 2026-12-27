@@ -86,13 +86,15 @@ impl Quote {
         if !won.is_computer && won.streak & 3 == 3 {
             look = random.roll() & 3;
         }
-        let mut next = random.roll() & REMARK;
-        if next == *remark {
-            next = (next + 8) & REMARK;
+        let mut says = vec![orders::STOP_MUSIC, orders::track(MUSIC)];
+        if !won.asks {
+            let mut next = random.roll() & REMARK;
+            if next == *remark {
+                next = (next + 8) & REMARK;
+            }
+            *remark = next;
+            says.push(announcer(REMARKS + u16::from(next)));
         }
-        *remark = next;
-        let says =
-            vec![orders::STOP_MUSIC, orders::track(MUSIC), announcer(REMARKS + u16::from(next))];
         Ok(Self {
             won,
             look,
@@ -110,6 +112,20 @@ impl Quote {
     /// What the sound board has to do, once.
     pub fn take_orders(&mut self) -> Vec<Order> {
         core::mem::take(&mut self.says)
+    }
+
+    /// The background that goes with who talks, which the next screens also have.
+    pub fn look(&self) -> u8 {
+        self.look
+    }
+
+    /// Everything has been said, and nothing else is seen: something covers it, or they are asked whether they go on.
+    pub fn is_over(&self) -> bool {
+        if self.won.asks {
+            self.state == State::Leaves
+        } else {
+            self.wipe.as_ref().is_some_and(Wipe::is_covered)
+        }
     }
 
     /// What covers it at the end.

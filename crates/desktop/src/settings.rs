@@ -197,6 +197,9 @@ impl Settings {
 
     /// That of *Street Fighter Alpha 3*.
     pub fn alpha(&self) -> alpha::game::Match {
+        if self.arcade {
+            return alpha::game::Match::arcade(self.level);
+        }
         let computer = (!self.controls.two).then_some(self.level);
         alpha::game::Match { computer, everyone: self.has_alpha_everyone(), ..self.alpha }
     }

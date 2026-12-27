@@ -100,7 +100,10 @@ fn put_all(program: &Memory, colors: &mut [u16], all: [u32; 4]) -> Result<(), Da
 }
 
 /// Every color that is not of a fight.
-pub(super) fn put_plain_colors(program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
+pub(in crate::alpha) fn put_plain_colors(
+    program: &Memory,
+    colors: &mut [u16],
+) -> Result<(), DataError> {
     put_all(program, colors, [0x33_BC74, 0x34_0154, 0x34_6FB4, 0x34_9FB4])
 }
 

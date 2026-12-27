@@ -376,6 +376,19 @@ pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>
     Ok(colors)
 }
 
+/// What there is in a stage without the fight: what goes behind the players, or in front of them.
+pub fn stage_list(
+    program: &Memory,
+    stage: &Stage,
+    is_behind: bool,
+) -> Result<Vec<Object>, DataError> {
+    let mut objects = Vec::new();
+    for piece in things(program, stage, is_behind)? {
+        objects.extend(piece.compose(program, stage)?);
+    }
+    Ok(objects)
+}
+
 /// The picture of a fight.
 pub fn draw(
     program: &Memory,
@@ -384,7 +397,19 @@ pub fn draw(
     stage: &Stage,
 ) -> Result<Vec<Rgb>, DataError> {
     let objects = list(program, fight, stage)?;
-    let mut colors = colors(program, fight, stage)?;
+    let colors = colors(program, fight, stage)?;
+    draw_objects(program, graphics, stage, fight.cover(), &objects, colors)
+}
+
+/// The picture of some objects over a stage, or over the color that hides it.
+pub fn draw_objects(
+    program: &Memory,
+    graphics: &[u8],
+    stage: &Stage,
+    cover: Option<u16>,
+    objects: &[Object],
+    mut colors: Vec<u16>,
+) -> Result<Vec<Rgb>, DataError> {
     /// The part of the third layer that hides the rest (`0x17FFC`), and the order of all of them then.
     const COVER: [i32; 2] = [0x640, 0x710];
     const COVERED: [u16; 2] = [0x3900, 0x1111];
@@ -406,11 +431,11 @@ pub fn draw(
     };
     let mut layers = [layer(0, Vec::new()), layer(1, shifts), layer(2, Vec::new())];
     let mut order = stage.order(program)?;
-    if let Some(color) = fight.cover() {
+    if let Some(color) = cover {
         [layers[2].x, layers[2].y] = COVER;
         order = COVERED;
         colors[BACKGROUND] = color;
     }
-    let picture = Picture { layers, order, objects: &objects, colors: &colors };
+    let picture = Picture { layers, order, objects, colors: &colors };
     Ok(picture.draw(graphics))
 }

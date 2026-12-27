@@ -5,7 +5,7 @@
 use fightnow_core::{
     alpha::{self, character::Style},
     any::{AnyGame, AnyMatch, AnySet},
-    game::{EVERYONE, HARDEST, Match, View},
+    game::{ARCADE, EVERYONE, HARDEST, Match, View},
     mods::Mod,
     rom::{Kind, Variant, is_key},
     smooth::{Smoother, Smoothing},
@@ -209,7 +209,8 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
 
 /// The same in *Street Fighter Alpha 3*: the numbers of both characters, the places of their styles in
 /// [`Style::ALL`](fightnow_core::alpha::character::Style::ALL), that of the stage, and the level of the computer, as in
-/// [`set_match`]. The second one can also be [`EVERYONE`](fightnow_core::game::EVERYONE).
+/// [`set_match`]. The second one can also be [`EVERYONE`](fightnow_core::game::EVERYONE), and the first one
+/// [`ARCADE`](fightnow_core::game::ARCADE).
 #[unsafe(no_mangle)]
 pub extern "C" fn set_alpha_match(
     one: u32,
@@ -227,8 +228,11 @@ pub extern "C" fn set_alpha_match(
         let two = if everyone { 0 } else { two };
         let playing = fighter(one, first).zip(fighter(two, second)).map(|(first, second)| {
             let stage = if everyone { 0 } else { small(stage) };
-            alpha::game::Match { players: [first, second], stage, computer, everyone }
+            let players = [first, second];
+            alpha::game::Match { players, stage, computer, everyone, arcade: false }
         });
+        let playing =
+            if one == ARCADE { computer.map(alpha::game::Match::arcade) } else { playing };
         let Some(playing) = playing.filter(alpha::game::Match::is_possible) else {
             return finish(state, Err("no such fight".into()));
         };
@@ -352,7 +356,6 @@ pub extern "C" fn self_check() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fightnow_core::game::{ARCADE, EVERYONE};
 
     #[test]
     fn the_bosses_need_the_computer_or_champion_edition() {

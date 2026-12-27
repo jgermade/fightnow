@@ -29,6 +29,7 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer alpha-intros ROM DUMP...
   Follows how the players come in, in a dump made with tools/compare_alpha.sh intros, and stops at the first difference.
        fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm|OUT.wav
+       fightnow-viewer alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
        fightnow-viewer program ROM CODE DATA
@@ -69,6 +70,15 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let is_sound = path.ends_with(".wav");
             fs::write(path, if is_sound { sound } else { picture })
                 .map_err(|e| format!("{path}: {e}"))?;
+            Ok(true)
+        }
+        ["alpha-arcade", rom, players, count, every, luck, path] => {
+            let number = |text: &str| text.parse::<u32>().map_err(|e| format!("{text}: {e}"));
+            let [players, count] = [number(players)?, number(count)?];
+            let set = load_alpha(Path::new(rom))?;
+            let every = number(every)?.max(1);
+            let sheet = alpha::play::arcade(set, players, count, every, number(luck)? as u16)?;
+            fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
         ["alpha", rom, path] => {

@@ -151,12 +151,18 @@ impl AnyGame {
 
     /// It waits for somebody to press [`START`](crate::fight::input::START).
     pub fn waits_for_start(&self) -> bool {
-        matches!(self, Self::Street(game) if game.waits_for_start())
+        match self {
+            Self::Street(game) => game.waits_for_start(),
+            Self::Alpha(game) => game.waits_for_start(),
+        }
     }
 
     /// This player does not play, and can come to fight with [`START`](crate::fight::input::START).
     pub fn is_invited(&self, player: usize) -> bool {
-        matches!(self, Self::Street(game) if game.is_invited(player))
+        match self {
+            Self::Street(game) => game.is_invited(player),
+            Self::Alpha(game) => game.is_invited(player),
+        }
     }
 
     /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with the native

@@ -78,6 +78,11 @@ impl Title {
         self.light == 0
     }
 
+    /// Whether somebody has started.
+    pub fn is_leaving(&self) -> bool {
+        self.is_leaving
+    }
+
     /// What the sound board has to do, once.
     pub fn take_orders(&mut self) -> Vec<Order> {
         core::mem::take(&mut self.says)
@@ -144,7 +149,7 @@ fn text(program: &Memory, number: u32) -> Result<Vec<Object>, DataError> {
             0 => break,
             b' ' => {}
             letter => objects.push(Object {
-                x: LEFT + x | OVER_ALL,
+                x: (LEFT + x) | OVER_ALL,
                 y: y | PART,
                 code: LETTERS + u16::from(letter),
                 attributes,

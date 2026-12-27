@@ -91,7 +91,7 @@ enum State {
 const POSITION: i16 = 0x3FF;
 
 /// What some objects take of what the hardware can draw.
-pub(super) fn tiles(objects: &[Object]) -> usize {
+pub(in crate::alpha) fn tiles(objects: &[Object]) -> usize {
     objects.iter().map(|one| usize::from(one.columns() * one.rows())).sum()
 }
 

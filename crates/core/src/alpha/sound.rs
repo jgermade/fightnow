@@ -47,6 +47,8 @@ pub(super) mod orders {
     pub const START: Order = order([0, 0xFF00]);
     pub const STOP_MUSIC: Order = order([0xFFFF, 0xFF07]);
     pub const FADE_MUSIC: Order = order([0xDA, 0xFF07]);
+    /// The same, before a fight.
+    pub const FADE_SCREEN: Order = order([0xCC, 0xFF07]);
 
     const fn order(sounds: [u16; 2]) -> Order {
         Order { sounds, more: 0, group: 0, pan: 0, kind: 0, detail: [0; 2] }
@@ -62,6 +64,24 @@ pub(super) mod orders {
         // It is in the program, among the code.
         let number = byte(program, Memory::encrypted(MUSIC + u32::from(index)))?;
         Ok(track(number.into()))
+    }
+
+    /// That of the last ones, by their place and their stage, if they have one (`0x3A74`).
+    pub fn last_music(
+        program: &Memory,
+        place: usize,
+        stage: u8,
+        opponent: u8,
+    ) -> Result<Option<Order>, DataError> {
+        const MUSIC: u32 = 0x3ABA;
+        let number = match (place, stage, opponent) {
+            (9, _, 0) => 0x22,
+            (8, 0xA, _) => 0x23,
+            (8, 2, _) => 0x24,
+            _ => return Ok(None),
+        };
+        let number = byte(program, Memory::encrypted(MUSIC + number))?;
+        Ok(Some(track(number.into())))
     }
 
     /// A piece of music by its number.

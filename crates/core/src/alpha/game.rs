@@ -1,4 +1,7 @@
-//! The game that can be played: two characters fight until one of them has won two rounds, and then again.
+//! The game that can be played: that of the arcade, or two characters who fight until one of them has won two rounds, and then
+//! again.
+
+mod arcade;
 
 use super::{
     AlphaSet, Version,
@@ -7,7 +10,7 @@ use super::{
     ladder::Ladder,
     rank::{HARDEST, Rank},
     scene, sound,
-    stage::{Mode, STAGES, Stage},
+    stage::{STAGES, Stage},
 };
 use crate::{
     DataError,
@@ -24,7 +27,8 @@ use crate::{
     video::{SCREEN, WIDE_SCREEN},
 };
 
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
+use arcade::Arcade;
 
 /// The characters that can be chosen, by their numbers in the original. Those that are left out are others with another
 /// look, or only for the computer.
@@ -53,48 +57,85 @@ pub struct Match {
     /// The opponents are those of the [`Ladder`], each one in their stage. The second player and the stage that are here do
     /// not count, and the computer has to play.
     pub everyone: bool,
+    /// All of the game, from its title. The characters are chosen there, and only the level counts of what is here.
+    pub arcade: bool,
 }
 
 impl Default for Match {
     fn default() -> Self {
-        Self { players: [(0, Style::A), (1, Style::A)], stage: 0, computer: None, everyone: false }
+        Self {
+            players: [(0, Style::A), (1, Style::A)],
+            stage: 0,
+            computer: None,
+            everyone: false,
+            arcade: false,
+        }
     }
 }
 
 impl Match {
+    /// The game of the arcade, with a level up to the [`HARDEST`] one.
+    pub fn arcade(level: u8) -> Self {
+        Self { computer: Some(level), arcade: true, ..Self::default() }
+    }
+
     /// Whether the game has all of it.
     pub fn is_possible(&self) -> bool {
         self.players.iter().all(|(number, _)| CHARACTERS.contains(number))
             && self.stage < STAGES
             && self.computer.is_none_or(|level| level <= HARDEST)
-            && (self.computer.is_some() || !self.everyone)
+            && (self.computer.is_some() || !(self.everyone || self.arcade))
     }
 
     /// The fight with the current one of the opponents, if they are those of the list.
-    fn against(self, ladder: Option<Ladder>) -> Self {
-        let Some(ladder) = ladder else { return self };
-        Self { players: [self.players[0], ladder.opponent()], stage: ladder.stage(), ..self }
+    fn against(self, ladder: Option<Ladder>) -> Bout {
+        let mut players = self.players;
+        let mut stage = self.stage;
+        if let Some(ladder) = ladder {
+            (players[1], stage) = (ladder.opponent(), ladder.stage());
+        }
+        let players = players.map(|(index, style)| Character { index, style, is_bare: false });
+        Bout {
+            players,
+            kicks: [false, players[0].index == players[1].index],
+            stage,
+            computer: self.computer.map(|_| 1),
+        }
     }
 
     fn ladder(self, program: &Memory, random: &mut Random) -> Result<Option<Ladder>, DataError> {
-        self.everyone.then(|| Ladder::new(program, self.players[0].0, random)).transpose()
+        let has_ladder = self.everyone && !self.arcade;
+        has_ladder.then(|| Ladder::new(program, self.players[0].0, random)).transpose()
     }
 
     fn rank(self, program: &Memory) -> Result<Option<Rank>, DataError> {
         self.computer.map(|setting| Rank::new(program, setting)).transpose()
     }
+}
 
+/// Who fights now.
+#[derive(Debug, Clone, Copy)]
+struct Bout {
+    players: [Character; 2],
+    /// They have the colors of the kicks.
+    kicks: [bool; 2],
+    stage: u8,
+    /// Which one of them the computer moves.
+    computer: Option<usize>,
+}
+
+impl Bout {
     fn start(self, program: &Memory, random: Random, round: u8) -> Result<Fight, DataError> {
-        let [first, second] =
-            self.players.map(|(index, style)| Character { index, style, is_bare: false });
-        let mut fight = Fight::new(program, [first, second])?;
+        let mut fight = Fight::new(program, self.players)?;
         fight.random = random;
         fight.open(program, round)?;
-        if self.computer.is_some() {
+        if let Some(side) = self.computer {
             // The level comes with the first step.
-            fight.players[1].play_alone(Some(Computer::new(0)));
+            fight.players[side].play_alone(Some(Computer::new(0)));
         }
-        fight.players[1].has_kick_colors = first.index == second.index;
+        for (player, has_kick_colors) in fight.players.iter_mut().zip(self.kicks) {
+            player.has_kick_colors = has_kick_colors;
+        }
         Ok(fight)
     }
 }
@@ -107,16 +148,18 @@ struct Pace {
 }
 
 impl Pace {
-    /// The steps with another one in the same picture, as a bit for each one of 32 (`0x8BE2`), with the usual speed.
-    const DOUBLE: u32 = 0x1084_1084;
+    /// The steps with another one in the same picture, as a bit for each one of 32 (`0x8BE2`), with the usual speed and with
+    /// the other one.
+    const DOUBLE: [u32; 2] = [0x1084_1084, 0x2222_2222];
 
     /// Starts a step, and says which one of its picture it is.
-    fn step(&mut self, can_double: bool) -> Turn {
+    fn step(&mut self, can_double: bool, is_fast: bool) -> Turn {
         self.steps = self.steps.wrapping_add(1);
         if core::mem::take(&mut self.is_extra) {
             return Turn::Extra;
         }
-        self.is_extra = can_double && Self::DOUBLE >> (self.steps & 0x1F) & 1 != 0;
+        let double = Self::DOUBLE[usize::from(is_fast)];
+        self.is_extra = can_double && double >> (self.steps & 0x1F) & 1 != 0;
         if self.is_extra { Turn::Unseen } else { Turn::Only }
     }
 }
@@ -126,10 +169,12 @@ pub struct Game {
     set: AlphaSet,
     playing: Match,
     /// Who fights now.
-    current: Match,
+    current: Bout,
     /// Those that come, if they are chosen by the game, and the times that who plays alone has lost.
     ladder: Option<Ladder>,
     lost: u8,
+    /// What there is around the fights, if it is the game of the arcade.
+    arcade: Option<Box<Arcade>>,
     /// How well the computer plays.
     rank: Option<Rank>,
     fight: Fight,
@@ -160,12 +205,14 @@ impl Game {
         sound.set_tracks(set.tracks.clone());
         sound.send(sound::orders::START);
         let pace = Pace::default();
+        let arcade = new_arcade(&set.program, playing)?;
         Ok(Self {
             set,
             playing,
             current,
             ladder,
             lost: 0,
+            arcade,
             rank,
             fight,
             stage,
@@ -181,6 +228,7 @@ impl Game {
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         self.playing = playing;
         self.sound.send(sound::orders::START);
+        self.arcade = new_arcade(&self.set.program, playing)?;
         self.start_game()?;
         self.start_match()
     }
@@ -197,7 +245,17 @@ impl Game {
 
     /// The opponents, while somebody plays against them.
     pub fn ladder(&self) -> Option<Ladder> {
-        self.ladder
+        self.arcade.as_ref().map_or(self.ladder, |arcade| arcade.ladder())
+    }
+
+    /// It waits for somebody to press [`input::START`].
+    pub fn waits_for_start(&self) -> bool {
+        self.arcade.as_ref().is_some_and(|arcade| arcade.waits_for_start())
+    }
+
+    /// This player does not play, and can come to fight with [`input::START`].
+    pub fn is_invited(&self, player: usize) -> bool {
+        self.arcade.as_ref().is_some_and(|arcade| arcade.is_invited(player))
     }
 
     /// Who comes after a match that has ended.
@@ -210,10 +268,7 @@ impl Game {
                 rank.go_on(program, beaten, self.lost, &mut self.fight.random)?;
             }
             self.lost = self.lost.saturating_add(1);
-            // The last digits say how many times they have gone on (`0x8182`).
-            const DIGITS: u32 = 100;
-            let score = &mut self.fight.players[0].score;
-            *score = (*score % DIGITS + 1).min(DIGITS - 1);
+            count_lost(&mut self.fight.players[0].score);
         } else if let Some(ladder) = self.ladder {
             self.ladder = ladder.next();
             if self.ladder.is_none() {
@@ -234,18 +289,25 @@ impl Game {
     }
 
     fn start_match(&mut self) -> Result<(), DataError> {
-        let program = &self.set.program;
         self.current = self.playing.against(self.ladder);
+        self.start_bout()
+    }
+
+    fn start_bout(&mut self) -> Result<(), DataError> {
+        let beaten = self.ladder().map_or(0, |ladder| ladder.beaten());
+        let program = &self.set.program;
         if let Some(rank) = &mut self.rank {
-            rank.meet(program, self.ladder.map_or(0, |ladder| ladder.beaten()))?;
+            rank.meet(program, beaten)?;
         }
         let (streaks, clean) = (self.fight.round.streaks, self.fight.round.clean);
-        let score = self.fight.players[0].score;
+        let scores = self.fight.players.each_ref().map(|one| one.score);
         self.fight = self.current.start(program, self.fight.random, 0)?;
         self.fight.round.streaks = streaks;
         self.fight.round.clean = clean;
-        (self.fight.players[0].score, self.fight.players[0].score_before) = (score, score);
-        self.fight.players.iter_mut().for_each(|one| one.meter = 0);
+        for (player, score) in self.fight.players.iter_mut().zip(scores) {
+            (player.score, player.score_before) = (score, score);
+            player.meter = 0;
+        }
         self.stage = new_stage(program, self.current, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
         Ok(())
@@ -274,6 +336,11 @@ impl Game {
 
     /// Goes on for a picture. The inputs are those of [`crate::fight::input`], with the second player over the first one.
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
+        let inputs = [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| inputs as u16);
+        if self.step_screen(inputs)? {
+            self.sound.frame();
+            return Ok(());
+        }
         if self.ended >= PAUSE {
             if self.fight.round.is_last() {
                 self.follow_match()?;
@@ -286,18 +353,26 @@ impl Game {
         if self.fight.round.phase == Phase::Over {
             if self.ended == 0 && self.fight.round.is_last() {
                 self.sound.send(sound::orders::FADE_MUSIC);
+                if self.arcade.is_some() {
+                    self.sound.frame();
+                    return self.end_bout();
+                }
             }
             self.ended += 1;
         }
-        let controls =
-            [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| controls(inputs as u16));
+        // The one who has not started does nothing.
+        let controls = [0, 1].map(|side| {
+            let is_idle = self.arcade.is_some() && self.current.computer == Some(side);
+            controls(if is_idle { 0 } else { inputs[side] })
+        });
         let view = &mut self.fight.view;
         view.pictures = view.pictures.wrapping_add(1);
         view.all_pictures = view.all_pictures.wrapping_add(1);
+        let is_fast = self.arcade.as_ref().is_some_and(|arcade| arcade.speed() > 1);
         loop {
             let was_opening = self.fight.round.phase == Phase::Opening;
             let was_fight = self.fight.round.phase == Phase::Fight;
-            let turn = self.pace.step(self.fight.round.phase == Phase::Fight);
+            let turn = self.pace.step(self.fight.round.phase == Phase::Fight, is_fast);
             if self.fight.round.phase == Phase::Opening
                 && self.round == 0
                 && !self.fight.is_coming_in()
@@ -306,24 +381,28 @@ impl Game {
                     player.meter = (player.meter + FILLS).min(FULL_METER);
                 }
             }
-            if let Some(rank) = self.rank {
-                self.fight.players[1].set_level(rank.level());
+            if let (Some(rank), Some(side)) = (self.rank, self.current.computer) {
+                self.fight.players[side].set_level(rank.level());
             }
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
-            let [credit, _] =
-                self.fight.players.each_mut().map(|one| core::mem::take(&mut one.credit));
-            if let Some(rank) = &mut self.rank {
+            let credits = self.fight.players.each_mut().map(|one| core::mem::take(&mut one.credit));
+            if let (Some(rank), Some(side)) = (&mut self.rank, self.current.computer) {
+                let person = 1 - side;
                 let Fight { round, random, players, .. } = &mut self.fight;
                 if was_fight && round.phase != Phase::Fight {
-                    let health = players.each_ref().map(|one| one.health);
-                    rank.end_round(&self.set.program, round, health, random)?;
+                    let health = players[person].health;
+                    rank.end_round(&self.set.program, round, person, health, random)?;
                 }
-                rank.step(credit);
+                rank.step(credits[person]);
             }
             if was_opening && self.fight.round.phase == Phase::Fight && self.round == 0 {
                 self.sound.send(sound::orders::STOP_MUSIC);
                 let owner = self.fight.players[0].character;
-                self.sound.send(sound::orders::music(&self.set.program, owner)?);
+                let music = match self.arcade_music()? {
+                    Some(music) => music,
+                    None => sound::orders::music(&self.set.program, owner)?,
+                };
+                self.sound.send(music);
             }
             self.fight.sounds.drain(..).for_each(|order| self.sound.send(order));
             if turn != Turn::Unseen {
@@ -369,7 +448,10 @@ impl Game {
 
     fn light(&self) -> u16 {
         let left = (PAUSE - self.ended.min(PAUSE)) / FADE_STEP;
-        (self.pictures / FADE_STEP).min(left).min(FULL_LIGHT)
+        // In the arcade another screen gives way to the first one.
+        let is_open = self.arcade.is_some() && self.round == 0;
+        let pictures = if is_open { u16::MAX } else { self.pictures };
+        (pictures / FADE_STEP).min(left).min(FULL_LIGHT)
     }
 
     /// Draws the picture as RGBA. It has to have the [size](crate::game::View::size) of the view.
@@ -391,8 +473,12 @@ impl Game {
 
     fn paint(&self, view: game::View, canvas: &mut impl Canvas) -> Result<(), DataError> {
         let AlphaSet { program, graphics, .. } = &self.set;
-        let colors = scene::draw(program, graphics, &self.fight, &self.stage)?;
-        let light = self.light();
+        let screen = self.draw_screen()?;
+        let light = if screen.is_some() { FULL_LIGHT } else { self.light() };
+        let colors = match screen {
+            Some(colors) => colors,
+            None => scene::draw(program, graphics, &self.fight, &self.stage)?,
+        };
         let faded = |channel: u8| (u16::from(channel) * light / FULL_LIGHT) as u8;
         let width = view.size().0;
         let margin = (width.min(WIDE_SCREEN.0) - SCREEN.0) / 2;
@@ -406,15 +492,24 @@ impl Game {
     }
 }
 
+fn new_arcade(program: &Memory, playing: Match) -> Result<Option<Box<Arcade>>, DataError> {
+    playing.arcade.then(|| Arcade::new(program).map(Box::new)).transpose()
+}
+
+/// The last digits of the score say how many times they have gone on (`0x8182`).
+fn count_lost(score: &mut u32) {
+    const DIGITS: u32 = 100;
+    *score = (*score % DIGITS + 1).min(DIGITS - 1);
+}
+
 fn new_stage(
     program: &Memory,
-    playing: Match,
+    playing: Bout,
     fight: &mut Fight,
     round: u8,
 ) -> Result<Stage, DataError> {
     let view = fight.view;
-    let mode = if playing.computer.is_some() { Mode::Alone } else { Mode::Versus };
-    Stage::new(program, playing.stage, mode, round == 0, &view, &mut fight.random)
+    Stage::new(program, playing.stage, playing.stage_mode(), round == 0, &view, &mut fight.random)
 }
 
 /// What the inputs of a player are here.
@@ -438,13 +533,13 @@ mod tests {
     #[test]
     fn some_pictures_have_two_steps() {
         let mut pace = Pace::default();
-        let turns: Vec<_> = (0..38).map(|_| pace.step(true)).collect();
+        let turns: Vec<_> = (0..38).map(|_| pace.step(true, false)).collect();
         let count = |turn| turns.iter().filter(|one| **one == turn).count();
         // Six for each 32 steps, and each one with the next one.
         assert_eq!((count(Turn::Unseen), count(Turn::Extra)), (7, 7));
         assert!(turns.windows(2).all(|two| (two[0] == Turn::Unseen) == (two[1] == Turn::Extra)));
         let mut slow = Pace::default();
-        assert!((0..64).all(|_| slow.step(false) == Turn::Only));
+        assert!((0..64).all(|_| slow.step(false, false) == Turn::Only));
     }
 
     #[test]
@@ -463,6 +558,7 @@ mod tests {
         let everyone = |computer| Match { computer, everyone: true, ..Match::default() };
         assert!(everyone(Some(7)).is_possible());
         assert!(!everyone(Some(8)).is_possible() && !everyone(None).is_possible());
+        assert!(Match::arcade(7).is_possible() && !Match::arcade(8).is_possible());
     }
 
     #[test]
@@ -484,7 +580,7 @@ mod tests {
             .flat_map(|one| CHARACTERS.iter().zip(next.clone()).map(move |two| (one, two)))
         {
             let players = [(*one, Style::V), (*other, Style::A)];
-            let playing = Match { players, computer, ..Match::default() };
+            let playing = Match { players, computer, ..Match::default() }.against(None);
             let mut random = Random(u16::from(*one));
             let mut fight = playing.start(&set.program, random, 0).unwrap();
             let mut stage = new_stage(&set.program, playing, &mut fight, 0).unwrap();

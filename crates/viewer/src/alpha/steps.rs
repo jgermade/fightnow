@@ -693,12 +693,12 @@ pub fn follow(
         go_on(now).map_err(error)?;
         let credit = std::mem::take(&mut now.players[0].credit);
         let is_decided = was_fight && now.round.phase != Phase::Fight;
-        let health = now.players.each_ref().map(|one| one.health);
+        let health = now.players[0].health;
         for rank in &mut ranks {
             if is_decided {
                 // It goes before all the other things of the step.
                 let mut random = Random(before.word(RANDOM));
-                rank.end_round(program, &now.round, health, &mut random).map_err(error)?;
+                rank.end_round(program, &now.round, 0, health, &mut random).map_err(error)?;
             }
             rank.step(credit);
         }

@@ -204,15 +204,15 @@ impl Menu {
                 let rom = self.has_game.then_some(Item::Rom);
                 play.iter().copied().chain(pages).chain(rom).chain([Item::Quit]).collect()
             }
+            // In the arcade the characters are chosen in the game.
+            Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
             Page::Game if settings.is_alpha => {
-                let first = [Item::Players, Item::Character(0), Item::Fighting(0)];
+                let first = [Item::Game, Item::Players, Item::Character(0), Item::Fighting(0)];
                 let style = (!settings.has_alpha_everyone()).then_some(Item::Fighting(1));
                 let level = (!settings.controls.two).then_some(Item::Level);
                 let second = [Item::Character(1)].into_iter().chain(style).chain(level);
                 first.into_iter().chain(second).chain([Item::Stage]).collect()
             }
-            // In the arcade the characters are chosen in the game.
-            Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
             Page::Game => {
                 let level = (!settings.controls.two).then_some(Item::Level);
                 let first = [Item::Game, Item::Players, Item::Character(0), Item::Character(1)];
@@ -508,10 +508,10 @@ impl Menu {
         let style = |chosen| if chosen { Style::Bright } else { Style::Normal };
         for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
             let x = 18 + 15 * i;
-            let who = if settings.is_alpha {
-                alpha_name(settings.alpha.players[player].0).into()
-            } else if settings.arcade {
+            let who = if settings.arcade {
                 format!("Player {}", player + 1)
+            } else if settings.is_alpha {
+                alpha_name(settings.alpha.players[player].0).into()
             } else {
                 name(settings.characters[player]).into()
             };
@@ -615,7 +615,6 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
 /// What something is for.
 fn note(item: Item, settings: &Settings) -> &'static str {
     match item {
-        Item::Restart if settings.is_alpha => "From the first round",
         Item::Restart if settings.arcade => "From the title. The game of now is lost",
         Item::Restart => "From the first round",
         Item::Rom => "The zip file of the arcade game",

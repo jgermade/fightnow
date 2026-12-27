@@ -143,7 +143,7 @@
   .value b { font-weight: inherit; white-space: nowrap; }
   #mods .option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     max-width: 100%; box-sizing: border-box; }
-  .arcade .fight, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only { display: none; }
+  .arcade .fight, .arcade .alpha-only, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only { display: none; }
   /* Only the chosen option, at the bottom, to see what it does to the picture. */
   .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
     background: #0b1445d8; z-index: -1; }
@@ -212,7 +212,7 @@
     <button class="row" data-page="licenses-page">Licenses</button>
   </div>
   <div class="page" id="game-page" data-title="Fight" hidden>
-    <label class="row option street" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
+    <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
     <label class="row option" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
     <!-- The values are the numbers of the original. -->
     <label class="row option fight" data-note=""><span>Player 1</span> <select id="player-1">
@@ -428,7 +428,7 @@ function choosePlayers() {
   });
   if (!hasMirrors() && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
-  document.getElementById("level-label").hidden = !alone() && (isAlpha() || !isArcade());
+  document.getElementById("level-label").hidden = !alone() && !isArcade();
   document.body.classList.toggle("arcade", isArcade());
   document.body.classList.toggle("alpha", isAlpha());
   showAlpha();
@@ -467,6 +467,7 @@ for (const choice of choices) {
 const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
+  if (isAlpha() && isArcade()) return core.set_alpha_match(ARCADE, 0, 0, 0, 0, level);
   if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)), alone() ? level : NOBODY);
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
@@ -476,7 +477,7 @@ let mods = [], modsOn = kept("mods", Array.isArray, []);
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
 const chosenMatch = () => [variant, game.value, players.value,
-  ...(isAlpha() ? [...alphaChoices, choices[3]] : isArcade() ? choices.slice(3) : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
+  ...(isArcade() ? choices.slice(3) : isAlpha() ? [...alphaChoices, choices[3]] : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
 const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
@@ -511,7 +512,7 @@ function showControls() {
     ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
   byId("controls").replaceChildren(...SETUPS[setup].flatMap(([player, kind, set]) => {
     const title = document.createElement("h3"), all = document.createElement("div");
-    const who = isAlpha() ? alphaChoices[2 * player] : isArcade() ? undefined : fighters[player];
+    const who = isArcade() ? undefined : isAlpha() ? alphaChoices[2 * player] : fighters[player];
     title.textContent = (who?.selectedOptions[0].text ?? `Player ${player + 1}`) +
       (kind === "pads" ? ", gamepad" : "");
     all.className = "keys";

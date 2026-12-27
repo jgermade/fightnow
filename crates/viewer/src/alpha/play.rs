@@ -9,6 +9,7 @@ use fightnow_core::{
         game::{Game, Match},
         rank::USUAL,
     },
+    fight::input,
     game::View,
     smooth::{Smoother, Smoothing},
 };
@@ -33,6 +34,7 @@ pub fn play(
         stage,
         computer,
         everyone,
+        arcade: false,
     };
     if !playing.is_possible() {
         return Err("no such match".into());
@@ -42,20 +44,93 @@ pub fn play(
     let (mut inputs, mut samples) = (0, Vec::new());
     for picture in 0..count {
         if picture % HELD == 0 {
-            inputs = [(); 2].iter().fold(0, |all, ()| {
-                let [stick, buttons, uses] = [(); 3].map(|()| u32::from(random.roll()));
-                let stick = [0, 1, 2, 4, 5, 6, 8, 9][stick as usize % 8];
-                all << 16 | stick | if uses % 3 == 0 { (buttons & 0x77) << 4 } else { 0 }
-            });
+            inputs = (at_random(&mut random) << 16) | at_random(&mut random);
         }
         game.step(inputs).map_err(|e| format!("picture {picture}: {e}"))?;
         samples.extend(game.take_samples());
     }
+    Ok([small(&game, 1)?.file(), wav(&samples, game.sound_format())])
+}
+
+/// Plays the game of the arcade with inputs at random, for so many players, or for one who does not go on after losing if
+/// there are none. Returns small pictures of what is seen, one each so many, from left to right and from top to bottom.
+pub fn arcade(
+    set: AlphaSet,
+    players: u32,
+    count: u32,
+    every: u32,
+    luck: u16,
+) -> Result<Vec<u8>, String> {
+    /// How often the start is pressed, and from when by the second player.
+    const STARTS: u32 = 150;
+    const SECOND: u32 = 1500;
+    const COLUMNS: usize = 8;
+    const SMALLER: usize = 2;
+    let error = |e: fightnow_core::DataError| e.to_string();
+    let mut game = Game::new(set, Match::arcade(0), luck).map_err(error)?;
+    let mut random = Random(luck);
+    let mut inputs = [0; 2];
+    let mut pictures = Vec::new();
+    for picture in 0..count {
+        if picture % HELD == 0 {
+            inputs = [(); 2].map(|()| at_random(&mut random));
+        }
+        let mut now = inputs[0] | (inputs[1] << 16);
+        if picture == STARTS || players > 0 && picture % STARTS == 0 {
+            let start = u32::from(input::START);
+            let has_second = players > 1 && picture > SECOND;
+            now |= if has_second { start | (start << 16) } else { start };
+        }
+        game.step(now).map_err(|e| format!("picture {picture}: {e}"))?;
+        game.take_samples();
+        if picture % every == 0 {
+            pictures.push(small(&game, SMALLER)?);
+        }
+    }
+    let (width, height) = (pictures[0].width, pictures[0].dots.len() / pictures[0].width);
+    let rows = pictures.len().div_ceil(COLUMNS);
+    let mut sheet = Picture { width: width * COLUMNS, dots: Vec::new() };
+    for y in 0..rows * height {
+        for column in 0..COLUMNS {
+            match pictures.get(y / height * COLUMNS + column) {
+                Some(one) => sheet.dots.extend(&one.dots[y % height * width..][..width]),
+                None => sheet.dots.extend(vec![[0; 3]; width]),
+            }
+        }
+    }
+    Ok(sheet.file())
+}
+
+/// What a player holds.
+fn at_random(random: &mut Random) -> u32 {
+    let [stick, buttons, uses] = [(); 3].map(|()| u32::from(random.roll()));
+    let stick = [0, 1, 2, 4, 5, 6, 8, 9][stick as usize % 8];
+    let buttons = if uses % 3 == 0 { (buttons & 0x77) << 4 } else { 0 };
+    stick | buttons
+}
+
+struct Picture {
+    width: usize,
+    dots: Vec<[u8; 3]>,
+}
+
+impl Picture {
+    /// As a PPM file.
+    fn file(&self) -> Vec<u8> {
+        let mut file =
+            format!("P6 {} {} 255\n", self.width, self.dots.len() / self.width).into_bytes();
+        file.extend(self.dots.as_flattened());
+        file
+    }
+}
+
+/// What is seen now, with one dot of each so many.
+fn small(game: &Game, smaller: usize) -> Result<Picture, String> {
     let (width, height) = View::Original.size();
     let mut picture = vec![0; width * height * 4];
     game.draw_smooth(View::Original, Smoothing::Off, &mut Smoother::default(), &mut picture)
-        .map_err(error)?;
-    let mut file = format!("P6 {width} {height} 255\n").into_bytes();
-    file.extend(picture.chunks_exact(4).flat_map(|dot| &dot[..3]));
-    Ok([file, wav(&samples, game.sound_format())])
+        .map_err(|e| e.to_string())?;
+    let lines = picture.chunks_exact(4 * width).step_by(smaller);
+    let dots = lines.flat_map(|line| line.chunks_exact(4).step_by(smaller));
+    Ok(Picture { width: width / smaller, dots: dots.map(|dot| [dot[0], dot[1], dot[2]]).collect() })
 }
