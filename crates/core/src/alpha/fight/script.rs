@@ -156,6 +156,8 @@ pub(super) enum Do {
     GoAcross,
     /// They are on the floor.
     Land,
+    /// Only its sound.
+    SayLand,
     /// Also without a fraction of their column.
     LandWhole,
     /// Keeps the fraction of the row.
@@ -271,6 +273,8 @@ pub(super) enum Do {
     Freeze,
     /// The same, without the sound and the lights of a super combo.
     FreezeQuietly,
+    /// Only that sound and those lights, for those that have them later.
+    Flash,
     Unfreeze,
     /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
     Cover(u16),
@@ -421,6 +425,12 @@ impl Player {
             Do::ShowOther(index) => scene.other.show_from(program, List::Own, index)?,
             Do::Part(to) => self.set_part(|_| to),
             Do::Next => self.set_part(|part| part + 2),
+            // With her doubles she does not get anything for her moves, but who presses back guards.
+            Do::Gain(_) if self.doubles != 0 => {
+                if matches!(self.action, Action::Special { .. }) {
+                    self.doing.is_threat = true;
+                }
+            }
             Do::Gain(points) => {
                 self.credit += 1;
                 self.gain(points);
@@ -552,6 +562,7 @@ impl Player {
             Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),
+            Do::SayLand => self.say_on_floor(common::LAND),
             Do::Land
             | Do::LandWhole
             | Do::LandAsIs
@@ -734,8 +745,8 @@ impl Player {
             Do::Spend => {
                 self.meter = self.meter.saturating_sub(0x30 * (self.last_strength / 2 + 1));
             }
-            Do::Freeze => {
-                self.doing.is_freezing = true;
+            Do::Freeze => return self.follow(scene, &[Do::FreezeQuietly, Do::Flash]),
+            Do::Flash => {
                 self.say_freeze();
                 self.flash(program)?;
             }

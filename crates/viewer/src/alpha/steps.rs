@@ -261,7 +261,8 @@ impl Seen<'_> {
             ("stun", self.byte(at + 0x2CC).into()),
             ("limit of the stun", self.byte(at + 0x2CD).into()),
             ("combo", self.byte(at + 0x5E).into()),
-            ("low", self.byte(at + 0x2C8).into()),
+            // It is 2 for *Dan* when he only provokes.
+            ("low", self.byte(at + 0x2C8).min(1).into()),
             ("reaction", self.byte(at + 0x55).into()),
             ("meter", self.word(at + 0x11E).into()),
             ("colors", self.byte(at + 0x2A0).into()),
@@ -427,12 +428,13 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
         /// The shadow of a player with style V active has nothing else than its place and its frame. One that waits to
         /// start does not have them yet.
         const SHADOW: i32 = 0x2200;
+        const DOUBLES: [i32; 2] = [0x1700, 0x1701];
         const STATE: usize = 3;
         const FRAME: usize = 7;
         const DAMAGE: usize = 11;
         const ROW: usize = 6;
         if let Some(same) = ours.iter().find(|one| one[0] == shot[0]) {
-            let is_shadow = shot[KIND] == SHADOW;
+            let is_shadow = shot[KIND] == SHADOW || DOUBLES.contains(&shot[KIND]);
             if is_shadow {
                 shot[FRAME + 1..].copy_from_slice(&same[FRAME + 1..]);
             } else if shot[STATE] == 0 && same[STATE] == 0 {

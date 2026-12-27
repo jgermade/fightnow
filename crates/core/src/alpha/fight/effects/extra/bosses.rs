@@ -4,11 +4,12 @@ use super::{Effect, Extra, Half, What, World, extra, near};
 use crate::{
     DataError,
     alpha::{
-        character::{Frame, List, word},
+        character::{Frame, List, long, word},
         fight::{Action, FLOOR, Player},
         scene::Paint,
         stage::Animation,
     },
+    rom::Memory,
 };
 
 const BISON: u32 = 0x1C_F38A;
@@ -29,6 +30,11 @@ pub(super) enum Boss {
     Cape,
     /// Two pieces of something else.
     Torn,
+    /// *M. Bison* appears in front of those who were his when they win, and floats there (`0xA3D0A`).
+    Floats,
+    /// He comes also inside of the ball of *Juni* and *Juli*, once behind another, and this is the place of the ball
+    /// (`0xA3F10`).
+    Follows(u8),
 }
 use Boss::*;
 
@@ -53,6 +59,28 @@ pub(in crate::alpha::fight) fn cape(by: &Player) -> [Effect; 2] {
     [Waits, Cape].map(|one| extra(What::Boss(one), by))
 }
 
+pub(in crate::alpha::fight) fn floating_bison(by: &Player) -> Effect {
+    extra(What::Boss(Floats), by)
+}
+
+/// The two that go after a ball, with its speed.
+pub(in crate::alpha::fight) fn inside_the_ball(
+    by: &Player,
+    place: u8,
+    at: [i32; 2],
+    speed: i32,
+) -> [Effect; 2] {
+    [0xC, 0x18].map(|wait| {
+        let mut one = extra(What::Boss(Follows(place)), by);
+        [one.x, one.y] = at;
+        super::change(&mut one, |extra| {
+            extra.count = wait;
+            extra.speed = [speed, 0];
+        });
+        one
+    })
+}
+
 impl Boss {
     pub(super) fn step(
         self,
@@ -63,6 +91,37 @@ impl Boss {
     ) -> Result<(), DataError> {
         let program = world.program;
         let by = world.owner(effect);
+        if let Follows(place) = self {
+            const HIM: u8 = 10;
+            const COLORS: u8 = 4;
+            if is_new {
+                (effect.of, effect.whose) = (None, Some(HIM));
+                effect.palette = Some(Paint::of(effect.side).and(COLORS));
+                effect.row = 4;
+                effect.turns = [by.looks_right, false];
+                effect.animation = Animation::of(program, BISON, 0x49)?;
+                effect.is_seen = false;
+                return Ok(());
+            }
+            if !world.around.shots.iter().any(|one| one.place == [effect.side, place]) {
+                extra.end(effect);
+                return Ok(());
+            }
+            if (!world.around.is_frozen || by.doing.is_freezing) && extra.has_counted() {
+                extra.count = -1;
+                if effect.animation.mark[0] & 0x80 == 0 {
+                    extra.go(effect);
+                }
+                effect.animation.step(program)?;
+                let color = COLORS.wrapping_add(effect.animation.mark[0]);
+                effect.palette = Some(Paint::of(effect.side).and(color));
+            }
+            effect.is_seen = extra.count < 0;
+            if effect.is_seen {
+                effect.see(world.around.view);
+            }
+            return Ok(());
+        }
         if is_new {
             effect.turns = [by.looks_right, false];
             effect.of = Some(effect.side);
@@ -70,6 +129,7 @@ impl Boss {
             effect.row = 2;
             [effect.x, effect.y] = [by.column(), by.row()].map(near);
             match self {
+                Follows(_) => {}
                 Falls => {
                     effect.row = 4;
                     effect.y = FLOOR;
@@ -88,6 +148,18 @@ impl Boss {
                         extra.picture = Some(Frame::read(program, *first)?.sprite);
                     }
                 }
+                Floats => {
+                    const HIM: u8 = 10;
+                    const AHEAD: [i16; 2] = [0x80, 0x20];
+                    (effect.of, effect.whose) = (None, Some(HIM));
+                    effect.palette = Some(Paint::of(effect.side).and(4));
+                    put(effect, by, AHEAD);
+                    effect.y = FLOOR + near(AHEAD[1]);
+                    effect.turns[0] = !by.looks_right;
+                    effect.animation = Animation::of(program, BISON, 0x42)?;
+                    effect.is_seen = false;
+                    return Ok(());
+                }
                 Cape | Torn => {
                     effect.row = 6;
                     // They have the graphics of somebody else.
@@ -104,6 +176,7 @@ impl Boss {
             }
         }
         match self {
+            Follows(_) => {}
             Falls | Lands => {
                 // Until his part of coming in says so.
                 let last = if self == Falls { 4 } else { 8 };
@@ -122,13 +195,14 @@ impl Boss {
                 extra.what = What::Boss(Glows(!is_on));
                 effect.animation.step(program)?;
             }
-            Waits | Cape | Torn if is_new => {}
+            Waits | Cape | Torn | Floats if is_new => {}
             Waits => {
                 if by.animation.frame.mark & 1 != 0 {
                     extra.end(effect);
                     return Ok(());
                 }
             }
+            Floats => return step_floats(extra, effect, world),
             Cape => return step_cape(extra, effect, world),
             Torn => return step_torn(extra, effect, world),
         }
@@ -137,8 +211,44 @@ impl Boss {
     }
 }
 
+fn step_floats(extra: &mut Extra, effect: &mut Effect, world: &World<'_>) -> Result<(), DataError> {
+    /// How fast he goes up and down.
+    const SPEEDS: u32 = Memory::encrypted(0xA_3D7C);
+    const TIMES: i16 = 0x20;
+    let program = world.program;
+    if world.around.is_still {
+        extra.end(effect);
+        return Ok(());
+    }
+    match extra.part {
+        0 => {
+            effect.animation.step(program)?;
+            if effect.animation.mark[1] != 0 {
+                extra.next();
+                effect.palette = Some(Paint::of(effect.side).and(3));
+            }
+            return Ok(());
+        }
+        1 if effect.animation.is_over() => {
+            extra.next();
+            extra.count = 1;
+            extra.floor = 0;
+        }
+        1 => {}
+        _ => {
+            if extra.has_counted() {
+                extra.count = 1;
+                extra.floor = (extra.floor + 1) % i32::from(TIMES);
+                effect.y += long(program, SPEEDS + 4 * extra.floor as u32)? as i32;
+            }
+        }
+    }
+    effect.animation.step(program)?;
+    Ok(())
+}
+
 /// One of the pictures of the cape, by its place in the list.
-fn piece(program: &crate::rom::Memory, at: u32) -> Result<Animation, DataError> {
+fn piece(program: &Memory, at: u32) -> Result<Animation, DataError> {
     Animation::at(program, CAPE + at + u32::from(word(program, CAPE)?))
 }
 

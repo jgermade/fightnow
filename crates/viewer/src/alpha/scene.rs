@@ -197,6 +197,7 @@ fn compare(
         let seen = &records[index];
         let is_first = stage.is_none();
         if is_first {
+            fight.come_to(number, false);
             stage = Some(
                 Stage::new(program, number, Mode::Versus, true, &fight.view, &mut Random(0))
                     .map_err(error)?,
@@ -277,7 +278,11 @@ fn compare(
             // What is only seen for a while may be in another place, because the game shares the places between more
             // kinds of things and its random numbers.
             const EFFECTS: core::ops::Range<u32> = 0x2E_50A0..0x2F_0000;
-            let is_effect = EFFECTS.contains(&piece.sprite);
+            // The friend of *Dhalsim*, and what *Cody* leaves when he comes in: they started before the first step here, so
+            // they may be in another picture.
+            const BEFORE: [core::ops::Range<u32>; 2] = [0x21_AF00..0x21_BA00, 0x27_D800..0x27_DE00];
+            let is_effect = EFFECTS.contains(&piece.sprite)
+                || BEFORE.iter().any(|some| some.contains(&piece.sprite));
             if (is_effect || comes_in) && !theirs[from..].windows(own.len()).any(|some| some == own)
             {
                 lost += 1;

@@ -3,9 +3,9 @@
 use super::{
     AlphaSet,
     character::{self, Character, byte, long, word},
-    fight::{Accessory, Effect, FLOOR, Fight, Player, Shot, View},
+    fight::{Accessory, Effect, FLOOR, Fight, Loose, Player, Shot, View},
     picture::{Frame, Picture, Seen},
-    sprite::Sprite,
+    sprite::{ADDED_TILES, Sprite},
     stage::{Stage, Thing},
 };
 use crate::{
@@ -74,6 +74,8 @@ pub struct Drawn {
     pub priority: u16,
     /// The part of the graphics where it is.
     pub part: u16,
+    /// The only tile that it has, if it is not the one that the sprite says.
+    pub tile: Option<u16>,
 }
 
 /// Usual objects are over all the layers.
@@ -95,6 +97,7 @@ impl Drawn {
             paint,
             priority: OVER_ALL,
             part: 0,
+            tile: None,
         }
     }
 
@@ -154,11 +157,10 @@ impl Drawn {
     fn shot(shot: &Shot, by: &Player, program: &Memory) -> Result<Self, DataError> {
         const ROSE: u8 = 9;
         // Hers have palettes of their own.
-        let paint = if by.character.index == ROSE && !shot.is_shadow() {
+        let paint = if by.character.index == ROSE && shot.image().is_none() {
             Paint::Own
         } else {
-            const SHADOW: u8 = 4;
-            let more = if shot.is_shadow() { SHADOW } else { shot.is_burning().into() };
+            let more = shot.image().unwrap_or(shot.is_burning().into());
             Paint::of(by.side()).and(more)
         };
         Ok(Self {
@@ -184,8 +186,17 @@ impl Drawn {
             part,
             layer: effect.layer,
             priority: effect.priority,
+            tile: effect.tile,
             ..Self::new(effect.sprite(program)?, x, y, paint)
         })
+    }
+
+    /// What says where something of theirs is, over it.
+    fn sign(loose: &Loose, program: &Memory) -> Result<Option<Self>, DataError> {
+        const SIGNS: u16 = 0x6000;
+        let Some(sign) = loose.sign else { return Ok(None) };
+        let [x, y] = [loose.x, loose.y].map(|at| (at >> 16) as i16);
+        Ok(Some(Self { part: SIGNS, ..Self::new(sign.content(program)?, x, y, Paint::Own) }))
     }
 
     fn thing(thing: &Thing, program: &Memory) -> Result<Option<Self>, DataError> {
@@ -205,7 +216,13 @@ impl Drawn {
         let (x, y) = self.place(program, stage)?;
         let flip = [FLIP_X, FLIP_Y].into_iter().zip(self.turns).filter(|(_, turns)| *turns);
         let flip = flip.fold(0, |sum, (bit, _)| sum | bit);
-        let mut objects = Sprite::read(program, self.sprite)?.compose((x, y), flip, self.part);
+        let mut sprite = Sprite::read(program, self.sprite)?;
+        if let Some(tile) = self.tile {
+            for block in &mut sprite.blocks {
+                block.code = ADDED_TILES.wrapping_add(tile);
+            }
+        }
+        let mut objects = sprite.compose((x, y), flip, self.part);
         for object in &mut objects {
             object.x |= self.priority;
             object.attributes = self.paint.apply(object.attributes);
@@ -272,7 +289,7 @@ fn backs(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<Drawn>, D
 /// The projectiles, or the shadows that go after the players with style V, which are behind everything (`0x20EBE`).
 fn shots(program: &Memory, fight: &Fight, are_shadows: bool) -> Result<Vec<Drawn>, DataError> {
     let mut pieces = Vec::new();
-    for shot in fight.shots.iter().filter(|one| one.is_shadow() == are_shadows) {
+    for shot in fight.shots.iter().filter(|one| one.image().is_some() == are_shadows) {
         let by = &fight.players[usize::from(shot.owner)];
         let is_hidden = are_shadows && (by.is_unseen || by.is_followed() || shot.is_unseen);
         if shot.is_seen(&fight.view) && !is_hidden {
@@ -315,6 +332,11 @@ fn fronts(program: &Memory, fight: &Fight, stage: &Stage) -> Result<[Vec<Drawn>;
             for one in front {
                 pieces.push(Drawn::accessory(one, player, program)?);
             }
+        }
+    }
+    for worn in fight.worn.iter().flatten() {
+        for loose in worn.loose().iter().flatten() {
+            pieces.extend(Drawn::sign(loose, program)?);
         }
     }
     pieces.extend(shots(program, fight, false)?);

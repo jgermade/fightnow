@@ -17,11 +17,43 @@ const ANIMATIONS: u32 = 0x1C_0978;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rose {
     /// One of the two ends of what she waves.
-    Waves { is_second: bool, blinks: u8, is_bright: bool },
+    Waves {
+        is_second: bool,
+        blinks: u8,
+        is_bright: bool,
+    },
     /// What falls from it.
     Sparks([Spark; 4], u8, From),
     /// It flies over the other one, and falls.
     Thrown,
+    Once(Once),
+    /// The orb with which she holds somebody, and what goes around it.
+    Orb,
+    /// What she waves in a pose, and how many steps it is until its row changes.
+    Turns {
+        blinks: u8,
+        is_bright: bool,
+        counts: [u8; 3],
+    },
+    /// She throws it in a pose, and it stays on the floor.
+    Falls,
+    /// What goes away from her in her last super combo.
+    Leaves,
+}
+
+/// What is only seen once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Once {
+    /// A projectile has gone into her.
+    Absorbed,
+    /// Her projectile, while she still has it.
+    Held,
+    /// A projectile has been sent back.
+    Returned,
+    /// Around the orb.
+    Around,
+    /// In a pose.
+    Posing,
 }
 
 /// Where they fall from.
@@ -66,6 +98,53 @@ pub(in crate::alpha::fight) fn thrown(by: &Player) -> [Effect; 1] {
     [extra(What::Rose(Rose::Thrown), by)]
 }
 
+fn once(by: &Player, what: Once, [x, y]: [i32; 2]) -> Effect {
+    let [x, y] = [x, y].map(|at| near((at >> 16) as i16));
+    Effect { x, y, ..extra(What::Rose(Rose::Once(what)), by) }
+}
+
+/// A projectile goes back, or into her (`0x979FA` and `0x792BE`).
+pub(in crate::alpha::fight) fn returned(by: &Player, at: [i32; 2], is_absorbed: bool) -> Effect {
+    once(by, if is_absorbed { Once::Absorbed } else { Once::Returned }, at)
+}
+
+/// Around her projectile, each time in another place (`0x97982`).
+pub(in crate::alpha::fight) fn held(by: &Player, [x, y]: [i32; 2], turn: u8) -> Effect {
+    const PLACES: [[i32; 2]; 8] = [
+        [0x11, -0xE],
+        [0xF, -4],
+        [0x22, 0xF],
+        [0x18, 0],
+        [0x12, 0xF],
+        [0xE, 5],
+        [0x29, -0xC],
+        [0x1F, 4],
+    ];
+    let [behind, up] = PLACES[usize::from(turn) % PLACES.len()];
+    once(by, Once::Held, [x - by.ahead(behind << 16), y + (up << 16)])
+}
+
+/// `0x46948`.
+pub(in crate::alpha::fight) fn orb(by: &Player) -> Effect {
+    extra(What::Rose(Rose::Orb), by)
+}
+
+/// `0x97A3E`.
+pub(in crate::alpha::fight) fn leaves_her(by: &Player) -> Effect {
+    extra(What::Rose(Rose::Leaves), by)
+}
+
+/// What there is in her poses, if any.
+pub(in crate::alpha::fight) fn pose_of_rose(by: &Player, pose: u8) -> Option<Effect> {
+    let what = match pose {
+        0x24 => Rose::Turns { blinks: 2, is_bright: false, counts: [0; 3] },
+        0x27 => Rose::Once(Once::Posing),
+        0x33 => Rose::Falls,
+        _ => return None,
+    };
+    Some(extra(What::Rose(what), by))
+}
+
 impl Rose {
     pub(super) fn step(
         self,
@@ -94,6 +173,136 @@ impl Rose {
             }
             Self::Sparks(sparks, turn, from) => {
                 spark(extra, effect, world, is_new, (sparks, turn, from))?;
+            }
+            Self::Once(what) => {
+                if is_new {
+                    let (list, show, row) = match what {
+                        Once::Absorbed => (0x1C_0994, 4, 4),
+                        Once::Held => (ANIMATIONS, 0, 2),
+                        Once::Returned => (ANIMATIONS, 1, 2),
+                        Once::Around => (ANIMATIONS, 4 + (world.random.roll() & 3), 2),
+                        Once::Posing => (ANIMATIONS, 0xB, 2),
+                    };
+                    effect.row = row;
+                    // The one that is sent back can be of anybody.
+                    effect.of = (what != Once::Returned).then_some(effect.side);
+                    effect.palette = Some(Paint::of(effect.side));
+                    effect.animation = Animation::of(world.program, list, show)?;
+                    effect.is_seen = false;
+                    return Ok(());
+                }
+                if what == Once::Around {
+                    let by = world.owner(effect);
+                    [effect.x, effect.y] = [near(by.column()), near(by.row())];
+                }
+                if what == Once::Posing && effect.animation.is_over() {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                extra.ends = effect.animation.is_over();
+                effect.animation.step(world.program)?;
+            }
+            Self::Orb => {
+                let program = world.program;
+                if is_new {
+                    let by = world.owner(effect);
+                    effect.row = 2;
+                    effect.of = Some(effect.side);
+                    effect.palette = Some(Paint::of(effect.side));
+                    effect.x = near(by.column()) - by.ahead(7 << 16);
+                    effect.y = near(by.row() - 5);
+                    extra.count = i16::from(world.random.roll() & 0x1F) + 0x10;
+                    effect.animation = Animation::of(program, ANIMATIONS, 3)?;
+                    effect.is_seen = false;
+                    return Ok(());
+                }
+                let by = world.owner(effect);
+                if world.around.is_still
+                    || by.is_in_air
+                    || !matches!(by.action, Action::Throw { .. })
+                {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                if world.around.is_frozen {
+                    return Ok(());
+                }
+                extra.count -= 1;
+                if extra.count < 0 {
+                    extra.count = i16::from(world.random.roll() & 0x1F) + 8;
+                    let by = world.owner(effect);
+                    let around = once(by, Once::Around, [effect.x, effect.y]);
+                    world.more.push(around);
+                }
+                fall_from(effect, world);
+                effect.animation.step(program)?;
+            }
+            Self::Turns { blinks, is_bright, counts } => {
+                turn(extra, effect, world, is_new, (blinks, is_bright, counts))?;
+            }
+            Self::Falls => {
+                let by = world.owner(effect);
+                if is_new {
+                    effect.row = 2;
+                    effect.of = Some(effect.side);
+                    effect.palette = Some(Paint::of(effect.side));
+                    effect.x = near(by.column()) - by.ahead(0x38 << 16);
+                    effect.y = near(by.row() + 0x49);
+                    extra.speed = [by.ahead(1 << 16), 2 << 16];
+                    extra.faster = [0, -0x2000];
+                    extra.floor = FLOOR;
+                    effect.animation = Animation::of(world.program, ANIMATIONS, 9)?;
+                    effect.is_seen = false;
+                } else if world.around.is_still {
+                    extra.end(effect);
+                } else if extra.part == 0 {
+                    extra.go(effect);
+                    if effect.y >> 16 <= FLOOR >> 16 {
+                        extra.next();
+                        effect.y = FLOOR;
+                        effect.animation = Animation::of(world.program, ANIMATIONS, 0xA)?;
+                    } else {
+                        effect.animation.step(world.program)?;
+                    }
+                }
+            }
+            Self::Leaves => {
+                let by = world.owner(effect);
+                if is_new {
+                    const RAYS: u32 = 0x17_BEFA;
+                    effect.row = 2;
+                    effect.of = Some(effect.side);
+                    effect.palette = Some(Paint::of(effect.side));
+                    extra.count = 0x10;
+                    effect.x = near(by.column()) - by.ahead(0x60 << 16);
+                    extra.speed = [by.ahead(0xC << 16), 0];
+                    extra.faster = [by.ahead(-0xC000), 0];
+                    effect.animation = Animation::of(world.program, RAYS, 0)?;
+                    effect.is_seen = false;
+                    return Ok(());
+                }
+                if world.around.is_still {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                if world.around.is_frozen {
+                    return Ok(());
+                }
+                if extra.part == 0 {
+                    extra.count -= 1;
+                    if extra.count < 0 {
+                        extra.next();
+                        extra.count = 8;
+                    }
+                    extra.go(effect);
+                } else {
+                    extra.count -= 1;
+                    extra.ends = extra.count < 0;
+                    if extra.count & 1 != 0 {
+                        effect.is_seen = !effect.is_seen;
+                    }
+                }
+                effect.animation.step(world.program)?;
             }
             Self::Thrown if is_new => {
                 effect.row = 2;
@@ -130,6 +339,80 @@ impl Rose {
     }
 }
 
+/// Now and then there are sparks from where it is.
+fn fall_from(effect: &Effect, world: &mut World<'_>) {
+    let by = world.owner(effect);
+    if let Some(mut sparks) = sparks(by, From::Waves, world.around.view.pictures) {
+        [sparks.x, sparks.y] = [effect.x, effect.y];
+        sparks.turns = effect.turns;
+        world.more.push(sparks);
+    }
+}
+
+/// `0x975FA`.
+fn turn(
+    extra: &mut Extra,
+    effect: &mut Effect,
+    world: &mut World<'_>,
+    is_new: bool,
+    (blinks, is_bright, mut counts): (u8, bool, [u8; 3]),
+) -> Result<(), DataError> {
+    /// Steps until it changes across, up, and in front or behind.
+    const COUNTS: [u8; 3] = [0x13, 0x1F, 0x27];
+    let program = world.program;
+    if is_new {
+        let by = world.owner(effect);
+        effect.row = 4;
+        effect.of = Some(effect.side);
+        effect.palette = Some(Paint::of(effect.side));
+        effect.x = near(by.column()) + by.ahead(0x31 << 16);
+        effect.y = near(by.row() + 0x52);
+        extra.speed = [by.ahead(5 << 16), 0];
+        extra.faster = [by.ahead(-0x8000), -0x4000];
+        effect.animation = Animation::of(program, ANIMATIONS, 2)?;
+        effect.is_seen = false;
+        return Ok(());
+    }
+    if world.around.is_still {
+        extra.end(effect);
+        return Ok(());
+    }
+    let (blinks, is_bright) =
+        if blinks == 0 { (BLINKS, !is_bright) } else { (blinks - 1, is_bright) };
+    effect.palette = Some(Paint::of(effect.side).and(is_bright.into()));
+    match extra.part {
+        0 => {
+            extra.next();
+            extra.count = 0xA;
+        }
+        1 => {
+            extra.count -= 1;
+            if extra.count < 0 {
+                extra.next();
+                counts = [0x13, 0xF, 0x1D];
+            }
+        }
+        _ => {
+            extra.go(effect);
+            let is_time = core::array::from_fn::<_, 3, _>(|which| {
+                let is_time = counts[which] == 0;
+                counts[which] = if is_time { COUNTS[which] } else { counts[which] - 1 };
+                is_time
+            });
+            for (faster, is_time) in extra.faster.iter_mut().zip(is_time) {
+                *faster = if is_time { -*faster } else { *faster };
+            }
+            for _ in is_time.into_iter().step_by(2).filter(|is_time| *is_time) {
+                effect.row ^= 6;
+            }
+            fall_from(effect, world);
+        }
+    }
+    extra.what = What::Rose(Rose::Turns { blinks, is_bright, counts });
+    effect.animation.step(program)?;
+    Ok(())
+}
+
 /// Every so many steps it changes its colors.
 const BLINKS: u8 = 2;
 
@@ -162,11 +445,7 @@ fn wave(
                 extra.count = TURNS;
                 extra.faster = extra.faster.map(|one| -one);
             }
-            if let Some(mut sparks) = sparks(by, From::Waves, world.around.view.pictures) {
-                [sparks.x, sparks.y] = [effect.x, effect.y];
-                sparks.turns = effect.turns;
-                world.more.push(sparks);
-            }
+            fall_from(effect, world);
         }
         1 => {
             extra.next();

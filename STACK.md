@@ -86,6 +86,10 @@ as from 0 to 4 with what is transparent (`RECORD/2026-12-27.transparency`).
 `alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]` writes that of how the story of a character ends, and
 `tools/compare_alpha.sh endings` compares it with MAME.
 `alpha-dialogue ROM WHO BEATEN COUNT EVERY OUT.ppm` writes that of the start of the fight that comes after having beaten so many, and
+`tools/compare_alpha.sh asks A-B:SEED…` compares each step of a fight in which the players do things all the time: the sounds
+that are asked for and how many effects there are (`RECORD/2026-12-27.alpha-3-fight-effects`). `alpha-asks` of the viewer
+compares those dumps again.
+
 `tools/compare_alpha.sh talks` compares with MAME what is said before some fights and after them (`RECORD/2026-12-27.alpha-3-dialogues`).
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 

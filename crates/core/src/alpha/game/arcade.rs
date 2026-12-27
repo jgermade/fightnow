@@ -449,7 +449,8 @@ impl Game {
                             seat.ladder = Some(Ladder::new(program, player.index, random)?);
                         }
                     }
-                    self.current = Bout { players, kicks, stage, computer: None };
+                    self.current =
+                        Bout { players, kicks, stage, computer: None, is_special: false };
                     return self.open(Next::Versus);
                 };
                 arcade.champion = side;
@@ -469,8 +470,13 @@ impl Game {
                 // The computer takes other colors than those of the same character (`0x923C`).
                 let mut kicks = [own.has_kick_colors; 2];
                 kicks[1 - side] = opponent == own.character && !own.has_kick_colors;
-                self.current =
-                    Bout { players, kicks, stage: ladder.stage(), computer: Some(1 - side) };
+                self.current = Bout {
+                    players,
+                    kicks,
+                    stage: ladder.stage(),
+                    computer: Some(1 - side),
+                    is_special: ladder.is_against_other(),
+                };
                 if is_told {
                     return self.open(Next::Map);
                 }

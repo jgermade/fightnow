@@ -7,10 +7,12 @@ mod birdie;
 mod bison;
 mod blanka;
 mod cammy;
+mod cammy_dives;
 mod charlie;
 mod chun_li;
 mod cody;
 mod dan;
+mod dan_alone;
 mod dhalsim;
 mod r#gen;
 mod guy;
@@ -186,12 +188,25 @@ fn strike_alone(player: &mut Player, scene: &mut Scene<'_>, first: u8) -> Result
 
 /// Style V: from then on their shadow does what they do, some steps after them (`0x35480` and others).
 const SHADOWS: Script = &[
-    &[Next, Threaten, Glow(glows::FREE), ShowUsual(0x2F), Also(IsOnFloor, &[ShowUsual(0x2B)])],
+    &[
+        Next,
+        Threaten,
+        Glow(glows::FREE),
+        ShowUsual(0x2F),
+        Also(IsOnFloor, &[ShowUsual(0x2B), Call(aura_of_akuma)]),
+    ],
     &[Also(HasStride, STOPS_ALL), Step],
     SHADOWS_COME,
 ];
 /// The same for *Charlie*, whose frames have a mark.
 const SHADOWS_BY_MARK: Script = &[SHADOWS[0], &[Also(Marked, STOPS_ALL), Step], SHADOWS_COME];
+fn aura_of_akuma(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    const AKUMA: u8 = 2;
+    if player.character.index == AKUMA {
+        player.made.push(super::effects::aura(player));
+    }
+    Ok(false)
+}
 const STOPS_ALL: &[Do] =
     &[Next, FreezeQuietly, Wait(0x1E), Call(shine_for_shadows), Call(forget_motions)];
 fn shine_for_shadows(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {

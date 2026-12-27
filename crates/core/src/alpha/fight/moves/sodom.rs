@@ -25,7 +25,7 @@ fn strength(player: &Player) -> usize {
 const HOP: &[Do] = &[Speed([4 << 16, 0x2_8000, 0, -0xA000]), Fly];
 const GO_AT_THEM: &[Do] = &[When(NoMark, &[Step]), Next, Wait(0xA)];
 const HOPS: &[Do] = &[ACROSS, MoveStraight, When(WaitEnds, HOP_ENDS), When(Is(is_down), HOP_ENDS)];
-const HOP_ENDS: &[Do] = &[Next, NotInAir, SafeFromHolds(5), Step];
+const HOP_ENDS: &[Do] = &[Next, NotInAir, SafeFromHolds(5), SayLand, Step];
 const TAKE: &[Do] = &[Part(0xC), Call(remember_wait), Lower, Attack, Show(6)];
 const LEAVE_FLOOR: &[Do] = &[Also(Marked, &[Next, Fly, Call(will_fall)]), Step];
 
@@ -73,9 +73,6 @@ const TAKE_UP: Script = &[
             Is(is_down),
             &[
                 Next,
-                Puff(0xA, [0x60, 0x24]),
-                Puff(0xA, [0x80, 0x10]),
-                Puff(0xA, [0x40, 0x10]),
                 Shakes([0x10, 0x15, 0x1A]),
                 HurtWith(0x4E),
                 NotInAir,
@@ -89,11 +86,12 @@ const TAKE_UP: Script = &[
     ],
     &[Also(HasWaited, &[Next]), Step],
     &[When(Playing, &[Step]), ThrowWith(0x41), All(JUMP_BACK)],
-    &[MoveStraight, When(Is(is_down), &[NotInAir, Unbind, Lower, Stand]), ACROSS],
+    &[MoveStraight, When(Is(is_down), &[NotInAir, Unbind, SayLand, Lower, Stand]), ACROSS],
 ];
 
 /// How he comes down after his super combos.
-const COME_BACK: &[Do] = &[MoveStraight, When(Is(is_down), &[NotInAir, Lower, Stand]), ACROSS];
+const COME_BACK: &[Do] =
+    &[MoveStraight, When(Is(is_down), &[NotInAir, SayLand, Lower, Stand]), ACROSS];
 
 const SUPER_TAKE_UP: Script = &[
     &[Next, Freeze, Wait(0x32), Spend, Threaten, Show(9)],
@@ -284,7 +282,11 @@ const RUN_WITH_THEM: Script = &[
         Step,
     ],
     &[When(Playing, &[Step]), Throw(0x4C), All(JUMP_BACK)],
-    &[MoveStraight, When(Is(is_down), &[Lower, WholeRow, NotInAir, Unbind, Stand]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Lower, WholeRow, NotInAir, Unbind, SayLand, Stand]),
+        ACROSS,
+    ],
 ];
 const RUN_STARTS: &[Do] = &[Next, NotInAir, Lower, Step];
 const MISS: &[Do] = &[Part(0xC), ShowBy(0x17)];

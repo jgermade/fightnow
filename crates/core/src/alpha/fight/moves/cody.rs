@@ -3,7 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
-        effects::LOW_DUST,
+        effects::{self, LOW_DUST},
         hold::Reach,
         knife::Hand,
         script::{
@@ -118,6 +118,7 @@ fn waits_for(player: &mut Player, button: u16) -> bool {
 }
 fn throw_stone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     scene.shots.add_numbered(player, &ROCK, player.hold.count);
+    player.made.extend(effects::pebbles(player));
     Ok(false)
 }
 fn throw_knife(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -256,8 +257,12 @@ fn kick(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let list = if player.last_strength == 4 { STRONG_KICKS } else { WEAK_KICKS };
     player.follow(scene, list[usize::from(player.doing.more[KICKS] as u8)])
 }
+fn glow(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::glow_of_cody(player));
+    Ok(false)
+}
 const WEAK_KICKS: Script = &[
-    &[Call(next_kick), Speed([0; 4])],
+    &[Call(glow), Call(next_kick), Speed([0; 4])],
     &[
         Also(Marked, &[Call(next_kick), ClearMark, Fly, Rise(4 << 16), Pull(FALLS)]),
         Call(go_by_stride),
@@ -344,6 +349,7 @@ fn start_loose(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
             if player.animation.frame.stride != 0 {
                 player.doing.more[NOW] = 2;
                 player.doing.is_freezing = true;
+                player.follow_one(scene, Flash)?;
             }
             player.follow(scene, &[Step])
         }

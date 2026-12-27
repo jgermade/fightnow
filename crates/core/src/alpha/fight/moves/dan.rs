@@ -257,10 +257,14 @@ fn start_provoking(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataE
     player.hold.count = 1;
     Ok(false)
 }
-fn wait_again(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    const LAST: i16 = 4;
-    player.hold.count = if player.doing.more[TIMES] == LAST { 0x60 } else { 0x30 };
+fn wait_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    /// How long he waits, and what he says (`0x4C2AE`).
+    const TAUNTS: [(u8, u8); 5] =
+        [(0x30, 0x11), (0x30, 0xF), (0x30, 0x14), (0x30, 0x12), (0x60, 0xB)];
+    let (steps, voice) = TAUNTS[player.doing.more[TIMES] as usize];
+    player.hold.count = steps;
     player.doing.more[TIMES] += 1;
+    player.follow_one(scene, Voice(voice))?;
     Ok(false)
 }
 fn has_ended(player: &mut Player, scene: &mut Scene<'_>) -> bool {
@@ -282,6 +286,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0x16 => SUPER_KICKS,
         0x18 => PROVOKE_A_LOT,
         0x1A => KICK_IN_AIR,
+        0x1C => super::dan_alone::PROVOKE_WITH_ALL,
         _ => return None,
     })
 }

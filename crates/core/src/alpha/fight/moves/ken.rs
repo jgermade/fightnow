@@ -85,6 +85,9 @@ fn turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if frame.stride == 2 {
         player.follow(scene, &[Unfreeze, StopOther([0, 2, 5]), Safe([4, 0xC, 0x10])])?;
     }
+    if frame.stride == 1 {
+        player.follow_one(scene, Flash)?;
+    }
     if matches!(frame.stride, 1 | 2) {
         player.follow(scene, &[ClearStride])?;
     }
@@ -95,7 +98,7 @@ fn turn_faster_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool,
 }
 const SUPER_KICK: Script = &[
     &[Next, Spend, Threaten, Pull(FALLS), RiseBy(0x3_6A00), ShowBy(0x1F)],
-    &[Step, When(NoMark, &[]), Next, Freeze, Call(turn)],
+    &[Step, When(NoMark, &[]), Next, FreezeQuietly, Call(turn)],
     &[Step, Also(Over, &[Next, Fly, ShowBy(0x22)]), Call(turn)],
     &[
         MoveStraight,

@@ -8,6 +8,7 @@ a word (STEP, SHOW 12, NEXT...), and `@name` is a field of the player: NAMES and
 where something jumps to, with the parts of the move that start there. It needs Python's capstone.
 What it writes comes from the ROM: keep it in dumps/ or .tmp/, and never commit it.
 """
+import os
 import re
 import sys
 
@@ -119,7 +120,8 @@ E2=[
 (r'Y\+=VY; VY\+=AY','YV'),
 (r'(mvq #0, d0; )?mv @STR, d0; add\.w d0, d0; (add\.w d0, d0; )?',lambda m:'d0=STR*%d; '%(4 if m[2] else 2)),
 (r'mv @aa, d0; mvw \w+\(pc, d0\.w\), d1; goto \w+\(pc, d1\.w\); ',''),
-(r'call LANDSND; ?',''),(r'call DUST; ?',''),(r'call SND1; ?',''),(r'call SND2; ?','THREAT; '),(r'mvq #\w+, d0; call SND; ?',''),
+*(() if os.environ.get('SOUNDS') else ((r'call LANDSND; ?',''),(r'call DUST; ?',''),(r'call SND1; ?',''),(r'mvq #\w+, d0; call SND; ?',''))),  # with SOUNDS, they stay
+(r'call SND2; ?','THREAT; '),
 (r'tst @fl; bpl(\.w)? ','ifPlaying '),(r'tst @fl; bmi(\.w)? ','ifOver '),
 (r'tst @mark; beq(\.w)? ','ifNoMark '),(r'tst @mark; bne(\.w)? ','ifMark '),
 (r'call OTHER.23f=5; goto STAND','SAVESTAND'),

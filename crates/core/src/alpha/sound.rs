@@ -51,6 +51,10 @@ pub(super) mod orders {
     /// A talk ends, before the fight or after it.
     pub const TALK_ENDS: Order = order([0x1B4, 0xFF07]);
     pub const LAST_TALK_ENDS: Order = order([0x222, 0xFF07]);
+    /// What is heard with the picture that covers the stage after the last blow, and when it ends (`0xAB9A`).
+    pub const FINISH: Order =
+        Order { sounds: [0, 0xE1], more: 0, group: 7, pan: 0x10, kind: 0x10, detail: [0, 0xC0] };
+    pub const FINISH_ENDS: Order = Order { more: 0xFF, ..order([0x200, 0xFF06]) };
     /// The music fades before a fight.
     pub const FADE_SCREEN: Order = order([0xCC, 0xFF07]);
 

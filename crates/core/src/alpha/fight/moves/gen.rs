@@ -3,7 +3,7 @@
 use super::{
     super::{
         Action, Edge, FLOOR, Player, View,
-        effects::DUST,
+        effects::{self, DUST},
         hits::LARGEST_COMBO,
         hold::{Link, Reach},
         player::{Curse, animations},
@@ -161,9 +161,13 @@ const FROM_WALL: Script = &[
         Rise(0xA_5000),
         Pull(-0x8000),
     ],
-    &[When(Lands, TO_FLOOR), When(Is(is_at_wall), &[Next, StopUp, Pull(0), Show(0x34)]), Step],
+    &[
+        When(Lands, TO_FLOOR),
+        When(Is(is_at_wall), &[Next, StopUp, Pull(0), SayLand, Show(0x34)]),
+        Step,
+    ],
     &[Move, When(Playing, &[Step]), Call(leave_wall)],
-    &[Move, When(Is(is_at_ceiling), &[Next, Show(0x3C)]), Step],
+    &[Move, When(Is(is_at_ceiling), &[Next, SayLand, Show(0x3C)]), Step],
     &[When(Playing, &[Step]), Call(leave_ceiling)],
     &[When(Lands, &[Part(0x10), Land, Unbind, Call(show_landing)]), Call(show_hit)],
     &[When(Lands, &[Next, Land, Unbind, Show(0x46)]), Step],
@@ -283,6 +287,7 @@ fn show_hit(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErro
 
 const GO: &[Do] = &[Unfreeze, StopOther([0, 2, 5])];
 
+const FLASH_BY_MARK: Do = Also(Is(has_bit::<2>), &[Call(clear_bit::<2>), Flash]);
 fn has_bit<const BIT: u8>(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.mark & BIT != 0
 }
@@ -297,14 +302,17 @@ fn clear_bit<const BIT: u8>(player: &mut Player, _: &mut Scene<'_>) -> Result<bo
 /// A touch after which the other one loses health little by little.
 const SUPER_TOUCH: Script = &[
     &[Next, Spend, Threaten, ShowBy(0x49)],
-    &[Step, When(Is(has_not_bit::<1>), &[]), Next, Call(forget_hit), Freeze],
-    &[Step, When(Is(has_bit::<1>), &[]), Next, All(GO), Safe([4, 8, 0xC])],
+    &[Step, When(Is(has_not_bit::<1>), &[]), Next, Call(forget_hit), FreezeQuietly],
+    &[Step, FLASH_BY_MARK, When(Is(has_bit::<1>), &[]), Next, All(GO), Safe([4, 8, 0xC])],
     &[Also(NoMark, &[Call(forget_hit)]), Call(curse), All(END)],
 ];
 fn curse(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if core::mem::take(&mut player.has_hit) && !player.was_guarded && !scene.other.is_beaten() {
         player.follow_one(scene, Voice(0xF))?;
         const KINDS: [[u8; 2]; 3] = [[3, won::SUPER], [5, won::SUPER + 1], [7, won::SUPER + 2]];
+        if scene.other.curse.is_none() {
+            player.made.push(effects::count(player));
+        }
         scene.other.curse = Some(Curse::new(scene.other.curse, KINDS[level(player)]));
     }
     Ok(false)
@@ -320,12 +328,12 @@ const SUPER_RUN: Script = &[
         Face,
         Call(whole_column),
         Call(forget_hit),
-        Freeze,
+        FreezeQuietly,
     ],
     &[
         Step,
         Also(Is(goes_now), &[All(GO), Safe([4, 6, 8])]),
-        Also(Is(has_bit::<2>), &[Call(clear_bit::<2>)]),
+        FLASH_BY_MARK,
         Also(Is(has_bit::<4>), &[Call(clear_bit::<4>), DashByStride]),
         When(Is(has_not_bit::<8>), &[]),
         Next,

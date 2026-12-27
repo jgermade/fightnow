@@ -4,13 +4,13 @@ mod kinds;
 mod shadow;
 
 pub(super) use kinds::{
-    BALL, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
+    BALL, DOUBLE, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
     REFLECT, SHADOW, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
     WHOLE_CRUSHER,
 };
 
 use super::{
-    Action, Player, Random, View,
+    Action, Player, Random, View, effects,
     hits::{Source, Strike},
     player::Animation,
 };
@@ -167,6 +167,8 @@ pub struct Shot {
     last_blow: u8,
     /// The address of its boxes.
     boxes: u32,
+    /// Where the one that it sends back is.
+    met: [i32; 2],
 }
 
 impl Shot {
@@ -191,9 +193,16 @@ impl Shot {
         }
     }
 
-    /// It is the shadow that goes after them with style V.
-    pub(in crate::alpha) fn is_shadow(&self) -> bool {
-        self.kind[0] == SHADOW
+    /// The shadow that goes after them with style V, or a double of *Rose*, and which one of their palettes it has.
+    pub(in crate::alpha) fn image(&self) -> Option<u8> {
+        const FIRST: u8 = 3;
+        match self.kind {
+            [SHADOW, _] => Some(4),
+            [DOUBLE, second] if matches!(self.flight, Flight::End(_)) => Some(FIRST + second),
+            // They have two, one in each step.
+            [DOUBLE, _] => Some(if self.turns & 1 != 0 { 0 } else { 4 }),
+            _ => None,
+        }
     }
 
     /// It is of fire, so it has other colors (`0x72C0E`).
@@ -247,7 +256,7 @@ impl Shot {
 
     /// One of its boxes, for others to touch it.
     fn weak(&self, program: &Memory) -> Result<Option<Area>, DataError> {
-        if self.kind[0] == SHADOW {
+        if self.image().is_some() {
             return Ok(None);
         }
         let index = byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()))?;
@@ -316,7 +325,7 @@ impl Shot {
     }
 
     /// What it does also when nothing moves because of a super combo.
-    fn prepare(&mut self, program: &Memory, owner: &Player) -> Result<(), DataError> {
+    fn prepare(&mut self, program: &Memory, owner: &mut Player) -> Result<(), DataError> {
         if self.is_ready && self.damage != 0 {
             self.fade();
         }
@@ -332,11 +341,16 @@ impl Shot {
         /// For how many steps it waits after it hits.
         const HIT: u8 = 2;
         const RETURNED: u8 = 0x18;
-        if self.stays_around(program, owner)?
-            || self.sends_back(owner)
+        /// In which of the steps left it is seen, when it goes into who sends it back.
+        const SEEN: u32 = 0x249_2492;
+        if matches!(self.flight, Flight::Returned(6 | 8, false)) && self.kind[0] != REFLECT {
+            owner.made.push(effects::returned(owner, [self.x, self.y], false));
+        }
+        if self.stays_around(program, view, owner)?
+            || self.sends_back(program, owner)?
             || self.go_as_spark(program, owner)?
             || self.go_as_fire(program, owner)?
-            || self.go_as_stone(program)?
+            || self.go_as_stone(program, owner)?
             || self.go_as_tornado(program, owner)?
             || self.go_as_ball(program, view, owner)?
             || self.go_as_crusher(program, view)?
@@ -377,6 +391,7 @@ impl Shot {
             Flight::Returned(4, false) => {
                 self.flight = Flight::Returned(4, true);
                 self.wait = RETURNED;
+                self.is_unseen = true;
                 self.animation.step_as_shot(program)?;
             }
             Flight::Returned(4, true) => {
@@ -384,6 +399,7 @@ impl Shot {
                 if self.wait as i8 <= 0 && self.wait != 0 {
                     self.flight = Flight::Gone;
                 }
+                self.is_unseen = SEEN >> self.wait.min(0x1F) & 1 == 0;
                 self.animation.step_as_shot(program)?;
             }
             Flight::Returned(how, false) => {
@@ -450,7 +466,7 @@ impl Shot {
     fn spend(&mut self, ends: bool) {
         self.is_ready = false;
         self.flight = Flight::Hit(false);
-        if self.kind[0] == SHADOW {
+        if self.image().is_some() {
             return;
         }
         if !ends {
@@ -470,7 +486,8 @@ impl Shot {
             damage: self.damage,
             hits_all: false,
             is_free: self.is_free,
-            is_shadow: self.kind[0] == SHADOW,
+            is_shadow: self.image().is_some(),
+            is_double: self.kind[0] == DOUBLE,
         }
     }
 }
@@ -601,6 +618,7 @@ impl Shots {
             delay,
             last_blow: 0,
             boxes: 0,
+            met: [0; 2],
         };
         if kinds::is_counted(cast.kind) {
             by.shots += 1;
@@ -647,6 +665,9 @@ impl Shots {
                 if kinds::is_counted(shot.kind[0]) {
                     owner.shots = owner.shots.wrapping_sub(1);
                 }
+                if shot.kind[0] == DOUBLE {
+                    owner.doubles -= 1;
+                }
                 shot.tell(owner);
             }
             !is_gone
@@ -656,7 +677,7 @@ impl Shots {
                 shot.delay -= 1;
                 continue;
             }
-            if shot.kind[0] == SHADOW {
+            if shot.image().is_some() {
                 let owner = usize::from(shot.owner);
                 shot.go_as_shadow(program, &players[owner], &self.trails[owner])?;
                 continue;
@@ -738,6 +759,7 @@ impl Shots {
                         self.all[shot].flight = how;
                     }
                     self.all[to].owner = owner;
+                    self.all[from].met = [self.all[to].x, self.all[to].y];
                 } else {
                     self.all[one].spend(a_class.always_ends());
                     self.all[other].spend(b_class.always_ends());
@@ -776,6 +798,11 @@ impl Shot {
 
     /// It has hit a player, who may have avoided it.
     pub(super) fn has_touched(&mut self, is_avoided: bool) {
+        if self.kind[0] == DOUBLE {
+            // It looks at whether it has touched them in its next step.
+            self.has_touched |= !is_avoided;
+            return;
+        }
         self.is_ready = false;
         if !is_avoided {
             self.has_touched = true;

@@ -1055,7 +1055,7 @@ const SAKURA_COMES: Script = &[
         Call(run),
         When(Is(goes_back), &[Next, Call(stop_riding), ShowUsual(0x31)]),
         Step,
-        Call(raise_dust),
+        Call(slides),
     ],
     ENDS,
     SAKURA_SLEEPS,
@@ -1074,13 +1074,8 @@ fn is_at_middle(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn goes_back(player: &mut Player, _: &mut Scene<'_>) -> bool {
     if player.side == 0 { player.motion.x > 0 } else { player.motion.x < 0 }
 }
-/// Twice in one of every four steps.
-fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    if player.animation.frame.mark == 0 && scene.view.steps.wrapping_add(player.side) & 3 == 0 {
-        for _ in 0..2 {
-            player.raise_dust(scene.program, effects::DUST, 0, scene.random)?;
-        }
-    }
+fn slides(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.raise_as_slides(scene)?;
     Ok(false)
 }
 fn stop_riding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {

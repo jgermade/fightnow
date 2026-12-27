@@ -63,7 +63,7 @@ const WALL_KICK: Script = &[
     &[ACROSS, When(TouchesStraight, WALL_KICK_LANDS), Step],
     &[When(HasFlags, &[SaveOther, Crouch]), AllowBlows, Step],
 ];
-const WALL_KICK_LANDS: &[Do] = &[Part(0xA), Lower, WholeRow, NotInAir, Unbind, Show(0xB)];
+const WALL_KICK_LANDS: &[Do] = &[Part(0xA), Lower, WholeRow, NotInAir, Unbind, SayLand, Show(0xB)];
 
 fn go_to_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let far = edge(player, scene).wrapping_sub(player.x);

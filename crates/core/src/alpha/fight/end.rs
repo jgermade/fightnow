@@ -53,6 +53,7 @@ const SAKURA: u8 = 13;
 const SODOM: u8 = 6;
 const ROSE: u8 = 9;
 const CHUN_LI: u8 = 4;
+const RYU: u8 = 0;
 const SAGAT: u8 = 11;
 const DAN: u8 = 12;
 const ROLENTO: u8 = 14;
@@ -298,6 +299,11 @@ impl Player {
         let is_marked = self.animation.frame.mark != 0;
         let mut goes_on = true;
         self.show_posing(&end);
+        if index == ROSE && end.has_won && end.pose != 0x27 && self.animation.frame.mark == 2 {
+            self.animation.frame.mark = 0;
+            let thing = effects::pose_of_rose(self, end.pose);
+            self.made.extend(thing);
+        }
         if index != ROSE {
             self.glow_posing(&end, other);
         }
@@ -354,6 +360,10 @@ impl Player {
                 const STEP: i32 = 8 << 16;
                 goes_on = false;
                 self.animation.step(program)?;
+                if self.animation.frame.mark == 2 {
+                    let thing = effects::pose_of_rose(self, end.pose);
+                    self.made.extend(thing);
+                }
                 if self.animation.frame.mark == 3 {
                     self.animation.frame.mark = 0;
                     self.x += if self.looks_right { STEP } else { -STEP };
@@ -434,9 +444,8 @@ impl Player {
                 }
                 self.count_end(&mut end, false);
             }
-            // *Sakura* has two ways to end her first one.
+            // *Sakura* has two ways to go on with her first one, again and again.
             (SAKURA, 0x23, 4, _) if self.animation.is_over() => {
-                end.part = 6;
                 let index = if random.roll() & 3 == 0 { 0x33 } else { 0x32 };
                 self.show(program, index)?;
                 self.count_end(&mut end, false);
@@ -529,8 +538,9 @@ impl Player {
         if !end.has_won {
             return;
         }
+        let index = self.character.index;
         let frame = &mut self.animation.frame;
-        let kind = match (self.character.index, end.pose, end.step) {
+        let kind = match (index, end.pose, end.step) {
             // The other one burns while they fall from the wire.
             (ROLENTO, 0x24, 2) if frame.mark == 2 => 0x2E,
             (ROLENTO, 0x24, 4) if frame.mark == 3 => {
@@ -560,11 +570,14 @@ impl Player {
                 }
                 PINK
             }
-            (30 | 31, ..) if frame.mark == 1 && end.step != 0 => {
+            (CAMMY | 30 | 31, ..)
+                if frame.mark == 1 && end.step != 0 || frame.mark != 0 && index == CAMMY =>
+            {
                 frame.mark = 0;
                 if other.character.index == BISON {
                     return;
                 }
+                self.made.push(effects::floating_bison(self));
                 PINK
             }
             (AKUMA, ..) if end.part >= 6 && frame.mark == 1 => {
@@ -839,6 +852,7 @@ impl Player {
         let is_whole = self.health == WHOLE;
         let pose = match end.button {
             _ if index == CODY && !self.ending.is_last => 0x26,
+            _ if index == RYU && self.counts[0] != 0 => 0x26,
             _ if index == CHUN_LI && is_whole => 0x23,
             _ if index == ZANGIEF && other.character.index == BLANKA => 0x23,
             button @ 1..=6 => poses.buttons[usize::from(button) - 1],

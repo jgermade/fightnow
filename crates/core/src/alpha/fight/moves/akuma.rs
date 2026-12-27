@@ -94,8 +94,15 @@ const TURNING_KICK_IN_AIR: Script = &[
     END,
 ];
 
-const LAND_FROM_WAVE: Part =
-    &[Part(8), Lower, NotInAir, StopAttack, When(JumpedForward, &[Show(0x1D)]), Show(0x1E)];
+const LAND_FROM_WAVE: Part = &[
+    Part(8),
+    Lower,
+    NotInAir,
+    SayLand,
+    StopAttack,
+    When(JumpedForward, &[Show(0x1D)]),
+    Show(0x1E),
+];
 const THROW_WAVE_IN_AIR: Script = &[
     &[Next, Bind, Gain(3), Weaken(2), Show(0x1C)],
     &[

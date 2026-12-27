@@ -769,4 +769,27 @@ mod tests {
         let is_inside = |who: &u8| answer_place(*who) < looks(*who).len();
         assert!((0..32).filter(is_inside).eq([3, 11, 12, 16, 24, 25, 27]));
     }
+
+    /// Nobody can ask for a move that is not there.
+    #[test]
+    fn all_the_moves_are_there() {
+        use crate::alpha::fight::{Special, moves::script};
+        let mut missing = alloc::vec::Vec::new();
+        // Nobody has these places.
+        const NOBODY: [u8; 3] = [18, 20, 23];
+        for who in (0..32).filter(|who| !NOBODY.contains(who)) {
+            for look in looks(who).iter().filter(|look| !matches!(look.when, When::Never)) {
+                let in_air = if let Place::Both(id) = look.place { Some(id) } else { None };
+                let or_kick = if let When::OrKick(id) = look.when { Some(id) } else { None };
+                let other = look.other.map(|(_, id)| id);
+                for id in [Some(look.id), in_air, or_kick, other].into_iter().flatten() {
+                    let who = look.who.unwrap_or(who);
+                    if script(who, Special { id, is_super: look.is_super }).is_none() {
+                        missing.push((who, id, look.is_super));
+                    }
+                }
+            }
+        }
+        assert_eq!(missing, []);
+    }
 }

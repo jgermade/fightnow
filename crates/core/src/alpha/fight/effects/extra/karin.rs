@@ -31,6 +31,11 @@ pub(in crate::alpha::fight) fn servants(by: &Player) -> [Effect; 2] {
     [Waits, Passes].map(|one| extra(What::Karin(one), by))
 }
 
+/// The shadow of the one in a place (`0xA510C`).
+pub(super) fn shadow(of: u8, by: &Player) -> Effect {
+    extra(What::Karin(Shadow(of, 0)), by)
+}
+
 impl Karin {
     pub(super) fn step(
         self,
@@ -56,9 +61,7 @@ impl Karin {
                 effect.x = near(world.owner(effect).column());
                 extra.count = 0x60;
                 effect.animation = show(8)?;
-                let shadow =
-                    super::extra(What::Karin(Shadow(effect.place, 0)), world.owner(effect));
-                world.more.push(shadow);
+                world.more.push(shadow(effect.place, world.owner(effect)));
                 return Ok(());
             }
             Passes if is_new => {

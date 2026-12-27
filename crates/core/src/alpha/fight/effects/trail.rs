@@ -2,6 +2,7 @@
 
 use super::{Around, Effect, Kind, Player};
 use crate::alpha::{
+    character::Style,
     fight::Action,
     scene::{PALETTES, Paint},
     stage::Animation,
@@ -50,11 +51,14 @@ pub(in crate::alpha::fight) fn trail(of: &Player, is_held: bool, is_close: bool)
     const LATE: [[u8; 3]; 2] = [[8, 0x10, 0x18], [2, 4, 6]];
     /// Palettes after the first one of the player.
     const PALETTES: [u8; 3] = [3, 4, 4];
+    const SODOM: u8 = 6;
+    let has_less = of.character.index == SODOM && of.character.style == Style::X;
     let until = if is_held { Until::Free } else { Until::Super };
     [0, 1, 2].map(|index| {
         let image =
             Image { who: of.side, wait: LATE[usize::from(is_close)][index], at: None, until };
-        image.of(of, PALETTES[index])
+        let palette = if has_less { 3 } else { PALETTES[index] };
+        image.of(of, palette).with_one_palette(of)
     })
 }
 
@@ -73,6 +77,20 @@ pub(in crate::alpha::fight) fn shadows(of: &Player, steps: u8) -> [Effect; 2] {
     const PALETTE: u8 = 3;
     [steps, 2 * steps]
         .map(|wait| Image { who: of.side, wait, at: None, until: Until::Used }.of(of, PALETTE))
+        .map(|image| image.with_one_palette(of))
+}
+
+impl Effect {
+    /// Some have more palettes in their pictures, and their images are seen with only one (`0x805AC`).
+    fn with_one_palette(self, of: &Player) -> Self {
+        const PARTNERS: [u8; 2] = [30, 31];
+        match self.palette {
+            Some(Paint::Further(palette)) if PARTNERS.contains(&of.character.index) => {
+                Self { palette: Some(Paint::Only(palette)), ..self }
+            }
+            _ => self,
+        }
+    }
 }
 
 impl Image {

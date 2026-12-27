@@ -23,6 +23,12 @@ pub(super) enum Blanka {
     Falls,
     /// The dust in front of him and behind.
     Dust(u8),
+    /// What his roll raises while he waits.
+    Raised,
+    /// Around who he holds in the air.
+    Around,
+    /// The shadow of one of his fruits, by its place (`0x96D24`).
+    Shadow(u8),
 }
 use Blanka::*;
 
@@ -63,6 +69,21 @@ pub(in crate::alpha::fight) fn dusts(by: &Player) -> [Effect; 2] {
     [2, 4].map(|row| Effect { row, y: FLOOR, ..blanka(Dust(row / 4), by) })
 }
 
+/// He rolls without going anywhere yet (`0x61868`).
+pub(in crate::alpha::fight) fn raises(by: &Player) -> Effect {
+    Effect { row: 2, y: FLOOR, ..blanka(Raised, by) }
+}
+
+/// The other one is between his hands (`0x618D2`).
+pub(in crate::alpha::fight) fn surrounds(by: &Player) -> Effect {
+    Effect { row: 4, ..blanka(Around, by) }
+}
+
+/// A fruit falls, and its shadow goes with it.
+pub(in crate::alpha::fight) fn shadow_of_fruit(by: &Player, place: u8) -> Effect {
+    Effect { row: 6, y: FLOOR, ..blanka(Shadow(place), by) }
+}
+
 impl Blanka {
     pub(super) fn step(
         self,
@@ -72,15 +93,31 @@ impl Blanka {
         is_new: bool,
     ) -> Result<(), DataError> {
         let program = world.program;
+        if let Shadow(place) = self {
+            const SHADOWS: u32 = 0x2E_514C;
+            const SHOWS: u8 = 0x16;
+            if is_new {
+                effect.is_seen = false;
+                effect.animation = Animation::of(program, SHADOWS, SHOWS)?;
+                return Ok(());
+            }
+            let fruit = world.around.shots.iter().find(|one| one.place == [effect.side, place]);
+            match fruit {
+                Some(fruit) => effect.x = fruit.x,
+                None => extra.end(effect),
+            }
+            return Ok(());
+        }
         if is_new {
             effect.is_seen = false;
             effect.turns = [world.owner(effect).looks_right, false];
-            if !matches!(self, Dust(_)) {
-                effect.row = 2;
+            if !matches!(self, Dust(_) | Raised) {
+                effect.row = if self == Around { 4 } else { 2 };
                 effect.of = Some(effect.side);
                 effect.palette = Some(Paint::of(effect.side));
             }
             match self {
+                Shadow(_) => {}
                 Splinter => start_splinter(extra, effect, world)?,
                 Falls => {
                     let wait = world.random.roll() & 0x1F;
@@ -92,6 +129,14 @@ impl Blanka {
                     extra.count = wait.into();
                     effect.animation = Animation::of(program, ANIMATIONS, 0x11)?;
                 }
+                Raised => {
+                    let ahead = |speed: i32| if effect.turns[0] { speed } else { -speed };
+                    let more = i32::from(world.random.roll() & 0xF) << 8;
+                    extra.speed = [ahead(4 << 16), -0x8000];
+                    extra.faster = [ahead(-0x1300 + more), 0x1800 + more];
+                    effect.animation = Animation::of(program, super::super::ANIMATIONS, 0x16)?;
+                }
+                Around => effect.animation = Animation::of(program, ANIMATIONS, 0x88)?,
                 Dust(which) => {
                     const SHOWS: u8 = 0x1E;
                     effect.animation =
@@ -101,12 +146,38 @@ impl Blanka {
             return Ok(());
         }
         match (self, extra.part) {
+            (Raised, _) => {
+                extra.go(effect);
+                if effect.animation.is_over() {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                effect.is_seen = world.is_turn(effect);
+                if !effect.is_seen {
+                    return Ok(());
+                }
+            }
+            (Around, part) => {
+                let by = world.owner(effect);
+                let mark = by.animation.frame.mark as i8;
+                effect.is_seen = mark > 0;
+                [effect.x, effect.y] = [by.column(), by.row()].map(super::near);
+                effect.turns = [by.looks_right, false];
+                if mark != 0 && part == 0 {
+                    extra.next();
+                }
+                if mark <= 0 && (part != 0 || mark < 0) {
+                    extra.end(effect);
+                }
+                return Ok(());
+            }
             (Dust(_), _) => {
                 if effect.animation.is_over() {
                     extra.end(effect);
                     return Ok(());
                 }
             }
+            (Shadow(_), _) => return Ok(()),
             (Falls, 0) => {
                 if extra.has_counted() {
                     extra.next();

@@ -5,30 +5,38 @@ mod armour;
 mod balrog;
 mod blanka;
 mod bosses;
+mod cody;
+mod dropped;
 mod flames;
+mod friend;
 mod karin;
 mod others;
 mod rolento;
 mod rose;
 mod sodom;
 mod starts;
+mod traces;
 
 pub(super) use blanka::splinters;
 pub(in crate::alpha::fight) use {
     armour::{armour_of_cody, armour_of_guy, images, leaves},
     balrog::{bag, fists, raised, wave},
-    blanka::{dusts, falls},
-    bosses::{cape, falling_bison, glowing_bison, landing_bison},
+    blanka::{dusts, falls, raises, shadow_of_fruit, surrounds},
+    bosses::{cape, falling_bison, floating_bison, glowing_bison, inside_the_ball, landing_bison},
+    cody::{glow_of_cody, pebbles},
+    dropped::dropped,
     flames::{Cause, flames},
+    friend::looks_at,
     karin::servants,
     others::{
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
         stars,
     },
     rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
-    rose::{From, sparks, thrown, waves},
+    rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},
-    starts::{calls_shadows, puff, streaks},
+    starts::{calls_shadows, puff, spark_of_dhalsim, streaks, twisters},
+    traces::{aura, count, weak_guard},
 };
 
 use super::{Around, Effect, Kind};
@@ -53,13 +61,17 @@ enum What {
     Balrog(balrog::Balrog),
     Blanka(blanka::Blanka),
     Boss(bosses::Boss),
+    Dropped(dropped::Dropped),
+    Friend(friend::Looks),
     Flame(flames::Flame),
+    Cody(cody::Cody),
     Karin(karin::Karin),
     Other(others::Other),
     Rolento(rolento::Rolento),
     Rose(rose::Rose),
     Sodom(sodom::Sodom),
     Start(starts::Start),
+    Trace(traces::Trace),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +202,10 @@ impl Extra {
             What::Other(which) => which.step(&mut self, effect, world, is_new)?,
             What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,
             What::Start(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Cody(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Dropped(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Friend(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Trace(which) => which.step(&mut self, effect, world, is_new)?,
             What::Rolento(which) => which.step(&mut self, effect, world, is_new)?,
             What::Rose(which) => which.step(&mut self, effect, world, is_new)?,
         }

@@ -266,9 +266,9 @@ pub(in crate::alpha::fight) fn explodes(
     random: &mut Random,
 ) -> Result<(), DataError> {
     let all: Vec<_> = explosion(program, by, at, random)?.into();
-    for one in &all {
-        by.said.push(Said { sound: common::EXPLODES, x: (one.x >> 16) as i16, side: by.side });
-    }
+    // All of them are heard where it was.
+    let said = Said { sound: common::EXPLODES, x: (at[0] >> 16) as i16, side: by.side };
+    by.said.extend([said; 3]);
     by.made.extend(all);
     Ok(())
 }

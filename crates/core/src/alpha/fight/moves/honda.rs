@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        FLOOR, Player,
+        FLOOR, Player, effects,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -22,8 +22,12 @@ fn level(player: &Player) -> usize {
     usize::from(player.last_strength / 2).min(2)
 }
 
+fn fan(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.extend(effects::fan(player));
+    Ok(false)
+}
 const PROVOKE: Script =
-    &[&[Next, Bind, Taunt, NotLow, Show(0xE)], &[Also(Marked, &[Next]), Step], FINISH];
+    &[&[Next, Bind, Taunt, NotLow, Show(0xE)], &[Also(Marked, &[Next, Call(fan)]), Step], FINISH];
 
 /// After guarding, which is another one with style V.
 const ANSWER: Script = &[

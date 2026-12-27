@@ -112,6 +112,11 @@ impl Ladder {
         if self.is_guarded() { BALROG_STAGE } else { self.stages[self.beaten] }
     }
 
+    /// It is one of the fights that are not like the others (`$13F`).
+    pub fn is_against_other(&self) -> bool {
+        matches!(self.beaten(), 4 | 8 | 9)
+    }
+
     /// They are in a stage that is not their own, to which there is no way on the map (`$111`).
     pub fn is_special(&self) -> bool {
         self.are_special[self.beaten]

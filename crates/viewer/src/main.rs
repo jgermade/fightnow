@@ -23,6 +23,8 @@ usage: fightnow-viewer html ROM OUT.html
   Checks the sprites and colors of a dump made with tools/compare_alpha.sh.
        fightnow-viewer alpha-steps ROM DUMP...
   Plays the fight of a dump made with tools/compare_alpha.sh steps, and stops at the first difference.
+       fightnow-viewer alpha-asks ROM DUMP...
+  The same with tools/compare_alpha.sh asks, and tells which sounds and things that are seen for a while differ.
        fightnow-viewer alpha-stage ROM DUMP...
   Follows the stage of a dump made with tools/compare_alpha.sh stage, and stops at the first difference.
        fightnow-viewer alpha-picture ROM DUMP...
@@ -140,14 +142,15 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             Ok(true)
         }
         [
-            command @ ("alpha-steps" | "alpha-stage" | "alpha-picture" | "alpha-scene"
-            | "alpha-signs" | "alpha-hud" | "alpha-intros" | "alpha-screens"
-            | "alpha-ending" | "alpha-talk"),
+            command @ ("alpha-steps" | "alpha-asks" | "alpha-stage" | "alpha-picture"
+            | "alpha-scene" | "alpha-signs" | "alpha-hud" | "alpha-intros"
+            | "alpha-screens" | "alpha-ending" | "alpha-talk"),
             rom,
             paths @ ..,
         ] => {
             let check = match *command {
                 "alpha-steps" => alpha::steps::check,
+                "alpha-asks" => alpha::asks::check,
                 "alpha-stage" => alpha::stage::check,
                 "alpha-picture" => alpha::picture::check,
                 "alpha-hud" => alpha::hud::check,

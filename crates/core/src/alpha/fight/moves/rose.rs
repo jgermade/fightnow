@@ -67,7 +67,21 @@ const TAKEN: Part = &[Call(sparkle), When(HasWaited, &[Halve, Next, Step])];
 const TURNS: Part =
     &[All(FLIES), When(Over, &[Next, Show(0xA)]), When(Falling, &[Next, Show(0xA)]), Step];
 const THROW_THEM: &[Do] = &[Speed([2 << 16, 4 << 16, 0, -0x4000])];
-const GOES_AWAY: Part = &[Move, When(Falling, &[Next, Turn, Show(0xB)])];
+const GOES_AWAY: Part = &[Call(shake_once), Move, When(Falling, &[Next, Turn, Show(0xB)])];
+
+/// The picture will shake when who she has thrown comes to the floor (`$1E6`).
+const WILL_SHAKE: usize = 2;
+fn will_shake(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[WILL_SHAKE] = 1;
+    Ok(false)
+}
+fn shake_once(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.doing.more[WILL_SHAKE] == 0 || scene.other.is_in_air {
+        return Ok(false);
+    }
+    player.doing.more[WILL_SHAKE] = 0;
+    player.follow_one(scene, Shake(0x18))
+}
 
 const HOLD_IN_AIR: Script = &[
     &[Next, Bind, Fly, Gain(5), Show(7)],
@@ -77,14 +91,14 @@ const HOLD_IN_AIR: Script = &[
         When(Falling, &[Part(0xE), All(MISSES)]),
         When(Is(is_at_top), &[Step]),
         When(Marked, &[Step]),
-        GrabInAir(0x37, &[Next, Wait(5), Gain(7), Show(9)]),
+        GrabInAir(0x37, &[Next, Call(will_shake), Wait(5), Gain(7), Show(9)]),
         Step,
     ],
     TAKEN,
     TURNS,
     &[All(FLIES), When(NoMark, &[Step]), Next, ClearMark, ThrowWith(0x37), All(THROW_THEM)],
-    &[Move, When(Falling, &[Next, Turn, Show(0xB)]), Step],
-    &[When(Sinks, &[Next, Land, Unbind, AllowBlows, Show(0xC)]), Step],
+    &[Call(shake_once), Move, When(Falling, &[Next, Turn, Show(0xB)]), Step],
+    &[Call(shake_once), When(Sinks, &[Next, Land, Unbind, AllowBlows, Show(0xC)]), Step],
     &[When(Over, &[Crouch]), Unbind, AllowBlows, Step],
 ];
 
@@ -151,12 +165,28 @@ fn land_somehow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
     let show = 0x1B - (scene.random.roll() & 1);
     player.follow_one(scene, Show(show))
 }
+/// For a while two doubles do what she does, some steps after her (`0x465F4`).
+const CALL_DOUBLES: Script = &[
+    &[Next, Spend, Threaten, Call(add_doubles), Show(0x24)],
+    &[Step, When(NoMark, &[Next, Unfreeze, Stand]), All(FREEZE_ONCE)],
+];
+fn add_doubles(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    scene.shots.add_doubles(player);
+    Ok(false)
+}
+
 const LOW_AFTER_GUARD: Script = &[&[Next, NotLow, Shine, Show(0x1C)], CROUCH];
 
 const PROVOKE: Script = &[
-    &[Next, NotLow, Bind, Taunt, Voice(0x1C), Show(0x16)],
+    &[Next, NotLow, Bind, Taunt, Call(say_one), Show(0x16)],
     &[When(Playing, &[Step]), Unbind, Stand],
 ];
+/// One of two, as it happens to be.
+fn say_one(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = if scene.asked.view.pictures & 1 == 0 { 0x13 } else { 0x1C };
+    player.follow_one(scene, Voice(voice))?;
+    Ok(false)
+}
 
 const SLIDE_AWAY: Script = &[
     &[Next, Bind, Gain(6), Call(start_to_slide), ShowBy(0x10)],
@@ -356,10 +386,10 @@ const SUPER_HOLD: Script = &[
     COME_DOWN,
     LAST,
 ];
-const HOLDS: &[Do] = &[Next, Wait(5), Call(keep_going), Show(9)];
+const HOLDS: &[Do] = &[Next, Call(will_shake), Wait(5), Call(keep_going), Show(9)];
 const LET_GO: Part =
     &[All(FLIES), When(NoMark, &[Step]), Next, ClearMark, ThrowWith(0x3B), All(THROW_THEM)];
-const COME_DOWN: Part = &[When(Sinks, &[Next, Land, Show(0xC)]), Step];
+const COME_DOWN: Part = &[Call(shake_once), When(Sinks, &[Next, Land, Show(0xC)]), Step];
 const LAST: Part = &[When(Playing, &[Step]), StopAttack, Crouch];
 const STAND_STILL: &[Do] =
     &[Step, When(NoMark, &[Next, All(START), Safe([0xC; 3])]), All(FREEZE_ONCE)];
@@ -447,6 +477,7 @@ fn take_strongly(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     let strength = core::mem::replace(&mut player.last_strength, MEDIUM);
     let cast = Cast { class: Class::ReturnsStrong, ..Cast::new(REFLECT, 0, 0) };
     scene.shots.add(player, &cast);
+    player.made.push(effects::leaves_her(player));
     player.last_strength = strength;
     Ok(false)
 }
@@ -472,6 +503,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         6 => GO_THROUGH,
         8 => SUPER_HOLD,
         0xA => SUPER_THROW,
+        0xC => CALL_DOUBLES,
         0xE => PROVOKE,
         0x10 => LOW_AFTER_GUARD,
         0x14 => SLIDE_AWAY,

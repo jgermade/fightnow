@@ -101,6 +101,7 @@ const PEACH: Script = &[
         When(Flies, &[Step]),
         Next,
         NotInAir,
+        SayLand,
         LaunchBy(0x6_294A),
         ShowBy(0x10),
     ],

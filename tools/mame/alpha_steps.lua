@@ -292,6 +292,29 @@ local SHOTS, SHOT_SIZE = 0xFF9400, 0x100
 local FREE = 0xFFEE84
 local SHOT = { 0x00, 0x02, 0x04, 0x06, 0x0A, 0x10, 0x12, 0x14, 0x16, 0x1C, 0x1E, 0x32, 0x50, 0x72, 0xCC }
 
+-- With FN_ASKS, also what the step has asked the sound board for (how many times, and up to 8 of 12 bytes), and what is
+-- seen for a while in each one of its 32 places: whether it is there, which one it is, its column and its row.
+local asks = (os.getenv("FN_ASKS") or "") ~= ""
+local QUEUE, NEXT, EFFECTS = 0xFFDE80, 0xFFEE80, 0xFFB000
+local next_ask
+local function add_asks(bytes)
+  local place = memory:read_u16(NEXT)
+  local all = {}
+  while next_ask and next_ask ~= place and #all < 8 do
+    local words = {}
+    for at = 0, 10, 2 do words[#words + 1] = memory:read_u16(QUEUE + next_ask + at) end
+    all[#all + 1] = string.pack(">I2I2I2I2I2I2", table.unpack(words))
+    next_ask = (next_ask + 0x10) & 0xFF0
+  end
+  next_ask = place
+  bytes[#bytes + 1] = string.pack(">I2", #all) .. table.concat(all) .. string.rep("\0", 12 * (8 - #all))
+  for effect = 0, 31 do
+    for _, at in ipairs({ 0, 2, 0x10, 0x14 }) do
+      bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(EFFECTS + 0x80 * effect + at))
+    end
+  end
+end
+
 tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
   if frame < FIGHTING then return end
   local bytes = { string.pack(">I4", frame) }
@@ -308,5 +331,6 @@ tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
     local list = 0xFF0000 | memory:read_u16(FREE + 2 * player)
     for one = 0, 11 do bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(list + 2 * one)) end
   end
+  if asks then add_asks(bytes) end
   out:write(table.concat(bytes))
 end)

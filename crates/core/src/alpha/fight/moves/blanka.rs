@@ -274,7 +274,7 @@ fn charge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
         if player.hold.count != 0 {
             if player.hold.count & 0xF == 0 {
                 // Dust around him.
-                player.made.push(effects::other(player));
+                player.made.push(effects::raises(player));
             }
             return Ok(true);
         }

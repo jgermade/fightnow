@@ -102,6 +102,7 @@ impl Match {
             kicks: [false, players[0].index == players[1].index],
             stage,
             computer: self.computer.map(|_| 1),
+            is_special: ladder.is_some_and(|one| one.is_against_other()),
         }
     }
 
@@ -124,11 +125,14 @@ struct Bout {
     stage: u8,
     /// Which one of them the computer moves.
     computer: Option<usize>,
+    /// One of the fights of a story that are not like the others.
+    is_special: bool,
 }
 
 impl Bout {
     fn start(self, program: &Memory, random: Random, round: u8) -> Result<Fight, DataError> {
         let mut fight = Fight::new(program, self.players)?;
+        fight.come_to(self.stage, self.is_special);
         fight.random = random;
         fight.open(program, round)?;
         if let Some(side) = self.computer {

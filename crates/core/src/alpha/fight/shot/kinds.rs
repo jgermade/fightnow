@@ -11,6 +11,7 @@ use crate::{
             hits::Strike,
             knife::Hand,
         },
+        sound::Said,
     },
     rom::Memory,
 };
@@ -41,6 +42,8 @@ pub(crate) const GROWING: u8 = 0xD;
 pub(crate) const FIRE: u8 = 0xF;
 pub(crate) const FIRE_X: u8 = 0x1C;
 pub(crate) const FLAME: u8 = 0x19;
+/// To where its first spark goes.
+const FIRST_SPARK: i32 = 0x16;
 pub(crate) const INFERNO: u8 = 0x1B;
 pub(crate) const SUPER_FLAME: u8 = 0x1E;
 /// The palm of *Zangief*, while it can hit.
@@ -69,6 +72,8 @@ pub(crate) const WHISTLE: u8 = 0x1F;
 const BOUNCES: u8 = 3;
 /// Not a projectile, but the shadow of somebody with style V active.
 pub(crate) const SHADOW: u8 = 0x22;
+/// One of the two that *Rose* has for a while.
+pub(crate) const DOUBLE: u8 = 0x17;
 /// For how many steps the usual one goes.
 const GOES: [u8; 3] = [0x4C, 0x36, 0x20];
 const FIRE_SPEEDS: u32 = 0x7_8C62;
@@ -100,7 +105,7 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
 
 /// Whether its owner cannot throw another one because of it.
 pub(super) fn is_counted(kind: u8) -> bool {
-    !matches!(kind, FRUIT | GRENADE | SHADOW)
+    !matches!(kind, FRUIT | GRENADE | SHADOW | DOUBLE)
 }
 
 /// Whether there are two of them with style V active. Some are not projectiles, or only of the other styles.
@@ -146,7 +151,7 @@ pub(super) fn frames(kind: u8) -> u32 {
 
 impl Shot {
     /// Its place and speeds.
-    pub(super) fn start(&mut self, program: &Memory, owner: &Player) -> Result<(), DataError> {
+    pub(super) fn start(&mut self, program: &Memory, owner: &mut Player) -> Result<(), DataError> {
         let is_x = owner.character.style == Style::X;
         match self.kind[0] {
             WAVE => {
@@ -245,6 +250,13 @@ impl Shot {
                 self.motion.x = self.ahead(speed(program, 0x7_5406, self.number / 2)?);
                 self.x += self.ahead(0x59) << 16;
                 self.y = FLOOR | self.y & 0xFFFF;
+                let at = [self.x, self.y];
+                owner.made.extend(effects::inside_the_ball(
+                    owner,
+                    self.place[1],
+                    at,
+                    self.motion.x,
+                ));
                 self.show(program, 5)
             }
             WHOLE_CRUSHER => {
@@ -255,6 +267,7 @@ impl Shot {
             }
             INFERNO => {
                 self.boxes = 0x7_9F24;
+                self.aim[0] = FIRST_SPARK;
                 self.show(program, 0x19 + self.number / 2)
             }
             FLAME => {
@@ -522,7 +535,8 @@ impl Shot {
     pub(super) fn stays_around(
         &mut self,
         program: &Memory,
-        owner: &Player,
+        view: &View,
+        owner: &mut Player,
     ) -> Result<bool, DataError> {
         const LIGHT: u32 = 0x12;
         if self.kind[0] == PALM {
@@ -574,8 +588,32 @@ impl Shot {
         }
         if self.kind[0] == INFERNO {
             self.animation.step_as_shot(program)?;
+            self.throw_spark(program, view, owner)?;
         }
         Ok(true)
+    }
+
+    /// Sparks that go from the fire of *Dhalsim* one after another, each one to another side (`0x79D5E`).
+    fn throw_spark(
+        &mut self,
+        program: &Memory,
+        view: &View,
+        owner: &mut Player,
+    ) -> Result<(), DataError> {
+        const WAYS: u32 = 0x7_9E1C;
+        const TURN: i32 = 3;
+        let mark = owner.animation.frame.mark;
+        if view.steps.wrapping_add(owner.side) & 3 != 0 || mark == 0 {
+            return Ok(());
+        }
+        self.aim[0] += if mark & 0x80 == 0 { -TURN } else { TURN };
+        let way = WAYS + 4 * (self.aim[0] & 0x1F) as u32;
+        let [x, y] = [0, 2].map(|at| word(program, way + at).map(|one| i32::from(one as i16) << 8));
+        let speed = [owner.ahead(x?), y?];
+        let at = [owner.x + (owner.ahead(0x28) << 16), owner.y + (0x3A << 16)];
+        let at = [(at[0] & !0xFFFF) + (speed[0] << 3), (at[1] & !0xFFFF) + (speed[1] << 4)];
+        owner.made.push(effects::spark_of_dhalsim(owner, at, speed));
+        Ok(())
     }
 
     /// It ends also while nothing else moves.
@@ -644,7 +682,7 @@ impl Shot {
     pub(super) fn go_as_spark(
         &mut self,
         program: &Memory,
-        owner: &Player,
+        owner: &mut Player,
     ) -> Result<bool, DataError> {
         const MOST: u8 = 7;
         const HIT: u8 = 2;
@@ -659,6 +697,10 @@ impl Shot {
             Flight::Fly if self.part == 0 => {
                 self.carry(owner);
                 self.wait += 1;
+                if self.wait & 1 != 0 && self.wait < CARRIED[usize::from(self.is_strong())][index] {
+                    owner.counts[0] = owner.counts[0].wrapping_add(1);
+                    owner.made.push(effects::held(owner, [self.x, self.y], owner.counts[0]));
+                }
                 if self.wait >= CARRIED[usize::from(self.is_strong())][index] {
                     self.part = 1;
                     self.show_spark(program)?;
@@ -724,13 +766,19 @@ impl Shot {
     }
 
     /// What *Rose* stops others with is with her while her frame has the top bit of its mark. Says whether it is it.
-    pub(super) fn sends_back(&mut self, owner: &mut Player) -> bool {
+    pub(super) fn sends_back(
+        &mut self,
+        program: &Memory,
+        owner: &mut Player,
+    ) -> Result<bool, DataError> {
+        const IS_TAKEN: u8 = 0x18;
+        const GOES_BACK: u8 = 0x19;
         const TOP: u8 = 0x80;
         const MOST: u8 = 7;
         const TAKES: u8 = 0x12;
         const SENDS: u8 = 5;
         if self.kind[0] != REFLECT {
-            return false;
+            return Ok(false);
         }
         let is_super = self.class == Class::ReturnsStrong;
         let is_there =
@@ -742,16 +790,22 @@ impl Shot {
         }
         match self.flight {
             _ if !is_there => {}
-            Flight::Fly if owner.animation.frame.mark & TOP != 0 => return true,
+            Flight::Fly if owner.animation.frame.mark & TOP != 0 => return Ok(true),
             Flight::Returned(4, _) => {
                 owner.charge = (owner.charge + 1).min(MOST);
                 owner.gain(TAKES);
+                owner.made.push(effects::returned(owner, self.met, true));
+                self.say_voice(program, owner, IS_TAKEN)?;
             }
-            Flight::Returned(..) | Flight::Hit(_) => owner.gain(SENDS),
+            Flight::Returned(..) => {
+                owner.gain(SENDS);
+                self.say_voice(program, owner, GOES_BACK)?;
+            }
+            Flight::Hit(_) => owner.gain(SENDS),
             _ => {}
         }
         self.flight = Flight::End(false);
-        true
+        Ok(true)
     }
 
     /// What it changes of its owner, while it flies and when it is gone.
@@ -861,6 +915,10 @@ impl Shot {
         match (self.flight, self.part) {
             (Flight::Start, _) => {
                 self.start_fruit(program, view, random)?;
+                if is_loose {
+                    let owner = &mut players[usize::from(self.owner)];
+                    owner.made.push(effects::shadow_of_fruit(owner, self.place[1]));
+                }
                 self.flight = Flight::Fly;
             }
             (Flight::Fly, 0) => {
@@ -1256,8 +1314,10 @@ impl Shot {
         &mut self,
         program: &Memory,
         view: &View,
-        owner: &Player,
+        owner: &mut Player,
     ) -> Result<bool, DataError> {
+        /// When it jumps on the floor.
+        const JUMPS: u8 = 0x1E;
         const RETURNED: [u8; 6] = [6, 7, 8, 0x14, 0x15, 0x16];
         const BACK: [u8; 6] = [9, 0xA, 0xB, 0x17, 0x18, 0x19];
         if self.kind[0] != STAFF {
@@ -1311,6 +1371,7 @@ impl Shot {
                 self.motion.y = 0xA << 16;
                 self.motion.more_y = -0x1_0000;
                 self.show(program, 3)?;
+                self.say_voice(program, owner, JUMPS)?;
             }
             Flight::End(true) => {
                 self.y = self.y.wrapping_add(self.motion.y);
@@ -1486,13 +1547,28 @@ impl Shot {
         }
     }
 
+    /// One of the sounds of who has thrown it, from where it is.
+    fn say_voice(&self, program: &Memory, owner: &mut Player, number: u8) -> Result<(), DataError> {
+        if let Some(sound) = owner.character.voice(program, number)? {
+            let x = (self.x >> 16) as i16;
+            owner.said.push(Said { sound, x, side: owner.side });
+        }
+        Ok(())
+    }
+
     /// A stone goes up a bit when it ends, and the knife is on the floor again.
-    pub(super) fn go_as_stone(&mut self, program: &Memory) -> Result<bool, DataError> {
+    pub(super) fn go_as_stone(
+        &mut self,
+        program: &Memory,
+        owner: &mut Player,
+    ) -> Result<bool, DataError> {
+        const KNIFE_FALLS: u8 = 0x22;
         if self.kind[0] != STONE || !matches!(self.flight, Flight::End(_)) {
             return Ok(false);
         }
         if self.kind == KNIFE {
             self.flight = Flight::Gone;
+            self.say_voice(program, owner, KNIFE_FALLS)?;
             return Ok(true);
         }
         let is_down = |shot: &Self| shot.y >> 16 < FLOOR >> 16;

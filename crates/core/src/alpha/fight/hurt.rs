@@ -625,6 +625,7 @@ impl Player {
         const FEW: u8 = 0x10;
         if self.guard.size - self.guard.used <= FEW {
             self.glow.kind = glows::WEAK_GUARD;
+            self.made.push(effects::weak_guard(self));
         }
         if !self.is_in_air {
             self.change_guard_speed(program, random)?;
@@ -1087,7 +1088,6 @@ impl Player {
                     wait: 0,
                 };
                 self.harm.timer = word(program, DIZZY + u32::from(random.roll() & 0x1E))?;
-                self.say(common::DIZZY);
                 self.show_own(program, animations::DIZZY)
             }
         }
@@ -1150,6 +1150,7 @@ impl Player {
         if asked.threat.other.is_beaten() || (left as i16) < 0 {
             self.harm.timer = 0;
             self.start_recover();
+            self.say(common::DIZZY);
             return Ok(());
         }
         for _ in 0..mashed {
@@ -1158,6 +1159,7 @@ impl Player {
         self.harm.timer = left.wrapping_sub(1);
         if self.harm.timer == 0 {
             self.start_recover();
+            self.say(common::DIZZY);
             return Ok(());
         }
         self.animation.step(program)

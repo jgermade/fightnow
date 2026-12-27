@@ -489,6 +489,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0xE => ANSWER,
         0x10 => SUPER_SPIKE,
         0x12 => DIVE,
+        0x14 => super::cammy_dives::DIVES,
         0x18 => REVENGE,
         _ => return None,
     })

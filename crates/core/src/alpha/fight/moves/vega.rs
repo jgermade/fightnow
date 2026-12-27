@@ -67,7 +67,7 @@ fn still_flies(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 
 /// He jumps to one of the sides of the view, and from there.
-const RUNS: Part = &[Next, Show(0x11)];
+const RUNS: Part = &[Next, Voice(0xF), Show(0x11)];
 const GOES_TO_EDGE: Part =
     &[Also(NoMark, &[Next, Fly, Rise(0x4_E666), Pull(-0x3000), Call(choose_edge)]), Step];
 /// To the side of the stick, or to the nearest one.
@@ -174,7 +174,7 @@ const LANDS: Part = &[Move, When(Rises, &[Step]), When(Is(is_high), &[Step]), La
 
 /// He dives with the claw, or holds the other one if he presses the stick too.
 const DIVE: Script = &[
-    &[Next, Show(0x13)],
+    &[Next, Voice(0xF), Show(0x13)],
     GOES_TO_EDGE,
     COMES_TO_EDGE,
     HOLDS_EDGE,
@@ -260,7 +260,7 @@ const RISES: &[Do] = &[Move, Also(Falling, &[Next]), Step];
 
 /// From the side of the view he goes straight ahead, very fast.
 const RUSH: Script = &[
-    RUNS,
+    &[Next, Voice(0x10), Show(0x11)],
     GOES_TO_EDGE,
     COMES_TO_EDGE,
     HOLDS_EDGE,

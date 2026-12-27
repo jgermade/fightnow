@@ -1,0 +1,148 @@
+//! What is seen on somebody because of what happens to them: that their guard is almost broken, that *Akuma* calls his
+//! shadows, and how much is left of the touch of *Gen*.
+
+use super::{Effect, Extra, What, World, extra};
+use crate::{
+    DataError,
+    alpha::{
+        character::word,
+        fight::Player,
+        scene::{PALETTES, Paint},
+        sound::Said,
+        stage::Animation,
+    },
+    rom::Memory,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trace {
+    /// Around who stops a blow when they can hardly stop any other one, while it stops them (`0xA5068`).
+    Guard,
+    /// Around *Akuma*, and which one of its pictures it is (`0xA4FB8`).
+    Aura(u8),
+    /// How many times the touch of *Gen* is still going to hurt, over who has it, and for how many steps more it is seen
+    /// (`0x9152E`).
+    Count { times: Option<u8>, steps: u8 },
+}
+
+pub(in crate::alpha::fight) fn weak_guard(by: &Player) -> Effect {
+    extra(What::Trace(Trace::Guard), by)
+}
+
+pub(in crate::alpha::fight) fn aura(by: &Player) -> Effect {
+    extra(What::Trace(Trace::Aura(0)), by)
+}
+
+/// Those who have it are always the other ones.
+pub(in crate::alpha::fight) fn count(by: &Player) -> Effect {
+    extra(What::Trace(Trace::Count { times: None, steps: 0 }), by)
+}
+
+fn at(player: &Player) -> [i32; 2] {
+    [player.column(), player.row()].map(super::near)
+}
+
+impl Trace {
+    pub(super) fn step(
+        self,
+        extra: &mut Extra,
+        effect: &mut Effect,
+        world: &mut World<'_>,
+        is_new: bool,
+    ) -> Result<(), DataError> {
+        let program = world.program;
+        let by = world.owner(effect);
+        match self {
+            Self::Guard => {
+                const COLORS: u8 = 3;
+                effect.row = 6;
+                effect.of = Some(effect.side);
+                effect.palette = Some(Paint::of(effect.side).and(COLORS));
+                if by.stop == 0 {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                extra.picture = Some(by.animation.frame.sprite);
+                [effect.x, effect.y] = at(by);
+                effect.turns = [by.looks_right, false];
+            }
+            Self::Aura(show) => {
+                const LIST: u32 = 0x16_1A10;
+                const STEPS: i16 = 0x22;
+                const BEHIND: i32 = 0x18 << 16;
+                if is_new {
+                    effect.of = Some(effect.side);
+                    effect.palette = Some(Paint::Further(PALETTES * effect.side));
+                    extra.count = STEPS;
+                }
+                let mark = by.animation.frame.mark;
+                if extra.has_counted() || mark & 0x80 != 0 {
+                    extra.end(effect);
+                    return Ok(());
+                }
+                [effect.x, effect.y] = at(by);
+                if by.looks_right {
+                    effect.x -= BEHIND;
+                }
+                effect.turns = [false; 2];
+                if mark == show && mark != 0 {
+                    effect.animation.step(program)?;
+                    return Ok(());
+                }
+                effect.is_seen = false;
+                extra.what = What::Trace(Self::Aura(mark));
+                if mark != 0 {
+                    effect.animation = Animation::of(program, LIST, mark - 1)?;
+                }
+            }
+            Self::Count { times, steps } => count_down(extra, effect, world, (times, steps))?,
+        }
+        Ok(())
+    }
+}
+
+fn count_down(
+    extra: &mut Extra,
+    effect: &mut Effect,
+    world: &mut World<'_>,
+    (before, steps): (Option<u8>, u8),
+) -> Result<(), DataError> {
+    /// The game writes the picture of a tile each time. This is how it starts, with any tile.
+    const PICTURE: u32 = Memory::encrypted(0x9_17A0);
+    const DIGITS: u32 = Memory::encrypted(0x9_1776);
+    /// How high it is for each character.
+    const ROWS: u32 = Memory::encrypted(0x9_16E8);
+    const SEEN: u8 = 0x11;
+    /// When it is going to be enough to win.
+    const BEATS: Paint = Paint::Only(0x17);
+    const SOUND: u16 = 0x244;
+    let program = world.program;
+    let other = &world.around.players[usize::from(1 - effect.side)];
+    effect.row = 4;
+    effect.turns = [false; 2];
+    extra.picture = Some(PICTURE);
+    [effect.x, effect.y] = at(other);
+    let row = ROWS + 2 * u32::from(other.character.index);
+    effect.y += i32::from(word(program, row)? as i16) << 16;
+    let left = other.curse_left().filter(|_| {
+        !world.around.is_still && !world.around.players.iter().any(|player| player.is_beaten())
+    });
+    let Some((times, damage)) = left else {
+        extra.end(effect);
+        return Ok(());
+    };
+    let steps = if before == Some(times) {
+        steps.saturating_sub(1)
+    } else {
+        effect.tile = Some(word(program, DIGITS + 2 * u32::from(times))?);
+        let beats = i16::from(times) * i16::from(damage) > other.health;
+        effect.palette = beats.then_some(BEATS);
+        // It is one of those of who has it.
+        let side = other.side;
+        world.said.push(Said { sound: SOUND, x: (effect.x >> 16) as i16, side });
+        SEEN
+    };
+    effect.is_seen = before.is_some() && steps != 0;
+    extra.what = What::Trace(Trace::Count { times: Some(times), steps });
+    Ok(())
+}

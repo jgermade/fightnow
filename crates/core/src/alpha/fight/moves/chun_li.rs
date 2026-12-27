@@ -38,7 +38,7 @@ fn kick_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
 
 /// Two kicks forward.
 const TWO_KICKS_FORWARD: Part = &[
-    When(Marked, &[Next, NotInAir, Step]),
+    When(Marked, &[Next, NotInAir, SayLand, Step]),
     Also(GoesBack, &[StopAcross]),
     Also(HasSlowed, &[]),
     Step,
@@ -103,7 +103,7 @@ const TURNING_KICKS: Script = &[
     &[Call(space_hits), Move, Also(Falling, &[StopUp, Pull(0)]), Call(turn_faster)],
     &[Call(space_hits), Move, Call(turn_fast)],
     &[Call(space_hits), Move, Call(end_turning), Call(turn_slower)],
-    &[Also(Marked, &[NotInAir, ClearMark]), All(END)],
+    &[Also(Marked, &[NotInAir, SayLand, ClearMark]), All(END)],
     &[
         When(Playing, &[When(Lands, LAND_TURNING), Step]),
         Next,
@@ -197,7 +197,7 @@ fn end_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
         return Ok(false);
     }
     if player.row() <= (FLOOR >> 16) as i16 {
-        player.follow(scene, &[Next, Lower, WholeRow, ShowByThree(0x1E)])?;
+        player.follow(scene, &[Next, SayLand, Lower, WholeRow, ShowByThree(0x1E)])?;
         return Ok(true);
     }
     player.follow(scene, &[Rise(-4 << 16), Pull(-0x6000)])

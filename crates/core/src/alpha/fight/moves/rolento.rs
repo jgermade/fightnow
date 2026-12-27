@@ -363,7 +363,11 @@ fn jump_high(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 
 const GO: &[Do] = &[ClearMark, Unfreeze, StopOther([0, 2, 5]), Safe([1, 2, 3])];
 /// Some of the frames say that it is not yet.
-const FREEZES: &[Do] = &[Also(NotMark(2), &[Freeze])];
+const FREEZES: &[Do] = &[Also(NotMark(2), &[Freeze, Call(freeze_once)])];
+fn freeze_once(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.animation.frame.mark = 2;
+    Ok(false)
+}
 const STARTS: Part = &[Step, When(Marked, FREEZES), Next, All(GO)];
 
 /// Others throw many blades from above for him.
@@ -402,7 +406,8 @@ const SUPER_GRENADES: Script = &[
     ],
     &[
         Move,
-        When(Is(throws_last), &[Next, Voice(0xD), Show(0x31)]),
+        Also(Is(throws_third), &[Voice(0xD)]),
+        When(Is(throws_last), &[Next, Show(0x31)]),
         Also(Mark(1), &[ClearMark, THROW_GRENADE]),
         Step,
     ],
@@ -411,6 +416,9 @@ const SUPER_GRENADES: Script = &[
 fn count_grenades(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.hold.count = player.last_strength / 2 + 1;
     Ok(false)
+}
+fn throws_third(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.animation.frame.mark == 1 && player.doing.times == 2
 }
 fn throws_last(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.mark == 1 && {
@@ -500,7 +508,16 @@ const PULL: Script = &[
     &[MORE, Wait(0x20), Light(0x42)],
     &[When(TimeIsOut, &[MORE, Safe([0; 3]), Show(0x33)])],
     &[Also(NoMark, &[MORE, Fly, Call(jump_over)]), Step],
-    &[SLOWS, When(Is(rises), &[Step]), MORE, Wait(6), StopAcross, StopUp, Pull(-0xC000)],
+    &[
+        SLOWS,
+        When(Is(rises), &[Step]),
+        MORE,
+        Voice(0x1B),
+        Wait(6),
+        StopAcross,
+        StopUp,
+        Pull(-0xC000),
+    ],
     &[When(Is(waits), &[Step]), SLOWS, MORE, Call(start_to_pull), Step],
     &[PULLED, SLOWS, Also(Is(is_under), &[MORE, Hurry, LandQuietly]), Step],
     &[
@@ -717,7 +734,7 @@ const ROLLS: Script = &[
         Unbind,
         Crouch,
     ],
-    &[Also(NoMark, &[Next, Fly, Call(jump_ahead)]), Step],
+    &[Also(NoMark, &[Next, Fly, SayLand, Call(jump_ahead)]), Step],
     &[When(Floats, &[Step]), Next, Land, Unbind, Show(0x1F)],
     RECOVER,
 ];

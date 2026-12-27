@@ -3,7 +3,8 @@
 # for what each player is doing are those that the game draws. With `steps`, the players only move, and our own fight
 # with the same controls has to be the same after every step. With `blows` they punch and kick too, and it is compared
 # until something happens that we do not have yet. With `holds`, one of them tries to hold the other one all the time.
-# With `moves`, they do the motions of the special moves.
+# With `moves`, they do the motions of the special moves. With `asks` it is the same, and the sounds of each step and how many things
+# are seen for a while are compared too.
 # With `computer`, the second player is the computer, and the seed also says how well it plays.
 # With `stage` it is the stage that is compared: its layers, the things that there are in it, its colors and its tiles.
 # With `scene`, the players do special moves and the list of objects that our fight would leave for the hardware is looked for, in order,
@@ -21,7 +22,7 @@
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
-# Usage: tools/compare_alpha.sh [steps | blows | holds | moves | computer] [SEEDS...]    (default: 1 to 8)
+# Usage: tools/compare_alpha.sh [steps | blows | holds | moves | asks | computer] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 #        tools/compare_alpha.sh screens [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh endings [CHARACTERS...]                       (default: some of them)
@@ -33,14 +34,15 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=alpha command=alpha
-mode= blows= holds= moves= whole= match= arcade= intros=
-if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves || ${1:-} == computer ]]; then
+mode= asks= blows= holds= moves= whole= match= arcade= intros=
+if [[ ${1:-} == steps || ${1:-} == blows || ${1:-} == holds || ${1:-} == moves || ${1:-} == asks || ${1:-} == computer ]]; then
   mode=$1
   [[ $mode != blows ]] || blows=1
   [[ $mode != computer ]] || blows=1 arcade=1
   [[ $mode != holds ]] || holds=1
-  [[ $mode != moves ]] || moves=1
+  [[ $mode != moves && $mode != asks ]] || moves=1
   script=alpha_steps command=alpha-steps
+  [[ $mode != asks ]] || asks=1 command=alpha-asks
   shift
 elif [[ ${1:-} == stage || ${1:-} == picture ]]; then
   mode=$1 script=alpha_$1 command=alpha-$1
@@ -73,7 +75,7 @@ cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-vie
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style= quiet= two= ending= talk= seconds=85
+  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -108,7 +110,7 @@ compare() {
   ln -s "$(realpath "$root/roms/sfa3.key")" "$work/roms/sfa3/sfa3.key"
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
-  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves \
+  HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_ASKS=$asks \
     FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
@@ -127,6 +129,6 @@ compare() {
 }
 
 # One MAME per processor.
-export root script command mode blows holds moves whole match arcade intros
+export root script command mode asks blows holds moves whole match arcade intros
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

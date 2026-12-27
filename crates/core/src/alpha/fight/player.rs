@@ -567,6 +567,8 @@ pub struct Player {
     pub(super) is_struck: bool,
     /// How many projectiles *Rose* has taken for her next one (`$1E0`).
     pub(super) charge: u8,
+    /// How many doubles of *Rose* do what she did before (`$23C`).
+    pub(super) doubles: u8,
     /// The column where he will appear, for *Dhalsim*, with its fraction.
     pub(super) goes_to: i32,
     /// They were touching the other one after the last step (`$298`).
@@ -730,6 +732,7 @@ impl Default for Player {
             is_near_knife: false,
             knife_at: [0; 2],
             charge: 0,
+            doubles: 0,
             goes_to: 0,
             touches: false,
             has_teleported: false,
@@ -828,6 +831,17 @@ impl Player {
         Ok(())
     }
 
+    /// What *Sakura* raises while she slides: twice in one of every four steps (`0x4D444`).
+    pub(super) fn raise_as_slides(&mut self, scene: &mut Scene<'_>) -> Result<(), DataError> {
+        if self.animation.frame.mark == 0 && scene.asked.view.steps.wrapping_add(self.side) & 3 == 0
+        {
+            for _ in 0..2 {
+                self.raise_dust(scene.program, effects::DUST, 0, scene.random)?;
+            }
+        }
+        Ok(())
+    }
+
     /// They make something sound.
     pub(super) fn say(&mut self, sound: u16) {
         self.said.push(Said { sound, x: self.column(), side: self.side });
@@ -864,7 +878,7 @@ impl Player {
         let has_none = special.id == super::looks::shadows(who)
             || [(ROSE, 0xC), (DAN, 8)].contains(&(who, special.id))
             || PARTNERS.contains(&who) && special.id == 0x26;
-        if special.is_super && !has_none {
+        if special.is_super && !has_none && self.doubles == 0 {
             let is_close = [(AKUMA, 0x16), (GUY, 0x14)].contains(&(who, special.id));
             self.made.extend(effects::trail(self, false, is_close));
             self.glow.kind = glows::LEAVES_TRAIL;
@@ -1243,6 +1257,11 @@ impl Player {
         )
     }
 
+    /// How many times the touch of *Gen* is still going to hurt them, if any, and how much each time.
+    pub(super) fn curse_left(&self) -> Option<(u8, u8)> {
+        self.curse.map(|curse| (curse.times, curse.damage))
+    }
+
     /// Loses health since *Gen* touched them (`0x27E54`).
     fn suffer_curse(&mut self, other: &mut Self) {
         const FALLS: u8 = 0xD;
@@ -1267,7 +1286,8 @@ impl Player {
                 self.harm.to_right = other.looks_right;
                 self.harm.push = 0;
                 self.stun = Stun { amount: 0, wait: 0, is_dizzy: true, ..self.stun };
-                self.say(GETS_DIZZY);
+                let side = other.side;
+                self.said.push(Said { sound: GETS_DIZZY, x: self.column(), side });
             }
             return;
         }
@@ -1798,7 +1818,11 @@ impl Player {
             self.gain(blow.strength);
         }
         if self.character.index == ROSE && own.is_some() {
-            self.gain(1);
+            if self.doubles == 0 {
+                self.gain(1);
+            } else {
+                self.doing.is_threat = true;
+            }
         }
         if self.character.index == GEN[1] && blow.strength == 2 && blow.is_low && !blow.is_kick {
             // It hurts twice as much who was attacking.
@@ -1940,7 +1964,11 @@ impl Player {
         self.is_attacking = true;
         self.has_hit = false;
         self.action = Action::Jump(Jump::Attack);
-        self.gain(blow.strength);
+        if self.doubles == 0 {
+            self.gain(blow.strength);
+        } else {
+            self.doing.is_threat = true;
+        }
         let InAir { list, index, own, gain, is_slower } =
             own::choose_in_air(program, self, blow, side, asked.up)?;
         if let Some(points) = gain {

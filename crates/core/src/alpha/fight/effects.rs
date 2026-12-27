@@ -11,11 +11,13 @@ pub(super) use flash::flash;
 pub(super) use trail::{run, shadows, trail};
 pub(super) use {
     extra::{
-        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, bag, bomb, calls_shadows, cape,
-        cape_of_cammy, cape_of_sodom, chip, dusts, explodes, falling_bison, falls, falls_off, fan,
-        fists, flames, friends, glint, glowing_bison, grenades, images, knife, landing_bison,
-        leaves, mask, plane, pole, puff, raised, ribbon, ring, seat, servants, sparks, stars,
-        streaks, thrown, wave, waves, wire, wire_ends,
+        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, bomb, calls_shadows,
+        cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes, falling_bison,
+        falls, falls_off, fan, fists, flames, floating_bison, friends, glint, glow_of_cody,
+        glowing_bison, grenades, held, images, inside_the_ball, knife, landing_bison, leaves,
+        leaves_her, looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises,
+        returned, ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars,
+        streaks, surrounds, thrown, twisters, wave, waves, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
@@ -71,8 +73,6 @@ enum Kind {
     /// Somebody who comes with one of the players.
     Friend(friend::Friend),
     Extra(extra::Extra),
-    /// One that is not done yet. It takes a random number.
-    Other,
 }
 
 /// The light of a blow.
@@ -118,6 +118,8 @@ pub struct Effect {
     kind: Kind,
     /// Which one of its animations it shows.
     show: u8,
+    /// The tile that its picture has, if it is another one each time.
+    pub(in crate::alpha) tile: Option<u16>,
     pub(in crate::alpha) animation: Animation,
     pub(in crate::alpha) x: i32,
     pub(in crate::alpha) y: i32,
@@ -163,6 +165,7 @@ impl Effect {
         Self {
             kind,
             show: 0,
+            tile: None,
             animation: Animation::default(),
             x: i32::from(player.column()) << 16,
             y: i32::from(player.row()) << 16,
@@ -216,10 +219,15 @@ pub(super) struct Around<'a> {
     pub view: &'a View,
     /// How the players were in the last steps.
     pub trails: &'a [Trail; 2],
+    pub shots: &'a super::Shots,
     /// Nothing moves because of the way that the round ends.
     pub is_still: bool,
+    /// Nor now, because something special has started.
+    pub is_frozen: bool,
     /// Whether each player still has something in their hands that sounds when it is hit.
     pub has_metal: [bool; 2],
+    /// What each one has lost.
+    pub loose: [[Option<super::Loose>; 2]; 2],
     pub knife: Option<&'a Knife>,
 }
 
@@ -349,10 +357,6 @@ impl Effect {
             Kind::Flash(flash) => return (*flash).start(self, program),
             Kind::Friend(friend) => return friend.start(self, program, around, more),
             Kind::Still | Kind::Prop(_) | Kind::Extra(_) => {}
-            Kind::Other => {
-                random.roll();
-                return Ok(());
-            }
             Kind::Dust { more, from, .. } => {
                 *from = self.x & !FRACTION | self.rest;
                 *more = i32::from(random.roll() & 0x30) << 8;
@@ -379,7 +383,7 @@ impl Effect {
         const MIDDLE: [i32; 2] = [0xC0, 0x80];
         let has_ended = self.animation.is_over();
         match &mut self.kind {
-            Kind::Other | Kind::Prop(_) | Kind::Extra(_) => return Ok(false),
+            Kind::Prop(_) | Kind::Extra(_) => return Ok(false),
             Kind::Trail(image) => return Ok((*image).step(self, around, false)),
             Kind::Flash(flash) => return (*flash).step(self, program, around),
             Kind::Friend(friend) => return friend.step(self, program, around),
@@ -750,11 +754,6 @@ pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataEr
     let light = Effect::new(Kind::Light(light), by);
     let moved = |one: Effect| Effect { x: one.x + by.ahead(x << 16), y: one.y + (y << 16), ..one };
     Ok([ring, light].map(moved))
-}
-
-/// One that is not done yet, which takes a random number when it starts.
-pub(super) fn other(by: &Player) -> Effect {
-    Effect::new(Kind::Other, by)
 }
 
 /// Somebody falls on the floor, with the other one below (`0x80E70`).

@@ -1,6 +1,6 @@
 //! What goes after a player while their style V is active: it does what they did some steps before (`0x7BAA8`).
 
-use super::{Flight, SHADOW, Shot, Shots};
+use super::{DOUBLE, Flight, SHADOW, Shot, Shots};
 use crate::{
     DataError,
     alpha::{
@@ -86,6 +86,38 @@ impl Shots {
         }
         Ok(())
     }
+
+    /// The two doubles of *Rose*, if there is a place for both (`0x7954C`).
+    pub(in crate::alpha::fight) fn add_doubles(&mut self, by: &mut Player) {
+        const HITS: i16 = 0xFFF;
+        const APART: u8 = 8;
+        /// They have blows of their own, which take very little.
+        const BOXES: u32 = 0x11_6D72;
+        /// For how many steps, for each strength.
+        const LAST: [i32; 3] = [0x12C, 0x1A4, 0x258];
+        by.doubles = 2;
+        let side = usize::from(by.side);
+        if self.places[side].len() < 2 {
+            return;
+        }
+        let class = Class::Heavy;
+        let cast = Cast { hits: [HITS; 3], class, ..Cast::new(DOUBLE, 0, 0) };
+        for _ in 0..2 {
+            self.add_later(by, &cast, 0, 0);
+        }
+        let at = self.trails[side].at;
+        let lasts = LAST[usize::from(by.last_strength / 2).min(2)];
+        // The one that goes last is the first one of the table.
+        let both = self.of(by.side).filter(|one| one.kind[0] == DOUBLE);
+        for (shot, second) in both.zip([1, 0]) {
+            shot.kind[1] = second;
+            shot.is_unseen = true;
+            shot.goes = at;
+            shot.wait = APART * (second + 1);
+            shot.aim[0] = lasts + i32::from(APART) * i32::from(2 - second);
+            shot.boxes = BOXES;
+        }
+    }
 }
 
 impl Shot {
@@ -113,7 +145,15 @@ impl Shot {
             _ => {
                 self.is_unseen = false;
                 self.look_for_blow(program)?;
-                if owner.shadows.is_none() {
+                let is_double = self.kind[0] == DOUBLE;
+                if is_double {
+                    self.aim[0] -= 1;
+                }
+                if if is_double {
+                    self.aim[0] < 0 || owner.ending.is_near()
+                } else {
+                    owner.shadows.is_none()
+                } {
                     self.is_ready = false;
                     self.is_unseen = true;
                     self.flight = Flight::End(false);
@@ -121,8 +161,10 @@ impl Shot {
                 }
                 if self.wait != 0 {
                     self.wait -= 1;
+                    self.is_unseen = is_double;
                     return Ok(());
                 }
+                self.turns ^= 1;
                 self.follow(program, trail)
             }
         }

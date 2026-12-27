@@ -447,6 +447,8 @@ impl Player {
 
     /// The number of a special move, if it can start.
     fn can_do(&self, one: &Look, input: Input) -> Option<u8> {
+        /// What *Rose* cannot start again while she has them.
+        const DOUBLES: u8 = 0xC;
         let style = self.character.style;
         if !one.has(style) || one.who.is_some_and(|who| who != self.character.index) {
             return None;
@@ -464,6 +466,7 @@ impl Player {
             || one.is_super && is_active
             || one.is_alone && self.stops_for[0] != 0 && !is_active
             || self.shots >= most
+            || self.doubles != 0 && one.is_super && one.id == DOUBLES
         {
             return None;
         }

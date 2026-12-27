@@ -993,9 +993,14 @@ impl Player {
         const BACK_KICK: Motion = leap(-0x2_8000, 0, 0x5_8000, -0x5000);
         const VEGA: Motion = leap(0x2_0000, 0, 0x6_0000, -0xA800);
         const VEGA_FORWARD: Motion = leap(0x5_0000, -0x1000, 0x2_E000, -0x5400);
+        /// What *Ryu* says when he touches them.
+        const TOUCHES: u8 = 0xD;
         let has_mark = self.animation.frame.mark != 0;
         match (kind, part) {
             (Leap::Unmarked, 4) if !has_mark => {
+                if self.character.index != AKUMA && core::mem::take(&mut self.has_hit) {
+                    self.say_voice(program, TOUCHES)?;
+                }
                 self.is_in_air = true;
                 if self.fly_forward() {
                     self.touch_floor(6);
@@ -1055,6 +1060,7 @@ impl Player {
             (Leap::Step, 0xC) => {
                 if self.fly_forward() {
                     self.come_down(0xE);
+                    self.say_on_floor(common::LAND);
                     return self.show_from(program, List::Third, 0x31);
                 }
             }
@@ -1193,6 +1199,7 @@ impl Player {
                         self.go_through_air();
                         if self.row() <= (FLOOR >> 16) as i16 {
                             self.come_down(6);
+                            self.say_on_floor(common::LAND);
                         }
                         const WAITS: u8 = 0x80;
                         if self.animation.frame.mark & WAITS != 0 {

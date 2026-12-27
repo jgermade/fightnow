@@ -183,6 +183,19 @@ impl Fight {
         })
     }
 
+    /// Where they fight. *Dhalsim* is not alone in his stage, but for the last fights of a story.
+    pub fn come_to(&mut self, stage: u8, is_last: bool) {
+        const DHALSIM: u8 = 15;
+        const HIS: u8 = 15;
+        if stage != HIS || is_last {
+            return;
+        }
+        for player in self.players.iter_mut().filter(|one| one.character.index == DHALSIM) {
+            let friend = effects::looks_at(player);
+            player.made.push(friend);
+        }
+    }
+
     /// Starts a round. Before the first one, they come in.
     pub fn open(&mut self, program: &Memory, round: u8) -> Result<(), DataError> {
         self.round.phase = Phase::Opening;
@@ -285,13 +298,21 @@ impl Fight {
         moves::move_rope(second, first, &self.view);
         self.push(program)?;
         self.shots.bounce(&self.players, stops);
+        for (player, worn) in self.players.iter_mut().zip(&mut self.worn) {
+            if let Some(worn) = worn {
+                worn.fall(program, player, is_still, is_frozen, &mut self.random)?;
+            }
+        }
         self.collect_effects();
         let around = effects::Around {
             players: &self.players,
             view: &self.view,
             trails: self.shots.trails(),
+            shots: &self.shots,
             is_still,
+            is_frozen,
             knife: self.knife.as_ref(),
+            loose: self.worn.each_ref().map(|one| one.as_ref().map_or([None; 2], Worn::loose)),
             has_metal: self.worn.each_ref().map(|one| one.as_ref().is_some_and(Worn::has_claw)),
         };
         let mut said = Vec::new();
@@ -334,6 +355,7 @@ impl Fight {
             {
                 self.round.finish = Some(Finish::new(kind));
                 self.flash = 0;
+                self.sounds.extend([sound::orders::STOP_MUSIC, sound::orders::FINISH]);
             }
         }
         Ok(())
@@ -481,7 +503,11 @@ impl Fight {
         let is_covered = self.cover().is_some();
         let waits = is_covered || self.is_frozen();
         self.round.are_done = self.players.each_ref().map(|one| one.is_done);
+        let was_finishing = self.round.finish.is_some();
         self.round.step(&mut self.players, self.signs.cue, is_covered, waits);
+        if was_finishing && self.round.finish.is_none() {
+            self.sounds.push(sound::orders::FINISH_ENDS);
+        }
         let is_covered = self.cover().is_some();
         for player in &mut self.players {
             player.ending = self.round.ending(player.side, is_covered);

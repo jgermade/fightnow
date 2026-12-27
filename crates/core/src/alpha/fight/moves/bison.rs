@@ -62,7 +62,7 @@ const HEAD_PRESS: Script = &[
     RECOVER,
 ];
 const LEAVES_FLOOR: Part = &[When(Playing, &[Step]), Next, Fly, Call(forget_hit), Show(0xB)];
-const COMES_DOWN: Do = When(Is(goes_under), &[Part(0xE), LowerTo(0), Show(0x30)]);
+const COMES_DOWN: Do = When(Is(goes_under), &[Part(0xE), SayLand, LowerTo(0), Show(0x30)]);
 /// It is under the floor after moving, not only on it.
 fn goes_under(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.move_freely();
@@ -317,15 +317,25 @@ fn start_crusher(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
 
 /// Some kicks forward, and with more strength he slides at the end.
 const SUPER_KICKS: Script = &[
-    &[Next, Threaten, Spend, Fly, Speed([8 << 16, 0x2_8000, -0x4000, -0x4000]), ShowBy(0x1D)],
+    &[
+        Next,
+        Threaten,
+        Spend,
+        Fly,
+        Speed([8 << 16, 0x2_8000, -0x4000, -0x4000]),
+        Flash,
+        ShowBy(0x1D),
+    ],
     &[
         Step,
         When(Mark(2), &[All(GO), Safe([4, 8, 0x11])]),
-        When(Marked, &[Freeze]),
+        FreezeQuietly,
+        When(Marked, &[]),
         Unfreeze,
         When(Is(has_to_look), &[]),
         When(Stays, &[]),
         Next,
+        SayLand,
         Speed([0xA << 16, 0x2_8000, -0x1000, -0x3000]),
         ShowBy(0x20),
     ],

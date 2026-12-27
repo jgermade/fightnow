@@ -395,12 +395,16 @@ const BIRDIE: [Script; 3] = [
     ],
 ];
 
+fn show_orb(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::orb(player));
+    Ok(false)
+}
 const ROSE: [Script; 2] = [
     &[
         start!(3, 0x25),
         hold!(0x34, 0x26, [Part(6), Away, Say(0x23F), Show(0)]),
         MISSED,
-        &[When(Playing, &[Step]), Next, Resist(0x3C), Show(1)],
+        &[When(Playing, &[Step]), Next, Call(show_orb), Resist(0x3C), Show(1)],
         &[Orb, ThrowBy(0x34, 0x35), Next, Fly, Speed([4 << 16, 0, 0, FALLS]), TurnOther, Show(2)],
         &[When(Sinks, &[Next, LandQuietlyAsIs, Show(3)]), Step],
         TURNED,
@@ -542,6 +546,7 @@ const SAKURA: [Script; 3] = [
             Pull(FALLS),
             Throw(1),
             Also(IsFree, &[Forget]),
+            Also(HasFallen, &[Voice(0xE)]),
         ],
         &[When(Touches, &[Next, Lower, NotInAir, Say(common::LAND), Show(5)]), Step],
         TURNED,
@@ -972,6 +977,10 @@ const HONDA: [Script; 3] = [
     ],
 ];
 
+fn surround(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::surrounds(player));
+    Ok(false)
+}
 const BLANKA_FALLS: Part = &[When(Lands, &[LandQuietly, LandReady]), Step];
 macro_rules! blanka_in_air {
     ($blow:expr, [$($then:expr),*]) => {
@@ -1015,7 +1024,7 @@ const BLANKA: [Script; 3] = [
         &[Also(Touches, &[Next, Land]), When(NoMark, &[Step])],
         MISSED,
     ],
-    blanka_in_air!(0x46, [Part(8), Show(0x3E)]),
+    blanka_in_air!(0x46, [Call(surround), Part(8), Show(0x3E)]),
     blanka_in_air!(0x3B, [Part(4), Show(0x3B)]),
 ];
 

@@ -288,7 +288,7 @@ impl Strike {
         }
         let by_what = (source.damage, source.is_shot);
         let mut damage = self.damage_before_defense(program, [by, to], by_what, random)?;
-        if source.is_shadow {
+        if source.is_shadow && !source.is_double {
             damage /= 2;
         }
         if self.damage == 0 {
@@ -382,6 +382,8 @@ pub(super) struct Source {
     /// It started with style V active, or is the shadow that goes after them then.
     pub(super) is_free: bool,
     pub(super) is_shadow: bool,
+    /// It is a double of *Rose*, which pushes them, and its blows take as much as those of a projectile.
+    pub(super) is_double: bool,
 }
 
 /// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
@@ -584,6 +586,7 @@ impl Player {
             hits_all: self.doing.hits_all,
             is_free: self.doing.is_free,
             is_shadow: false,
+            is_double: false,
         }
     }
 
@@ -773,7 +776,7 @@ impl Contact {
         harm.is_caught |= self.source.is_free;
         harm.bounces = strike.bounces;
         harm.throw = strike.throw;
-        harm.push = if self.source.is_shadow { 0 } else { strike.push };
+        harm.push = if self.source.is_shadow && !self.source.is_double { 0 } else { strike.push };
         harm.is_counter = !harm.is_caught && !harm.is_thrown && to.is_attacking && !is_done;
         harm.case = match (harm.is_caught, harm.is_thrown) {
             (true, _) => CAUGHT,
