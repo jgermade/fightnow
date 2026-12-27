@@ -31,7 +31,7 @@ const LEAP: Script = &[
         When(Marked, &[Step]),
         ACROSS,
         MoveStraight,
-        When(HasFallenDown, &[Next, Land, Hurt(0x64), Show(9)]),
+        When(HasFallenDown, &[Next, Land, Shake(0x40), Hurt(0x64), Show(9)]),
         Step,
     ],
     &[Also(Marked, &[Next, Throw(0x62), Unbind]), Step],

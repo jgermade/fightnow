@@ -247,7 +247,7 @@ fn throw_from_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, 
 }
 fn hurt_with_legs(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let blow = if player.character.index == CAMMY { 0x5A } else { 0x5B };
-    player.follow_one(scene, Hurt(blow))
+    player.follow(scene, &[Shake(0x16), Hurt(blow)])
 }
 fn throw_far(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let blow = if player.character.index == CAMMY { 0x61 } else { 0x5A };

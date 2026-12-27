@@ -166,7 +166,7 @@ const HOLD: Script = &[
             Is(has_low_mark),
             &[Put(Place::Nothing), Next, ClearMark, Call(leave_other), Call(jump)],
         ),
-        Also(Marked, &[ClearMark, Hurt(0x58)]),
+        Also(Marked, &[ClearMark, Shake(0x18), Hurt(0x58)]),
         Step,
     ],
     &[
@@ -175,6 +175,7 @@ const HOLD: Script = &[
         Move,
         When(Is(is_high), &[Step]),
         HurtWith(0x61),
+        Shake(0x30),
         All(SITS),
     ],
     &[
@@ -312,7 +313,7 @@ const SUPER_HOLD: Script = &[
     &[
         Step,
         When(NoStride, &[]),
-        When(NegativeStride, &[ClearStride, Hurt(0x47)]),
+        When(NegativeStride, &[ClearStride, Shake(0x18), Hurt(0x47)]),
         Next,
         ClearStride,
         Fly,
@@ -329,7 +330,7 @@ const SUPER_HOLD: Script = &[
             Is(has_low_mark),
             &[Put(Place::Nothing), Next, ClearMark, Call(leave_other), Call(leap)],
         ),
-        Also(Marked, &[ClearMark, Hurt(0x47)]),
+        Also(Marked, &[ClearMark, Shake(0x18), Hurt(0x47)]),
         Step,
     ],
     &[
@@ -337,6 +338,7 @@ const SUPER_HOLD: Script = &[
         Call(move_other_to_floor),
         Move,
         When(Is(is_high), &[Step]),
+        Shake(0x30),
         Hurt(0x48),
         All(SITS),
     ],

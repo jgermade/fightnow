@@ -513,6 +513,7 @@ const PULL: Script = &[
         When(Is(other_is_up), &[]),
         Next,
         Call(end_pull),
+        Shake(0x18),
         Light(0x43),
         Throw(0x43),
     ],
@@ -568,7 +569,7 @@ fn let_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn hurt_twice(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let blow = WIRE + player.last_strength / 2;
-    player.follow(scene, &[HurtMore(blow), Hurt(blow)])
+    player.follow(scene, &[Shake(0x18), HurtMore(blow), Hurt(blow)])
 }
 fn other_is_up(_: &mut Player, scene: &mut Scene<'_>) -> bool {
     scene.other.row() >= (FLOOR >> 16) as i16

@@ -258,7 +258,7 @@ const DEMON: Script = &[
 
 const PROVOKE: Script = &[
     &[Next, Bind, Taunt, Attack, NotLow, Show(2)],
-    &[When(Over, &[Stand]), Also(Marked, &[ClearMark]), Step],
+    &[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shake(0x18)]), Step],
 ];
 
 const ROLL: Script = &[
@@ -354,7 +354,11 @@ const LEAP: Script = &[
     &[When(Over, &[Crouch]), AllowBlows, Step],
     // The neck.
     &[Step, Also(NoMark, &[Also(Touches, &[Next, LandQuietlyAsIs, Show(0x30)])])],
-    &[Step, Also(Over, &[Next, Unbind, Throw(0x5E), Show(0x36)]), Also(Marked, &[ClearMark])],
+    &[
+        Step,
+        Also(Over, &[Next, Unbind, Throw(0x5E), Show(0x36)]),
+        Also(Marked, &[ClearMark, ShakeByLevel(0x14)]),
+    ],
     &[When(Over, &[Crouch]), AllowBlows, Step],
     // The kick.
     &[
@@ -372,7 +376,11 @@ const LEAP: Script = &[
     // The head.
     &[Step, Also(Marked, &[Next, ClearMark, Turn, Raise(-0x27), Dash(-0x11)])],
     &[Move, When(Falling, &[Next, StopAcross, StopUp, Pull(-0x9000), Show(0x3D)]), Step],
-    &[Move, When(Is(is_on_floor), &[Next, LandQuietlyAsIs, Hurt(0x62), Show(0x3E)]), Step],
+    &[
+        Move,
+        When(Is(is_on_floor), &[Next, LandQuietlyAsIs, ShakeByLevel(0x14), Hurt(0x62), Show(0x3E)]),
+        Step,
+    ],
     &[Step, Also(Marked, &[Next, Throw(0x5F), Speed([0x2_8000, 7 << 16, 0, -0x5400])])],
     &[When(Marked, &[Step]), When(Stays, &[Step]), LandAsIs, Stand],
     // The punch.

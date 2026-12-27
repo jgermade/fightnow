@@ -443,7 +443,7 @@ const SUPER_HOLD: Script = &[
         Step,
     ],
     &[
-        Also(Marked, &[Call(hurt_by_mark::<0xD2>)]),
+        Also(Marked, &[Call(hurt_by_mark::<0xD2>), Shake(0x20)]),
         When(NoStride, &[Step, Put(Place::Holder)]),
         Next,
         Call(have_fallen),

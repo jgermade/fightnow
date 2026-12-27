@@ -118,6 +118,8 @@ pub struct Fight {
     /// Random numbers that something else takes in the next step before the blows are looked at, such as things of the
     /// stage that are not done here. It is for comparisons.
     pub others_take: u8,
+    /// For how long the picture has started to shake in this step, if it has (`$123`).
+    pub shakes: Option<u8>,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
     /// The first blow of the round has been told (`$135`).
@@ -157,6 +159,7 @@ impl Fight {
             flash: 0,
             round: Round::default(),
             others_take: 0,
+            shakes: None,
             signs: Signs::default(),
             has_first: false,
             hud: Hud::default(),
@@ -226,6 +229,7 @@ impl Fight {
         mut place: Option<(&mut Stage, Turn)>,
     ) -> Result<(), DataError> {
         self.players.iter_mut().for_each(Player::see_whether_has_come);
+        self.shakes = None;
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
@@ -239,6 +243,7 @@ impl Fight {
         self.flash();
         if !is_still {
             self.move_players(program, controls)?;
+            self.collect_shakes();
             self.collect_calls();
             self.collect_points(program)?;
         }
@@ -247,6 +252,9 @@ impl Fight {
             self.view.follow(&self.players);
         }
         if let Some((stage, turn)) = &mut place {
+            if let Some(shakes) = self.shakes {
+                stage.shake = shakes;
+            }
             let around = self.around(*turn);
             stage.move_layers(program, &around, &mut self.random)?;
         }
@@ -310,6 +318,12 @@ impl Fight {
             }
         }
         Ok(())
+    }
+
+    /// The last one who makes the picture shake says for how long.
+    fn collect_shakes(&mut self) {
+        let shakes = self.players.iter_mut().map(|player| core::mem::take(&mut player.shakes));
+        self.shakes = shakes.filter(|one| *one != 0).last();
     }
 
     /// What the signs have to say of what the players have done (`0x2E8E0`).
@@ -879,6 +893,18 @@ mod tests {
             fight.step(&program, sticks([RIGHT, LEFT])).unwrap();
         }
         assert_eq!(columns(&fight), before);
+    }
+
+    /// A blow shakes the picture from the step it hits in, and only that one starts it.
+    #[test]
+    fn a_blow_shakes_the_picture_once() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.players[1].shakes = 0x18;
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert_eq!(fight.shakes, Some(0x18));
+        fight.step(&program, sticks([NONE; 2])).unwrap();
+        assert_eq!(fight.shakes, None);
     }
 
     #[test]

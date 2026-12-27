@@ -103,7 +103,7 @@ macro_rules! roll_in_air {
             &[Next, Wait(0xA), Gain(4), FaceAgainst, Steady, Show($show)],
             &[Also(HasWaited, &[Next]), Step],
             &[
-                Also(Touches, &[$($floor,)* Next, Speed([-6 << 16, 0, 0, FALLS])]),
+                Also(Touches, &[$($floor,)* Next, Shake(0x18), Speed([-6 << 16, 0, 0, FALLS])]),
                 Step,
             ],
             &[GoAcross, When(NoMark, &[Step]), Next, Throw($blow), Step],
@@ -122,7 +122,7 @@ const KEN: [Script; 3] = [
             Show(0x2A),
         ],
         &[When(Marked, &[Step]), Next, Fly, Step],
-        &[Also(Lands, &[LandQuietly]), When(NoMark, &[Step]), Next, Throw(0x6A), Step],
+        &[Also(Lands, &[LandQuietly]), When(NoMark, &[Step]), Next, Shake(0x18), Throw(0x6A), Step],
         TURNED,
     ],
     &[
@@ -162,20 +162,25 @@ macro_rules! charlie {
             &[Also(Marked, &[Next]), Squeeze(0x5A, 0x5A), Part(0xA), Show(4)],
             &[Squeeze(0x5A, 0x5A), Part(0xA), Show(4)],
             &[When(Over, &[Stand]), When(NoMark, &[Step]), Light(0x5B), ClearMark, Throw(0x59), Step],
-            marked!(Next, Hurt(0x5C), Step),
+            marked!(Next, Shake(0x30), Hurt(0x5C), Step),
             &[When(LowMark, &[Step]), Next, Throw(0x58), Step],
             MISSED,
         ]
     };
 }
-const CHARLIE_DOWN: Part = &[When(Touches, &[Next, Lower, Hurt(0x5D), Show(2)]), Step];
+const CHARLIE_DOWN: Part = &[When(Touches, &[Next, Lower, Shake(0x30), Hurt(0x5D), Show(2)]), Step];
 macro_rules! charlie_in_air {
     ($blow:expr, $part:expr) => {
         &[
             &[Gain(3), GrabInAir($blow, &[Part($part), Wait(0xC)]), Part(2), Show(0x2A)],
             MISSED_IN_AIR,
             &[Next, Wait(0xC), Gain(4), Show(1)],
-            &[When(Waits, &[Step]), Next, When(Touches, &[Next, Lower, Hurt(0x5D), Show(2)]), Step],
+            &[
+                When(Waits, &[Step]),
+                Next,
+                When(Touches, &[Next, Lower, Shake(0x30), Hurt(0x5D), Show(2)]),
+                Step,
+            ],
             CHARLIE_DOWN,
             marked!(Next, Throw(0x52), Step),
             MISSED,
@@ -347,7 +352,7 @@ const GUY: [Script; 3] = [
         hold_in_air!(3, 0x61, 0x30, [Away, Part(4), Wait(0xC), Show(3)]),
         MISSED_IN_AIR,
         &[When(Waits, &[]), Next, StopAcross],
-        &[When(LandsStraight, &[Next, LandQuietly, Hurt(0x61), Show(4)]), Step],
+        &[When(LandsStraight, &[Next, LandQuietly, Shake(0x40), Hurt(0x61), Show(4)]), Step],
         marked!(Next, Throw(0x65), Rise(4 << 16), When(LandsStraight, &[LandReady]), Step),
         &[When(LandsStraight, &[LandReady]), Step],
     ],
@@ -374,7 +379,7 @@ const BIRDIE: [Script; 3] = [
         MISSED_ALOUD,
         &[When(Marked, &[Step]), When(Flies, &[Step]), Next, LandQuietly, ClearMark, Show(0x48)],
         &[
-            Also(Marked, &[ClearMark, Hurt(0x5B)]),
+            Also(Marked, &[ClearMark, Shake(0x18), Hurt(0x5B)]),
             When(Playing, &[Step]),
             Next,
             Fly,
@@ -660,7 +665,7 @@ const DHALSIM: [Script; 3] = [
 ];
 
 const ZANGIEF_HURTS: Part = &[
-    When(Mark(2), &[ClearMark, Step, Hurt(0x6C)]),
+    When(Mark(2), &[ClearMark, Shake(0x3C), Step, Hurt(0x6C)]),
     When(NotMark(1), &[Step]),
     Part(4),
     Throw(0x46),
@@ -691,7 +696,7 @@ const ZANGIEF: [Script; 5] = [
         marked!(Next, Fly, Step),
         &[When(Flies, &[Step]), Next, LandQuietly, Show(6)],
         &[
-            When(Mark(0xF), &[ClearMark, Step, Hurt(0x72)]),
+            When(Mark(0xF), &[ClearMark, Shake(0x3C), Step, Hurt(0x72)]),
             When(NotMark(1), &[Step]),
             Next,
             Throw(0x71),
@@ -776,7 +781,7 @@ const GEN: [Script; 3] = [
         &[When(NoStride, &[When(IsNear(8), &[Next, LowerTo(8), Turn, Show(6)]), Step]), Step],
         &[
             Put(Holder),
-            Also(Marked, &[HurtByMark(0xDB), ClearMark]),
+            Also(Marked, &[HurtByMark(0xDB), ClearMark, Shake(0x18)]),
             When(NoStride, &[Step]),
             Next,
             Throw(0xDB),
@@ -826,7 +831,7 @@ macro_rules! cammy {
                 ClearMark,
                 Put(Nothing),
             ],
-            &[Also(Marked, &[Next, Hurt(0x5C)]), Step],
+            &[Also(Marked, &[Next, Shake(0x30), Hurt(0x5C)]), Step],
             &[When(LowMark, &[Step]), Next, Step, PutNow, Throw(0x55)],
             &[When(Playing, &[Step]), Crouch],
             &[
@@ -1016,7 +1021,7 @@ const MIKA: [Script; 5] = [
         &[
             When(Over, &[Crouch]),
             When(NoMark, &[Step]),
-            When(HighMark, &[ClearMark, Light(0x35)]),
+            When(HighMark, &[ClearMark, Shake(0x1E), Light(0x35)]),
             ClearMark,
             Throw(0x24),
             Step,
@@ -1026,7 +1031,15 @@ const MIKA: [Script; 5] = [
         start!(3, 0),
         hold!(0x25, 1, [Part(6), Show(0x1B)]),
         MIKA_MISSED,
-        &[When(Over, &[Crouch]), When(NoMark, &[Step]), ClearMark, Light(0x33), Throw(0x25), Step],
+        &[
+            When(Over, &[Crouch]),
+            When(NoMark, &[Step]),
+            ClearMark,
+            Light(0x33),
+            Throw(0x25),
+            Shake(0x1E),
+            Step,
+        ],
     ],
     &[
         start!(3, 0),
@@ -1067,7 +1080,11 @@ const MIKA: [Script; 5] = [
         hold_in_air!(3, 0x2A, 0x2C, [Part(4), FaceAlong, Show(0x2D), Put(Holder)]),
         MISSED_IN_AIR,
         &[Put(Held), When(NoStride, &[Step]), Next, StopUp, Pull(-0x8000), Step],
-        &[Put(Held), Also(Falls, &[Next, LandQuietly, Hurt(0x36)]), When(NoMark, &[Step])],
+        &[
+            Put(Held),
+            Also(Falls, &[Next, LandQuietly, Shake(0x1E), Hurt(0x36)]),
+            When(NoMark, &[Step]),
+        ],
         &[When(Over, &[Crouch]), When(NoMark, &[Step]), ClearMark, Throw(0x2A), Step],
     ],
     &[
@@ -1078,7 +1095,15 @@ const MIKA: [Script; 5] = [
             Show(0x2C),
         ],
         MISSED_IN_AIR,
-        &[When(Playing, &[Step]), When(Flies, &[Step]), Next, LandQuietly, Light(0x5B), Show(0x1A)],
+        &[
+            When(Playing, &[Step]),
+            When(Flies, &[Step]),
+            Next,
+            LandQuietly,
+            Shake(0x1E),
+            Light(0x5B),
+            Show(0x1A),
+        ],
         &[When(Over, &[Crouch]), When(NoMark, &[Step]), ClearMark, Throw(0x2B), Step],
     ],
 ];
@@ -1107,6 +1132,7 @@ macro_rules! cody_falls {
             Hurry,
             LandQuietlyWhole,
             LowerTo(0),
+            Shake(0x10),
             Hurt($blow),
             Step,
         ]
@@ -1183,7 +1209,7 @@ macro_rules! karin_in_air {
             &[Next, Gain(1), GrabInAir($blow, &[Part(4), Show(4)]), Show(2)],
             MISSED_IN_AIR,
             &[When(Playing, &[Step]), Next, Show($shows[0])],
-            &[When(Flies, &[Step]), Next, LandQuietly, Hurt($hurts), Show($shows[1])],
+            &[When(Flies, &[Step]), Next, LandQuietly, Shake(0x1E), Hurt($hurts), Show($shows[1])],
             marked!(Next, Throw($blow), Step),
             $ends,
         ]
@@ -1201,7 +1227,14 @@ const KARIN: [Script; 4] = [
         ],
         MISSED,
         &[When(Playing, &[Step]), Next, When(IsOther, &[Show(8)]), Show(5)],
-        &[When(Playing, &[Step]), Next, When(IsOther, &[Hurt(0x1C), Show(0xA)]), Hurt(2), Show(7)],
+        &[
+            When(Playing, &[Step]),
+            Next,
+            Shake(0x1E),
+            When(IsOther, &[Hurt(0x1C), Show(0xA)]),
+            Hurt(2),
+            Show(7),
+        ],
         marked!(Next, When(IsOther, &[ThrowBy(0x1B, 0x6C), Step]), ThrowBy(1, 0x6B), Step),
         &[When(Playing, &[Step]), Also(IsOther, &[Turn]), Stand],
     ],

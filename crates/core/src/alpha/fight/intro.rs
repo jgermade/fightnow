@@ -432,7 +432,7 @@ const KEN_COMES: Script = &[
         ),
         ShowUsual(COMES),
     ],
-    ENDS,
+    &[When(Over, &[READY]), Also(Marked, &[ClearMark, Shake(0x18)]), Step],
     &[When(IsOther, &[]), Part(2), ShowUsual(COMES)],
 ];
 fn face_other_way(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -1104,7 +1104,14 @@ const BLANKA_COMES: Script = &[
     &[
         When(
             Touches,
-            &[Next, Lower, Speed([-0x1_2BB5, 0xA << 16, 0, -0x8000]), Voice(0x1E), ShowUsual(0x1F)],
+            &[
+                Next,
+                Lower,
+                Shake(0x20),
+                Speed([-0x1_2BB5, 0xA << 16, 0, -0x8000]),
+                Voice(0x1E),
+                ShowUsual(0x1F),
+            ],
         ),
         Step,
     ],
@@ -1147,6 +1154,7 @@ const BLANKA_FALLS: &[Do] = &[
     Call(fall_near),
     LowerTo(0xD8),
     Wait(0x28),
+    Shake(0x20),
 ];
 const BLANKA_ROLLS: &[Do] = &[
     Part(0x18),

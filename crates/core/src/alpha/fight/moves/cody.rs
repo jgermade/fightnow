@@ -46,7 +46,7 @@ const WIND: Cast = Cast {
 
 /// He recovers when he comes down after a blow.
 const GET_UP: Script = &[
-    &[When(Flies, &[Step]), Next, NotInAir, Lower, Call(stop_falling)],
+    &[When(Flies, &[Step]), Next, NotInAir, Lower, Shake(0xA), Call(stop_falling)],
     &[Next, Bind, GainBy(4), ShowBy(0xE)],
     CROUCH,
 ];

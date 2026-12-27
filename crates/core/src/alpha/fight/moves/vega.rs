@@ -243,7 +243,16 @@ const THROW_DOWN: Script = &[
     &[BY_STRIDE, When(IsLeft, &[]), Next, All(RISES)],
     &[BY_STRIDE, All(RISES)],
     &[BY_STRIDE, Step, Speed([0, 0, 0, -0x8000]), When(NoMark, &[]), Next, Raise(0x48)],
-    &[BY_STRIDE, When(IsUp, &[Move]), Next, LandQuietly, Call(keep), HurtWith(0x5C), Move],
+    &[
+        BY_STRIDE,
+        When(IsUp, &[Move]),
+        Next,
+        LandQuietly,
+        Call(keep),
+        Shake(0x1E),
+        HurtWith(0x5C),
+        Move,
+    ],
     &[BY_STRIDE, Also(NoMark, &[Next, Call(keep), Throw(0x2E)]), Step],
     &[BY_STRIDE, When(Over, &[Crouch]), Step],
 ];
@@ -421,10 +430,10 @@ fn count_throws(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErro
     Ok(false)
 }
 fn hurt_more(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.follow_one(scene, Hurt(0x3A + player.last_strength))
+    player.follow(scene, &[Shake(0x1E), Hurt(0x3A + player.last_strength)])
 }
 fn hurt_most(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.follow_one(scene, Hurt(0x39 + player.last_strength))
+    player.follow(scene, &[Shake(0x3C), Hurt(0x39 + player.last_strength)])
 }
 
 /// He turns up in the air, with style V.

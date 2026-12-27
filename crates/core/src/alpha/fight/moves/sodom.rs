@@ -69,7 +69,18 @@ const TAKE_UP: Script = &[
     ],
     &[
         MoveStraight,
-        When(Is(is_down), &[Next, HurtWith(0x4E), NotInAir, Lower, Wait(0x11), Show(8)]),
+        When(
+            Is(is_down),
+            &[
+                Next,
+                Shakes([0x10, 0x15, 0x1A]),
+                HurtWith(0x4E),
+                NotInAir,
+                Lower,
+                Wait(0x11),
+                Show(8),
+            ],
+        ),
         ACROSS,
         Step,
     ],
@@ -100,7 +111,11 @@ const SUPER_TAKE_UP: Script = &[
         ACROSS,
         Step,
     ],
-    &[MoveStraight, When(Is(is_down), &[Next, NotInAir, Lower, Wait(0xB), Show(8)]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Next, NotInAir, Lower, Wait(0xB), Shake(0xA), Show(8)]),
+        ACROSS,
+    ],
     &[When(Waits, &[Step]), Next, Speed([0x1_8000, 0x8_A000, 0, -0x6000]), Hurt(0x45), Show(0xA)],
     LEAVE_FLOOR,
     &[
@@ -144,6 +159,8 @@ fn float_up(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn wait_on_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_strongest = player.last_strength == 4;
+    // It is stronger when the other one can go on.
+    player.shakes = if is_strongest || scene.other.is_beaten() { 0x1C } else { 0x20 };
     player.hold.count = match scene.other.is_beaten() {
         _ if is_strongest => 0xD,
         true => 0x31,
@@ -253,9 +270,12 @@ const RUN_WITH_THEM: Script = &[
     END,
     &[GrabAs(Reach::Unguarded, 0x4B, &[Next, DRAG, TimesBy(4), Show(0x13)]), All(MISS)],
     &[
-        When(Mark(2), &[Call(turn_to_middle), Step]),
+        When(Mark(2), &[Shake(0x18), Call(turn_to_middle), Step]),
         When(NoMark, &[Step]),
-        When(GoesBack, &[When(IsLastTime, &[Next, Show(0x14)]), Hurt(0x4A), Call(drag_again)]),
+        When(
+            GoesBack,
+            &[When(IsLastTime, &[Next, Show(0x14)]), Hurt(0x4A), Shake(8), Call(drag_again)],
+        ),
         ACROSS,
         Call(raise_dust),
         Step,
@@ -311,14 +331,18 @@ fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
 
 /// From the air, he goes on running.
 const LAND_AND_RUN: Script = &[
-    &[MoveStraight, When(Is(is_down), &[Next, Lower, NotInAir, Call(start_again)]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Next, Lower, NotInAir, Shake(0xA), Call(start_again)]),
+        ACROSS,
+    ],
     &[Next, Gain(7), Face, Show(0x22)],
     &[When(Playing, &[Step]), Next, Times(0x1F), Attack, Show(0x23)],
     &[When(IsLastTime, &[Next, Show(0x24)]), Call(run), Step],
     END,
 ];
 const RUN_AGAIN: Script = &[
-    &[Next, Lower, WholeRow, Gain(7), Face, Show(0x25)],
+    &[Next, Lower, WholeRow, Shake(0xA), Gain(7), Face, Show(0x25)],
     &[When(Playing, &[Step]), Next, TimesBy(2), Attack, ShowBy(0x26)],
     &[Also(Marked, &[ClearMark, When(IsLastTime, &[Next, Show(0x24)])]), Call(run), Step],
     END,

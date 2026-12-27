@@ -326,6 +326,7 @@ const SUPER_FRUIT: Script = &[
         When(Is(has_hit_now), &[When(TimeIsOut, FRUIT_ENDS), Step]),
         When(Stays, &[Step]),
         Lower,
+        Shake(0x10),
         All(FRUIT_ENDS),
     ],
     FALLS_AFTER_FRUIT,
@@ -358,6 +359,7 @@ fn shake(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 /// One where he shakes, and another one that stays on the floor for anybody to hit it.
 fn throw_fruit(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const LOOSE: u8 = 2;
+    player.follow_one(scene, Shake(0x18))?;
     for variant in [0, LOOSE] {
         let number = player.doing.more[THROWN] as u8;
         if scene.shots.add_numbered(player, &Cast { variant, ..FALLING }, number) {

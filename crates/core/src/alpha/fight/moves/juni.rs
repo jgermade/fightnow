@@ -96,7 +96,7 @@ fn grab(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn hurt(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let blow = 0xBC + player.last_strength;
-    player.follow_one(scene, Hurt(blow))
+    player.follow(scene, &[Shake(0x30), Hurt(blow)])
 }
 fn throw(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let blow = 0xBB + player.last_strength;

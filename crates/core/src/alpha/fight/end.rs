@@ -492,6 +492,7 @@ impl Player {
 
     /// The colors of some of the poses.
     fn glow_posing(&mut self, end: &End, other: &mut Self) {
+        const AKUMA: u8 = 2;
         const HONDA: u8 = 24;
         const PINK: u8 = 0x44;
         if !end.has_won {
@@ -531,6 +532,11 @@ impl Player {
                     return;
                 }
                 PINK
+            }
+            (AKUMA, ..) if end.part >= 6 && frame.mark == 1 => {
+                frame.mark = 0;
+                self.shakes = 0x18;
+                return;
             }
             (ROSE, 0x27, _) if frame.mark == 2 => {
                 frame.mark = 0;

@@ -110,6 +110,12 @@ pub(super) enum Do {
     GlowByStride,
     /// And those of the other one.
     GlowOther(u8),
+    /// The whole picture shakes, for so many steps.
+    Shake(u8),
+    /// The same, and longer for each strength: one of three, two steps more for each one, or eight.
+    Shakes([u8; 3]),
+    ShakeByLevel(u8),
+    ShakeByStrength(u8),
     /// A sound.
     Say(u16),
     /// One of the sounds of their own list.
@@ -493,6 +499,10 @@ impl Player {
             }
             Do::Dust(show, ahead) => self.raise_dust(program, show, ahead, scene.random)?,
             Do::Shine => self.shine(program)?,
+            Do::Shake(steps) => self.shakes = steps,
+            Do::Shakes(steps) => self.shakes = steps[usize::from(self.last_strength / 2)],
+            Do::ShakeByLevel(steps) => self.shakes = steps + self.last_strength,
+            Do::ShakeByStrength(steps) => self.shakes = steps + 4 * self.last_strength,
             Do::Glow(kind) => self.glow.kind = kind,
             Do::GlowByStride => self.glow.kind = self.animation.frame.stride as u8,
             Do::GlowOther(kind) => scene.other.glow.kind = kind,

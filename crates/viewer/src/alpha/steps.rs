@@ -564,6 +564,7 @@ pub fn follow_intros(
     }
     fight.open(program, 0).map_err(error)?;
     let mut steps = 0;
+    let mut shakes = Shakes::default();
     for (index, pair) in records.windows(2).enumerate() {
         let [before, after] = pair else { break };
         fight.random = Random(before.word(RANDOM));
@@ -586,9 +587,10 @@ pub fn follow_intros(
                 found.join("\n  ")
             ));
         }
+        shakes.see(&fight, *before, *after);
         look(index + 1, &fight)?;
     }
-    Ok(format!("OK: {steps} steps"))
+    Ok(format!("OK: {steps} steps{}", shakes.told()))
 }
 
 /// Plays the fight of a dump, from its first step until its end. After what we do not have yet, it goes on from where
@@ -629,15 +631,17 @@ pub fn follow(
     let mut steps = 0;
     let mut things: Option<Things> = None;
     let mut missed = [0; 2];
+    let mut shakes = Shakes::default();
     let mut taken = 0;
     for (record, after) in records.enumerate() {
         let what = |after: Seen| PLAYERS.iter().find_map(|at| after.missing(*at));
         let Some(now) = &mut fight else {
             if what(after) == Some(LOST) && steps > 0 {
                 return Ok(format!(
-                    "OK: {steps} steps, until {LOST}{}{}",
+                    "OK: {steps} steps, until {LOST}{}{}{}",
                     specials(missed),
-                    others(taken)
+                    others(taken),
+                    shakes.told()
                 ));
             }
             if let Some((_, worn)) = &mut things {
@@ -686,7 +690,9 @@ pub fn follow(
         let go_on = |fight: &mut Fight| -> Result<(), DataError> {
             fight.step(program, PLAYERS.map(|at| before.controls(at)))?;
             while fight.next_round().is_still {
+                let left = fight.shakes.map(|one| one.saturating_sub(1));
                 fight.step(program, Default::default())?;
+                fight.shakes = fight.shakes.or(left);
             }
             Ok(())
         };
@@ -748,10 +754,11 @@ pub fn follow(
             }
             if what == LOST {
                 return Ok(format!(
-                    "OK: {steps} steps, until {what}{}{}{}",
+                    "OK: {steps} steps, until {what}{}{}{}{}",
                     specials(missed),
                     others(taken),
-                    ranked(&misfits) + &scored(&scores)
+                    ranked(&misfits) + &scored(&scores),
+                    shakes.told()
                 ));
             }
             missed[0] += 1;
@@ -773,11 +780,54 @@ pub fn follow(
             }
         }
         if let Some(now) = &fight {
+            shakes.see(now, before, after);
             look(record + 1, now)?;
         }
         before = after;
     }
-    Ok(format!("OK: {steps} steps{}{}", specials(missed), others(taken)))
+    Ok(format!("OK: {steps} steps{}{}{}", specials(missed), others(taken), shakes.told()))
+}
+
+/// How the blows shake the picture (`$123`).
+#[derive(Default)]
+struct Shakes {
+    /// Steps that are left, once it is known.
+    left: Option<u8>,
+    /// How many times they were the same.
+    same: usize,
+    /// What the players did when they were not.
+    wrong: Vec<String>,
+}
+
+impl Shakes {
+    const LEFT: usize = 0x123;
+
+    fn see(&mut self, fight: &Fight, before: Seen, after: Seen) {
+        let theirs = after.byte(Self::LEFT);
+        // Ours is seen before the stage counts the step.
+        let ours = fight.shakes.or(self.left).unwrap_or(before.byte(Self::LEFT)).saturating_sub(1);
+        // The dumps do not have some of the steps, in which it goes on too.
+        const MOST: u8 = 3;
+        let is_same = theirs <= ours && (fight.shakes.is_none() || ours - theirs < MOST);
+        if !is_same {
+            let state = |seen: Seen| {
+                PLAYERS.map(|at| format!("{}:{:08x}", seen.byte(at + 0x102), seen.long(at + 4)))
+            };
+            let [from, to] = [state(before), state(after)];
+            self.wrong.push(format!("{ours:x}/{theirs:x} {} {}", from.join(","), to.join(",")));
+        } else if fight.shakes.is_some() {
+            self.same += 1;
+        }
+        self.left = Some(theirs);
+    }
+
+    fn told(&self) -> String {
+        match (self.same, self.wrong.len()) {
+            (0, 0) => String::new(),
+            (same, 0) => format!(" ({same} shakes)"),
+            (same, _) => format!(" ({same} shakes, and others in {})", self.wrong.join("; ")),
+        }
+    }
 }
 
 /// In how many steps something else took random numbers before a blow.
