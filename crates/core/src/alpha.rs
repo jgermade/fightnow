@@ -9,6 +9,8 @@ pub mod hud;
 pub mod ladder;
 pub mod picture;
 pub mod rank;
+pub mod records;
+
 pub mod scene;
 pub mod score;
 pub mod screens;

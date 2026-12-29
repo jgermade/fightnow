@@ -366,6 +366,9 @@ impl Game {
             (player.score, player.score_before) = (score, score);
             player.meter = 0;
         }
+        if self.current.computer.is_none() {
+            self.fight.help_loser(program)?;
+        }
         self.stage = new_stage(program, self.current, &mut self.fight, 0)?;
         (self.round, self.pictures, self.ended) = (0, 0, 0);
         Ok(())
@@ -391,6 +394,9 @@ impl Game {
             next.round.take_as_final();
             self.sound.send(sound::orders::STOP_MUSIC);
             self.sound.send(sound::orders::FINAL_MUSIC);
+        }
+        if self.current.computer.is_none() {
+            next.help_loser(program)?;
         }
         self.fight = next;
         self.round = round;

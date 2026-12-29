@@ -670,6 +670,8 @@ pub struct Player {
     pub(super) pushed: u8,
     /// How they play, if they have chosen it.
     pub(super) secret: Option<Secret>,
+    /// As if a computer that plays this well did, for how much is taken with each blow (`$127`). The one of the computer is in itself.
+    pub(super) level: u8,
     /// Who plays, if it is not a person.
     pub(super) computer: Option<Computer>,
 }
@@ -714,6 +716,7 @@ impl Default for Player {
             longest_combo: 0,
             ended_combo: 0,
             is_of_three: false,
+            level: PERSON_LEVEL,
             team: 0,
             partner: None,
             score: 0,
@@ -802,6 +805,9 @@ impl Default for Player {
         }
     }
 }
+
+/// The level of a person (`0x2035C`).
+pub(super) const PERSON_LEVEL: u8 = 0x10;
 
 impl Player {
     pub(super) fn new(

@@ -51,7 +51,7 @@ use accessories::Accessories;
 pub(super) use accessories::Accessory;
 
 use super::{
-    character::Character,
+    character::{self, Character},
     hud::{self, Hud, Shown},
     score::{self, Tally},
     secret::Secret,
@@ -154,6 +154,18 @@ impl Fight {
         }
     }
 
+    /// Before a round between two people, some help for who has won less of them (`0x2036A`).
+    pub fn help_loser(&mut self, program: &Memory) -> Result<(), DataError> {
+        const HELP: u32 = 0x2_039C;
+        let more = character::byte(program, HELP + u32::from(self.random.roll() & 0xF))?;
+        let loser = match self.round.wins {
+            [one, two] if one == two => return Ok(()),
+            [one, two] => usize::from(one > two),
+        };
+        self.players[loser].level = player::PERSON_LEVEL + more;
+        Ok(())
+    }
+
     /// Two characters that are ready.
     pub fn new(program: &Memory, characters: [Character; 2]) -> Result<Self, DataError> {
         let [first, second] = characters;
@@ -205,6 +217,7 @@ impl Fight {
         character: Character,
     ) -> Result<(), DataError> {
         const NEAR: i32 = 0x40 << 16;
+        const LEVEL: u8 = 0x18;
         let with = 1 - alone;
         let [near, far] = if with == 1 { [NEAR, START] } else { [-NEAR, -START] };
         let mut third = Player::new(program, character, MIDDLE + far, with == 0)?;
@@ -212,6 +225,7 @@ impl Fight {
         self.players[with].x = MIDDLE + near;
         self.players.join(alone, third);
         self.players.all_mut().for_each(|one| one.is_of_three = true);
+        self.players[alone].level = LEVEL;
         Ok(())
     }
 

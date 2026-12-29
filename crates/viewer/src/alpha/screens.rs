@@ -1,9 +1,11 @@
 //! Compares the screens around the fights of *Street Fighter Alpha 3* with those of MAME after every step.
 
 mod ending;
+mod ranking;
 mod talk;
 
 pub use ending::check as check_ending;
+pub use ranking::check as check_ranking;
 pub use talk::check as check_talk;
 
 use std::fmt;
@@ -13,6 +15,7 @@ use fightnow_core::{
         AlphaSet,
         character::{Character, Style},
         fight::Random,
+        picture::Seen,
         screens::{
             Backdrop, Choose, Contender, Enters, GoingOn, Map, Over, Prologue, Quote, Route, Title,
             Versus, Won,
@@ -129,13 +132,17 @@ fn differs(ours: &[Object], theirs: &[Object]) -> Option<String> {
 
 /// Whether the layers were not these ones. What is written of them is what the hardware has, from before the step.
 fn differ_behind(backdrop: &Backdrop, height: i16, is_other: bool, dump: Dump) -> Option<String> {
+    differ_seen(&backdrop.seen(height, is_other), backdrop.order, dump)
+}
+
+fn differ_seen(layers: &[Seen], own_order: [u16; 2], dump: Dump) -> Option<String> {
     let mut at = TILES;
     // The game keeps the second one.
     let order = [dump.word(REGISTERS + 0x66), dump.low(0x3A)];
-    if order != backdrop.order {
+    if order != own_order {
         return Some(format!("the layers have the order {order:04X?} in MAME"));
     }
-    for (index, layer) in backdrop.seen(height, is_other).iter().enumerate() {
+    for (index, layer) in layers.iter().enumerate() {
         let side = layer.map.side();
         let place = [(12, 64), (14, 16)]
             .map(|(register, more)| dump.word(REGISTERS + register + 4 * index).wrapping_add(more));

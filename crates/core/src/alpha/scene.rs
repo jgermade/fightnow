@@ -27,6 +27,26 @@ pub enum Paint {
     Only(u8),
 }
 
+/// The shadow that goes with a frame, if any, and how far it is from who has it.
+pub(super) fn shadow(
+    program: &Memory,
+    who: u8,
+    frame: u32,
+) -> Result<Option<(u32, i16)>, DataError> {
+    /// For each frame of each character, a picture and that.
+    const LISTS: u32 = 0xD_F892;
+    const PICTURES: u32 = 0x2E_514C;
+    const NUMBER: u32 = 0xE;
+    let number = byte(program, frame + NUMBER)?;
+    if number == 0 {
+        return Ok(None);
+    }
+    let at = long(program, LISTS + 4 * u32::from(who))? + 4 * u32::from(number);
+    let picture =
+        PICTURES + u32::from(word(program, PICTURES + 2 * u32::from(word(program, at)?))?);
+    Ok(Some((long(program, picture + 4)?, word(program, at + 2)? as i16)))
+}
+
 /// Palettes of each player.
 pub(super) const PALETTES: u8 = 5;
 
@@ -132,27 +152,16 @@ impl Drawn {
 
     /// The shadow of a player on the floor (`0x224E6`), if their frame has one.
     fn shadow(player: &Player, program: &Memory) -> Result<Option<Self>, DataError> {
-        /// For each frame of each character, a picture and how far it is from them.
-        const LISTS: u32 = 0xD_F892;
-        const PICTURES: u32 = 0x2E_514C;
-        const NUMBER: u32 = 0xE;
         const ROW: i16 = (FLOOR >> 16) as i16;
         const PART: u16 = 0x6000;
-        let number = byte(program, player.animation.frame.address + NUMBER)?;
-        if number == 0 {
-            return Ok(None);
-        }
-        let list = long(program, LISTS + 4 * u32::from(player.character.index))?;
-        let at = list + 4 * u32::from(number);
-        let picture =
-            PICTURES + u32::from(word(program, PICTURES + 2 * u32::from(word(program, at)?))?);
-        let away = word(program, at + 2)? as i16;
+        let found = shadow(program, player.character.index, player.animation.frame.address)?;
+        let Some((sprite, away)) = found else { return Ok(None) };
         let away = if player.looks_right { -away } else { away };
         let x = player.column() + player.trembles + away;
         Ok(Some(Self {
             turns: [player.looks_right, false],
             part: PART,
-            ..Self::new(long(program, picture + 4)?, x, ROW, Paint::Own)
+            ..Self::new(sprite, x, ROW, Paint::Own)
         }))
     }
 

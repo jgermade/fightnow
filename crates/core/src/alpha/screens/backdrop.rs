@@ -37,6 +37,29 @@ impl Backdrop {
         Self::of(program, first, [&[0x86, 0x87], &[0x81, 0x82]], [-0x80, 0x40], order)
     }
 
+    /// The one of the best players, without what is behind the first one, and with it.
+    pub(super) fn ranking(program: &Memory) -> Result<Self, DataError> {
+        let mut own = Self::new(program, false)?;
+        // It is a page and the same one again, some rows farther down, and what does not fit in a column goes to the next one.
+        const PAGE: u32 = 0x55;
+        const DOWN: u32 = 6;
+        const SIDE: usize = 32;
+        const TILES: usize = 64;
+        let tile = |column: usize, row: usize| {
+            let at = (column as u32 * SIDE as u32 + row as u32).checked_sub(DOWN);
+            match at.filter(|_| row < SIDE) {
+                Some(at) => {
+                    let [column, row] = [at / SIDE as u32 % SIDE as u32, at % SIDE as u32];
+                    page_tile(program, 0, PAGE, [column, row])
+                }
+                None => Ok(Tile { code: EMPTY[0], attributes: 0 }),
+            }
+        };
+        let map = TileLayer::new(8, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS);
+        own.first.insert(0, map);
+        Ok(own)
+    }
+
     /// The one of the title.
     pub(super) fn title(program: &Memory) -> Result<Self, DataError> {
         let others: [&[u32]; 2] = [&[0x80, 0x81], &[0x52, 0x53]];
@@ -74,10 +97,11 @@ impl Backdrop {
     }
 }
 
+/// What there is where nothing is drawn.
+const EMPTY: [u16; 3] = [0x20, 0x6C20, 0xB00];
+
 /// A layer with some pages.
 fn read(program: &Memory, layer: usize, (pages, down): Pages) -> Result<TileLayer, DataError> {
-    /// What there is where nothing is drawn.
-    const EMPTY: [u16; 3] = [0x20, 0x6C20, 0xB00];
     const TILES: usize = 64;
     let side = 8 << layer;
     let tile = |column: usize, row: usize| {

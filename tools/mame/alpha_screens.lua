@@ -20,6 +20,11 @@ local talk = tonumber(os.getenv("FN_TALK") or "")
 -- With FN_FOES, the second fight is the last one, but some characters have somebody else before.
 local foes = (os.getenv("FN_FOES") or "") ~= ""
 
+-- With FN_ATTRACT, nobody starts, and only one of the parts of what is seen meanwhile is written (0xFF8000). FN_TABLE is which one of the
+-- six rankings is seen, FN_NEW the place of one that has just come to it.
+local attract = tonumber(os.getenv("FN_ATTRACT") or "")
+local ranking, new = tonumber(os.getenv("FN_TABLE") or "") or 0, tonumber(os.getenv("FN_NEW") or "")
+
 -- When the title is still seen, in pictures.
 local FROM = 1390
 local PART, CHOOSING, GAME, ENDING = 0xFF8004, 2, 4, 0xA
@@ -58,6 +63,7 @@ end)
 
 controls = emu.add_machine_frame_notifier(function()
   frame = frame + 1
+  if attract then return end
   for i = 0, 3 do tap("Coin 1", 1100 + 60 * i) end
   tap("1 Player Start", 1400)
   local state = memory:read_u32(STATE)
@@ -131,7 +137,14 @@ end
 
 -- The game says there that the list of objects is ready, at the end of each step.
 steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, mask)
-  if frame < FROM or data & mask & 0xFF == 0 then return end
+  if data & mask & 0xFF == 0 then return end
+  if attract then
+    if memory:read_u16(0xFF8000) == attract then
+      out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
+    end
+    return
+  end
+  if frame < FROM then return end
   local substate = memory:read_u16(SUBSTATE)
   if every then
     local COUNTER = 0xFF81CC
@@ -149,6 +162,22 @@ steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, m
   end
   out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
 end)
+
+if attract then
+  -- They go straight from the first picture to the one before the part.
+  local NOW, TABLE, ROWS = 0xFF8000, 0xFF0E77, 0xFF23BE
+  local has_gone, has_come = false, false
+  goes = emu.add_machine_frame_notifier(function()
+    local part = memory:read_u16(NOW)
+    if part == attract then has_come = true elseif has_come then machine:exit() end
+    if has_gone or part ~= 8 or memory:read_u16(NOW + 4) == 0 then return end
+    has_gone = true
+    memory:write_u16(NOW, attract - 2)
+    memory:write_u16(NOW + 4, 0)
+    memory:write_u8(TABLE, 2 * ranking)
+    if new then memory:write_u8(ROWS + 0x1D0 * ranking + 0x10 * (new - 1) + 0xC, new) end
+  end)
+end
 
 if talk then
   local OPPONENT, QUOTE = 0xFF8114, 8

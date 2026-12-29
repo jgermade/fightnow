@@ -66,6 +66,10 @@ elif [[ ${1:-} == screens ]]; then
   mode=screens script=alpha_screens command=alpha-screens
   shift
   [[ $# -gt 0 ]] || set -- 0:0:quick 5:1 21:0 28:1 30:1 2:1:two
+elif [[ ${1:-} == rankings ]]; then
+  mode=rankings script=alpha_screens command=alpha-ranking
+  shift
+  [[ $# -gt 0 ]] || set -- 0 1:3 2:10 3 4:2 5
 elif [[ ${1:-} == endings ]]; then
   mode=endings script=alpha_screens command=alpha-ending
   shift
@@ -82,7 +86,7 @@ viewer=${FN_VIEWER:-$root/target/release/fightnow-viewer}
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin secret=${FN_SECRET:+-secret$FN_SECRET} work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
+  local attract= table= new= out=$root/dumps/$command-$mode-${1//:/-}.bin secret=${FN_SECRET:+-secret$FN_SECRET} work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -113,6 +117,11 @@ compare() {
     seed=$((who * 3 + style))
     [[ $1 != *:two ]] || two=1 who= style=
   fi
+  if [[ $mode == rankings ]]; then
+    # Which one, and a place that is new.
+    seconds=60 table=${1%:*} attract=24 new=
+    [[ $1 != *:* ]] || new=${1#*:}
+  fi
   if [[ $mode == endings ]]; then
     seconds=800 ending=4 style=0 who=${1%:*}
     [[ $1 == *:* ]] || seed=1
@@ -128,7 +137,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_ASKS=$asks \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_FOES=$foes FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_FOES=$foes FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_ATTRACT=$attract FN_TABLE=$table FN_NEW=$new FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

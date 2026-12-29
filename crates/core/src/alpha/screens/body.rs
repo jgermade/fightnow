@@ -1,10 +1,11 @@
 //! A character as in the fights, on a screen.
 
-use super::piece::Piece;
+use super::piece::{COMMON, Piece};
 use crate::{
     DataError,
     alpha::{
         character::{Character, Frame, List, word},
+        scene::{self, Paint},
         sprite::Sprite,
         stage::Animation,
     },
@@ -18,6 +19,7 @@ pub(super) struct Body {
     frame: Frame,
     left: u8,
     part: u16,
+    who: u8,
     /// It is *Vega*, who has a mask and a claw.
     is_masked: bool,
 }
@@ -28,7 +30,8 @@ impl Body {
         let frame = character.first_frame(program, List::Common, animation)?;
         const VEGA: u8 = 28;
         let is_masked = character.index == VEGA;
-        Ok(Self { frame, left: frame.steps, part: character.part(program)?, is_masked })
+        let part = character.part(program)?;
+        Ok(Self { frame, left: frame.steps, part, who: character.index, is_masked })
     }
 
     pub fn step(&mut self, program: &Memory) -> Result<(), DataError> {
@@ -40,6 +43,16 @@ impl Body {
             self.left = self.frame.steps;
         }
         Ok(())
+    }
+
+    /// What is on the floor under them.
+    pub fn shadow(&self, program: &Memory, piece: &Piece) -> Result<Vec<Object>, DataError> {
+        let found = scene::shadow(program, self.who, self.frame.address)?;
+        let Some((sprite, away)) = found else { return Ok(Vec::new()) };
+        const PALETTE: u8 = 0x13;
+        let paint = Paint::Only(PALETTE);
+        let piece = Piece { part: COMMON, paint, ..piece.away(away, !piece.looks_right) };
+        Ok(piece.draw(&Sprite::read(program, sprite)?))
     }
 
     /// It goes where a piece is, and like it. The claw of *Vega* is in front of the mask, or behind it.

@@ -715,18 +715,13 @@ impl Player {
 
     /// How well the computer plays, or what counts for a person (`$127`).
     pub(super) fn level(&self) -> u32 {
-        const PERSON: u8 = 0x10;
-        /// Against two at once.
-        const ALONE: u8 = 0x18;
-        let person = if self.is_of_three { ALONE } else { PERSON };
-        self.computer.as_ref().map_or(person, |one| one.level).into()
+        self.computer.as_ref().map_or(self.level, |one| one.level).into()
     }
 
-    /// If the computer plays, how well it does from now on.
+    /// How well the computer plays from now on. For a person, how much help they have.
     pub fn set_level(&mut self, level: u8) {
-        if let Some(computer) = &mut self.computer {
-            computer.level = level.min(LEVELS - 1);
-        }
+        *self.computer.as_mut().map_or(&mut self.level, |one| &mut one.level) =
+            level.min(LEVELS - 1);
     }
 
     /// From now on it is the computer who plays, or not.
