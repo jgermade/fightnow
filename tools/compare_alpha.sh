@@ -15,11 +15,12 @@
 # With `screens`, it is what there is around the fights, of a player against the computer. Something like 5:1 is the character with number 5
 # and style V (0 is A, and 255 is X), who lets each screen go on alone, and 5:1:quick goes through them with a button and wins the fights.
 # What is pressed to choose depends on them. With 5:1:two, there are two players, and each one is who they choose.
-# It writes around 200 MB for each one.
+# It writes around 200 MB for each one. With 4:0:quick:foes, the second fight is the last one of the story, and there are guards before it.
 # With `endings`, it is how the story of each character ends, one of every 4 steps. The first fight is won and taken as the last
 # but one. With 9:4, the seed is 4. It writes around 60 MB for each one.
 # With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
+# With FN_SECRET=12, the first player plays as with LP+LK at the start, and the second one as with MP+MK. 3 is for HP+HK.
 # With FN_LAST=1, the second round of the matches of `signs` is the one that decides, as after some draws.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
@@ -30,7 +31,7 @@
 #        tools/compare_alpha.sh talks [CHARACTER:BEATEN...]                   (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
 # With `foes`, the one who plays has *Juni* and *Juli* at once, which only happens to the characters 4, 9, 15, 22 and 29. In the other
-# modes with a seed, it is so with 4-30:1:foes.
+# modes with a seed, it is so with 4-30:1:foes. With 4-30:1:weak (or weak:foes), the first player starts with little health, to see how the others win.
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
 # It needs sfa3.zip, sfa3.key and dl-1425.bin in roms/. What it writes in dumps/ comes from the ROM.
 set -euo pipefail
@@ -75,19 +76,26 @@ elif [[ ${1:-} == talks ]]; then
   [[ $# -gt 0 ]] || set -- 0:4 1:8 0:9 8:9
 fi
 [[ $# -gt 0 ]] || set -- 1 2 3 4 5 6 7 8
-cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
+# With FN_VIEWER, that one is used and nothing is built, so that many can go at the same time.
+viewer=${FN_VIEWER:-$root/target/release/fightnow-viewer}
+[[ -n ${FN_VIEWER:-} ]] || cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p fightnow-viewer
 mkdir -p "$root/dumps"
 
 compare() {
-  local out=$root/dumps/$command-$mode-${1//:/-}.bin work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
+  local out=$root/dumps/$command-$mode-${1//:/-}.bin secret=${FN_SECRET:+-secret$FN_SECRET} work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
+  fi
+  if [[ $1 == *:weak ]]; then
+    life=4
+    set -- "${1%:weak}"
   fi
   if [[ $1 == *:foes ]]; then
     arcade=1 foes=1
     set -- "${1%:foes}"
   fi
+  out=${out%.bin}$secret.bin
   seed=${1##*:}
   [[ $mode != scene ]] || seconds=62
   [[ $mode != signs ]] || seconds=120
@@ -99,6 +107,7 @@ compare() {
   [[ $mode != stage ]] || life=1
   if [[ $mode == screens ]]; then
     seconds=90
+    [[ -z $foes ]] || seconds=130
     [[ $1 == *:quick ]] || quiet=1
     IFS=: read -r who style _ <<< "$1:0"
     seed=$((who * 3 + style))
@@ -126,17 +135,17 @@ compare() {
     -cfg_directory "$work/cfg" -nvram_directory "$work/nvram" \
     -autoboot_delay 0 -autoboot_script "$root/tools/mame/$script.lua" > "$work/log" 2>&1 || true
   [[ -s $out ]] || { cat "$work/log" >&2; exit 1; }
-  result=$("$root/target/release/fightnow-viewer" "$command" "$root/roms/sfa3.zip" "$out") ||
+  result=$("$viewer" "$command" "$root/roms/sfa3.zip" "$out") ||
     { echo "$1: $result"; exit 1; }
   echo "$1: $result"
   # The bars are in the same dump.
   [[ $mode == signs ]] || return 0
-  result=$("$root/target/release/fightnow-viewer" alpha-hud "$root/roms/sfa3.zip" "$out") ||
+  result=$("$viewer" alpha-hud "$root/roms/sfa3.zip" "$out") ||
     { echo "$1, bars: $result"; exit 1; }
   echo "$1, bars: $result"
 }
 
 # One MAME per processor.
-export root script command mode asks blows holds moves whole match arcade intros foes
+export viewer root script command mode asks blows holds moves whole match arcade intros foes
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'set -eo pipefail; compare "$1"' _ {}

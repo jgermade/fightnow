@@ -252,7 +252,7 @@ const SUPER_PUNCH: Script = &[
 ];
 
 const SUPER_KICKS: Script = &[
-    &[Next, Low, Spend, Threaten, ShowBy(0x21)],
+    &[Next, Low, ThreatenLow, Spend, Threaten, ShowBy(0x21)],
     &[Step, When(NoMark, &[]), Next, Freeze],
     &[
         Step,

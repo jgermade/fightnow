@@ -1477,7 +1477,66 @@ fn is_first_step(player: &mut Player, _: &mut Scene<'_>) -> bool {
 const SODOM_COMES: Script =
     &[&[Also(Marked, &[ClearMark, brings!(effects::cape_of_sodom)]), All(ENDS)]];
 
-const PARTNERS_COME: Script = &[&[Part(6), ShowUsual(COMES)], &[], &[], ENDS];
+/// *Juni* and *Juli*. When both are there, *Juli* falls from above and *Juni* appears behind her.
+const PARTNERS_COME: Script = &[
+    &[
+        When(Is(comes_with_partner), &[Next, Call(hide), ShowUsual(TOGETHER), Call(come_together)]),
+        Part(6),
+        ShowUsual(COMES),
+    ],
+    &[When(Is(has_talked), &[Next, Call(appear), Call(shine_together)])],
+    &[
+        When(Is(is_juli), &[When(TimeIsOut, &[When(Falls, &[Next, LandQuietly])])]),
+        When(Is(partner_has_landed), &[Next, Call(come_behind_partner)]),
+    ],
+    ENDS,
+];
+/// How they come together.
+const TOGETHER: u8 = 0x33;
+fn comes_with_partner(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.partner.is_some()
+}
+fn is_juli(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    const JULI: u8 = 31;
+    player.character.index == JULI
+}
+fn has_talked(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    !player.will_talk
+}
+fn come_together(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if is_juli(player, scene) {
+        const UP: i32 = 0xE0 << 16;
+        player.hold.count = 0x18;
+        player.y = (super::FLOOR + UP) | (player.y & 0xFFFF);
+        (player.motion.x, player.motion.y) = (0, -0x2_0000);
+        (player.motion.more_x, player.motion.more_y) = (0, -0x6000);
+    }
+    Ok(false)
+}
+fn shine_together(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if is_juli(player, scene) {
+        player.glow.kind = 0x4E;
+        for number in (0..8).rev() {
+            let part = effects::falls_with(player, number);
+            player.made.push(part);
+        }
+    } else {
+        player.glow.kind = 0xC;
+    }
+    Ok(false)
+}
+fn partner_has_landed(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.partner.as_ref().is_some_and(|one| one.animation.frame.mark == 2)
+}
+fn come_behind_partner(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    const BEHIND: i32 = 0x20 << 16;
+    let Some(partner) = &player.partner else { return Ok(false) };
+    let away = if player.looks_right { BEHIND } else { -BEHIND };
+    player.x = partner.x & !0xFFFF | player.x & 0xFFFF;
+    player.x += away;
+    player.y = partner.y & !0xFFFF | player.y & 0xFFFF;
+    Ok(false)
+}
 
 #[cfg(test)]
 mod tests {

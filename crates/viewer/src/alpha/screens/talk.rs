@@ -12,6 +12,18 @@ use fightnow_core::{
 };
 
 const PLAYERS: [usize; 2] = [0x400, 0x800];
+/// The same with *Juni* and *Juli* at once.
+const THREE: [usize; 3] = [0x400, 0xC00, 0x1000];
+
+fn places(is_of_three: bool) -> &'static [usize] {
+    if is_of_three { &THREE } else { &PLAYERS }
+}
+
+/// They talk, which with those two does not wait for anybody.
+fn talks(dump: Dump) -> bool {
+    dump.low(0x10)
+        == if dump.low(0x138) == 2 && dump.low(0xC) == BEFORE { TALKS - 2 } else { TALKS }
+}
 /// Parts of the fight: before the first round, and after the last one.
 const BEFORE: u16 = 2;
 const AFTER: u16 = 0xC;
@@ -24,7 +36,7 @@ fn character(dump: Dump, at: usize) -> Character {
 
 fn moment(dump: Dump) -> Option<Moment> {
     Some(match (dump.byte(0x13F), dump.low(0xC)) {
-        (4, BEFORE) => Moment::Guard,
+        (2 | 4, BEFORE) => Moment::Guard,
         (8, BEFORE) => Moment::Fifth,
         (8, _) => Moment::AfterFifth,
         (0xA, BEFORE) => Moment::Ninth,
@@ -44,7 +56,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         dump.chunks_exact(RECORD).map(Dump).filter(|one| one.low(8) == FIGHT).collect();
     let mut told = vec![intros(set, &all)?];
     for at in 1..all.len() {
-        let starts = |one: Dump| [BEFORE, AFTER].contains(&one.low(0xC)) && one.low(0x10) == TALKS;
+        let starts = |one: Dump| [BEFORE, AFTER].contains(&one.low(0xC)) && talks(one);
         let is_new = |one: Dump| starts(one) && one.low(0x14) != 0;
         if is_new(all[at]) && !is_new(all[at - 1]) {
             told.push(talk(set, &all[at..])?);
@@ -59,19 +71,20 @@ fn talk(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
     let fail = |step: usize, e: String| {
         format!("picture {}, step {step} of the talk: {e}", all[step].picture())
     };
-    let contenders = PLAYERS.map(|at| Contender {
+    let all_places = places(first.low(0x138) == 2);
+    let contenders = [all_places[0], all_places[1]].map(|at| Contender {
         character: character(first, at),
         has_kick_colors: first.low(at + 0x128) != 0,
         hides_style: false,
     });
-    let computer = usize::from(first.byte(PLAYERS[1] + 0x125) != 0);
+    let computer = usize::from(first.byte(all_places[1] + 0x125) != 0);
     let Some(moment) = moment(first) else { return Err(fail(0, "of an unknown kind".into())) };
     let made =
         Talk::new(program, moment, contenders, computer).map_err(|e| fail(0, e.to_string()))?;
     let Some(mut talk) = made else { return Err(fail(0, "they do not talk here".into())) };
     for (step, dump) in all.iter().enumerate().skip(1) {
         let step_at = |e| fail(step, format!("{e}"));
-        let is_over = dump.low(0x10) != TALKS;
+        let is_over = !talks(*dump);
         talk.step(program, dump.is_pressed(), false).map_err(step_at)?;
         if is_over != talk.is_over() {
             return Err(fail(step, "it does not end at the same time".into()));
@@ -108,25 +121,52 @@ fn long_at(dump: Dump, at: usize) -> u32 {
     u32::from(dump.low(at)) << 16 | u32::from(dump.low(at + 2))
 }
 
+/// Where who comes with them is, with what is seen of them and how it is turned.
+type Friend = ([i32; 2], u32, [bool; 2]);
+
+fn friends_of(fight: &Fight) -> Vec<Friend> {
+    let whole = |place: [i32; 2]| place.map(|at| at >> 16);
+    fight.effects.friends().map(|(place, frame, turns)| (whole(place), frame, turns)).collect()
+}
+
+fn friends_in(dump: Dump) -> Vec<Friend> {
+    (0x1000..0x7000)
+        .step_by(0x80)
+        .filter(|at| dump.byte(*at) == 1 && dump.low(at + 2) >> 8 == 0x42)
+        .filter(|at| dump.byte(at + 4) == 2)
+        .map(|at| {
+            let turns = dump.byte(at + 0xB);
+            let place = [0x10, 0x14].map(|field| long_at(dump, at + field) as i32 >> 16);
+            (place, long_at(dump, at + 0x1C), [turns & 1 != 0, turns & 2 != 0])
+        })
+        .collect()
+}
+
 /// Follows both players until the round starts.
 fn intros(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
     const COMES_IN: u16 = 0x20E;
     let program = &set.program;
     let error = |e: fightnow_core::DataError| e.to_string();
-    let has_come = |one: &Dump| PLAYERS.iter().all(|at| one.low(at + 4) == COMES_IN);
+    let is_of_three = all.iter().any(|one| one.low(0x138) == 2);
+    let places = places(is_of_three);
+    let has_come = |one: &Dump| places.iter().all(|at| one.low(at + 4) == COMES_IN);
     let Some(start) = all.iter().position(has_come).and_then(|at| at.checked_sub(1)) else {
         return Err("they do not come in".into());
     };
     let first = all[start + 1];
-    let mut fight = Fight::new(program, PLAYERS.map(|at| character(first, at))).map_err(error)?;
-    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+    let mut fight = Fight::new(program, [places[0], places[1]].map(|at| character(first, at)))
+        .map_err(error)?;
+    if let Some(at) = places.get(2) {
+        fight.join(program, 0, character(first, *at)).map_err(error)?;
+    }
+    for (player, at) in fight.players.all_mut().zip(places) {
         if first.byte(at + 0x125) != 0 {
             player.play_alone(Some(fightnow_core::alpha::fight::Computer::new(0)));
         }
         player.has_kick_colors = first.low(at + 0x128) != 0;
     }
     fight.open(program, 0).map_err(error)?;
-    let will_talk = all.iter().any(|one| one.low(0xC) == BEFORE && one.low(0x10) == TALKS);
+    let will_talk = all.iter().any(|one| one.low(0xC) == BEFORE && talks(*one));
     if will_talk {
         fight.wait_to_talk(program).map_err(error)?;
     }
@@ -145,11 +185,12 @@ fn intros(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
                 before.clone_from(&fight);
                 before.random = Random(*number);
                 before.step(program, [Controls::default(); 2]).is_ok()
-                    && PLAYERS.iter().zip(before.players.iter()).all(|(at, player)| {
+                    && places.iter().zip(before.players.all()).all(|(at, player)| {
                         let ours =
                             [player.x as u32, player.y as u32, player.animation.frame.address];
                         ours == [0x10, 0x14, 0x1C].map(|field| long_at(after, at + field))
                     })
+                    && friends_of(&before) == friends_in(after)
             };
             if let Some(number) = (0..=0xFFF).find(is_same) {
                 fight.random = Random(number);
@@ -163,7 +204,7 @@ fn intros(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
         let can_talk = fight.can_talk();
         fight.step(program, [Controls::default(); 2]).map_err(error)?;
         let fail = |e: String| Err(format!("picture {}, step {step}: {e}", after.picture()));
-        for (side, (player, at)) in fight.players.iter().zip(PLAYERS).enumerate() {
+        for (side, (player, at)) in fight.players.all().zip(places).enumerate() {
             let ours = [player.x as u32, player.y as u32, player.animation.frame.address];
             let theirs = [0x10, 0x14, 0x1C].map(|field| long_at(after, at + field));
             if ours != theirs {
@@ -173,30 +214,16 @@ fn intros(set: &AlphaSet, all: &[Dump]) -> Result<String, String> {
                 ));
             }
         }
-        let friends: Vec<_> = (0x1000..0x7000)
-            .step_by(0x80)
-            .filter(|at| after.byte(*at) == 1 && after.low(at + 2) >> 8 == 0x42)
-            .filter(|at| after.byte(at + 4) == 2)
-            .map(|at| {
-                let turns = after.byte(at + 0xB);
-                let place = [0x10, 0x14].map(|field| long_at(after, at + field) as i32);
-                (place, long_at(after, at + 0x1C), [turns & 1 != 0, turns & 2 != 0])
-            })
-            .collect();
-        let whole = |all: Vec<([i32; 2], u32, [bool; 2])>| -> Vec<_> {
-            all.into_iter()
-                .map(|(place, frame, turns)| (place.map(|at| at >> 16), frame, turns))
-                .collect()
-        };
-        let ours = whole(fight.effects.friends().collect());
-        let theirs = whole(friends);
+        let ours = friends_of(&fight);
+        let theirs = friends_in(after);
         if ours != theirs {
             return fail(format!(
                 "who comes with them is at {ours:X?}, and at {theirs:X?} in MAME"
             ));
         }
         let talks = after.low(0x10) >= TALKS || after.low(0xC) != BEFORE;
-        if will_talk && met.is_none() && talks != can_talk {
+        // These come in after the talk.
+        if will_talk && !is_of_three && met.is_none() && talks != can_talk {
             return fail(format!("they can talk: {}, and {talks} in MAME", can_talk));
         }
         if talks {

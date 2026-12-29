@@ -121,6 +121,8 @@ struct Chooser {
     before: (u8, i8),
     /// They choose now, and were not playing before.
     is_new: bool,
+    /// They always have style X.
+    is_x: bool,
 }
 
 /// Places of the board in each row and column, and the last place in each table.
@@ -157,6 +159,7 @@ impl Chooser {
             done: 0,
             before: (who, 0),
             is_new: true,
+            is_x: false,
         }
     }
 
@@ -322,6 +325,11 @@ impl Chooser {
         self.chosen |= 1 << CHARACTER;
         self.find(now);
         self.before.0 = self.look.who;
+        if self.is_x {
+            self.look.style = signed(Style::X);
+            self.take_colors(screen, is_punch);
+            return Ok(());
+        }
         // Somebody at random also has a style at random.
         if self.random != 0 && !self.finds && !self.has_found {
             const STYLES: u32 = Memory::encrypted(0x1_E842);
@@ -734,6 +742,13 @@ impl Choose {
             thing.step_marks(&view)?;
         }
         Ok(())
+    }
+
+    /// This player cannot choose the style (`0x1E7B0`).
+    pub fn keep_to_x(&mut self, side: usize) {
+        if let Some(chooser) = &mut self.choosers[side] {
+            chooser.is_x = true;
+        }
     }
 
     fn choose(

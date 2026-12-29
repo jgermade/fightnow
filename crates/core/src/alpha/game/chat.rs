@@ -56,11 +56,29 @@ impl Game {
         if !is_new || !moment.is_told_to(program, who)? {
             return Ok(false);
         }
-        arcade.chat = Some(Chat { moment, state: State::Waits });
+        // *Juni* and *Juli* come in after it (`0x97D0`), so nobody waits for them.
+        let comes_later = self.current.partner.is_some();
+        let state = if comes_later { State::Opens } else { State::Waits };
+        arcade.chat = Some(Chat { moment, state });
         self.sound.send(orders::STOP_MUSIC);
         let is_last = moment == Moment::Last;
         self.sound.send(orders::track(if is_last { LAST_MUSIC } else { MUSIC }));
         Ok(true)
+    }
+
+    /// Whether there is going to be one before the fight that comes.
+    pub(super) fn will_chat(&self) -> Result<bool, DataError> {
+        let moment = self.ladder().as_ref().and_then(Moment::before);
+        let (Some(moment), Some(player)) = (moment, self.current.computer.map(|side| 1 - side))
+        else {
+            return Ok(false);
+        };
+        let is_seen = self
+            .arcade
+            .as_ref()
+            .is_none_or(|arcade| arcade.seats[player].talks & moment.bit() != 0);
+        let who = self.current.players[player].index;
+        Ok(!is_seen && moment.is_told_to(&self.set.program, who)?)
     }
 
     /// The fight that has just been prepared can have one before it.

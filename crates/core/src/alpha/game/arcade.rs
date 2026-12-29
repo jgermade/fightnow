@@ -14,6 +14,7 @@ use crate::{
             Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Map, Moment, Over,
             Prologue, Quote, Route, Tint, Title, Versus, Wipe, Won, ask, put_plain_colors, tiles,
         },
+        secret::Secret,
         sound::orders,
         stage::Mode,
     },
@@ -52,6 +53,8 @@ pub(super) struct Seat {
     pub(super) talks: u8,
     /// How many times they have lost against the computer.
     lost: u8,
+    /// How they play, if they held some of the buttons when they came.
+    secret: Option<Secret>,
 }
 
 /// All that goes on around the fights.
@@ -88,6 +91,9 @@ pub(super) struct Arcade {
     held: [u16; 2],
 }
 
+/// Those who are hidden can also come at random, as in a machine that has been on for some days (`$EE`).
+const HAS_ALL: bool = true;
+
 /// Buttons of the machine (`0xAF70`).
 const BUTTONS: u16 = 0x7700;
 /// Those of the start are not among what the screens look at.
@@ -98,7 +104,15 @@ impl Seat {
     fn new(side: usize) -> Self {
         let character = Character { index: side as u8, style: Style::A, is_bare: false };
         let contender = Contender { character, has_kick_colors: false, hides_style: false };
-        Self { is_playing: false, contender, ladder: None, is_told: false, talks: 0, lost: 0 }
+        Self {
+            is_playing: false,
+            contender,
+            ladder: None,
+            is_told: false,
+            talks: 0,
+            lost: 0,
+            secret: None,
+        }
     }
 }
 
@@ -178,10 +192,12 @@ impl Arcade {
 
     /// Whoever comes starts from nothing, but for who has just lost.
     fn sit(&mut self, player: usize) {
+        let secret = Secret::of(self.held[player]);
         if self.asked.take() != Some(player) {
             self.seats[player] = Seat::new(player);
         }
         self.seats[player].is_playing = true;
+        self.seats[player].secret = secret;
         // It is told again to who has chosen again.
         self.seats[player].is_told = false;
         self.seats[player].talks = 0;
@@ -198,8 +214,11 @@ impl Arcade {
                 Enters::Has(seat.contender)
             })
         });
-        self.screen =
-            Some(Screen::Choose(Choose::new(choosers, self.look, self.clock, false, is_back)));
+        let mut screen = Choose::new(choosers, self.look, self.clock, HAS_ALL, is_back);
+        for side in (0..2).filter(|side| self.seats[*side].secret == Some(Secret::Saikyo)) {
+            screen.keep_to_x(side);
+        }
+        self.screen = Some(Screen::Choose(screen));
     }
 
     /// The colors are the usual ones, as bright as they can be.
@@ -443,6 +462,7 @@ impl Game {
                     arcade.champion = 1 - challenger;
                     let players = arcade.seats.map(|one| one.contender.character);
                     let kicks = arcade.seats.map(|one| one.contender.has_kick_colors);
+                    let secrets = arcade.seats.map(|one| one.secret);
                     let stage = Ladder::home(program, players[challenger].index)?;
                     for (seat, player) in arcade.seats.iter_mut().zip(players) {
                         // From now on they are not new.
@@ -454,6 +474,7 @@ impl Game {
                         players,
                         partner: None,
                         kicks,
+                        secrets,
                         stage,
                         computer: None,
                         is_special: false,
@@ -477,10 +498,13 @@ impl Game {
                 // The computer takes other colors than those of the same character (`0x923C`).
                 let mut kicks = [own.has_kick_colors; 2];
                 kicks[1 - side] = opponent == own.character && !own.has_kick_colors;
+                let mut secrets = [None; 2];
+                secrets[side] = seat.secret;
                 self.current = Bout {
                     players,
                     partner: super::partner(&ladder),
                     kicks,
+                    secrets,
                     stage: ladder.stage(),
                     computer: Some(1 - side),
                     is_special: ladder.is_against_other(),
@@ -514,9 +538,17 @@ impl Game {
                 Ok(())
             }
             Next::Versus => {
+                // The guards are a surprise the first time (`0x1F1F6`).
+                let hidden = arcade.lone_player().and_then(|side| {
+                    let ladder = arcade.ladder().filter(Ladder::is_guarded)?;
+                    let is_known = arcade.seats[side].talks & Moment::Guard.bit() != 0;
+                    let (index, style) = ladder.expected();
+                    (!is_known).then_some(Character { index, style, is_bare: false })
+                });
                 let contenders = [0, 1].map(|side| {
                     const LAST: [u8; 4] = [10, 21, 30, 31];
-                    let character = self.current.players[side];
+                    let hidden = hidden.filter(|_| self.current.computer == Some(side));
+                    let character = hidden.unwrap_or(self.current.players[side]);
                     let is_alone = self.current.computer == Some(side);
                     Contender {
                         character,
@@ -525,8 +557,14 @@ impl Game {
                     }
                 });
                 let way = arcade.clock & 3;
-                let screen = Versus::new(program, contenders, arcade.champion, way, arcade.look)?;
-                arcade.screen = Some(Screen::Versus(screen));
+                let mut screen =
+                    Versus::new(program, contenders, arcade.champion, way, arcade.look)?;
+                if self.will_chat()? {
+                    screen.expect_talk();
+                }
+                if let Some(arcade) = &mut self.arcade {
+                    arcade.screen = Some(Screen::Versus(screen));
+                }
                 Ok(())
             }
             Next::Fight => {

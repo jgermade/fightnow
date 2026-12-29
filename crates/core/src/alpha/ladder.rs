@@ -108,6 +108,11 @@ impl Ladder {
         self.guard().map_or(self.opponents[self.beaten], |guard| (guard, Style::A))
     }
 
+    /// Who they expect to find, when they do not know yet that somebody else comes before.
+    pub fn expected(&self) -> (u8, Style) {
+        self.opponents[self.beaten]
+    }
+
     /// Who comes with them at the same time.
     pub fn partner(&self) -> Option<(u8, Style)> {
         self.guard().filter(|guard| *guard == JUNI).map(|_| (JULI, Style::A))

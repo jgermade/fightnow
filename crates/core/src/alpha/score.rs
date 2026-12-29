@@ -14,6 +14,7 @@ pub const LARGEST: u32 = 9_999_999;
 const POINTS: u32 = 0x1_BBF8;
 /// Which of them each amount of damage gives, and up to which one there are (`0x257B8`).
 const OF_DAMAGE: u32 = 0x2_57B8;
+const OF_CLASSIC_DAMAGE: u32 = 0x2_57F8;
 const MOST_DAMAGE: u8 = 0x3F;
 /// For the blows of a combo, when it ends (`0x2F490`).
 const OF_COMBO: u32 = 0x2_FD5A;
@@ -35,8 +36,9 @@ pub(super) fn add(score: &mut u32, points: u32) {
 }
 
 /// Of a blow that is not guarded (`0x2469E`).
-pub(super) fn of_blow(program: &Memory, damage: u8) -> Result<u32, DataError> {
-    let index = byte(program, OF_DAMAGE + u32::from(damage.min(MOST_DAMAGE)))?;
+pub(super) fn of_blow(program: &Memory, damage: u8, is_classic: bool) -> Result<u32, DataError> {
+    let table = if is_classic { OF_CLASSIC_DAMAGE } else { OF_DAMAGE };
+    let index = byte(program, table + u32::from(damage.min(MOST_DAMAGE)))?;
     decimal(program, POINTS + 4 * u32::from(index))
 }
 

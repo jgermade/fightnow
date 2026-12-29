@@ -22,6 +22,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Area, Boxes, Character, Frame, List, Motion, Style, Way, byte},
+        secret::Secret,
         signs::Call,
         sound::{Said, common},
     },
@@ -229,6 +230,7 @@ pub(super) mod animations {
 
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
+const HONDA: u8 = 24;
 const GUY: u8 = 7;
 const BIRDIE: u8 = 8;
 const MIKA: u8 = 26;
@@ -662,6 +664,12 @@ pub struct Player {
     pub(super) has_landed: bool,
     /// How far the other one goes back, when an edge stops this one after a blow.
     pub(super) sent_back: i16,
+    /// The other one has to go away, as this one has pushed while guarding.
+    pub(super) pushes: bool,
+    /// Steps left of going away for that (`$2C2`).
+    pub(super) pushed: u8,
+    /// How they play, if they have chosen it.
+    pub(super) secret: Option<Secret>,
     /// Who plays, if it is not a person.
     pub(super) computer: Option<Computer>,
 }
@@ -787,6 +795,9 @@ impl Default for Player {
             last_was_counter: false,
             has_landed: false,
             sent_back: 0,
+            pushes: false,
+            pushed: 0,
+            secret: None,
             computer: None,
         }
     }
@@ -819,6 +830,20 @@ impl Player {
             team: u8::from(!looks_right),
             ..Self::default()
         })
+    }
+
+    /// Whether they have chosen this way of playing.
+    pub(super) fn is(&self, secret: Secret) -> bool {
+        self.secret == Some(secret)
+    }
+
+    /// Before each round (`0x27BC2` and `0x2BE04`).
+    pub(super) fn play_in(&mut self, secret: Secret) {
+        self.secret = Some(secret);
+        if secret == Secret::Classic {
+            self.stun.limit /= 2;
+            self.guard.size /= 2;
+        }
     }
 
     /// Makes them stand still, or about to, with a frame that is already seen. It is for comparisons.
@@ -1372,7 +1397,15 @@ impl Player {
                 self.stun.amount = 0;
             }
         }
-        if self.is_beaten() { Ok(()) } else { self.guard.recover(program) }
+        if !self.is_beaten() {
+            self.guard.recover(program)?;
+        }
+        if self.pushed != 0 {
+            // The table of the original (`0x27FC2`) has this.
+            self.x -= self.ahead(i32::from(self.pushed / 2) << 16);
+            self.pushed -= 1;
+        }
+        Ok(())
     }
 
     pub(super) fn show(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
@@ -1391,7 +1424,11 @@ impl Player {
         let index = if is_other { index + LAST_BISON } else { index };
         let frame = self.character.first_frame(program, list, index)?;
         if list == List::Fourth {
-            self.stops_for = self.character.stops_for(program, index)?;
+            self.stops_for = if self.is(Secret::Classic) {
+                [0; 2]
+            } else {
+                self.character.stops_for(program, index)?
+            };
         }
         self.animation = Animation::new(frame);
         Ok(())
@@ -1808,6 +1845,7 @@ impl Player {
             self.start_hold(hold);
             return Ok(());
         }
+        let blow = self.choose_hands(blow).unwrap_or(blow);
         self.looks_right = self.wants_right;
         self.is_attacking = true;
         self.has_hit = false;
@@ -1865,6 +1903,12 @@ impl Player {
                 index += OTHER;
             }
         }
+        // Two of the blows of *Honda* hit the feet, and the computer has to know it.
+        const SWEEP: u8 = 0x1F;
+        const LONG_PUNCH: u8 = 5;
+        self.doing.is_low_blow = self.character.index == HONDA
+            && (index == SWEEP
+                || index == LONG_PUNCH && !blow.is_low && self.character.style == Style::X);
         self.go_on(blow.first_step(self.character, index));
         self.show_from(program, List::Fourth, index)?;
         self.follow_frame(blow);
@@ -1941,7 +1985,7 @@ impl Player {
         self.is_near_knife
             && blow.is_low
             && !blow.is_kick
-            && matches!(self.input().moved() >> 8 & 7, 3 | 5 | 6 | 7)
+            && (self.computer.is_some() || matches!(self.input().moved() >> 8 & 7, 3 | 5 | 6 | 7))
     }
 
     /// Moves to where they look.
@@ -1979,7 +2023,9 @@ impl Player {
             self.start_hold(hold);
             return Ok(());
         }
+        let Some(blow) = self.choose_hands(blow) else { return Ok(()) };
         self.doing.weakness = 0;
+        self.doing.is_low_blow = false;
         self.doing.is_free = self.shadows.is_some();
         self.last_strength = 2 * blow.strength;
         self.last_is_kick = blow.is_kick;

@@ -34,7 +34,7 @@ pub(in crate::alpha::fight) use {
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
         stars,
     },
-    partners::{blow_of_both, gets_health, gets_meter, lights_feet},
+    partners::{blow_of_both, falls_with, gets_health, gets_meter, lights_feet},
     rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
     rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},

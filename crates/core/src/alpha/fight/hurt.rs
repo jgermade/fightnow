@@ -13,6 +13,7 @@ use crate::{
     DataError,
     alpha::{
         character::{List, Motion, Style, Way, byte, word},
+        secret::Secret,
         signs::Call,
         sound::{common, voices},
     },
@@ -140,6 +141,8 @@ pub struct Harm {
     pub is_counter: bool,
     /// The same, until they do what they want again (`$273`).
     was_counter: bool,
+    /// They push the other one away while they guard (`$2C3`).
+    pushes_away: bool,
     /// What they do when they stop being still.
     pub(super) end: End,
     /// Steps left of something (`$3A`), and on the floor (`$DF`).
@@ -179,6 +182,8 @@ pub struct Harm {
     pub(super) is_by_shot: bool,
     /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
     pub(super) is_out: bool,
+    /// Nothing else can hit them once the other one can do things again (`$32A`).
+    pub(super) falls_once: bool,
     pub(super) safe: u8,
     /// The edges of the view do not stop them (`$2AF`).
     pub(super) leaves_view: bool,
@@ -193,6 +198,9 @@ impl Harm {
         self.reaction = reaction;
     }
 }
+
+/// The part of the guard in which they end to push the other one away.
+const PUSHES: u8 = 8;
 
 /// Who has guarded.
 fn guard_animation(is_low: bool) -> u8 {
@@ -292,6 +300,9 @@ impl Player {
     /// edge.
     pub(super) fn escape(&mut self) {
         let harm = &mut self.harm;
+        if core::mem::take(&mut harm.falls_once) {
+            (harm.is_out, harm.wall) = (true, 0);
+        }
         if harm.wall == 0 {
             return;
         }
@@ -326,7 +337,23 @@ impl Player {
             Hurt::Start => self.start_hurt(program, asked, random),
             Hurt::Stop | Hurt::StopGuarding => {
                 self.stop = self.stop.wrapping_sub(1);
-                if (self.stop as i8) >= 0 {
+                let is_left = (self.stop as i8) >= 0;
+                if hurt == Hurt::StopGuarding && (is_left || self.harm.pushes_away) {
+                    if !is_left {
+                        self.stop = 0;
+                        self.harm.pushes_away = false;
+                        self.end(PUSHES);
+                        return Ok(());
+                    }
+                    self.push_away(program, asked)?;
+                    if self.harm.pushes_away {
+                        if self.faces_shadows {
+                            self.shake(program, asked, random)?;
+                        }
+                        return self.animation.step(program);
+                    }
+                }
+                if is_left {
                     if self.faces_shadows {
                         self.shake(program, asked, random)?;
                     }
@@ -352,6 +379,41 @@ impl Player {
             }
             Hurt::Roll(part) => self.roll(program, asked, part),
         }
+    }
+
+    /// *Juli*, and *Dan* with style V, can push the other one away while they guard, with the stick forward and the three punches
+    /// (`0x2920C`).
+    fn push_away(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        const JULI: u8 = 31;
+        const DAN: u8 = 12;
+        const FORWARD: u16 = 2;
+        const PUNCHES: u16 = 0x700;
+        const PUFF: u8 = 0x4F;
+        let is_able = match self.character.index {
+            JULI => true,
+            DAN => self.character.style == Style::V,
+            _ => false,
+        };
+        let input = self.input();
+        if !is_able
+            || self.guard.broken != 0
+            || asked.threat.other.pushed != 0
+            || self.computer().is_some()
+            || input.held_by_look & FORWARD == 0
+            || input.pressed & PUNCHES != PUNCHES
+        {
+            return Ok(());
+        }
+        self.harm.pushes_away = true;
+        self.pushes = true;
+        let (index, up) = match (self.is_in_air, self.is_low) {
+            (true, _) => (0x32, 0x43),
+            (_, true) => (0x31, 0x2F),
+            _ => (0x30, 0x2F),
+        };
+        self.show(program, index)?;
+        self.made.push(effects::puff_at(self, PUFF, [0x3A, up]));
+        Ok(())
     }
 
     /// They are seen at one side of where they are, in one of each two steps.
@@ -435,6 +497,7 @@ impl Player {
         self.harm.is_out = false;
         self.harm.safe = 0;
         self.guard.broken = 0;
+        self.harm.pushes_away = false;
         if self.harm.is_counter && !self.harm.was_counter {
             self.calls[1] = Some(Call::Counter);
         }
@@ -845,6 +908,8 @@ impl Player {
                 self.glow.kind = glow;
                 Ok(())
             }
+            PUSHES if self.animation.is_over() => self.slide_guarding(program, asked, random, 4),
+            PUSHES => self.animation.step(program),
             _ if self.guard.broken != 0 => self.animation.step(program),
             _ => {
                 self.end(4);
@@ -874,6 +939,8 @@ impl Player {
         const FALL_BROKEN: i32 = -0x5800;
         const SAFE: u8 = 1;
         match part {
+            PUSHES if self.animation.is_over() => self.come_down_guarding(program, random, 0),
+            PUSHES => self.animation.step(program),
             0 => {
                 let is_broken = self.guard.broken != 0;
                 self.motion = Motion {
@@ -1088,9 +1155,10 @@ impl Player {
                 self.end(0);
                 self.harm.is_counter = false;
                 self.harm.was_counter = false;
+                let more = Stun::MORE + if self.is(Secret::Classic) { 0x10 } else { 0 };
                 self.stun = Stun {
                     amount: 0,
-                    limit: self.stun.limit.wrapping_add(Stun::MORE),
+                    limit: self.stun.limit.wrapping_add(more),
                     is_dizzy: false,
                     wait: 0,
                 };
@@ -1211,7 +1279,7 @@ impl Player {
     ) -> Result<bool, DataError> {
         /// How high they have to be, and with the stick at a side.
         const HIGH: [i16; 2] = [0x30, 0x10];
-        if self.is_beaten() || self.ending.is_near() {
+        if self.is_beaten() || self.ending.is_near() || self.is(Secret::Saikyo) {
             return Ok(false);
         }
         if self.computer().is_some() {

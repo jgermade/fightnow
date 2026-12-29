@@ -10,6 +10,7 @@ use fightnow_core::{
             Random, Round, Special, Stick, View, Waits, Winner, Worn,
         },
         rank::Rank,
+        secret::Secret,
     },
     rom::Memory,
 };
@@ -359,13 +360,18 @@ fn round(round: &Round, seen: Seen) -> [(&'static str, u8, u8); 6] {
         Some(Winner::Player(side)) => side + 1,
         Some(Winner::Nobody) => 3,
     };
+    // Those of *Juni* and *Juli* have the numbers 2 and 3.
+    let poses = match (seen.word(0x138), seen.byte(0x10B)) {
+        (2, both) => both & 1 | u8::from(both & 0xC == 0xC) << 1,
+        (_, poses) => poses,
+    };
     let done = u8::from(round.are_done[0]) | u8::from(round.are_done[1]) << 1;
     [
         ("clock", round.time, seen.byte(0x109)),
         ("ticks", round.ticks, seen.byte(0x10A)),
         ("winner", winner, seen.byte(0x10C)),
         ("end", round.is_safe().into(), u8::from(seen.byte(0x107) == 0xFF)),
-        ("poses", done, seen.byte(0x10B)),
+        ("poses", done, poses),
         ("slow steps", round.slow[0], seen.byte(0x11C)),
     ]
 }
@@ -513,6 +519,13 @@ fn new(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
     let mut fight = Fight::new(program, [characters[0], characters[1]])?;
     if let Some(third) = characters.get(2) {
         fight.join(program, 0, *third)?;
+    }
+    const SECRETS: [(usize, Secret); 3] =
+        [(0xEB, Secret::Classic), (0xEC, Secret::Mazi), (0xF0, Secret::Saikyo)];
+    for (side, at) in PLAYERS.into_iter().enumerate() {
+        if let Some((_, secret)) = SECRETS.iter().find(|(flag, _)| seen.byte(at + flag) != 0) {
+            fight.play_in(side, *secret);
+        }
     }
     Ok(fight)
 }

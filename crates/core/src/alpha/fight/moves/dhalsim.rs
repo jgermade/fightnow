@@ -293,7 +293,7 @@ const SUPER_AHEAD: Cast =
     Cast { hits: [2, 3, 4], class: Class::Heavy, ..Cast::new(SUPER_FLAME, 0, 0) };
 const SUPER_LOW: Cast = Cast { variant: 1, ..SUPER_AHEAD };
 const SUPER_BREATHE_LOW: Script = &[
-    &[All(START), Show(0x25)],
+    &[All(START), ThreatenLow, Show(0x25)],
     FREEZE,
     &[Also(HasWaited, &[Next, Unfreeze, Safe([3, 5, 7])]), Step],
     &[Step, When(NotMark(2), &[]), Next, Cast(&SUPER_LOW)],

@@ -41,7 +41,11 @@ local RANK = 0xFF22EC
 local foes = (os.getenv("FN_FOES") or "") ~= ""
 local OPPONENT, ALMOST_LAST = 0xFF8114, 9
 local level = tonumber(os.getenv("FN_LEVEL") or "")
+-- With FN_LIFE, the first player starts the fight with little health, to see how the others win.
+local life = tonumber(os.getenv("FN_LIFE") or "")
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
+-- With FN_SECRET, how each player plays, as with the buttons of the start: 0 for nothing, 1 for LP+LK, 2 for MP+MK and 3 for HP+HK.
+local secrets = os.getenv("FN_SECRET") or ""
 local styles = {}
 for player = 1, 2 do
   -- 18 to 20 are not for playing.
@@ -181,6 +185,10 @@ subscription = emu.add_machine_frame_notifier(function()
   if not arcade then press("2 Players Start", 1400) end
   -- The game looks at how the player does, and changes this.
   if level and frame > CHOOSING then memory:write_u16(RANK, 8 * level) end
+  if life and frame > FIGHTING - 60 and frame < FIGHTING - 1 then
+    memory:write_u16(PLAYERS[1] + 0x50, life)
+    memory:write_u16(PLAYERS[1] + 0x52, life)
+  end
   if foes and frame > CHOOSING and frame < CHOSEN then memory:write_u16(OPPONENT, ALMOST_LAST) end
   -- In whole matches, who has to lose each round has little life after a while. Or there is little time.
   if match then
@@ -225,6 +233,8 @@ subscription = emu.add_machine_frame_notifier(function()
     if frame > CHOOSING and frame < FIGHTING then
       memory:write_u8(address + CHARACTER, who[player])
       memory:write_u8(address + STYLE, styles[player])
+      local secret = tonumber(secrets:sub(player, player)) or 0
+      if secret > 0 then memory:write_u8(address + ({ 0x131, 0x15A, 0x15E })[secret], 1) end
       if moves then memory:write_u16(address + 0x11E, 0x90) end
     end
     if arcade and player == 2 and frame >= CHOOSING then break end

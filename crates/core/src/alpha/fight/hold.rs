@@ -18,6 +18,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Frame, List, Style, byte, long, word},
+        secret::Secret,
         signs::Call,
         sound::common,
     },
@@ -396,7 +397,7 @@ impl Player {
             scene.random,
         )?;
         other.lose(strike, damage.into());
-        self.earn(strike.points(scene.program)?);
+        self.earn(strike.points(scene.program, self.is(Secret::Classic))?);
         if other.is_beaten() {
             self.finish = strike.covers(self.doing.is_free, self.looks_right);
             self.victory = strike.wins(self, self.doing.is_free);
@@ -425,7 +426,7 @@ impl Player {
             }
             let damage = strike.after_defense(program, self, other, scene.random, damage)?;
             other.lose(strike, damage);
-            self.earn(strike.points(program)?);
+            self.earn(strike.points(program, self.is(Secret::Classic))?);
             if other.is_beaten() {
                 self.finish = strike.covers(self.doing.is_free, self.looks_right);
                 self.victory = strike.wins(self, self.doing.is_free);

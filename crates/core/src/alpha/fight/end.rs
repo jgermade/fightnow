@@ -9,7 +9,7 @@ use super::{
 use crate::{
     DataError,
     alpha::{
-        character::{Motion, Style, word},
+        character::{List, Motion, Style, word},
         hud::won,
         sound::common,
     },
@@ -65,6 +65,8 @@ const BLANKA: u8 = 25;
 const MIKA: u8 = 26;
 const CODY: u8 = 27;
 const VEGA: u8 = 28;
+/// The first of what *Juni* and *Juli* do together.
+const TOGETHER: u8 = 0x27;
 /// What they have at the start of a round.
 const WHOLE: i16 = 0x90;
 
@@ -273,8 +275,15 @@ impl Player {
                 Some(pose)
             }
             4 if how == How::Later => {
-                end.part = 8;
+                if self.partner.is_some() && end.button == 0 {
+                    end.button = 1 + 6 + (random.roll() & 0xF);
+                }
                 self.pose(&mut end, other, random, view);
+                if self.partner.is_some() {
+                    self.wait_partner(&mut end);
+                } else {
+                    end.part = 8;
+                }
                 None
             }
             _ => return self.go_on_posing(program, end, other, random, view),
@@ -470,6 +479,8 @@ impl Player {
             (MIKA, 0x27, part, _) => goes_on = self.walk_away(program, &mut end, part, view)?,
             // *Cody* too.
             (CODY, 0x23, part, _) => goes_on = self.walk_out(program, &mut end, part, view)?,
+            (30 | 31, _, 6, _) => self.go_on_waiting_partner(&mut end),
+            (30 | 31, TOGETHER.., ..) => goes_on = self.pose_together(program, &mut end, view)?,
             // The partners start in the step after they choose.
             (30 | 31, pose, _, 0) => {
                 end.step = 2;
@@ -570,7 +581,7 @@ impl Player {
                 }
                 PINK
             }
-            (CAMMY | 30 | 31, ..)
+            (CAMMY, ..) | (30 | 31, ..=0x25, _)
                 if frame.mark == 1 && end.step != 0 || frame.mark != 0 && index == CAMMY =>
             {
                 frame.mark = 0;
@@ -592,6 +603,93 @@ impl Player {
             _ => return,
         };
         self.glow.kind = kind;
+    }
+
+    /// *Juni* and *Juli* do the same when both are there. They wait for each other, but not for ever.
+    fn wait_partner(&mut self, end: &mut End) {
+        const LONGEST: i32 = 0x258 << 16;
+        end.part = 6;
+        // The original has a table for this, where each one is after the other.
+        end.pose = TOGETHER
+            + match end.button {
+                button @ 1..=6 => (button - 1) % 3,
+                luck => luck.wrapping_sub(7) % 3,
+            };
+        self.motion.x = LONGEST | self.motion.x & 0xFFFF;
+    }
+
+    /// *Juni* is who chooses for both, unless one of them has been beaten.
+    fn go_on_waiting_partner(&mut self, end: &mut End) {
+        const JUNI: u8 = 30;
+        const ALONE: u8 = 0x23;
+        self.motion.x -= 1 << 16;
+        if self.motion.x < 0 {
+            end.part = 8;
+            end.pose = ALONE;
+            return;
+        }
+        let Some(partner) = &mut self.partner else { return };
+        if partner.is_dead() {
+            end.part = 8;
+        } else if self.character.index == JUNI
+            && let Action::End(theirs) = &mut partner.action
+            && theirs.has_won
+            && theirs.pose != 0
+        {
+            theirs.pose = end.pose;
+            theirs.part = 8;
+            end.part = 8;
+        }
+    }
+
+    /// What they do together (`0x6EEBA`). It says whether the animation goes on.
+    fn pose_together(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        const JUNI: u8 = 30;
+        const LEAVES: u8 = 0x58;
+        const COMES: u8 = 0x59;
+        const STAYS: u8 = 0x27;
+        let is_juni = self.character.index == JUNI;
+        let is_over = self.animation.is_over();
+        match (end.pose, end.step) {
+            (TOGETHER, 0) => {
+                let is_first =
+                    self.partner.as_ref().is_none_or(|one| self.column() >= one.column());
+                end.step = 2;
+                self.looks_right = false;
+                self.show(program, if is_first { 0x25 } else { 0x26 })?;
+            }
+            (TOGETHER, _) | (_, 6) => {
+                self.count_end(end, false);
+                return Ok(true);
+            }
+            (_, 0) => {
+                end.step = 2;
+                self.show_from(program, List::Third, LEAVES)?;
+            }
+            _ if !is_over => return Ok(true),
+            (pose, 2) => {
+                let column = match (pose == TOGETHER + 1, is_juni) {
+                    (true, true) => 0xA0,
+                    (false, true) => 0xE8,
+                    (true, false) => 0xE0,
+                    (false, false) => 0x98,
+                };
+                end.step = 4;
+                self.x = i32::from(view.x + column) << 16 | self.x & 0xFFFF;
+                self.looks_right = !is_juni;
+                self.show_from(program, List::Third, COMES)?;
+            }
+            _ => {
+                end.step = 6;
+                self.show(program, STAYS)?;
+            }
+        }
+        Ok(false)
     }
 
     /// One step less to be done. For some of them it is another part then.

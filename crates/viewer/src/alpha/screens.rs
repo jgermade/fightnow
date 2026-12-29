@@ -675,7 +675,11 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<Compare
 fn versus(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
-    let contenders = [0x400, 0x800].map(|side| contender(first, side));
+    /// It is set in what they have already talked about when they know that there are guards.
+    const KNOWN: u8 = 0x20;
+    let is_of_three = first.low(0x138) == 2 && first.byte(0x549) & KNOWN != 0;
+    let sides = [0x400, if is_of_three { 0xC00 } else { 0x800 }];
+    let contenders = sides.map(|side| contender(first, side));
     let fail = |step: usize, e: String| format!("picture {}: versus, {e}", all[step].picture());
     // The way depends on the number of the picture, which goes on during this step: here it is known by where a portrait starts.
     const PORTRAIT: usize = 0x3C00;
@@ -690,6 +694,9 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
     let mut versus = Versus::new(program, contenders, champion, way, look)
         .map_err(|e| fail(0, format!("{e}")))?;
+    if first.byte(0x178) != 0 {
+        versus.expect_talk();
+    }
     let mut steps = 0;
     let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate().skip(1) {

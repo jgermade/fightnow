@@ -58,7 +58,7 @@ fn stop_falling(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErro
 
 /// He steps ahead with a kick.
 const RUFFIAN_KICK: Script = &[
-    &[Next, Bind, NotLow, GainBy(4), GoBy(0x6_603C), ShowBy(0x12)],
+    &[Next, Bind, NotLow, Also(WasWeak, &[ThreatenLow]), GainBy(4), GoBy(0x6_603C), ShowBy(0x12)],
     &[
         When(Over, &[Stand]),
         Step,

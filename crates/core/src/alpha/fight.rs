@@ -54,6 +54,7 @@ use super::{
     character::Character,
     hud::{self, Hud, Shown},
     score::{self, Tally},
+    secret::Secret,
     signs::{Call, Count, Cue, End as Ended, Says, Signs},
     sound,
     stage::{Around, Ending, Stage},
@@ -145,6 +146,14 @@ pub struct Fight {
 }
 
 impl Fight {
+    /// How somebody plays, before a round and after knowing its number.
+    pub fn play_in(&mut self, side: usize, secret: Secret) {
+        self.players[side].play_in(secret);
+        if secret == Secret::Mazi {
+            self.round.give(side);
+        }
+    }
+
     /// Two characters that are ready.
     pub fn new(program: &Memory, characters: [Character; 2]) -> Result<Self, DataError> {
         let [first, second] = characters;
@@ -234,9 +243,13 @@ impl Fight {
 
     /// They are going to talk before the first round, which does not start until [`end_talk`](Self::end_talk).
     pub fn wait_to_talk(&mut self, program: &Memory) -> Result<(), DataError> {
-        let others = [1, 0, 0].map(|side: usize| self.players[side].character.index);
+        let alone = self.players.alone();
+        let others = [0, 1, 2].map(|number| {
+            let other = if number == alone { 1 - alone } else { alone };
+            self.players[other].character.index
+        });
         self.players
-            .iter_mut()
+            .all_mut()
             .zip(others)
             .try_for_each(|(one, other)| one.wait_to_talk(program, other))
     }
@@ -752,6 +765,10 @@ impl Fight {
         // Also who starts to be hurt, when both have hit each other (`0x2BCD8`).
         if player.has_reset || player.has_landed || is_hurt {
             other.harm.cannot_recover = false;
+        }
+        if core::mem::take(&mut player.pushes) {
+            const STEPS: u8 = 0x1F;
+            other.pushed = STEPS;
         }
         let back = core::mem::take(&mut player.sent_back);
         let bounces = other.doing.is_bouncing;

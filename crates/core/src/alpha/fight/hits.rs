@@ -15,6 +15,7 @@ use crate::{
         character::{Area, Style, byte, word},
         hud::won,
         score,
+        secret::Secret,
         sound::common,
     },
     rom::Memory,
@@ -103,8 +104,8 @@ impl Strike {
     pub const BYTES: u32 = 0x20;
 
     /// What it gives to the score.
-    pub(super) fn points(&self, program: &Memory) -> Result<u32, DataError> {
-        score::of_blow(program, self.damage)
+    pub(super) fn points(&self, program: &Memory, is_classic: bool) -> Result<u32, DataError> {
+        score::of_blow(program, self.damage, is_classic)
     }
 
     /// Reads the one that is at an address.
@@ -234,7 +235,7 @@ impl Strike {
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
         let mut damage = if fixed == 0 { self.damage } else { fixed };
-        if damage == 0 {
+        if damage == 0 && !by.is(Secret::Classic) {
             return Ok(0);
         }
         if damage & 0x80 == 0 {
@@ -246,6 +247,9 @@ impl Strike {
                 Style::X => (damage + change).min(LARGEST),
             };
         }
+        if by.is(Secret::Classic) {
+            damage = (damage.wrapping_sub(1) as i8).max(1) as u8;
+        }
         damage &= LARGEST;
         if damage != 0 {
             damage = byte(program, DAMAGE + 0x20 * u32::from(damage) + by.level())?;
@@ -255,6 +259,9 @@ impl Strike {
             let luck = random.pick(program, DAMAGE_LUCK + 0x20 * u32::from(self.luck))?;
             damage = damage.wrapping_add_signed(luck);
             damage = if (damage as i8) < 0 { 1 } else { damage.max(1) };
+            if by.is(Secret::Mazi) {
+                damage += damage / 2;
+            }
         }
         // Some moves are weak against others, whoever does them.
         let frame = &to.animation.frame;
@@ -330,10 +337,14 @@ impl Strike {
         const LONGEST: u8 = 0x1F;
         const LARGEST: u8 = 0x7F;
         const STYLE_X: i8 = 4;
+        const MAZI: i8 = 0x18;
         let index = u32::from(to.character.index);
         let mut defense = signed(program, DEFENSE + 0x20 * index + to.level())?;
         if to.character.style == Style::X {
             defense = defense.wrapping_sub(STYLE_X);
+        }
+        if to.is(Secret::Mazi) {
+            defense = defense.wrapping_sub(MAZI);
         }
         // It is worse for who has much more health than the other.
         let ahead = to.health - by.health;
@@ -384,6 +395,8 @@ pub(super) struct Source {
     pub(super) is_shadow: bool,
     /// It is a double of *Rose*, which pushes them, and its blows take as much as those of a projectile.
     pub(super) is_double: bool,
+    /// Whose it is plays as in the first games.
+    pub(super) is_classic: bool,
 }
 
 /// An attack that touches somebody, and how far the middle of it is from their head, body and legs.
@@ -555,7 +568,12 @@ impl Fight {
         by_second: Option<Contact>,
         is_by_second: bool,
     ) -> Result<(), DataError> {
+        let are_classic = self.players.lone_first().map(|one| one.is(Secret::Classic));
         let (goes_first, goes_second) = match (by_first, by_second) {
+            // Who plays that way always loses against who does not.
+            (Some(_), Some(_)) if are_classic[0] != are_classic[1] => {
+                (are_classic[1], are_classic[0])
+            }
             (Some(a), Some(b)) => match self.random.winner(program, a.strike, b.strike)? {
                 None => (true, true),
                 Some(is_first) => (is_first, !is_first),
@@ -629,6 +647,7 @@ impl Player {
             is_free: self.doing.is_free,
             is_shadow: false,
             is_double: false,
+            is_classic: self.is(Secret::Classic),
         }
     }
 
@@ -655,8 +674,14 @@ impl Player {
         }
         let weak = other.boxes(program)?.weak;
         let distances = weak.map(|area| {
-            area.and_then(|area| reach((center, source.is_shot), &strike.area, other, &area))
-                .unwrap_or(u16::MAX)
+            area.and_then(|area| {
+                let ways = Reaches {
+                    is_shot: source.is_shot,
+                    are_classic: [source.is_classic, other.is(Secret::Classic)],
+                };
+                reach((center, ways), &strike.area, other, &area)
+            })
+            .unwrap_or(u16::MAX)
         });
         let is_far = distances == [u16::MAX; 3];
         // Their head, their body or their legs.
@@ -684,7 +709,7 @@ impl Player {
 
     /// How far an area of the other one is, if it touches one of this player.
     pub(super) fn reach(&self, area: &Area, other: &Self, theirs: &Area) -> Option<u16> {
-        reach((self.center(area), false), area, other, theirs)
+        reach((self.center(area), Reaches::default()), area, other, theirs)
     }
 
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
@@ -701,7 +726,7 @@ impl Player {
 
     pub(super) fn gain(&mut self, points: u8) {
         const LARGEST: u8 = 0x90;
-        if points == 0 || self.ending.is_decided {
+        if points == 0 || self.ending.is_decided || self.is(Secret::Saikyo) {
             return;
         }
         let is_usual = self.character.style == Style::A && !self.has_whole_meter();
@@ -848,7 +873,7 @@ impl Contact {
 
         let damage = strike.damage(program, by, to, self.source, random, is_guarded)?;
         if !is_guarded {
-            by.earn(strike.points(program)?);
+            by.earn(strike.points(program, by.is(Secret::Classic))?);
         }
         let was_beaten = to.is_beaten();
         if !by.ending.is_near() {
@@ -979,7 +1004,7 @@ impl Contact {
     ) -> Result<bool, DataError> {
         const SAFE: u8 = 1;
         let strike = self.strike;
-        if by.is_of_three {
+        if by.is_of_three || to.is(Secret::Saikyo) {
             return Ok(false);
         }
         let mut worn = match strike.guard_damage {
@@ -1056,9 +1081,17 @@ impl Contact {
     }
 }
 
-/// How far an area is from one of a player, if it touches it. That of a projectile has to go in a bit more.
+/// How the areas of a blow are measured.
+#[derive(Debug, Clone, Copy, Default)]
+struct Reaches {
+    is_shot: bool,
+    /// Who hits, and who is hit.
+    are_classic: [bool; 2],
+}
+
+/// How far an area is from one of a player, if it touches it. That of a projectile has to go in a bit more (`0x246FA`).
 fn reach(
-    (center, is_shot): ([i16; 2], bool),
+    (center, ways): ([i16; 2], Reaches),
     area: &Area,
     other: &Player,
     theirs: &Area,
@@ -1066,13 +1099,26 @@ fn reach(
     /// How much less those of a projectile reach.
     const NARROWER: u16 = 2;
     let [x, y] = center;
-    let width = area.width.wrapping_add(theirs.width);
+    const CLASSIC: u16 = 4;
+    let shorter = |size: u16| (size as i16).wrapping_sub(CLASSIC as i16).max(1) as u16;
+    let ([width, height], more) = match ways {
+        Reaches { are_classic: [true, is_classic], .. } => {
+            let more = if is_classic { CLASSIC } else { 0 };
+            ([shorter(area.width), shorter(area.height)], [more; 2])
+        }
+        Reaches { is_shot: false, are_classic: [_, true] } => {
+            ([area.width, area.height], [0, CLASSIC])
+        }
+        _ => ([area.width, area.height], [0; 2]),
+    };
+    let width = width.wrapping_add(theirs.width).wrapping_add(more[0]);
+    let height = height.wrapping_add(theirs.height).wrapping_add(more[1]);
+    let is_narrower = ways.is_shot && !ways.are_classic[0];
     let [other_x, other_y] = other.center(theirs);
     let across = other_x.wrapping_sub(x).unsigned_abs();
     let up = other_y.wrapping_sub(y).unsigned_abs();
-    (across <= if is_shot { width.saturating_sub(NARROWER) } else { width }
-        && up <= area.height.wrapping_add(theirs.height))
-    .then(|| across.wrapping_add(up))
+    (across <= if is_narrower { width.saturating_sub(NARROWER) } else { width } && up <= height)
+        .then(|| across.wrapping_add(up))
 }
 
 /// Takes a half of something, or less: `0x24424`.

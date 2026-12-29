@@ -117,6 +117,17 @@ fn come_with<const WHO: u8>(player: &mut Player, _: &mut Scene<'_>) -> Result<bo
     Ok(false)
 }
 
+fn come_after_talk(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const JULI: u8 = 31;
+    player.is_unseen = true;
+    if player.character.index == JULI { Ok(false) } else { come_with::<BISON>(player, scene) }
+}
+fn come_as_usual(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.meets = None;
+    player.action = Action::Intro { part: 0 };
+    Ok(false)
+}
+
 /// One of their own animations.
 fn show_own<const INDEX: u8>(
     player: &mut Player,
@@ -185,5 +196,11 @@ const MEETINGS: [Script; 11] = [
     &[&[Next, Wait(0x3C), Call(come_with::<ZANGIEF>), ShowUsual(0)], WAITS, TALKS_FIRST, FIGHTS],
     &[&[Next, Wait(0x3C), Call(come_with::<SAKURA>), ShowUsual(0)], WAITS, TALKS_FIRST, FIGHTS],
     &[&[Next, Wait(0x3C), Call(stand_as_usual)], WAITS, TALKS],
-    &[&[Next, Wait(0x3C), Call(come_with::<BISON>), ShowUsual(0)], WAITS, TALKS_FIRST, FIGHTS],
+    // *Juni* and *Juli* are not seen until the talk ends, and then they come in as always.
+    &[
+        &[Next, Wait(0x3C), Call(come_after_talk), ShowUsual(0)],
+        WAITS,
+        TALKS_FIRST,
+        &[When(HasWaited, &[Call(come_as_usual)]), Step],
+    ],
 ];

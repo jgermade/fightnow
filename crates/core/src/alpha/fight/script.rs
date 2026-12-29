@@ -10,6 +10,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Frame, List, Motion, Style, Way, long},
+        secret::Secret,
         sound::common,
     },
     rom::Memory,
@@ -267,6 +268,8 @@ pub(super) enum Do {
     Cast(&'static Cast),
     /// Who presses back guards.
     Threaten,
+    /// The computer has to guard it crouched.
+    ThreatenLow,
     /// Takes what a super combo needs from the meter.
     Spend,
     /// Nothing else moves, or everything does again.
@@ -703,7 +706,11 @@ impl Player {
             Do::NotLow => self.is_low = false,
             Do::Sink(speed) => self.y += speed,
             Do::StopOther(steps) => {
-                scene.other.stop = steps[usize::from(self.last_strength / 2)];
+                scene.other.stop = if self.is(Secret::Classic) {
+                    0
+                } else {
+                    steps[usize::from(self.last_strength / 2)]
+                };
             }
             Do::StopAttack => self.is_attacking = false,
             Do::Attack => self.is_attacking = true,
@@ -737,6 +744,7 @@ impl Player {
                 }
             }
             Do::Cast(cast) => scene.shots.add(self, cast),
+            Do::ThreatenLow => self.doing.is_low_blow = true,
             Do::Threaten => {
                 self.credit += 2 + self.last_strength;
                 self.doing.is_threat = true;

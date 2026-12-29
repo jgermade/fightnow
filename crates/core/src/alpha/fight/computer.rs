@@ -517,6 +517,7 @@ impl Computer {
     /// The blow that a word asks for (`0x328B0`), with its strength for who is going to do it.
     fn ask(&mut self, order: u16) -> u8 {
         const IS_SPECIAL: u16 = 0x800;
+        self.numbers[0] = order;
         self.way = (order & 1) as i8;
         self.blow.stick = (order & 0xF) as u8;
         if order & IS_SPECIAL == 0 {
@@ -805,6 +806,8 @@ impl Player {
         /// Nobody has scripts with so many conditions.
         const MOST: u32 = 1000;
         let program = sight.program;
+        // Whatever it was going to start in this same step, before it changed its mind, is forgotten.
+        computer.start = None;
         for _ in 0..MOST {
             let [group, which] = word(program, computer.next)?.to_be_bytes();
             if u16::from(group) == END {
@@ -1237,6 +1240,38 @@ impl Player {
         self.has_hit = false;
     }
 
+    /// *Gen* changes between his two ways of fighting when the order of the blow says so (`0x56D90` and `0x570BE`). In the air
+    /// it can say other things too, and then there may be no blow.
+    pub(super) fn choose_hands(&mut self, blow: Blow) -> Option<Blow> {
+        const IS_OTHER: u16 = 0x1000;
+        const IS_KICK: u16 = 0x800;
+        /// What the second one does with the meter while he falls.
+        const SUPER: u8 = 0xE;
+        const PRICE: u8 = 0x30;
+        const HIGH: i16 = (super::FLOOR >> 16) as i16 + 0x18;
+        let Some(computer) = &self.computer else { return Some(blow) };
+        let is_x = self.character.style == Style::X;
+        if !matches!(self.character.index, GEN | OTHER_GEN) || is_x {
+            return Some(blow);
+        }
+        let order = computer.numbers[0];
+        self.character.index = if order & IS_OTHER != 0 { OTHER_GEN } else { GEN };
+        if !self.is_in_air || order & IS_KICK == 0 {
+            return Some(blow);
+        }
+        let is_second = self.character.index == OTHER_GEN;
+        if is_second
+            && self.character.style == Style::A
+            && self.meter >= PRICE
+            && self.row() >= HIGH
+        {
+            self.start_special(SUPER, 0, true);
+            self.looks_right = self.wants_right;
+            return None;
+        }
+        Some(Blow { is_kick: true, ..blow })
+    }
+
     /// A special move that starts in this step.
     fn start_asked(&mut self, asks: Asks, is_super: bool) {
         self.start_special(asks.special, 0, is_super);
@@ -1548,6 +1583,7 @@ impl Player {
 }
 
 const HALF: u8 = 0x48;
+const GEN: u8 = 17;
 const OTHER_GEN: u8 = 19;
 
 impl Goal {

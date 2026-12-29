@@ -11,6 +11,7 @@ use crate::{
     alpha::{
         character::{Character, word},
         scene::Paint,
+        sound::orders,
         stage::Animation,
     },
     rom::Memory,
@@ -98,6 +99,8 @@ pub struct Versus {
     is_hurried: bool,
     wipe: Option<Wipe>,
     says: Option<Order>,
+    /// They are going to talk before the fight, which has other music (`$178`).
+    comes_talk: bool,
 }
 
 /// Those that have to come before others.
@@ -214,6 +217,7 @@ impl Versus {
             is_hurried: false,
             wipe: None,
             says: None,
+            comes_talk: false,
         })
     }
 
@@ -230,6 +234,11 @@ impl Versus {
     /// What the sound board has to do, once.
     pub fn take_order(&mut self) -> Option<Order> {
         self.says.take()
+    }
+
+    /// The music fades when it is over, as there is a talk after it.
+    pub fn expect_talk(&mut self) {
+        self.comes_talk = true;
     }
 
     /// Goes on for a step.
@@ -254,6 +263,7 @@ impl Versus {
             }
         }
         if leaves {
+            self.says = self.comes_talk.then_some(orders::TALK_ENDS);
             self.wipe = Some(Wipe::new(program, self.contenders[self.champion].character.style)?);
         }
         // The bodies do not move behind what covers them.

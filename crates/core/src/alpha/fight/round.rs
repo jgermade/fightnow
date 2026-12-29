@@ -50,6 +50,8 @@ pub struct Round {
     pub is_time_over: bool,
     /// How many rounds each one has won, this one included (`$126`).
     pub wins: [u8; 2],
+    /// How many of them the players had when they started.
+    pub(in crate::alpha) given: u8,
     /// How many there have been before it, also those that nobody won (`$102`).
     pub number: u8,
     /// How they won each of them (`$12A`).
@@ -103,6 +105,7 @@ impl Default for Round {
             winner: None,
             is_time_over: false,
             wins: [0; 2],
+            given: 0,
             number: 0,
             marks: [Marks::default(); 2],
             streaks: [0; 2],
@@ -262,7 +265,15 @@ impl Round {
 
     /// There are no more after it (`$143`).
     pub(in crate::alpha) fn is_final(&self) -> bool {
-        self.number == LAST
+        self.number + self.given == LAST
+    }
+
+    /// Who is against this one starts with a round, as they lose with only one (`0x969A`).
+    pub(super) fn give(&mut self, side: usize) {
+        self.given += 1;
+        if self.number == 0 {
+            self.wins[1 - side] = 1;
+        }
     }
 
     /// Both of them have won all but one, whatever they did before (`0xA9A0`).

@@ -16,7 +16,10 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{Area, Frame, Motion, byte, long, word},
+    alpha::{
+        character::{Area, Frame, Motion, byte, long, word},
+        secret::Secret,
+    },
     rom::Memory,
 };
 use alloc::vec::Vec;
@@ -164,6 +167,7 @@ pub struct Shot {
     has_touched: bool,
     /// It was thrown with style V active, and the second one waits these steps to start (`$DC`).
     is_free: bool,
+    is_classic: bool,
     delay: u8,
     /// The shadow of a player does each blow once: the number of the last one (`$54`).
     last_blow: u8,
@@ -489,6 +493,7 @@ impl Shot {
             is_free: self.is_free,
             is_shadow: self.image().is_some(),
             is_double: self.kind[0] == DOUBLE,
+            is_classic: self.is_classic,
         }
     }
 }
@@ -617,6 +622,7 @@ impl Shots {
             aim: [0; 2],
             has_touched: false,
             is_free: by.doing.is_free,
+            is_classic: by.is(Secret::Classic),
             delay,
             last_blow: 0,
             boxes: 0,

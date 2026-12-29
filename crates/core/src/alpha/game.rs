@@ -11,7 +11,9 @@ use super::{
     ladder::Ladder,
     picture::Frame,
     rank::{HARDEST, HARDEST_ROW, Rank},
-    scene, sound,
+    scene,
+    secret::Secret,
+    sound,
     stage::{STAGES, Stage},
 };
 use crate::{
@@ -101,6 +103,7 @@ impl Match {
             players,
             partner: ladder.and_then(|one| partner(&one)),
             kicks: [false, players[0].index == players[1].index],
+            secrets: [None; 2],
             stage,
             computer: self.computer.map(|_| 1),
             is_special: ladder.is_some_and(|one| one.is_against_other()),
@@ -130,6 +133,8 @@ struct Bout {
     partner: Option<Character>,
     /// They have the colors of the kicks.
     kicks: [bool; 2],
+    /// How they play.
+    secrets: [Option<Secret>; 2],
     stage: u8,
     /// Which one of them the computer moves.
     computer: Option<usize>,
@@ -162,7 +167,15 @@ impl Bout {
                 computer.row = HARDEST_ROW;
                 third.play_alone(Some(computer.clone()));
             }
+            if self.secrets[1 - side] == Some(Secret::Hardest) {
+                computer.row = HARDEST_ROW;
+            }
             fight.players[side].play_alone(Some(computer));
+        }
+        for (side, secret) in self.secrets.into_iter().enumerate() {
+            if let Some(secret) = secret {
+                fight.play_in(side, secret);
+            }
         }
         for (player, has_kick_colors) in fight.players.iter_mut().zip(self.kicks) {
             player.has_kick_colors = has_kick_colors;

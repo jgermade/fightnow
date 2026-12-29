@@ -17,6 +17,8 @@ local every = tonumber(os.getenv("FN_ENDING") or "")
 -- With this (FN_TALK), the game starts with this opponent, from 0 to 9, and only what is said before and after the fight is written, with how
 -- they come in.
 local talk = tonumber(os.getenv("FN_TALK") or "")
+-- With FN_FOES, the second fight is the last one, but some characters have somebody else before.
+local foes = (os.getenv("FN_FOES") or "") ~= ""
 
 -- When the title is still seen, in pictures.
 local FROM = 1390
@@ -162,7 +164,7 @@ if talk then
   end)
 end
 
-if every then
+if every or foes then
   local BEATEN, OPPONENTS, FIGHTING, OVER = 0xFF8540, 0xFF0F82, 6, 6
   local has_beaten = false
   ending = emu.add_machine_frame_notifier(function()
@@ -173,6 +175,6 @@ if every then
       for i = 0, 8 do beaten = beaten | 1 << memory:read_u8(OPPONENTS + i) end
       memory:write_u32(BEATEN, beaten)
     end
-    if part == ENDING and memory:read_u16(0xFF8008) >= OVER then machine:exit() end
+    if every and part == ENDING and memory:read_u16(0xFF8008) >= OVER then machine:exit() end
   end)
 end
