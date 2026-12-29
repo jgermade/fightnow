@@ -4,6 +4,7 @@ description = "The game for Linux, macOS and Windows, with SDL3"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "fightnow"

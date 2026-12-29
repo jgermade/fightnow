@@ -158,8 +158,8 @@ with Ryu against Ken.)*
 - [x] Title, character select, map, what the winner says, continue and game over. (See the
       [record](../../RECORD/2026-12-23.screens.completed.md).)
 - [x] Endings. (In the same record.)
-- [ ] The ranking and the demonstration, if they are wanted.
-- [ ] Training mode and rollback netcode.
+- [ ] The ranking and the demonstration of *The World Warrior*. (The user wants them.)
+- [ ] Training mode and rollback netcode. (For later: nice to have.)
 
 **Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the
 title to the endings. (Training mode and netcode are not in the arcade; whether they are needed
@@ -261,9 +261,10 @@ Added on 2026-12-22 from the first research pass
    timing. See the [record](../../RECORD/2026-12-22.step-comparison.completed.md).
 3. **SDL3 only on the desktop?** Closed on 2026-12-22 by the user: yes, with a thin page over
    browser APIs on the web.
-4. **Project license.** Needed before accepting any GPL-2.0 code.
+4. **Project license.** Closed on 2026-12-29 by the user, who left the choice to the agent: MIT, as it goes with what is
+   already inside (BSD and zlib) and with the launcher where the games will be. So no GPL-2.0 code is accepted.
 5. **What closes the first variant?** Whether it needs the training mode and the netcode, or they
-   can wait until the three games are done.
+   can wait until the three games are done. Closed on 2026-12-29 by the user: the training mode is for the future.
 
 ## Next step
 
