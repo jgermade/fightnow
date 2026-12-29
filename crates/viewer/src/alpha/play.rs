@@ -57,7 +57,7 @@ pub fn play(
 }
 
 /// Plays the game of the arcade with inputs at random, for so many players, or for one who does not go on after losing if
-/// there are none. Returns small pictures of what is seen, one each so many, from left to right and from top to bottom.
+/// there are none. With one more than those that can play, nobody starts. Returns small pictures of what is seen, one each so many, from left to right and from top to bottom.
 pub fn arcade(
     set: AlphaSet,
     players: u32,
@@ -69,6 +69,7 @@ pub fn arcade(
     const STARTS: u32 = 150;
     const SECOND: u32 = 1500;
     const COLUMNS: usize = 8;
+    const NOBODY: u32 = 3;
     // What is transparent cannot be seen in small ones.
     let smaller = if look == Look::default() { 2 } else { 1 };
     let error = |e: fightnow_core::DataError| e.to_string();
@@ -81,7 +82,9 @@ pub fn arcade(
             inputs = [(); 2].map(|()| at_random(&mut random));
         }
         let mut now = inputs[0] | (inputs[1] << 16);
-        if picture == STARTS || players > 0 && picture % STARTS == 0 {
+        if players == NOBODY {
+            now = 0;
+        } else if picture == STARTS || players > 0 && picture % STARTS == 0 {
             let start = u32::from(input::START);
             let has_second = players > 1 && picture > SECOND;
             now |= if has_second { start | (start << 16) } else { start };

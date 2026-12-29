@@ -18,6 +18,8 @@
 # It writes around 200 MB for each one. With 4:0:quick:foes, the second fight is the last one of the story, and there are guards before it.
 # With `endings`, it is how the story of each character ends, one of every 4 steps. The first fight is won and taken as the last
 # but one. With 9:4, the seed is 4. It writes around 60 MB for each one.
+# With `rankings`, it is one of the six tables with the best players. With 1:3, somebody has just taken the third place.
+# With `attract`, it is what is seen while nobody plays: two logos (8 and 12), and a fight between two computers (20).
 # With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
 # With FN_SECRET=12, the first player plays as with LP+LK at the start, and the second one as with MP+MK. 3 is for HP+HK.
@@ -27,6 +29,8 @@
 # Usage: tools/compare_alpha.sh [steps | blows | holds | moves | asks | computer | foes] [SEEDS...]    (default: 1 to 8)
 #        tools/compare_alpha.sh stage | picture [STAGES...]                   (default: all of them, 0 to 31)
 #        tools/compare_alpha.sh screens [CHARACTERS...]                       (default: some of them)
+#        tools/compare_alpha.sh rankings [TABLE | TABLE:NEW...]              (default: all of them)
+#        tools/compare_alpha.sh attract [PARTS...]                            (default: all of them)
 #        tools/compare_alpha.sh endings [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh talks [CHARACTER:BEATEN...]                   (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
@@ -70,6 +74,10 @@ elif [[ ${1:-} == rankings ]]; then
   mode=rankings script=alpha_screens command=alpha-ranking
   shift
   [[ $# -gt 0 ]] || set -- 0 1:3 2:10 3 4:2 5
+elif [[ ${1:-} == attract ]]; then
+  mode=attract script=alpha_screens command=alpha-attract
+  shift
+  [[ $# -gt 0 ]] || set -- 8 12 20
 elif [[ ${1:-} == endings ]]; then
   mode=endings script=alpha_screens command=alpha-ending
   shift
@@ -121,6 +129,10 @@ compare() {
     # Which one, and a place that is new.
     seconds=60 table=${1%:*} attract=24 new=
     [[ $1 != *:* ]] || new=${1#*:}
+  fi
+  if [[ $mode == attract ]]; then
+    # One of the parts of what is seen before somebody starts.
+    seconds=60 attract=$1
   fi
   if [[ $mode == endings ]]; then
     seconds=800 ending=4 style=0 who=${1%:*}

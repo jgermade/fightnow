@@ -141,6 +141,8 @@ pub struct Fight {
     is_told: bool,
     /// The buttons that they had in the last step.
     held: [u8; 2],
+    /// Neither the bars nor the big texts are seen (`$8F`).
+    pub hides_signs: bool,
     /// What the sound board has been asked for, until somebody takes it.
     pub sounds: Vec<Order>,
 }
@@ -190,6 +192,7 @@ impl Fight {
             players,
             view: View::default(),
             random: Random::default(),
+            hides_signs: false,
             shots: Shots::default(),
             effects: Effects::default(),
             flash: 0,
@@ -726,7 +729,7 @@ impl Fight {
 
     /// The bars are not seen while something hides the stage, unless it is a guard that breaks (`0x2187C`).
     pub fn shows_hud(&self) -> bool {
-        self.cover().is_none() || self.flash != 0
+        !self.hides_signs && (self.cover().is_none() || self.flash != 0)
     }
 
     /// The color that hides the stage, if any.

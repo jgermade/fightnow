@@ -2,6 +2,7 @@
 //! again.
 
 mod arcade;
+mod attract;
 mod chat;
 
 use super::{
@@ -412,6 +413,8 @@ impl Game {
             self.sound.frame();
             return Ok(());
         }
+        // Nobody plays then.
+        let inputs = if self.is_demo() { [0; 2] } else { inputs };
         if self.ended >= PAUSE {
             if self.fight.round.is_last() {
                 self.follow_match()?;

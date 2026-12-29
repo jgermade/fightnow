@@ -1,6 +1,10 @@
 //! The game of the arcade: the screens around the fights of *Street Fighter Alpha 3*, and who plays.
 
-use super::{Bout, Game, chat::Chat};
+use super::{
+    Bout, Game,
+    attract::{Tour, all_buttons},
+    chat::Chat,
+};
 use crate::{
     DataError,
     alpha::{
@@ -8,11 +12,13 @@ use crate::{
         character::{Character, Style},
         fight::Winner,
         ladder::Ladder,
-        picture::{Frame, Picture, Seen},
+        picture::{Frame, Picture},
+        records::Records,
         scene,
         screens::{
-            Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Map, Moment, Over,
-            Prologue, Quote, Route, Tint, Title, Versus, Wipe, Won, ask, put_plain_colors, tiles,
+            Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Leaving, Logo, Map,
+            Moment, Over, Prologue, Quote, Ranking, Route, STARTS, Score, Tint, Title, Versus,
+            Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
         },
         secret::Secret,
         sound::orders,
@@ -38,6 +44,8 @@ enum Screen {
     GoingOn(GoingOn),
     Over(Over),
     Ending(Box<Ending>),
+    Logo(Logo),
+    Ranking(Box<Ranking>),
 }
 
 /// What is kept of each player.
@@ -55,6 +63,10 @@ pub(super) struct Seat {
     lost: u8,
     /// How they play, if they held some of the buttons when they came.
     secret: Option<Secret>,
+    /// Their points after the last fight that they won, and how many persons they had beaten one after the other the last time.
+    won: (u32, u8),
+    /// How many they have beaten since they lost.
+    streak: u8,
 }
 
 /// All that goes on around the fights.
@@ -89,6 +101,9 @@ pub(super) struct Arcade {
     speed: u8,
     clock: u8,
     held: [u16; 2],
+    /// There is nothing behind.
+    is_empty: bool,
+    pub(super) tour: Tour,
 }
 
 /// Those who are hidden can also come at random, as in a machine that has been on for some days (`$EE`).
@@ -112,6 +127,8 @@ impl Seat {
             talks: 0,
             lost: 0,
             secret: None,
+            won: (0, 0),
+            streak: 0,
         }
     }
 }
@@ -139,7 +156,14 @@ impl Arcade {
             speed: 1,
             clock: 0,
             held: [!0; 2],
+            is_empty: false,
+            tour: Tour::new(program)?,
         })
+    }
+
+    /// Pictures that have gone by.
+    pub(super) fn clock(&self) -> u8 {
+        self.clock
     }
 
     /// The steps of a picture depend on it (`0xAC12`).
@@ -166,8 +190,21 @@ impl Arcade {
             Some(Screen::Title(title)) => !title.is_leaving(),
             Some(Screen::GoingOn(_)) => true,
             Some(Screen::Quote(_)) => self.asked.is_some(),
-            _ => false,
+            _ => self.is_touring(),
         }
+    }
+
+    /// Something is seen because nobody plays, but for the title.
+    pub(super) fn is_touring(&self) -> bool {
+        self.tour.is_demo() || matches!(&self.screen, Some(Screen::Logo(_) | Screen::Ranking(_)))
+    }
+
+    /// What a player has done, once they do not play any more.
+    fn score(&self, player: usize) -> Score {
+        let seat = &self.seats[player];
+        let Contender { character, has_kick_colors, .. } = seat.contender;
+        let (score, beaten) = seat.won;
+        Score { player: character, has_kick_colors, score, beaten }
     }
 
     pub(super) fn is_invited(&self, player: usize) -> bool {
@@ -176,24 +213,34 @@ impl Arcade {
                 false
             }
             Some(Screen::Quote(_)) => self.asked.is_none(),
-            _ => true,
+            _ => !self.is_touring(),
         };
-        is_open && self.wipe.is_none() && !self.seats[player].is_playing
+        // Who writes their name has to end.
+        let is_free = self.tour.leaving[player].as_ref().is_none_or(Leaving::is_counting);
+        is_open && is_free && self.wipe.is_none() && !self.seats[player].is_playing
     }
 
     /// The words at the side of who can come.
     fn asks(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
         let mut objects = Vec::new();
-        for side in (0..2).filter(|side| self.is_invited(*side)) {
-            objects.extend(ask(program, side)?);
+        let is_fight = self.screen.is_none();
+        let counts = |side: usize| is_fight && self.tour.leaving[side].is_some();
+        for side in (0..2).filter(|side| self.is_invited(*side) && !counts(*side)) {
+            objects.extend(words(program, side, STARTS)?);
+        }
+        let is_ending = matches!(self.screen, Some(Screen::Ending(_)));
+        objects.extend(self.tour.list(program, is_ending, is_fight)?);
+        if self.tour.is_demo() && self.clock & 0x20 == 0 {
+            objects.extend(starts(program)?);
         }
         Ok(objects)
     }
 
     /// Whoever comes starts from nothing, but for who has just lost.
-    fn sit(&mut self, player: usize) {
+    pub(super) fn sit(&mut self, player: usize) {
         let secret = Secret::of(self.held[player]);
-        if self.asked.take() != Some(player) {
+        let goes_on = self.asked.take() == Some(player);
+        if self.tour.leaving[player].take().is_none() && !goes_on {
             self.seats[player] = Seat::new(player);
         }
         self.seats[player].is_playing = true;
@@ -247,7 +294,7 @@ impl Arcade {
 }
 
 /// What a screen leads to.
-enum Next {
+pub(super) enum Next {
     /// Who has started at the title, or comes to it again, chooses.
     Choose,
     /// The next match, from its story.
@@ -258,13 +305,18 @@ enum Next {
     Fight,
     GoingOn,
     Over,
+    /// Nobody plays any more.
+    Leave,
+    /// What is seen then, one after the other.
+    Logo(Whose),
     Title,
+    Demo,
+    Best,
 }
 
 impl Game {
     /// Goes on for a picture of the screens around the fights. Returns false during a fight.
     pub(super) fn step_screen(&mut self, inputs: [u16; 2]) -> Result<bool, DataError> {
-        let program = &self.set.program;
         let Some(arcade) = &mut self.arcade else { return Ok(false) };
         let before = core::mem::replace(&mut arcade.held, inputs);
         let pads = [0, 1].map(|side| [inputs[side], before[side]].map(pad));
@@ -275,6 +327,17 @@ impl Game {
         let is_pressed = (0..2).any(|side| plays[side] && are_pressed[side]);
         arcade.clock = arcade.clock.wrapping_add(1);
         arcade.pressed = [is_pressed, (0..2).any(|side| plays[side] && starts[side])];
+
+        if self.start_from_tour(starts)? {
+            return Ok(true);
+        }
+        self.step_demo()?;
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(false) };
+        let buttons = [0, 1].map(|side| [inputs[side], pressed[side]].map(all_buttons));
+        let is_fight = arcade.screen.is_none() && arcade.wipe.is_none();
+        let is_ending = matches!(arcade.screen, Some(Screen::Ending(_)));
+        arcade.tour.step_leaving(program, buttons, is_fight, is_ending)?;
 
         let comes = (0..2).find(|side| starts[*side] && arcade.is_invited(*side));
         if let Some(player) = comes {
@@ -321,11 +384,11 @@ impl Game {
             Some(Screen::Title(screen)) => {
                 screen.step(starts != [false; 2]);
                 says.extend(screen.take_orders());
-                let is_over = screen.is_over();
+                let (is_over, is_ignored) = (screen.is_over(), screen.is_ignored());
                 for player in (0..2).filter(|side| starts[*side]) {
                     arcade.sit(player);
                 }
-                next = is_over.then_some(Next::Choose);
+                next = if is_over { Some(Next::Choose) } else { is_ignored.then_some(Next::Demo) };
             }
             Some(Screen::Choose(screen)) => {
                 screen.step(program, pads, random)?;
@@ -369,25 +432,47 @@ impl Game {
                     } else if arcade.seats.iter().any(|seat| seat.is_playing) {
                         Next::Match
                     } else {
-                        Next::Title
+                        Next::Leave
                     });
                 }
             }
             Some(Screen::GoingOn(screen)) => {
                 screen.step(program, arcade.asked.is_some_and(|side| are_pressed[side]))?;
                 says.extend(screen.take_orders());
-                next = screen.is_over().then_some(Next::Over);
+                if screen.is_over() {
+                    if let Some(player) = arcade.asked {
+                        arcade.tour.leave(player, arcade.score(player), false);
+                    }
+                    next = Some(Next::Over);
+                }
             }
             Some(Screen::Over(screen)) => {
                 screen.step(are_pressed != [false; 2]);
                 says.extend(screen.take_orders());
-                next = screen.is_over().then_some(Next::Title);
+                let is_left = arcade.tour.leaving.iter().all(Option::is_none);
+                next = (screen.is_over() && is_left).then_some(Next::Leave);
             }
             Some(Screen::Ending(ending)) => {
                 ending.step(program, u16::from_be_bytes([arcade.clock; 2]), random)?;
                 says.extend(ending.take_sounds());
                 let is_skipped = starts[arcade.champion];
-                next = (ending.is_over() || is_skipped).then_some(Next::Title);
+                next = (ending.is_over() || is_skipped).then_some(Next::Over);
+            }
+            Some(Screen::Logo(screen)) => {
+                screen.step();
+                says.extend(screen.take_orders());
+                next = screen.is_over().then_some(match screen.whose() {
+                    Whose::Sound => Next::Logo(Whose::Makers),
+                    Whose::Makers => Next::Title,
+                });
+            }
+            Some(Screen::Ranking(screen)) => {
+                screen.step(program)?;
+                says.extend(screen.take_orders());
+                if screen.is_over() {
+                    arcade.tour.records.forget_new_of(screen.which());
+                    next = Some(Next::Logo(arcade.tour.go_round()));
+                }
             }
         }
         // One of them goes on, or the other one starts.
@@ -406,7 +491,13 @@ impl Game {
             self.open(next)?;
         } else if !matches!(
             self.arcade.as_ref().and_then(|arcade| arcade.screen.as_ref()),
-            Some(Screen::Title(_) | Screen::Choose(_) | Screen::Ending(_))
+            Some(
+                Screen::Title(_)
+                    | Screen::Choose(_)
+                    | Screen::Ending(_)
+                    | Screen::Logo(_)
+                    | Screen::Ranking(_)
+            )
         ) {
             self.fight.rest_in(&self.set.program, &mut self.stage, true)?;
         }
@@ -428,19 +519,42 @@ impl Game {
     }
 
     /// Starts one of the screens, or the one that comes after it.
-    fn open(&mut self, next: Next) -> Result<(), DataError> {
+    pub(super) fn open(&mut self, next: Next) -> Result<(), DataError> {
         let program = &self.set.program;
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
         let random = &mut self.fight.random;
         match next {
-            Next::Title => {
+            Next::Leave => {
                 let colors = core::mem::take(&mut arcade.colors);
-                **arcade =
-                    Arcade { clock: arcade.clock, colors, wipe: None, ..Arcade::new(program)? };
+                let mut tour = core::mem::replace(&mut arcade.tour, Tour::new(program)?);
+                tour.is_new = true;
+                **arcade = Arcade { clock: arcade.clock, colors, tour, ..Arcade::new(program)? };
                 arcade.held = [!0; 2];
                 self.rank = self.playing.rank(program)?;
                 self.fight.round = Default::default();
                 self.sound.send(orders::STOP_MUSIC);
+                self.open(Next::Best)
+            }
+            Next::Logo(whose) => {
+                arcade.light(program)?;
+                arcade.screen = Some(Screen::Logo(Logo::new(program, whose)?));
+                Ok(())
+            }
+            Next::Title => {
+                arcade.light(program)?;
+                arcade.screen = Some(Screen::Title(Title::new(program)?));
+                Ok(())
+            }
+            Next::Demo => {
+                arcade.screen = None;
+                self.start_demo()
+            }
+            Next::Best => {
+                arcade.light(program)?;
+                let which = arcade.tour.choose_table();
+                let records = &arcade.tour.records;
+                let screen = Ranking::new(program, records, which, Records::SEEN, arcade.look)?;
+                arcade.screen = Some(Screen::Ranking(screen.into()));
                 Ok(())
             }
             Next::Choose => {
@@ -593,8 +707,14 @@ impl Game {
                 Ok(())
             }
             Next::Over => {
-                if let Some(Screen::GoingOn(screen)) = &arcade.screen {
-                    screen.paint(program, &mut arcade.colors)?;
+                match &arcade.screen {
+                    Some(Screen::GoingOn(screen)) => screen.paint(program, &mut arcade.colors)?,
+                    // It is not over a fight.
+                    _ => {
+                        arcade.is_empty = true;
+                        arcade.backdrop = Backdrop::empty(program)?;
+                        arcade.light(program)?;
+                    }
                 }
                 arcade.asked = None;
                 arcade.screen = Some(Screen::Over(Over::new(program, arcade.look)?));
@@ -622,13 +742,23 @@ impl Game {
             let seat = &mut arcade.seats[winner];
             let next = seat.ladder.and_then(Ladder::next);
             seat.is_playing = next.is_some();
+            seat.won.0 = self.fight.players[winner].score;
             seat.ladder = next;
             if next.is_none() {
                 arcade.champion = winner;
+                arcade.tour.leave(winner, arcade.score(winner), false);
                 return self.show_ending(who, winner);
             }
         }
         arcade.seats[loser].is_playing = false;
+        if is_duel {
+            const MOST: u8 = 99;
+            arcade.seats[loser].streak = 0;
+            let seat = &mut arcade.seats[winner];
+            seat.streak = (seat.streak + 1).min(MOST);
+            seat.won.1 = seat.streak;
+            arcade.tour.leave(loser, arcade.score(loser), true);
+        }
         arcade.asked = has_computer_won.then_some(loser);
         arcade.champion = winner;
         let won = Won {
@@ -716,14 +846,15 @@ impl Game {
             return Ok(true);
         }
         // Only a stage has ends that the view does not go beyond.
-        let is_stage = matches!(
-            &arcade.screen,
-            None | Some(Screen::Quote(_) | Screen::GoingOn(_) | Screen::Over(_))
-        );
+        let is_stage = !arcade.is_empty
+            && matches!(
+                &arcade.screen,
+                None | Some(Screen::Quote(_) | Screen::GoingOn(_) | Screen::Over(_))
+            );
         if !is_stage {
             frame.left = -((frame.width - SCREEN.0) as i32 / 2);
         }
-        frame.is_only = matches!(&arcade.screen, Some(Screen::Title(_)));
+        frame.is_only = matches!(&arcade.screen, Some(Screen::Title(_) | Screen::Logo(_)));
         if let Some(Screen::Ending(ending)) = &arcade.screen {
             ending.paint(&self.set, frame, canvas)?;
             return Ok(true);
@@ -745,6 +876,7 @@ impl Game {
             Ok::<_, DataError>(objects)
         };
         let mut own_wipe = None;
+        let usual = (arcade.backdrop.seen(0x100, false), arcade.backdrop.order);
         let (mut objects, behind) = match &arcade.screen {
             None | Some(Screen::Ending(_)) => {
                 colors = scene::colors(program, fight, stage)?;
@@ -768,32 +900,50 @@ impl Game {
                 screen.paint(program, &mut colors)?;
                 (over_stage(screen.lists(program)?)?, None)
             }
+            Some(Screen::Over(screen)) if arcade.is_empty => {
+                screen.paint(program, &mut colors)?;
+                (fixed(screen.list(program)?), Some(usual))
+            }
             Some(Screen::Over(screen)) => {
                 screen.paint(program, &mut colors)?;
                 (over_stage([Vec::new(), screen.list(program)?])?, None)
             }
             Some(Screen::Title(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.list(program)?, Some((screen.backdrop(), (0x100, false))))
+                (
+                    screen.list(program)?,
+                    Some((screen.backdrop().seen(0x100, false), screen.backdrop().order)),
+                )
             }
             Some(Screen::Choose(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (screen.sides(program, apart)?, Some((&arcade.backdrop, (0x100, false))))
+                (screen.sides(program, apart)?, Some(usual))
             }
             Some(Screen::Prologue(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (fixed(screen.sides(program, apart)?), Some((&arcade.backdrop, (0x100, false))))
+                (fixed(screen.sides(program, apart)?), Some(usual))
             }
             Some(Screen::Map(screen)) => {
                 screen.paint(program, &mut colors)?;
-                (fixed(screen.list(program)?), Some((&arcade.map_backdrop, arcade.map_before[0])))
+                let (height, is_other) = arcade.map_before[0];
+                let map = &arcade.map_backdrop;
+                (fixed(screen.list(program)?), Some((map.seen(height, is_other), map.order)))
             }
             Some(Screen::Versus(screen)) => {
                 screen.paint(program, &mut colors)?;
                 own_wipe = screen.wipe().filter(|_| is_wide);
                 let list =
                     if is_wide { screen.sides(program, apart) } else { screen.list(program) };
-                (fixed(list?), Some((&arcade.backdrop, (0x100, false))))
+                (fixed(list?), Some(usual))
+            }
+            Some(Screen::Logo(screen)) => {
+                screen.paint(program, &mut colors)?;
+                let behind = (screen.backdrop().seen(0x100, false), screen.backdrop().order);
+                (Vec::new(), Some(behind))
+            }
+            Some(Screen::Ranking(screen)) => {
+                screen.paint(program, &mut colors)?;
+                (fixed(screen.list(program, apart)?), Some(screen.seen()))
             }
         };
         let mut over = Vec::new();
@@ -815,9 +965,7 @@ impl Game {
                 let objects = [&objects[..], &over[..]];
                 scene::paint(&self.set, (stage, cover), objects, colors, frame, canvas)?;
             }
-            Some((backdrop, (height, is_other))) => {
-                let layers: [Seen; 3] = backdrop.seen(height, is_other);
-                let order = backdrop.order;
+            Some((layers, order)) => {
                 Picture { layers, order, objects: &objects, colors: &colors }.paint(
                     &self.set.graphics,
                     frame,
@@ -875,6 +1023,8 @@ mod tests {
             Some(Screen::GoingOn(_)) => "going on",
             Some(Screen::Over(_)) => "over",
             Some(Screen::Ending(_)) => "ending",
+            Some(Screen::Logo(_)) => "logo",
+            Some(Screen::Ranking(_)) => "ranking",
         }
     }
 
@@ -978,8 +1128,13 @@ mod tests {
         // Their story ends, and it all starts again.
         assert_eq!(screen(&game), "ending");
         assert!(!game.is_invited(0) && !game.waits_for_start());
-        assert_eq!(go_on(&mut game, 0), "title");
-        assert_eq!(plays(&game), [false; 2]);
+        // Meanwhile they write their name.
+        let name = |game: &Game| game.arcade.as_ref().unwrap().tour.leaving[1].clone();
+        assert!(name(&game).is_some());
+        assert_eq!(go_on(&mut game, 0), "over");
+        assert_eq!(go_on(&mut game, 0), "ranking");
+        assert_eq!((plays(&game), name(&game)), ([false; 2], None));
+        assert_eq!(go_on(&mut game, 0), "logo");
     }
 
     #[test]
@@ -1003,8 +1158,35 @@ mod tests {
         win(&mut game, 1);
         assert_eq!(go_on(&mut game, BUTTON), "going on");
         assert_eq!(go_on(&mut game, 0), "over");
-        assert_eq!(go_on(&mut game, 0), "title");
+        assert_eq!(go_on(&mut game, 0), "ranking");
         assert_eq!((plays(&game), game.waits_for_start()), ([false; 2], true));
+        // Somebody can start whatever is seen.
+        assert_eq!(go_on(&mut game, START), "choose");
+        assert_eq!((plays(&game), game.waits_for_start()), ([true, false], false));
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn when_nobody_plays_it_goes_on_and_on() {
+        let mut game = game();
+        let mut seen = Vec::new();
+        for _ in 0..11 {
+            if screen(&game) == "fight" {
+                assert!(game.is_demo() && game.waits_for_start() && !game.is_invited(0));
+            }
+            seen.push(go_on(&mut game, BUTTON));
+        }
+        let expected = [
+            "fight", "ranking", "logo", "title", "fight", "ranking", "logo", "logo", "title",
+            "fight", "ranking",
+        ];
+        // A logo comes after the other one without anything else.
+        let expected: Vec<_> =
+            expected.chunk_by(|one, next| one == next).map(|one| one[0]).collect();
+        assert_eq!(seen[..expected.len()], expected);
     }
 
     #[test]

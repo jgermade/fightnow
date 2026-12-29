@@ -450,7 +450,10 @@ pub(super) fn list_with(
     };
     let mut objects = compose(backs(program, fight, stage)?)?;
     let signs = |are_behind| {
-        let own = fight.signs.list(program, are_behind)?;
+        let own = match fight.hides_signs {
+            true => Vec::new(),
+            false => fight.signs.list(program, are_behind)?,
+        };
         Ok(moved(if wide.is_some() { widened(own) } else { own }, columns))
     };
     let bars = |is_front| {

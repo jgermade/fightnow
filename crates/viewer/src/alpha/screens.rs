@@ -1,9 +1,11 @@
 //! Compares the screens around the fights of *Street Fighter Alpha 3* with those of MAME after every step.
 
+mod attract;
 mod ending;
 mod ranking;
 mod talk;
 
+pub use attract::check as check_attract;
 pub use ending::check as check_ending;
 pub use ranking::check as check_ranking;
 pub use talk::check as check_talk;

@@ -30,9 +30,13 @@ pub struct Title {
     is_leaving: bool,
     /// It counts until its colors are again as at first.
     clock: u8,
+    /// Steps until something else is seen, if nobody starts.
+    left: u16,
     says: Vec<Order>,
 }
 
+/// How long it is seen.
+const LASTS: u16 = 0x160;
 /// As bright as it can be.
 const FULL: u8 = 0xF;
 
@@ -60,10 +64,11 @@ impl Title {
         Ok(Self {
             backdrop: Backdrop::title(program)?,
             pieces: PIECES.into_iter().map(piece).collect::<Result<_, _>>()?,
-            asks: text(program, 0x33)?,
+            asks: starts(program)?,
             light: FULL,
             is_leaving: false,
             clock: 0,
+            left: LASTS,
             says: vec![orders::announcer(VOICE)],
         })
     }
@@ -96,6 +101,12 @@ impl Title {
             self.light = self.light.saturating_sub(1);
         }
         self.is_leaving |= starts;
+        self.left = self.left.saturating_sub(1);
+    }
+
+    /// Whether nobody has started.
+    pub fn is_ignored(&self) -> bool {
+        self.left == 0 && !self.is_leaving
     }
 
     /// The objects that draw it.
@@ -131,6 +142,12 @@ impl Title {
         }
         Ok(())
     }
+}
+
+/// What asks somebody to start.
+pub fn starts(program: &Memory) -> Result<Vec<Object>, DataError> {
+    const STARTS: u32 = 0x33;
+    text(program, STARTS)
 }
 
 /// One of the texts of the machine (`0xB4D38`): where it is, its palette, and its letters.

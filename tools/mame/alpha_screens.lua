@@ -23,6 +23,7 @@ local foes = (os.getenv("FN_FOES") or "") ~= ""
 -- With FN_ATTRACT, nobody starts, and only one of the parts of what is seen meanwhile is written (0xFF8000). FN_TABLE is which one of the
 -- six rankings is seen, FN_NEW the place of one that has just come to it.
 local attract = tonumber(os.getenv("FN_ATTRACT") or "")
+local LOGOS = 12
 local ranking, new = tonumber(os.getenv("FN_TABLE") or "") or 0, tonumber(os.getenv("FN_NEW") or "")
 
 -- When the title is still seen, in pictures.
@@ -135,13 +136,15 @@ local function layers()
   return string.pack(">" .. string.rep("I2", COUNT), table.unpack(words)) .. tiles(1, 8) .. tiles(2, 16) .. tiles(3, 32)
 end
 
+local function write_all()
+  out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
+end
+
 -- The game says there that the list of objects is ready, at the end of each step.
 steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, mask)
   if data & mask & 0xFF == 0 then return end
   if attract then
-    if memory:read_u16(0xFF8000) == attract then
-      out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
-    end
+    if attract > LOGOS and memory:read_u16(0xFF8000) == attract then write_all() end
     return
   end
   if frame < FROM then return end
@@ -166,9 +169,14 @@ end)
 if attract then
   -- They go straight from the first picture to the one before the part.
   local NOW, TABLE, ROWS = 0xFF8000, 0xFF0E77, 0xFF23BE
-  local has_gone, has_come = false, false
+  local has_gone, has_come = attract == 8, false
+  -- While the machine starts there are other numbers there.
+  local FIRST = 505
   goes = emu.add_machine_frame_notifier(function()
+    if frame < FIRST then return end
     local part = memory:read_u16(NOW)
+    -- A logo has no objects, so it makes no list.
+    if part == attract and part <= LOGOS then write_all() end
     if part == attract then has_come = true elseif has_come then machine:exit() end
     if has_gone or part ~= 8 or memory:read_u16(NOW + 4) == 0 then return end
     has_gone = true

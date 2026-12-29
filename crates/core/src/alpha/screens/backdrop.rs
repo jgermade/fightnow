@@ -1,6 +1,6 @@
 //! What is behind the screens where nobody fights (`0x1E256`): the same two pictures in all of them, and the map in one.
 
-use super::piece::put_colors;
+use super::{logo::Whose, piece::put_colors};
 use crate::{
     DataError,
     alpha::{
@@ -57,6 +57,47 @@ impl Backdrop {
         };
         let map = TileLayer::new(8, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS);
         own.first.insert(0, map);
+        Ok(own)
+    }
+
+    /// There is nothing.
+    pub fn empty(program: &Memory) -> Result<Self, DataError> {
+        Self::of(program, &[(&[], 0)], [&[], &[]], [0, 0], [0x1B0E, 0x2461])
+    }
+
+    /// One of the logos.
+    pub(super) fn logo(program: &Memory, whose: Whose) -> Result<Self, DataError> {
+        const TILES: usize = 64;
+        /// The first one, how many there are, and where they are.
+        const NAME: u16 = 0x150;
+        const SIZE: [usize; 2] = [16, 3];
+        let (pages, from): (&[u32], _) = match whose {
+            Whose::Sound => (&[0x4F, 0x50], [16, 25]),
+            Whose::Makers => (&[], [15, 15]),
+        };
+        let mut own = Self::of(program, &[], [&[], pages], [-0xC0, 0], [0x1E0E, 0x4261])?;
+        if whose == Whose::Makers {
+            // All of it is of only one color.
+            const PLAIN: Tile = Tile { code: 0xB01, attributes: 0 };
+            const COLUMNS: usize = 12;
+            const ROWS: usize = 8;
+            let nothing = Tile { code: EMPTY[2], attributes: 0 };
+            let tile = |column, row| {
+                Ok::<_, DataError>(if column < COLUMNS && row < ROWS { PLAIN } else { nothing })
+            };
+            own.others[1] = TileLayer::new(32, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS);
+        }
+        let tile = |column: usize, row: usize| {
+            let at = [column.wrapping_sub(from[0]), row.wrapping_sub(from[1])];
+            let is_in = at[0] < SIZE[0] && at[1] < SIZE[1];
+            let code = NAME + (at[0] + SIZE[0] * at[1]) as u16;
+            Ok(if is_in {
+                Tile { code, attributes: 1 }
+            } else {
+                Tile { code: EMPTY[0], attributes: 0 }
+            })
+        };
+        own.first.push(TileLayer::new(8, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS));
         Ok(own)
     }
 
