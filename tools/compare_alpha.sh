@@ -19,7 +19,8 @@
 # With `endings`, it is how the story of each character ends, one of every 4 steps. The first fight is won and taken as the last
 # but one. With 9:4, the seed is 4. It writes around 60 MB for each one.
 # With `rankings`, it is one of the six tables with the best players. With 1:3, somebody has just taken the third place.
-# With `attract`, it is what is seen while nobody plays: two logos (8 and 12), and a fight between two computers (20).
+# With `attract`, it is what is seen while nobody plays: two logos (8 and 12), and what comes before the title the first time, the second one and the
+# fourth one (16, 16:1 and 16:3).
 # With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
 # With FN_SECRET=12, the first player plays as with LP+LK at the start, and the second one as with MP+MK. 3 is for HP+HK.
@@ -77,7 +78,7 @@ elif [[ ${1:-} == rankings ]]; then
 elif [[ ${1:-} == attract ]]; then
   mode=attract script=alpha_screens command=alpha-attract
   shift
-  [[ $# -gt 0 ]] || set -- 8 12 20
+  [[ $# -gt 0 ]] || set -- 8 12 16 16:1 16:3
 elif [[ ${1:-} == endings ]]; then
   mode=endings script=alpha_screens command=alpha-ending
   shift
@@ -132,7 +133,8 @@ compare() {
   fi
   if [[ $mode == attract ]]; then
     # One of the parts of what is seen before somebody starts.
-    seconds=60 attract=$1
+    seconds=60 attract=${1%:*}
+    [[ $1 != *:* ]] || table=${1#*:}
   fi
   if [[ $mode == endings ]]; then
     seconds=800 ending=4 style=0 who=${1%:*}

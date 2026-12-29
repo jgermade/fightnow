@@ -10,6 +10,7 @@ use crate::{
         sound::orders,
     },
 };
+use alloc::boxed::Box;
 
 #[derive(Clone)]
 pub(super) struct Chat {
@@ -22,7 +23,7 @@ enum State {
     /// They are coming in.
     Waits,
     Opens,
-    Tells(Talk),
+    Tells(Box<Talk>),
     Ends,
 }
 
@@ -129,7 +130,7 @@ impl Game {
                 });
                 let computer = self.current.computer.unwrap_or(1);
                 chat.state = match Talk::new(program, chat.moment, contenders, computer)? {
-                    Some(talk) => State::Tells(talk),
+                    Some(talk) => State::Tells(talk.into()),
                     None => State::Ends,
                 };
             }

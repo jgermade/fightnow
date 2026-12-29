@@ -8,7 +8,7 @@ use crate::{
         fight::{Computer, Fight, Random},
         rank::Rank,
         records::{Records, Which},
-        screens::{Leaving, Score, Whose},
+        screens::{Leaving, Score, Tale, Whose},
         sound::orders,
     },
     rom::Memory,
@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 pub(super) struct Tour {
     pub(super) records: Records,
     /// Which table is the next one, by its number, and how many times all of it has been seen.
-    pub(super) table: usize,
+    table: usize,
     loops: u8,
     /// All of it starts again after a game.
     pub(super) is_new: bool,
@@ -39,22 +39,36 @@ impl Tour {
             records: Records::new(program)?,
             table: 0,
             loops: 0,
-            is_new: false,
+            is_new: true,
             demo: None,
             last: [(0, Style::X); 2],
             leaving: [None, None],
         })
     }
 
-    /// The ranking has been seen, and all of it starts again, but one of the logos is only seen every other time (`0x43EC`).
+    /// The ranking has been seen, and all of it starts again, but one of the logos is only seen the first time (`0x43EC`).
     pub(super) fn go_round(&mut self) -> Whose {
         if core::mem::take(&mut self.is_new) {
             self.loops = 0;
             return Whose::Sound;
         }
         self.table = (self.table + 1) % 6;
-        self.loops ^= 1;
-        if self.loops == 0 { Whose::Sound } else { Whose::Makers }
+        self.loops = self.loops.wrapping_add(1);
+        Whose::Makers
+    }
+
+    /// What is seen before the title: all of it only every other time (`0x4CE8`).
+    pub(super) fn tale(&self) -> Tale {
+        match self.loops % 4 {
+            1 => Tale::Paths,
+            3 => Tale::Columns,
+            _ => Tale::Whole,
+        }
+    }
+
+    /// Nobody plays any more, so all of it is going to start again, from the first table.
+    pub(super) fn start_again(&mut self) {
+        (self.is_new, self.table) = (true, 0);
     }
 
     pub(super) fn is_demo(&self) -> bool {

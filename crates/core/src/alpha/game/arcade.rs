@@ -17,8 +17,8 @@ use crate::{
         scene,
         screens::{
             Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Leaving, Logo, Map,
-            Moment, Over, Prologue, Quote, Ranking, Route, STARTS, Score, Tint, Title, Versus,
-            Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
+            Moment, Opening, Over, Prologue, Quote, Ranking, Route, STARTS, Score, Tint, Title,
+            Versus, Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
         },
         secret::Secret,
         sound::orders,
@@ -45,6 +45,7 @@ enum Screen {
     Over(Over),
     Ending(Box<Ending>),
     Logo(Logo),
+    Opening(Box<Opening>),
     Ranking(Box<Ranking>),
 }
 
@@ -196,7 +197,11 @@ impl Arcade {
 
     /// Something is seen because nobody plays, but for the title.
     pub(super) fn is_touring(&self) -> bool {
-        self.tour.is_demo() || matches!(&self.screen, Some(Screen::Logo(_) | Screen::Ranking(_)))
+        self.tour.is_demo()
+            || matches!(
+                &self.screen,
+                Some(Screen::Logo(_) | Screen::Opening(_) | Screen::Ranking(_))
+            )
     }
 
     /// What a player has done, once they do not play any more.
@@ -309,7 +314,7 @@ pub(super) enum Next {
     Leave,
     /// What is seen then, one after the other.
     Logo(Whose),
-    Title,
+    Opening,
     Demo,
     Best,
 }
@@ -463,8 +468,14 @@ impl Game {
                 says.extend(screen.take_orders());
                 next = screen.is_over().then_some(match screen.whose() {
                     Whose::Sound => Next::Logo(Whose::Makers),
-                    Whose::Makers => Next::Title,
+                    Whose::Makers => Next::Opening,
                 });
+            }
+            Some(Screen::Opening(screen)) => {
+                screen.step(program)?;
+                *random = screen.random();
+                says.extend(screen.take_orders());
+                next = screen.is_over().then_some(Next::Demo);
             }
             Some(Screen::Ranking(screen)) => {
                 screen.step(program)?;
@@ -496,6 +507,7 @@ impl Game {
                     | Screen::Choose(_)
                     | Screen::Ending(_)
                     | Screen::Logo(_)
+                    | Screen::Opening(_)
                     | Screen::Ranking(_)
             )
         ) {
@@ -527,7 +539,7 @@ impl Game {
             Next::Leave => {
                 let colors = core::mem::take(&mut arcade.colors);
                 let mut tour = core::mem::replace(&mut arcade.tour, Tour::new(program)?);
-                tour.is_new = true;
+                tour.start_again();
                 **arcade = Arcade { clock: arcade.clock, colors, tour, ..Arcade::new(program)? };
                 arcade.held = [!0; 2];
                 self.rank = self.playing.rank(program)?;
@@ -540,9 +552,11 @@ impl Game {
                 arcade.screen = Some(Screen::Logo(Logo::new(program, whose)?));
                 Ok(())
             }
-            Next::Title => {
+            Next::Opening => {
                 arcade.light(program)?;
-                arcade.screen = Some(Screen::Title(Title::new(program)?));
+                let mut screen = Opening::new(arcade.tour.tale(), *random);
+                screen.set_luck(*random, arcade.clock);
+                arcade.screen = Some(Screen::Opening(screen.into()));
                 Ok(())
             }
             Next::Demo => {
@@ -854,9 +868,14 @@ impl Game {
         if !is_stage {
             frame.left = -((frame.width - SCREEN.0) as i32 / 2);
         }
-        frame.is_only = matches!(&arcade.screen, Some(Screen::Title(_) | Screen::Logo(_)));
+        frame.is_only =
+            matches!(&arcade.screen, Some(Screen::Title(_) | Screen::Logo(_) | Screen::Opening(_)));
         if let Some(Screen::Ending(ending)) = &arcade.screen {
             ending.paint(&self.set, frame, canvas)?;
+            return Ok(true);
+        }
+        if let Some(Screen::Opening(screen)) = &arcade.screen {
+            screen.paint(&self.set, frame, canvas)?;
             return Ok(true);
         }
         let columns = frame.columns().unwrap_or(0);
@@ -878,7 +897,7 @@ impl Game {
         let mut own_wipe = None;
         let usual = (arcade.backdrop.seen(0x100, false), arcade.backdrop.order);
         let (mut objects, behind) = match &arcade.screen {
-            None | Some(Screen::Ending(_)) => {
+            None | Some(Screen::Ending(_) | Screen::Opening(_)) => {
                 colors = scene::colors(program, fight, stage)?;
                 let mut told = [Vec::new(), Vec::new()];
                 if let Some(talk) = arcade.chat.as_ref().and_then(Chat::talk) {
@@ -1024,6 +1043,7 @@ mod tests {
             Some(Screen::Over(_)) => "over",
             Some(Screen::Ending(_)) => "ending",
             Some(Screen::Logo(_)) => "logo",
+            Some(Screen::Opening(_)) => "opening",
             Some(Screen::Ranking(_)) => "ranking",
         }
     }
@@ -1173,20 +1193,18 @@ mod tests {
     fn when_nobody_plays_it_goes_on_and_on() {
         let mut game = game();
         let mut seen = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..13 {
             if screen(&game) == "fight" {
                 assert!(game.is_demo() && game.waits_for_start() && !game.is_invited(0));
             }
-            seen.push(go_on(&mut game, BUTTON));
+            seen.push(screen(&game));
+            go_on(&mut game, BUTTON);
         }
         let expected = [
-            "fight", "ranking", "logo", "title", "fight", "ranking", "logo", "logo", "title",
-            "fight", "ranking",
+            "title", "fight", "ranking", "logo", "opening", "fight", "ranking", "logo", "opening",
+            "fight", "ranking", "logo", "opening",
         ];
-        // A logo comes after the other one without anything else.
-        let expected: Vec<_> =
-            expected.chunk_by(|one, next| one == next).map(|one| one[0]).collect();
-        assert_eq!(seen[..expected.len()], expected);
+        assert_eq!(seen, expected);
     }
 
     #[test]

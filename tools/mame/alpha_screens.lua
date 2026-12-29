@@ -21,7 +21,7 @@ local talk = tonumber(os.getenv("FN_TALK") or "")
 local foes = (os.getenv("FN_FOES") or "") ~= ""
 
 -- With FN_ATTRACT, nobody starts, and only one of the parts of what is seen meanwhile is written (0xFF8000). FN_TABLE is which one of the
--- six rankings is seen, FN_NEW the place of one that has just come to it.
+-- six rankings is seen, or in how many times what comes before the title has been seen, FN_NEW the place of one that has just come to it.
 local attract = tonumber(os.getenv("FN_ATTRACT") or "")
 local LOGOS = 12
 local ranking, new = tonumber(os.getenv("FN_TABLE") or "") or 0, tonumber(os.getenv("FN_NEW") or "")
@@ -136,6 +136,24 @@ local function layers()
   return string.pack(">" .. string.rep("I2", COUNT), table.unpack(words)) .. tiles(1, 8) .. tiles(2, 16) .. tiles(3, 32)
 end
 
+-- What the hardware is going to have after a step, from what the game keeps of its registers, with the colors that it is going to show.
+local OPENING = 16
+local function write_next()
+  local KEPT = 0xFF8000
+  local word = function(at) return memory:read_u16(KEPT + at) end
+  local seen = { [2] = word(0x18), [4] = word(0x1A), [6] = word(0x1C), [8] = word(0x1E), [10] = word(0x20), [0x66] = word(0x32) }
+  for layer, height in ipairs({ 0x100, 0x300, 0x700 }) do
+    local x, y = word(0x22 + 4 * (layer - 1)), word(0x24 + 4 * (layer - 1))
+    seen[8 + 4 * layer] = x - 64 & 0xFFFF
+    seen[10 + 4 * layer] = height - y & 0xFFFF
+  end
+  local kept = written
+  written = {}
+  for address = REGISTERS, REGISTERS + 2 * COUNT - 2, 2 do written[address] = seen[address - REGISTERS] or kept[address] end
+  out:write(string.pack(">I4", frame), read(KEPT, 0x8000), read(0x708000, 0x2000), read(word(0x20) << 8, 0x1000), layers())
+  written = kept
+end
+
 local function write_all()
   out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), read(0x708000, 0x2000), read(0x90C000, 0x1000), layers())
 end
@@ -144,7 +162,9 @@ end
 steps = memory:install_write_tap(0xFF8094, 0xFF8095, "list", function(_, data, mask)
   if data & mask & 0xFF == 0 then return end
   if attract then
-    if attract > LOGOS and memory:read_u16(0xFF8000) == attract then write_all() end
+    if attract > LOGOS and memory:read_u16(0xFF8000) == attract then
+      if attract == OPENING then write_next() else write_all() end
+    end
     return
   end
   if frame < FROM then return end
@@ -168,7 +188,7 @@ end)
 
 if attract then
   -- They go straight from the first picture to the one before the part.
-  local NOW, TABLE, ROWS = 0xFF8000, 0xFF0E77, 0xFF23BE
+  local NOW, WAY, TABLE, ROWS = 0xFF8000, 0xFF0E76, 0xFF0E77, 0xFF23BE
   local has_gone, has_come = attract == 8, false
   -- While the machine starts there are other numbers there.
   local FIRST = 505
@@ -183,6 +203,7 @@ if attract then
     memory:write_u16(NOW, attract - 2)
     memory:write_u16(NOW + 4, 0)
     memory:write_u8(TABLE, 2 * ranking)
+    memory:write_u8(WAY, 2 * ranking)
     if new then memory:write_u8(ROWS + 0x1D0 * ranking + 0x10 * (new - 1) + 0xC, new) end
   end)
 end

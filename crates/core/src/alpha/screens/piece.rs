@@ -10,7 +10,7 @@ use crate::{
         stage::Animation,
     },
     rom::Memory,
-    video::{FLIP_X, Object},
+    video::{FLIP_X, FLIP_Y, Object},
 };
 use alloc::vec::Vec;
 
@@ -33,6 +33,7 @@ pub(super) struct Piece {
     pub x: i32,
     pub y: i32,
     pub looks_right: bool,
+    pub is_upside_down: bool,
     pub part: u16,
     pub paint: Paint,
     /// Those with a higher one are farther.
@@ -51,6 +52,7 @@ impl Piece {
             x,
             y,
             looks_right: false,
+            is_upside_down: false,
             part,
             paint: Paint::Own,
             row: FRONT,
@@ -79,7 +81,8 @@ impl Piece {
 
     /// The same with another picture.
     pub fn draw(&self, picture: &Sprite) -> Vec<Object> {
-        let flip = if self.looks_right { FLIP_X } else { 0 };
+        let mut flip = if self.looks_right { FLIP_X } else { 0 };
+        flip |= if self.is_upside_down { FLIP_Y } else { 0 };
         let mut objects = picture.compose(self.place(), flip, self.part);
         for one in &mut objects {
             one.x |= self.priority;

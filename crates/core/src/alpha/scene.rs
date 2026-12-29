@@ -33,6 +33,16 @@ pub(super) fn shadow(
     who: u8,
     frame: u32,
 ) -> Result<Option<(u32, i16)>, DataError> {
+    let found = shadow_picture(program, who, frame)?;
+    found.map(|(picture, away)| Ok((long(program, picture + 4)?, away))).transpose()
+}
+
+/// The same, with the picture of an animation.
+pub(super) fn shadow_picture(
+    program: &Memory,
+    who: u8,
+    frame: u32,
+) -> Result<Option<(u32, i16)>, DataError> {
     /// For each frame of each character, a picture and that.
     const LISTS: u32 = 0xD_F892;
     const PICTURES: u32 = 0x2E_514C;
@@ -44,7 +54,7 @@ pub(super) fn shadow(
     let at = long(program, LISTS + 4 * u32::from(who))? + 4 * u32::from(number);
     let picture =
         PICTURES + u32::from(word(program, PICTURES + 2 * u32::from(word(program, at)?))?);
-    Ok(Some((long(program, picture + 4)?, word(program, at + 2)? as i16)))
+    Ok(Some((picture, word(program, at + 2)? as i16)))
 }
 
 /// Palettes of each player.

@@ -151,7 +151,7 @@ pub fn starts(program: &Memory) -> Result<Vec<Object>, DataError> {
 }
 
 /// One of the texts of the machine (`0xB4D38`): where it is, its palette, and its letters.
-fn text(program: &Memory, number: u32) -> Result<Vec<Object>, DataError> {
+pub(super) fn text(program: &Memory, number: u32) -> Result<Vec<Object>, DataError> {
     const LIST: u32 = 0x1_CDD2;
     const LETTERS: u16 = 0x6E00;
     const PART: u16 = 0x2000;

@@ -50,6 +50,15 @@ pub struct Sprite {
 impl Sprite {
     /// Reads the one that is at an address (`0x20F9A` and those after it).
     pub fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
+        Self::with_places(program, address, &[])
+    }
+
+    /// The same, but the first blocks are in other places, as something moves each one of them.
+    pub(super) fn with_places(
+        program: &Memory,
+        address: u32,
+        places: &[[i16; 2]],
+    ) -> Result<Self, DataError> {
         let word = |address| program.u16(address).ok_or(DataError { address });
         let kind = word(address)?;
         // Those of a single tile start with how many there are and the attributes of all of them. The rest, with how many tiles
@@ -74,8 +83,11 @@ impl Sprite {
             let place = if is_usual { PLACES + u32::from(take()?) } else { own + 4 * i };
             let code = take()?.wrapping_add(added);
             let attributes = attributes.map_or_else(&mut take, Ok)?;
-            let [x, y] =
-                if kind == 8 { [take()?, take()?] } else { [word(place)?, word(place + 2)?] };
+            let [x, y] = match places.get(i as usize) {
+                Some(place) => place.map(|at| at as u16),
+                None if kind == 8 => [take()?, take()?],
+                None => [word(place)?, word(place + 2)?],
+            };
             Ok(Block { x: x as i16, y: y as i16, code, attributes })
         };
         Ok(Self { x, y, part, blocks: (0..u32::from(count)).map(block).collect::<Result<_, _>>()? })

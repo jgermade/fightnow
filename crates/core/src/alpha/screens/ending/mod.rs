@@ -721,7 +721,6 @@ impl Ending {
         frame: Frame,
         canvas: &mut impl Canvas,
     ) -> Result<(), DataError> {
-        const BLACK: Rgb = [0; 3];
         let program = &set.program;
         let mut objects = self.list(program)?;
         let is_wide = frame.width > SCREEN.0;
@@ -738,13 +737,7 @@ impl Ending {
             picture.paint(&set.graphics, frame, &[], canvas);
             return Ok(());
         }
-        let first = (frame.width - SCREEN.0) / 2;
-        for place in 0..frame.width * SCREEN.1 {
-            if !(first..first + SCREEN.0).contains(&(place % frame.width)) {
-                canvas.put(place, BLACK);
-            }
-        }
-        let canvas = &mut Middle { canvas, width: frame.width, first };
+        let canvas = &mut Middle::new(canvas, frame.width);
         let frame = Frame { width: SCREEN.0, left: 0, ..frame };
         picture.paint(&set.graphics, frame, &[], canvas);
         Ok(())
@@ -806,12 +799,26 @@ fn widen_panel(objects: &mut Vec<Object>) {
 }
 
 /// The middle of a wider picture.
-struct Middle<'a, C> {
+pub(super) struct Middle<'a, C> {
     canvas: &'a mut C,
     /// Of all the picture.
     width: usize,
     /// The first column of the middle.
     first: usize,
+}
+
+impl<'a, C: Canvas> Middle<'a, C> {
+    /// The one of a picture so wide, whose sides are black.
+    pub(super) fn new(canvas: &'a mut C, width: usize) -> Self {
+        const BLACK: Rgb = [0; 3];
+        let first = (width - SCREEN.0) / 2;
+        for place in 0..width * SCREEN.1 {
+            if !(first..first + SCREEN.0).contains(&(place % width)) {
+                canvas.put(place, BLACK);
+            }
+        }
+        Self { canvas, width, first }
+    }
 }
 
 impl<C> Middle<'_, C> {
