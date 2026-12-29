@@ -833,11 +833,17 @@ impl Ending {
         Ok(false)
     }
 
-    /// Returns whether it is over.
+    /// The last picture of the story is seen.
+    pub fn is_last(&self) -> bool {
+        self.phase == Phase::Stays
+    }
+
+    /// It does not go on while the player writes their name. Returns whether it is over.
     pub fn step(
         &mut self,
         program: &Program,
         inputs: u16,
+        is_writing: bool,
         sounds: &mut Vec<u16>,
     ) -> Result<bool, DataError> {
         let pressed = inputs & !core::mem::replace(&mut self.held, inputs);
@@ -894,6 +900,9 @@ impl Ending {
             }
             Phase::Stays => {
                 self.play(program, 0, sounds)?;
+                if is_writing {
+                    self.time = 0;
+                }
                 if self.time >= if self.is_super { SUPER_LAST_WAIT } else { LAST_WAIT } {
                     self.go(Phase::Fades);
                     sounds.push(FADE_MUSIC);

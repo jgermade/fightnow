@@ -82,6 +82,7 @@ With `computer`, the original plays against somebody at random (`RECORD/2026-12-
 come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one played by the computer (`RECORD/2026-12-26.alpha-3-intros`).
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
 `alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm` does it with the game of the arcade, and writes small pictures of all of it.
+`arcade`, with the same arguments, does it with the other three games. With 3 players, nobody plays.
 `alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]` writes the wide view of some stages, at both ends and in the middle. From 5 to 9, SMOOTH is
 as from 0 to 4 with what is transparent (`RECORD/2026-12-27.transparency`).
 `alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]` writes that of how the story of a character ends, and

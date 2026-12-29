@@ -22,6 +22,7 @@ mod mesh;
 pub mod mods;
 pub mod palette;
 pub mod png;
+mod ranking;
 pub mod rng;
 pub mod rom;
 pub mod scene;

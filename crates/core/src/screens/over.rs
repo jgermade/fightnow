@@ -462,10 +462,17 @@ impl Continue {
         }
     }
 
+    /// There is no time left, and it does not say it yet.
+    pub fn is_flashing(&self) -> bool {
+        matches!(self.phase, Phase::Flash(_))
+    }
+
+    /// It does not end while the player writes their name.
     pub fn step(
         &mut self,
         program: &Program,
         input: u16,
+        is_writing: bool,
         sounds: &mut Vec<u16>,
     ) -> Result<Option<Decision>, DataError> {
         let pressed = input & !core::mem::replace(&mut self.held, input);
@@ -539,10 +546,13 @@ impl Continue {
                 }
             }
             Phase::Flash(left) => {
-                *left -= 1;
-                if *left == 0 {
+                *left = left.saturating_sub(1);
+                if *left == 0 && !is_writing {
                     self.phase = Phase::Over(OVER_WAIT);
                     sounds.push(if program.is_super() { SUPER_OVER_MUSIC } else { OVER_MUSIC });
+                } else if *left == 0 && self.frames.is_multiple_of(FADE_FRAMES) {
+                    // The gray does not wait for the name.
+                    self.fade(program)?;
                 }
             }
             Phase::Over(left) => {

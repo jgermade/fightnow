@@ -2,6 +2,7 @@
 
 use crate::sound::wav;
 use fightnow_core::{
+    DataError,
     alpha::{
         AlphaSet,
         character::Style,
@@ -165,7 +166,7 @@ pub fn stages(set: &AlphaSet, stages: Range<u8>, look: Look) -> Result<Vec<u8>, 
 }
 
 /// All of them in only one picture, from left to right and from top to bottom.
-fn sheet(pictures: &[Picture], columns: usize) -> Picture {
+pub(crate) fn sheet(pictures: &[Picture], columns: usize) -> Picture {
     let (width, height) = (pictures[0].width, pictures[0].dots.len() / pictures[0].width);
     let rows = pictures.len().div_ceil(columns);
     let mut sheet = Picture { width: width * columns, dots: Vec::new() };
@@ -181,21 +182,21 @@ fn sheet(pictures: &[Picture], columns: usize) -> Picture {
 }
 
 /// What a player holds.
-fn at_random(random: &mut Random) -> u32 {
+pub(crate) fn at_random(random: &mut Random) -> u32 {
     let [stick, buttons, uses] = [(); 3].map(|()| u32::from(random.roll()));
     let stick = [0, 1, 2, 4, 5, 6, 8, 9][stick as usize % 8];
     let buttons = if uses % 3 == 0 { (buttons & 0x77) << 4 } else { 0 };
     stick | buttons
 }
 
-struct Picture {
+pub(crate) struct Picture {
     width: usize,
     dots: Vec<[u8; 3]>,
 }
 
 impl Picture {
     /// As a PPM file.
-    fn file(&self) -> Vec<u8> {
+    pub fn file(&self) -> Vec<u8> {
         let mut file =
             format!("P6 {} {} 255\n", self.width, self.dots.len() / self.width).into_bytes();
         file.extend(self.dots.as_flattened());
@@ -204,12 +205,22 @@ impl Picture {
 }
 
 /// What is seen now, with one dot of each so many.
-fn small(game: &Game, (view, look): (View, Look), smaller: usize) -> Result<Picture, String> {
+fn small(game: &Game, looks: (View, Look), smaller: usize) -> Result<Picture, String> {
+    picture(looks, smaller, |smoother, picture| {
+        game.draw_smooth(looks.0, looks.1, smoother, picture)
+    })
+}
+
+/// What a game draws, with only some of the pixels.
+pub(crate) fn picture(
+    (view, look): (View, Look),
+    smaller: usize,
+    draw: impl FnOnce(&mut Smoother, &mut [u8]) -> Result<(), DataError>,
+) -> Result<Picture, String> {
     let (width, height) = view.size();
     let [width, height] = [width, height].map(|size| size * look.smoothing.scale());
     let mut picture = vec![0; width * height * 4];
-    game.draw_smooth(view, look, &mut Smoother::default(), &mut picture)
-        .map_err(|e| e.to_string())?;
+    draw(&mut Smoother::default(), &mut picture).map_err(|e| e.to_string())?;
     let lines = picture.chunks_exact(4 * width).step_by(smaller);
     let dots = lines.flat_map(|line| line.chunks_exact(4).step_by(smaller));
     Ok(Picture { width: width / smaller, dots: dots.map(|dot| [dot[0], dot[1], dot[2]]).collect() })

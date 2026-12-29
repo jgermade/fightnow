@@ -10,7 +10,7 @@ use fightnow_viewer::{
     compare::compare,
     html,
     load::{load_alpha, load_any, load_rom},
-    picture, random, sound, steps, trace,
+    picture, play, random, sound, steps, trace,
 };
 use std::{env, fs, path::Path, process::ExitCode};
 
@@ -34,6 +34,7 @@ usage: fightnow-viewer html ROM OUT.html
        fightnow-viewer alpha-intros ROM DUMP...
   Follows how the players come in, in a dump made with tools/compare_alpha.sh intros, and stops at the first difference.
        fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm|OUT.wav
+       fightnow-viewer arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm
        fightnow-viewer alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm [SMOOTH]
   Plays Street Fighter Alpha 3 with inputs at random, and writes the last picture. A character with 100 more has the
   style X, and with 200 more, V.
@@ -92,6 +93,14 @@ fn run(arguments: &[&str]) -> Result<bool, String> {
             let is_sound = path.ends_with(".wav");
             fs::write(path, if is_sound { sound } else { picture })
                 .map_err(|e| format!("{path}: {e}"))?;
+            Ok(true)
+        }
+        ["arcade", rom, players, count, every, luck, path] => {
+            let number = |text: &str| text.parse::<u32>().map_err(|e| format!("{text}: {e}"));
+            let [players, count, luck] = [number(players)?, number(count)?, number(luck)?];
+            let set = load_rom(Path::new(rom))?;
+            let sheet = play::arcade(set, players, [count, number(every)?.max(1)], luck as u16)?;
+            fs::write(path, sheet).map_err(|e| format!("{path}: {e}"))?;
             Ok(true)
         }
         ["alpha-arcade", rom, players, count, every, luck, path, look @ ..] if look.len() < 2 => {

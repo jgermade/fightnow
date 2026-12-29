@@ -158,7 +158,8 @@ with Ryu against Ken.)*
 - [x] Title, character select, map, what the winner says, continue and game over. (See the
       [record](../../RECORD/2026-12-23.screens.completed.md).)
 - [x] Endings. (In the same record.)
-- [ ] The ranking and the demonstration of *The World Warrior*. (The user wants them.)
+- [x] The ranking and the demonstration of *The World Warrior*, with the story before the title. (See the
+      `2026-12-29.world-warrior-ranking-and-attract` record.)
 - [ ] Training mode and rollback netcode. (For later: nice to have.)
 
 **Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the

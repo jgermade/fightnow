@@ -40,6 +40,14 @@ pub fn decode_color(raw: u16) -> Rgb {
     [channel(8), channel(4), channel(0)]
 }
 
+/// Levels of the light of the screen. The lowest one is not black.
+pub(crate) const FULL_LIGHT: u32 = 15;
+
+/// A color with less light.
+pub(crate) fn faded(color: Rgb, light: u32) -> Rgb {
+    color.map(|channel| (u32::from(channel) * (15 + 2 * light) / 45) as u8)
+}
+
 /// Reads one of the palettes shared by all stages, as raw hardware colors.
 ///
 /// The ROM stores them without brightness, and the code at `0x1DA2` adds the maximum. In *Champion Edition* a few have

@@ -165,6 +165,8 @@ fn down(y: u16) -> u16 {
 pub(crate) struct Board {
     places: Vec<Object>,
     is_backwards: bool,
+    /// Something in front of it.
+    over: Vec<Object>,
 }
 
 const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
@@ -172,12 +174,12 @@ const NOTHING: Object = Object { x: 0, y: 0, code: 0, attributes: 0 };
 impl Board {
     /// The other sprites go after these places, and the list has an end.
     pub fn new(places: usize) -> Self {
-        Self { places: vec![NOTHING; places], is_backwards: false }
+        Self { places: vec![NOTHING; places], is_backwards: false, over: Vec::new() }
     }
 
     /// That of *Super Street Fighter II*, whose board shows the last ones in front.
     pub fn backwards(places: usize) -> Self {
-        Self { places: vec![NOTHING; places], is_backwards: true }
+        Self { places: vec![NOTHING; places], is_backwards: true, over: Vec::new() }
     }
 
     /// What there is, from front to back.
@@ -186,7 +188,12 @@ impl Board {
         let places = 0..self.places.len();
         let in_order =
             places.map(move |i| self.places[if self.is_backwards { last - i } else { i }]);
-        in_order.filter(|object| *object != NOTHING)
+        self.over.iter().copied().chain(in_order.filter(|object| *object != NOTHING))
+    }
+
+    /// Puts another one in front of this one, in the place of the last that was there.
+    pub fn cover(&mut self, other: &Self) {
+        self.over = other.objects().collect();
     }
 
     /// Something that is already where it goes.
@@ -731,6 +738,11 @@ impl Record {
         Self { round: 0, ..self }
     }
 
+    /// The same with somebody else as the best one.
+    pub(crate) fn named(self, name: [u8; 3]) -> Self {
+        Self { name, ..self }
+    }
+
     /// The same when another game starts.
     pub fn next_game(self) -> Self {
         Self { battle: 1, round: 0, ..self }
@@ -834,6 +846,11 @@ impl Hud {
     /// What goes on after a fight, for the next one.
     pub(crate) fn set_record(&mut self, record: Record) {
         self.record = record;
+    }
+
+    /// The players have their numbers although nobody plays, and there are no points.
+    pub(crate) fn name_players(&mut self, program: &Program) -> Result<(), DataError> {
+        PLAYERS.into_iter().try_for_each(|text| self.board.medium_text(program, text))
     }
 
     /// Starts a frame, which can have a step or not. It goes after that of the fight.
