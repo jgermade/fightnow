@@ -180,6 +180,13 @@ impl Players {
         }
     }
 
+    /// Only the last blow that the third one has hit who is alone with takes its place, or goes back.
+    pub(super) fn swap_hits_for(&mut self, foe: usize) {
+        if foe == 2 {
+            core::mem::swap(&mut self.pair[self.alone].last_hit, &mut self.apart.last_hit);
+        }
+    }
+
     /// The same, if it is about the third one.
     pub(super) fn swap_for(&mut self, foe: usize) {
         if foe == 2 {
@@ -198,9 +205,14 @@ impl Players {
         }
     }
 
-    /// The two foes know each other while this one moves, or not any more.
+    /// *Juni* and *Juli* know each other while this one moves, or not any more (`0x6B760` and `0x6F15C`).
     pub(super) fn meet_partner(&mut self, number: usize) {
-        if number != self.alone && self.third.is_some() {
+        const THEM: [u8; 2] = [30, 31];
+        let is_one = |one: &Player| THEM.contains(&one.character.index);
+        if number != self.alone
+            && self.third.as_deref().is_some_and(is_one)
+            && is_one(&self.pair[1 - self.alone])
+        {
             self.swap_for(number);
             self.pair[1 - self.alone].partner = self.third.take();
         }
@@ -213,10 +225,16 @@ impl Players {
     }
 
     /// The other two have the same meter: that of who has just got or used some (`0x2F004`).
-    pub(super) fn share_meter(&mut self) {
+    pub fn share_meter(&mut self) {
         let Some(third) = &mut self.third else { return };
         let second = &mut self.pair[1 - self.alone];
         let meter = &mut self.apart.meter;
+        // When style V of the second of two friends is over, the first one still has what was left (`0x27D12`).
+        for one in [&mut *second, &mut **third] {
+            if core::mem::take(&mut one.has_run_out) && self.are_friends && one.number == 1 {
+                one.meter = *meter;
+            }
+        }
         *meter = if second.meter == *meter { third.meter } else { second.meter };
         [second.meter, third.meter] = [*meter; 2];
     }

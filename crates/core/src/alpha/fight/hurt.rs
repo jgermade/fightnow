@@ -489,6 +489,9 @@ impl Player {
             rope: None,
             ..self.doing
         };
+        if let Some(computer) = &mut self.computer {
+            computer.stop_jump();
+        }
         self.harm.is_sliding = false;
         self.harm.slid = 0;
         self.harm.leaves_view = false;
@@ -1222,9 +1225,6 @@ impl Player {
         random: &mut Random,
     ) -> Result<(), DataError> {
         let mashed = self.mashes(program, random)?;
-        if mashed != 0 {
-            self.glow.flash(glows::MASHES, 1);
-        }
         let left = self.harm.timer.wrapping_sub(mashed.into());
         self.harm.timer = left;
         if asked.threat.other.is_beaten() || (left as i16) < 0 {
@@ -1232,6 +1232,9 @@ impl Player {
             self.start_recover();
             self.say(common::DIZZY);
             return Ok(());
+        }
+        if mashed != 0 {
+            self.glow.flash(glows::MASHES, 1);
         }
         for _ in 0..mashed {
             self.animation.step(program)?;

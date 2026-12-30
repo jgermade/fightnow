@@ -552,10 +552,13 @@ impl Fight {
                     is_free[who] = false;
                     players.tell_company();
                     let foe = if who == alone { shot.owner.into() } else { who };
+                    players.swap_hits_for(foe);
                     let [first, second] = players.with(foe);
                     let [by, to] = if team == alone { [first, second] } else { [second, first] };
                     let is_avoided = contact.apply(program, by, to, random, view.x)?;
+                    players.swap_hits_for(foe);
                     shot.has_touched(is_avoided);
+                    players.share_meter();
                 }
             }
         }

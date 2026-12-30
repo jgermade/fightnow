@@ -950,7 +950,6 @@ impl Fight {
 
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
-        self.players.all_mut().for_each(|one| one.touches = false);
         if self.players.third.is_none() && core::mem::take(&mut self.players[0].stays) {
             let [first, second] = self.players.each_mut();
             return Self::push_two(program, [second, first]);
@@ -965,6 +964,8 @@ impl Fight {
     }
 
     fn push_two(program: &Memory, [first, second]: [&mut Player; 2]) -> Result<(), DataError> {
+        // Of two foes, only the last one counts for who is alone.
+        [first.touches, second.touches] = [false; 2];
         if [&*first, &*second].iter().any(|one| one.hold.link != Link::None || one.is_beaten()) {
             return Ok(());
         }

@@ -663,6 +663,8 @@ pub struct Player {
     pub(super) was_beaten: bool,
     /// Somebody else of their side can still fight, so that the round goes on without them (`0x9ED0`).
     pub(super) has_company: bool,
+    /// Style V has just ended because there is nothing left of the meter.
+    pub(super) has_run_out: bool,
     /// *Balrog* leaves whoever he has hit with the same frame for longer.
     pub(super) staggers: bool,
     /// They have just won the round, for all those of their side.
@@ -806,6 +808,7 @@ impl Default for Player {
             is_done: false,
             was_beaten: false,
             has_company: false,
+            has_run_out: false,
             staggers: false,
             has_decided: false,
             finish: None,
@@ -1442,6 +1445,7 @@ impl Player {
         self.harm.safe = self.harm.safe.saturating_sub(1);
         if let Some(shadows) = self.shadows.filter(|_| !has_won) {
             self.shadows = shadows.step();
+            self.has_run_out = self.shadows.is_none();
             self.meter = self.meter.min(self.shadows.map_or(0, |shadows| shadows.left));
         }
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);

@@ -548,14 +548,16 @@ impl Player {
             self.is_in_air = true;
             self.hurt_held(scene, if self.hold.has_hurt { next } else { first })?;
             self.hold.has_hurt = true;
-            if scene.other.is_beaten() {
-                self.follow(scene, lost)?;
-                return Ok(true);
-            }
         }
-        Ok(!self.hold.has_hurt
-            || scene.other.harm.has_fallen
-                && !scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
+        if !self.hold.has_hurt {
+            return Ok(true);
+        }
+        // They also let go of those who had already got up.
+        if scene.other.is_beaten() || !scene.other.harm.has_fallen {
+            self.follow(scene, lost)?;
+            return Ok(true);
+        }
+        Ok(!scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
     }
 
     /// With style V active, some of them throw the other one as if they were free.

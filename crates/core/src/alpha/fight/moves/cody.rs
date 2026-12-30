@@ -213,7 +213,7 @@ fn slide_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
     Ok(false)
 }
 fn can_follow(player: &mut Player, scene: &mut Scene<'_>) -> bool {
-    player.has_hit && {
+    player.has_hit && !player.was_guarded && {
         player.has_hit = false;
         !scene.other.is_in_air && !scene.other.harm.is_thrown && !scene.other.is_beaten()
     }

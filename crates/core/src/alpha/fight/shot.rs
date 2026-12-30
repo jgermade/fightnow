@@ -142,6 +142,8 @@ pub struct Shot {
     pub flight: Flight,
     /// It can hit.
     pub is_ready: bool,
+    /// Where the one that had its place before was.
+    last_column: i16,
     /// How many more times it can hit after the next one.
     pub hits: i16,
     /// What it takes, if it is not zero. It is less with the time.
@@ -525,8 +527,8 @@ pub struct Shots {
     all: Vec<Shot>,
     /// The places that each player has left. The next one is the last.
     places: [Vec<u8>; 2],
-    /// The fractions of where the last one of each place was. The next one starts with them.
-    rests: [[[u16; 2]; PLACES as usize]; 2],
+    /// Where the last one of each place was. The next one starts with the fractions.
+    rests: [[[i32; 2]; PLACES as usize]; 2],
     /// Where the players have been, for their shadows.
     trails: [Trail; 3],
     /// The place of the last one of each player, until any of theirs ends (`$A4`).
@@ -548,7 +550,7 @@ impl Default for Shots {
 
 impl Shots {
     /// With these places left, for comparisons.
-    pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[u16; 2]; PLACES as usize]; 2]) {
+    pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[i32; 2]; PLACES as usize]; 2]) {
         *self = Self { places, rests, ..Self::default() };
     }
 
@@ -579,7 +581,9 @@ impl Shots {
         let mut feared = Feared::default();
         let theirs = self.all.iter().filter(|shot| shot.is_ready && shot.team != team);
         for (place, shot) in feared.0.iter_mut().zip(theirs) {
-            *place = Some(shot.column());
+            // The mirror of *Rose* does not say where it is until it moves.
+            let is_new = shot.kind[0] == REFLECT && shot.flight == Flight::Start;
+            *place = Some(if is_new { shot.last_column } else { shot.column() });
         }
         feared
     }
@@ -615,8 +619,9 @@ impl Shots {
             team: by.team,
             kind: [cast.kind, cast.variant],
             number: cast.number.wrapping_add(by.last_strength),
-            x: by.x & !0xFFFF | i32::from(rest[0]),
-            y: by.y & !0xFFFF | i32::from(rest[1]),
+            x: by.x & !0xFFFF | rest[0] & 0xFFFF,
+            y: by.y & !0xFFFF | rest[1] & 0xFFFF,
+            last_column: (rest[0] >> 16) as i16,
             motion: Motion::default(),
             looks_right: by.looks_right,
             animation: by.animation,
@@ -681,7 +686,7 @@ impl Shots {
             if is_gone {
                 let [side, place] = shot.place;
                 self.places[usize::from(side)].push(place);
-                self.rests[usize::from(side)][usize::from(place)] = [shot.x as u16, shot.y as u16];
+                self.rests[usize::from(side)][usize::from(place)] = [shot.x, shot.y];
                 let owner = &mut players[usize::from(shot.owner)];
                 if kinds::is_counted(shot.kind[0]) {
                     owner.shots = owner.shots.wrapping_sub(1);

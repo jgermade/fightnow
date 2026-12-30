@@ -347,6 +347,12 @@ impl Computer {
         Ok(value)
     }
 
+    /// What it wanted to do in the air, once something hits it (`0x2BD1A`).
+    pub(super) fn stop_jump(&mut self) {
+        self.holds = false;
+        self.has_recovered = false;
+    }
+
     /// What is of the jump or the blow that has ended (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
         self.has_recovered = false;

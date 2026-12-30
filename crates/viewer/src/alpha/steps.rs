@@ -235,7 +235,7 @@ impl Seen<'_> {
     }
 
     /// Where the next projectiles of each player go, the last one first, and the fractions that each place has.
-    fn free_shots(self) -> ([Vec<u8>; 2], [[[u16; 2]; PLACES]; 2]) {
+    fn free_shots(self) -> ([Vec<u8>; 2], [[[i32; 2]; PLACES]; 2]) {
         let word = |at: usize| u16::from_be_bytes([self.0[at], self.0[at + 1]]);
         let places = [0, 1].map(|player| {
             let at = FREE + 2 * (PLACES + 1) * player;
@@ -248,7 +248,11 @@ impl Seen<'_> {
         });
         let rests = [0, 1].map(|player| {
             core::array::from_fn(|place| {
-                [6, 8].map(|one| word(SHOTS + SHOT * (PLACES * player + place) + 2 * one))
+                let at = SHOTS + SHOT * (PLACES * player + place);
+                [5, 7].map(|one| {
+                    (u32::from(word(at + 2 * one)) << 16 | u32::from(word(at + 2 * one + 2)))
+                        .cast_signed()
+                })
             })
         });
         (places, rests)
@@ -805,6 +809,7 @@ pub fn follow(
                     player.meter = 0x90;
                 }
             }
+            fight.players.share_meter();
         };
         // The dumps do not have the steps in which the players do not move.
         let go_on = |fight: &mut Fight| -> Result<(), DataError> {
