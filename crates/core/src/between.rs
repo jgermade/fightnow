@@ -41,9 +41,27 @@ type Key = [u32; 2];
 /// What is known of two drawings.
 enum Pair {
     Working(Box<(Work, Option<Limbs>)>),
-    Known(Box<(Way, Option<Limbs>)>),
+    Known(Box<Found>),
     /// Nothing good.
     Cut,
+}
+
+/// What there is between two drawings.
+struct Found {
+    way: Way,
+    /// Whether the way can be seen. If not, only the limbs move.
+    is_good: bool,
+    limbs: Option<Limbs>,
+}
+
+impl Found {
+    fn at(&self, progress: (i32, i32)) -> Art {
+        let mut art = if self.is_good { self.way.at(progress) } else { self.way.nearest(progress) };
+        if let Some(limbs) = &self.limbs {
+            limbs.put(&mut art, progress, self.is_good);
+        }
+        art
+    }
 }
 
 /// What there is between the drawings that have been seen. It is found little by little, and the first times there can be nothing.
@@ -110,13 +128,7 @@ impl Betweens {
                     {
                         self.arts.remove(&oldest);
                     }
-                    let draw = || {
-                        let mut art = pair.0.at((part, all));
-                        if let Some(limbs) = &pair.1 {
-                            limbs.put(&mut art, (part, all));
-                        }
-                        (Rc::new(art), 0)
-                    };
+                    let draw = || (Rc::new(pair.at((part, all))), 0);
                     let art = self.arts.entry((key, part, all)).or_insert_with(draw);
                     art.1 = self.clock;
                     arts[i] = Some(art.0.clone());
@@ -152,7 +164,7 @@ impl Betweens {
             if let Some((way, is_good)) = work.finish()
                 && (is_good || limbs.is_some())
             {
-                *pair = Pair::Known(Box::new((way, limbs)));
+                *pair = Pair::Known(Box::new(Found { way, is_good, limbs }));
             }
         }
         self.working.retain(|one| *one != key);

@@ -561,6 +561,11 @@ impl Way {
         differences(&first, &second, self.drawings[0].width, colors) * GOOD <= points
     }
 
+    /// The drawing that is nearer after a part of the way.
+    pub(super) fn nearest(&self, (part, all): (i32, i32)) -> Art {
+        self.drawings[usize::from(2 * part > all)].clone()
+    }
+
     /// What there is after a part of the way.
     pub(super) fn at(&self, (part, all): (i32, i32)) -> Art {
         // That of the nearest drawing.
@@ -576,7 +581,7 @@ impl Way {
 }
 
 /// The eight places around one, inside.
-fn around(place: usize, width: usize, count: usize) -> impl Iterator<Item = usize> {
+pub(super) fn around(place: usize, width: usize, count: usize) -> impl Iterator<Item = usize> {
     let (x, y) = ((place % width) as i32, (place / width) as i32);
     let height = (count / width) as i32;
     (0..9).filter(|i| *i != 4).filter_map(move |i| {

@@ -65,6 +65,11 @@ impl Art {
         })
     }
 
+    /// Where the point is that is in a position.
+    pub(super) fn place(&self, i: usize) -> (i32, i32) {
+        ((i % self.width) as i32 + self.left, (i / self.width) as i32 + self.top)
+    }
+
     pub(super) fn get(&self, x: i32, y: i32) -> u16 {
         let (x, y) = (x - self.left, y - self.top);
         let is_in = (0..self.width as i32).contains(&x) && (0..self.height as i32).contains(&y);
@@ -132,7 +137,7 @@ impl Art {
 }
 
 /// The dot that is in more places, or nothing if most of them are empty.
-fn most_common(parts: &[u16; LARGER * LARGER]) -> u16 {
+pub(super) fn most_common(parts: &[u16; LARGER * LARGER]) -> u16 {
     if parts.iter().all(|part| *part == parts[0]) {
         return parts[0];
     }
