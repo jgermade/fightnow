@@ -283,6 +283,8 @@ pub(super) enum Do {
     Unfreeze,
     /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
     Cover(u16),
+    /// The next picture is all white.
+    White,
     CoverAll(u16),
     /// Everything is seen again (`0xB674`).
     Uncover,
@@ -767,6 +769,7 @@ impl Player {
             }
             Do::FreezeQuietly => self.doing.is_freezing = true,
             Do::Unfreeze => self.doing.is_freezing = false,
+            Do::White => self.whitens = true,
             Do::Cover(color) => {
                 self.covers = Some(color);
                 scene.other.is_unseen = true;

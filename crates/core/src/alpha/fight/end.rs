@@ -1067,6 +1067,7 @@ impl Player {
                 if hit != 0 && end.step == 0 {
                     end.step = 1;
                     self.made.push(effects::light(program, self, other, hit, random)?);
+                    self.whitens = true;
                 }
                 if self.animation.steps == STAYS {
                     end.part = 0x10;

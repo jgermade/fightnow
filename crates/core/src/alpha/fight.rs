@@ -106,6 +106,33 @@ pub enum Cover {
     Burst(u8),
 }
 
+/// When all the colors are white, which is only for a picture or two. The game changes where they are (`0x128C`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct White {
+    /// The last picture that there have been steps for.
+    picture: u8,
+    /// It has been white from its start, because of the one before.
+    is_going_on: bool,
+    /// Something has made it white in this step, or in another one for the same picture (`$48`).
+    pub is_new: bool,
+    /// It is going to be so from the next picture on (`$20`).
+    pub stays: bool,
+}
+
+impl White {
+    /// There can be more than a step for a picture.
+    fn start(&mut self, picture: u8) {
+        if picture != self.picture {
+            *self = Self { picture, is_going_on: self.stays, is_new: false, stays: self.stays };
+        }
+    }
+
+    /// Whether there is only white in the picture.
+    pub fn is_seen(self) -> bool {
+        self.is_going_on || self.is_new
+    }
+}
+
 /// A fight between two players.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fight {
@@ -138,6 +165,8 @@ pub struct Fight {
     pub shakes: Option<u8>,
     /// For how much longer it does from the next one, because something has fallen.
     pub shakes_more: u8,
+    /// When the whole picture is white.
+    pub white: White,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
     /// The first blow of the round has been told (`$135`).
@@ -215,6 +244,7 @@ impl Fight {
             others_take: 0,
             shakes: None,
             shakes_more: 0,
+            white: White::default(),
             signs: Signs::default(),
             has_first: false,
             hud: Hud::default(),
@@ -365,6 +395,7 @@ impl Fight {
     ) -> Result<(), DataError> {
         self.players.all_mut().for_each(Player::see_whether_has_come);
         self.shakes = None;
+        self.white.start(self.view.all_pictures);
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
@@ -375,6 +406,8 @@ impl Fight {
         self.signs.news.is_safe = self.round.is_safe();
         self.signs.news.is_covered = self.cover().is_some();
         self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
+        // The round starts after this one (`0x9B26`).
+        self.white.is_new |= self.round.phase == Phase::Opening && self.signs.cue == Cue::Last;
         for (player, told) in self.players.all_mut().zip(self.signs.news.points) {
             player.earn(told);
         }
@@ -382,6 +415,7 @@ impl Fight {
         if !is_still {
             self.move_players(program, controls)?;
             self.collect_shakes();
+            self.collect_whites();
             self.collect_calls();
             self.collect_points(program)?;
         }
@@ -434,6 +468,7 @@ impl Fight {
         let mut said = Vec::new();
         self.effects.step(program, &around, &mut self.random, &mut said)?;
         self.shakes_more = core::mem::take(&mut self.effects.shakes);
+        self.white.stays = self.effects.is_white;
         if let Some((stage, _)) = &mut place {
             stage.shake = stage.shake.wrapping_add(self.shakes_more);
         }
@@ -491,6 +526,12 @@ impl Fight {
         let shakes = self.players.all_mut().map(|player| core::mem::take(&mut player.shakes));
         // All of them are taken, and the last one is the one that counts.
         self.shakes = shakes.fold(None, |last, one| if one == 0 { last } else { Some(one) });
+    }
+
+    fn collect_whites(&mut self) {
+        for player in self.players.all_mut() {
+            self.white.is_new |= core::mem::take(&mut player.whitens);
+        }
     }
 
     /// What the signs have to say of what the players have done (`0x2E8E0`).
@@ -1900,5 +1941,53 @@ mod tests {
         }
         // The others wait for something that this program does not have.
         assert!(ended > 10, "{ended}");
+    }
+
+    #[test]
+    fn a_round_starts_with_a_white_picture() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.round.phase = Phase::Opening;
+        fight.signs.say(&program, Says::Round(0)).unwrap();
+        let mut whites = 0;
+        while fight.round.phase == Phase::Opening {
+            fight.view.all_pictures = fight.view.all_pictures.wrapping_add(1);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            whites += u32::from(fight.white.is_seen());
+        }
+        assert_eq!((whites, fight.white.is_seen()), (1, false));
+    }
+
+    /// It is one picture later than what has caused it, and the steps for the same picture count as one.
+    #[test]
+    fn a_counter_makes_two_pictures_white() {
+        let mut white = White::default();
+        let seen = [(1, true), (2, true), (3, false), (4, false)].map(|(picture, stays)| {
+            white.start(picture);
+            white.stays = stays;
+            white.is_seen()
+        });
+        assert_eq!(seen, [false, true, true, false]);
+        white.start(5);
+        white.is_new = true;
+        white.start(5);
+        assert!(white.is_seen(), "it is for the same picture");
+        white.start(6);
+        assert!(!white.is_seen());
+    }
+
+    #[test]
+    fn a_light_makes_the_next_two_pictures_white() {
+        let program = program();
+        let mut fight = start(&program);
+        let light = effects::last_shake(&fight.players[0]);
+        fight.players[0].made.extend(light);
+        fight.collect_effects();
+        let whites = [0; 5].map(|_| {
+            fight.view.all_pictures = fight.view.all_pictures.wrapping_add(1);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            fight.white.is_seen()
+        });
+        assert_eq!(whites, [false, true, true, false, false]);
     }
 }

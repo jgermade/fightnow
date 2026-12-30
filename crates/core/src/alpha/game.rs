@@ -604,11 +604,22 @@ impl Game {
         if self.paint_screen(frame, canvas)? {
             return Ok(());
         }
+        if self.fight.white.is_seen() {
+            paint_white(frame, canvas);
+            return Ok(());
+        }
         frame.light = [self.light(), FULL_LIGHT];
         let Self { set, fight, stage, .. } = self;
         let objects = scene::list(&set.program, fight, stage, frame.columns())?;
         let colors = scene::colors(&set.program, fight, stage)?;
         scene::paint(set, (stage, fight.cover()), [&objects, &[]], colors, frame, canvas)
+    }
+}
+
+/// All of the colors are white.
+fn paint_white(frame: Frame, canvas: &mut impl Canvas) {
+    for place in 0..frame.width * SCREEN.1 {
+        canvas.put(place, [0xFF; 3]);
     }
 }
 

@@ -358,10 +358,19 @@ if (os.getenv("FN_WHOLE") or "") ~= "" then
   done = memory:install_write_tap(DONE, DONE + 1, "list", function(_, data, mask)
     if (intros or frame >= STARTS) and mask & 0xFF ~= 0 and data & 0xFF ~= 0 then list = read(0x708000, 0x2000) end
   end)
+  -- Whether the step has made the next picture all white, which is forgotten before the next step. It is left in the place that says it.
+  local NOW, NEXT, WHITE = 0xFF8048, 0xFF8020, 0x9280
+  local whitens = false
+  whites = memory:install_write_tap(NOW, NOW + 1, "whites", function(_, data)
+    if data == WHITE and memory:read_u16(NEXT) ~= WHITE then whitens = true end
+  end)
   tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
+    local now = string.pack(">I2", whitens and WHITE or 0)
+    whitens = false
     if is_out() then return end
     if is_celebrated() then machine:exit() end
-    out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), list, read(0x90C000, 0x400))
+    local all = read(0xFF8000, 0x8000)
+    out:write(string.pack(">I4", frame), all:sub(1, NOW - 0xFF8000), now, all:sub(NOW - 0xFF8000 + 3), list, read(0x90C000, 0x400))
     list = EMPTY
   end)
   return

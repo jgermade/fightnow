@@ -1153,13 +1153,12 @@ impl Game {
             Some(Screen::Versus(screen)) => screen.is_white(),
             Some(Screen::Quote(screen)) => screen.is_white(),
             Some(Screen::GoingOn(screen)) => screen.is_white(),
+            None => fight.white.is_seen(),
             _ => false,
         };
         let is_covered_white = arcade.wipe.as_ref().is_some_and(|one| one.tint() == Tint::White);
         if is_white || is_covered_white {
-            for place in 0..frame.width * SCREEN.1 {
-                canvas.put(place, [0xFF; 3]);
-            }
+            super::paint_white(frame, canvas);
             return Ok(true);
         }
         // Only a stage has ends that the view does not go beyond.

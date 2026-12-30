@@ -95,8 +95,8 @@ struct Light {
     is_loose: bool,
     /// Whom it has hit, by side.
     who: u8,
-    /// Steps left for which all is darker, because they were attacking too (`$3A`).
-    dims: u8,
+    /// Steps left for which all is white, because they were attacking too (`$3A`).
+    whitens: u8,
     /// The column where it started.
     from: i16,
 }
@@ -234,6 +234,8 @@ pub struct Effects {
     pub(super) told: [i16; 3],
     /// For how many steps more the picture shakes, because something has fallen.
     pub(super) shakes: u8,
+    /// All is white because of a light (`$20`).
+    pub(super) is_white: bool,
 }
 
 impl Default for Effects {
@@ -245,6 +247,7 @@ impl Default for Effects {
             lit: [0; PLACES],
             told: [0; 3],
             shakes: 0,
+            is_white: false,
         }
     }
 }
@@ -373,6 +376,7 @@ impl Effects {
             let Some(effect) = &mut self.all[place] else { continue };
             let mut more = Vec::new();
             let is_new = core::mem::take(&mut effect.is_new);
+            let was_white = matches!(effect.kind, Kind::Light(Light { whitens: 1.., .. }));
             let goes_on = if let Kind::Extra(extra) = effect.kind {
                 let mut world = extra::World {
                     program,
@@ -408,6 +412,14 @@ impl Effects {
             } else {
                 effect.step(program, around)?
             };
+            // (`0x807C2` and `0x80AAE`)
+            if let Kind::Light(Light { whitens, .. }) = effect.kind {
+                if whitens != 0 {
+                    self.is_white = true;
+                } else if was_white {
+                    self.is_white = false;
+                }
+            }
             if !goes_on {
                 self.left[place] = [effect.x, effect.y, effect.rest].map(|at| at & FRACTION);
                 self.all[place] = None;
@@ -506,10 +518,13 @@ impl Effect {
                 }
             }
             Kind::Light(light) => {
-                light.dims = light.dims.saturating_sub(1);
+                let is_white = light.whitens != 0;
+                light.whitens = light.whitens.saturating_sub(1);
                 if !around.is_still {
                     if has_ended {
-                        return Ok(false);
+                        // It is not seen, but it waits until nothing is white because of it (`0x80A8A`).
+                        self.is_seen = false;
+                        return Ok(is_white);
                     }
                     if light.number == light::PLAIN {
                         self.y = (i32::from(around.view.y) + MIDDLE[1]) << 16;
@@ -596,7 +611,7 @@ impl Effect {
             (number == light::FROM_FLOOR).then_some(light::OVER_FLOOR)
         };
         if let Some(number) = another {
-            let light = Light { number, strength: None, dims: 0, is_loose: false, ..light };
+            let light = Light { number, strength: None, whitens: 0, is_loose: false, ..light };
             more.push(Self {
                 kind: Kind::Light(light),
                 palette: None,
@@ -725,7 +740,7 @@ pub(super) fn hit(
         sound: if how.is_strong { 1 } else { 2 * u8::from(how.is_counter) },
         is_loose: true,
         who: to.side,
-        dims: 2 * u8::from(how.is_counter),
+        whitens: 2 * u8::from(how.is_counter),
         from: 0,
     };
     Effect {
@@ -779,7 +794,7 @@ pub(super) fn light_from(
         sound: to.is_beaten().into(),
         is_loose: false,
         who: to.side,
-        dims: 0,
+        whitens: 0,
         from: 0,
     };
     Effect {
@@ -815,6 +830,28 @@ pub(super) fn still(by: &Player, show: u8, row: u8) -> Effect {
     Effect { show, row, ..Effect::new(Kind::Still, by) }
 }
 
+/// The light that is always in the middle, and for how many pictures all is white.
+fn plain(by: &Player, whitens: u8) -> Effect {
+    let light = Light {
+        number: light::PLAIN,
+        strength: None,
+        sound: 0,
+        is_loose: false,
+        who: by.side,
+        whitens,
+        from: 0,
+    };
+    Effect::new(Kind::Light(light), by)
+}
+
+/// The third time that *Adon* hits the ground (`0x3DC1E`).
+pub(super) fn last_shake(by: &Player) -> [Effect; 1] {
+    const AWAY: i32 = 0x38 << 16;
+    let light = plain(by, 2);
+    let x = light.x + if by.side == 0 { AWAY } else { -AWAY };
+    [Effect { x, turns: [!light.turns[0], light.turns[1]], ..light }]
+}
+
 /// They shine when something starts, which depends on who they are (`0x80E8E`).
 pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataError> {
     const PLACES: u32 = Memory::encrypted(0x8_0EC6);
@@ -823,16 +860,7 @@ pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataEr
     let [x, y] =
         [word(program, place)?, word(program, place + 2)?].map(|one| i32::from(one as i16));
     let ring = still(by, SHOW, 4);
-    let light = Light {
-        number: light::PLAIN,
-        strength: None,
-        sound: 0,
-        is_loose: false,
-        who: by.side,
-        dims: 0,
-        from: 0,
-    };
-    let light = Effect::new(Kind::Light(light), by);
+    let light = plain(by, 0);
     let moved = |one: Effect| Effect { x: one.x + by.ahead(x << 16), y: one.y + (y << 16), ..one };
     Ok([ring, light].map(moved))
 }

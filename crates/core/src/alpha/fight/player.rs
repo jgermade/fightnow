@@ -531,6 +531,8 @@ pub struct Player {
     pub is_unseen: bool,
     /// For how long they have just made the picture shake (`$123` of the game).
     pub(super) shakes: u8,
+    /// They have just made the next picture all white.
+    pub(super) whitens: bool,
     /// They hide the stage behind a color, for as long as they want (`$124`).
     pub covers: Option<u16>,
     /// How many of the steps with other colors are left, for a blow that is seen like that.
@@ -764,6 +766,7 @@ impl Default for Player {
             flickers: false,
             is_unseen: false,
             shakes: 0,
+            whitens: false,
             victory: 0,
             has_posed: false,
             will_talk: false,

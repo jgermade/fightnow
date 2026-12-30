@@ -194,6 +194,14 @@ impl Glow {
                     _ => {}
                 }
             }
+            // (`0x30250`) The next one would be code, so it is not one of them.
+            0x1C => {
+                const BLUE: u16 = 0x53F;
+                set(0, Only(BLUE))?;
+                if both {
+                    set(1, Only(BLUE))?;
+                }
+            }
             0x1A => {
                 const RED: u16 = 0xF00;
                 base(2)?;
