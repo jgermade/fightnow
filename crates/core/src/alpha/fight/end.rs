@@ -4,6 +4,7 @@
 use super::{
     FLOOR, HEALTH, Random, View, effects,
     glow::glows,
+    intro::TOLD,
     player::{Action, Player, animations},
 };
 use crate::{
@@ -170,6 +171,13 @@ pub struct End {
 }
 
 impl End {
+    /// *Cody* comes back after he leaves, with the last button and with the last of his luck (`0x64FB6`).
+    fn comes_back(self) -> bool {
+        const BUTTON: u8 = 6;
+        const LUCK: u8 = 7 + 0xF;
+        matches!(self.button, BUTTON | LUCK)
+    }
+
     /// The numbers that the original has for it.
     pub(super) fn numbers(self, character: u8) -> [u8; 2] {
         match poses_of(character).how {
@@ -250,8 +258,10 @@ impl Player {
         }
         if self.character.index == CODY && end.has_won && end.part == 0 && !is_plain {
             const LEAVES: u8 = 0x23;
-            if self.pose(&mut end, other, random, view) == LEAVES {
-                end.part = 2;
+            // The others are chosen later, as after any other round.
+            let mut chosen = end;
+            if self.pose(&mut chosen, other, random, view) == LEAVES {
+                end = End { part: 2, ..chosen };
                 self.harm.holds_view = true;
                 self.looks_right = self.wants_right;
                 self.action = Action::End(end);
@@ -539,7 +549,9 @@ impl Player {
             // *R. Mika* walks away.
             (MIKA, 0x27, part, _) => goes_on = self.walk_away(program, &mut end, part, view)?,
             // *Cody* too.
-            (CODY, 0x23, part, _) => goes_on = self.walk_out(program, &mut end, part, view)?,
+            (CODY, 0x23, part, _) => {
+                goes_on = self.walk_out(program, &mut end, (part, other), random, view)?
+            }
             (30 | 31, _, 6, _) => self.go_on_waiting_partner(&mut end),
             (30 | 31, TOGETHER.., ..) => goes_on = self.pose_together(program, &mut end, view)?,
             // The partners start in the step after they choose.
@@ -970,12 +982,13 @@ impl Player {
         Ok(true)
     }
 
-    /// `0x65026`. Says whether the animation still has to go on.
+    /// A car takes him away (`0x65026`). Says whether the animation still has to go on.
     fn walk_out(
         &mut self,
         program: &Memory,
         end: &mut End,
-        part: u8,
+        (part, other): (u8, &Self),
+        random: &mut Random,
         view: &View,
     ) -> Result<bool, DataError> {
         match part {
@@ -987,6 +1000,8 @@ impl Player {
                     self.animation.frame.mark = 0;
                     if part == 4 {
                         [self.motion.x, self.motion.more_x] = [4 << 16, 0x4000];
+                        self.doing.more[TOLD] = 0;
+                        self.made.push(effects::car(self));
                     }
                 }
                 Ok(false)
@@ -1000,12 +1015,72 @@ impl Player {
                 }
                 Ok(true)
             }
+            _ if end.comes_back() => self.walk_back(program, end, (part, other), random, view),
             _ => {
                 let out = if self.looks_right { 0x1C0 } else { -0x40 };
-                self.x = i32::from(view.x + out) << 16;
+                self.x = i32::from(view.x + out) << 16 | self.x & 0xFFFF;
                 Ok(true)
             }
         }
+    }
+
+    /// He comes back to the middle once the car has gone, and hits it when it comes back too (`0x65118`).
+    fn walk_back(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        (part, other): (u8, &Self),
+        random: &mut Random,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        const SPEED: i32 = 0xC << 16;
+        const MIDDLE: i16 = 0xC0;
+        const STAYS: u8 = 0xFF;
+        match part {
+            8 => {
+                if self.doing.more[TOLD] != 0 {
+                    end.part = 0xA;
+                    self.looks_right = !self.looks_right;
+                    self.motion = Motion { x: self.ahead(SPEED), ..Motion::default() };
+                    self.made.push(effects::car_that_comes_back(self));
+                }
+                return Ok(false);
+            }
+            0xA => {
+                self.x += self.motion.x;
+                let left = view.x.wrapping_add(MIDDLE).wrapping_sub(self.column());
+                if (left < 0) != (self.motion.x < 0) {
+                    end.part = 0xC;
+                    self.looks_right = !self.looks_right;
+                    self.show(program, 0xA)?;
+                    return Ok(false);
+                }
+            }
+            0xC if self.animation.is_over() => {
+                end.part = 0xE;
+                end.step = 0;
+                self.show_from(program, List::Fourth, 0x1F)?;
+                return Ok(false);
+            }
+            0xE => {
+                let hit = self.animation.frame.attack;
+                if hit != 0 && end.step == 0 {
+                    end.step = 1;
+                    self.made.push(effects::light(program, self, other, hit, random)?);
+                }
+                if self.animation.steps == STAYS {
+                    end.part = 0x10;
+                    self.animation.steps = 1;
+                }
+            }
+            0x10 if self.animation.is_over() => {
+                end.part = 0x12;
+                self.show(program, 0x26)?;
+                return Ok(false);
+            }
+            _ => {}
+        }
+        Ok(true)
     }
 
     /// The animation of the pose.
@@ -1286,5 +1361,49 @@ mod tests {
         let program = tests::program();
         let by = &tests::start(&program).players[0];
         assert_eq!(left_after(100, 0, [effects::unmasks(by)]), [1, 1]);
+    }
+
+    #[test]
+    fn cody_only_comes_back_with_the_last_button_or_the_last_luck() {
+        let end = |button| End { has_won: true, part: 8, button, pose: 0x23, step: 0, left: POSE };
+        assert!((0..=22).filter(|button| end(*button).comes_back()).eq([6, 22]));
+    }
+
+    #[test]
+    fn cody_waits_for_the_car_to_go_and_runs_back_to_the_middle() {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        let view = fight.view;
+        let mut random = fight.random;
+        let [cody, other] = &mut *fight.players;
+        cody.looks_right = true;
+        cody.x = i32::from(view.x + 0x1C8) << 16;
+        let mut end = End { has_won: true, part: 8, button: 6, pose: 0x23, step: 0, left: POSE };
+        let mut go = |cody: &mut Player, end: &mut End| {
+            let part = end.part;
+            cody.walk_out(&program, end, (part, other), &mut random, &view).unwrap()
+        };
+        assert!(!go(cody, &mut end), "he is still");
+        assert_eq!((end.part, cody.made.len()), (8, 0));
+        cody.doing.more[TOLD] = 1;
+        go(cody, &mut end);
+        assert_eq!((end.part, cody.looks_right, cody.made.len()), (0xA, false, 1));
+        let steps = (1..).find(|_| {
+            go(cody, &mut end);
+            end.part == 0xC
+        });
+        // From 0x1C8 to 0xC0, twelve at a time.
+        assert_eq!((steps, cody.column() - view.x), (Some(22), 0xC0));
+        assert!(cody.looks_right);
+    }
+
+    #[test]
+    fn the_waves_of_the_biggest_ball_go_a_little_and_end() {
+        let program = tests::program();
+        let by = &tests::start(&program).players[0];
+        let left = |steps| left_after(steps, 0, effects::waves_of_ball(by));
+        assert!(by.looks_right);
+        // One to start, one for each column, and one more to be left.
+        assert_eq!([left(0x21), left(0x22), left(0x23)], [[2, 2], [2, 2], [2, 0]]);
     }
 }

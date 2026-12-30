@@ -70,7 +70,7 @@ const MARK: usize = 1;
 const COLUMN: usize = 2;
 const ROW: usize = 3;
 /// How many marks there have been (`$A`), or what the things around them say.
-const TOLD: usize = 4;
+pub(super) const TOLD: usize = 4;
 
 impl Player {
     /// Makes them ready to come in.
@@ -87,7 +87,7 @@ impl Player {
 
     /// What brings them says how far it is.
     pub(super) fn hear(&mut self, told: i16) {
-        if told != 0 && self.is_coming() {
+        if told != 0 && (self.is_coming() || matches!(self.action, Action::End(_))) {
             self.doing.more[TOLD] = told;
         }
     }

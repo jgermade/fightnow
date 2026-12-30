@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Action, FLOOR, Player,
+        Action, FLOOR, Player, effects,
         script::{
             Do::{self, *},
             If::*,
@@ -304,9 +304,21 @@ const SUPER_BALL: Script = &[
     &[Step, When(NoMark, &[]), Next, Freeze],
     &[Step, When(Marked, &[]), Next, Unfreeze, StopOther([0, 2, 5]), Safe([8, 0xC, 0x10])],
     &[When(Playing, &[Step]), Next, Cast(&BIG_BALL), ShowByLevel(0x23), Call(wait_for_light)],
-    &[When(Waits, &[]), When(Over, &[Next, ShowByLevel(0x24)]), Hurry, Step, Call(wait_for_light)],
+    &[
+        When(Waits, &[]),
+        When(Over, &[Next, ShowByLevel(0x24)]),
+        Also(Marked, &[Call(make_waves)]),
+        Hurry,
+        Step,
+        Call(wait_for_light),
+    ],
     END,
 ];
+fn make_waves(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.animation.frame.mark = 0;
+    player.made.extend(effects::waves_of_ball(player));
+    Ok(false)
+}
 /// Each frame is seen for as long as the light around her.
 fn wait_for_light(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     /// The place of the number of the light in the frame.

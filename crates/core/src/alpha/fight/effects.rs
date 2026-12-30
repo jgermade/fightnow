@@ -14,14 +14,15 @@ pub(super) use trail::{run, shadows, slides, trail};
 pub(super) use {
     extra::{
         Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, around_company, aura, bag,
-        blow_of_both, bomb, calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, company,
-        count, dropped, dusts, explodes, falling_bison, falls, falls_off, falls_with, fan, fists,
-        flame_of_ken, flames, floating_bison, friends, fruit, gets_health, gets_meter, glint,
-        gloves, glow_of_cody, glowing_bison, grenades, held, helpers, images, inside_the_ball,
-        knife, landing_bison, leaves, leaves_her, lights_feet, looks_at, mask, orb, pebbles, plane,
-        pole, pose_of_rose, puff, raised, raises, returned, ribbon, ring, seat, servants,
-        shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks, strip, surrounds, thrown,
-        thrown_by_sakura, twisters, unmasks, visits, wave, waves, weak_guard, wire, wire_ends,
+        blow_of_both, bomb, calls_shadows, cape, cape_of_cammy, cape_of_sodom, car,
+        car_that_comes_back, chip, company, count, dropped, dusts, explodes, falling_bison, falls,
+        falls_off, falls_with, fan, fists, flame_of_ken, flames, floating_bison, friends, fruit,
+        gets_health, gets_meter, glint, gloves, glow_of_cody, glowing_bison, grenades, held,
+        helpers, images, inside_the_ball, knife, landing_bison, leaves, leaves_her, lights_feet,
+        looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises, returned,
+        ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks,
+        strip, surrounds, thrown, thrown_by_sakura, twisters, unmasks, visits, wave, waves,
+        waves_of_ball, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
@@ -142,7 +143,7 @@ pub struct Effect {
     /// For the hardware, before or after which layers it goes.
     pub(in crate::alpha) priority: u16,
     /// Of whom it is.
-    side: u8,
+    pub(in crate::alpha) side: u8,
     /// The player whose graphics it uses, if they are not those of all the effects.
     pub(in crate::alpha) of: Option<u8>,
     /// Or the character who uses them, if it is somebody else.
@@ -161,6 +162,16 @@ impl Effect {
     /// Whether it is that thing that *Vega* has lost.
     fn is_dropped(&self, which: usize) -> bool {
         matches!(&self.kind, Kind::Extra(extra) if extra.is_dropped(which))
+    }
+
+    pub(in crate::alpha) fn is_seen(&self) -> bool {
+        self.is_seen
+    }
+
+    /// What goes with it: where it is, to where it looks and its animation.
+    pub(in crate::alpha) fn beside(&self) -> impl Iterator<Item = ([i32; 2], bool, Animation)> {
+        let extra = if let Kind::Extra(extra) = self.kind { Some(extra) } else { None };
+        extra.into_iter().flat_map(|extra| extra.beside())
     }
 
     /// The picture that is seen.
@@ -264,6 +275,11 @@ impl Effects {
         self.all.iter().flatten().filter(|one| one.is_seen)
     }
 
+    /// The same, with those that are not seen now.
+    pub(in crate::alpha) fn all(&self) -> impl Iterator<Item = &Effect> {
+        self.all.iter().flatten()
+    }
+
     /// Where each one of those who come with the players is, with the frame that is seen and to where they look.
     pub fn friends(&self) -> impl Iterator<Item = ([i32; 2], u32, [bool; 2])> {
         self.iter().filter_map(|one| match one.kind {
@@ -365,6 +381,7 @@ impl Effects {
                     said,
                     more: &mut more,
                     shakes: &mut self.shakes,
+                    told: &mut self.told,
                     parent: parent.as_ref(),
                 };
                 extra.step(effect, &mut world, is_new)?

@@ -411,7 +411,7 @@ fn step_break(
                 speed: [sign * x, y],
                 faster: [sign * more_x, more_y],
                 animation: Animation::of(program, PIECES, HALVES[index as usize])?,
-                is_gone: false,
+                ..Half::default()
             };
         }
     } else {

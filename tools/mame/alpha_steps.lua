@@ -224,6 +224,8 @@ subscription = emu.add_machine_frame_notifier(function()
     if is_last then
       memory:write_u16(0xFF8102, 3)
       memory:write_u8(0xFF8143, 1)
+      -- They have won one each.
+      for _, player in ipairs({ PLAYERS[1], PLAYERS[2] }) do memory:write_u8(player + 0x126, 1) end
     end
   end
   if pose and frame > FIGHTING then

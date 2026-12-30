@@ -1,7 +1,7 @@
 //! What is seen on somebody because of what happens to them: that their guard is almost broken, that *Akuma* calls his
 //! shadows, and how much is left of the touch of *Gen*.
 
-use super::{Effect, Extra, What, World, extra};
+use super::{Effect, Extra, Half, What, World, extra};
 use crate::{
     DataError,
     alpha::{
@@ -146,6 +146,11 @@ fn count_down(
     /// When it is going to be enough to win.
     const BEATS: Paint = Paint::Only(0x17);
     const SOUND: u16 = 0x244;
+    /// What goes with it (`0xB23EA`): in which of its steps each one starts, and how far it is.
+    const CLOSES: [u8; 2] = [0xC, 6];
+    const HANDS: u32 = 0x23_2030;
+    const FIRST: u8 = 9;
+    const AWAY: [[i32; 2]; 2] = [[0; 2], [-0xC << 16, 6 << 16]];
     let program = world.program;
     let other = world.around.players.against(effect.side);
     effect.row = 4;
@@ -158,6 +163,7 @@ fn count_down(
         !world.around.is_still && !world.around.players.iter().any(|player| player.is_beaten())
     });
     let Some((times, damage)) = left else {
+        extra.halves = Default::default();
         extra.end(effect);
         return Ok(());
     };
@@ -173,6 +179,50 @@ fn count_down(
         SEEN
     };
     effect.is_seen = before.is_some() && steps != 0;
+    // Something closes around the number, and around the last one of all.
+    for half in extra.halves.iter_mut().filter(|half| half.animation.frame != 0) {
+        half.is_gone |= half.is_last;
+        half.is_last = half.animation.is_over();
+        half.animation.step(program)?;
+    }
+    let makes = [steps == CLOSES[0], steps == CLOSES[1] && times == 0];
+    for (which, half) in extra.halves.iter_mut().enumerate() {
+        if makes[which] && before == Some(times) {
+            let animation = Animation::of(program, HANDS, FIRST + which as u8)?;
+            *half = Half { animation, looks_right: other.looks_right, ..Half::default() };
+        }
+        half.at = [effect.x + AWAY[which][0], effect.y + AWAY[which][1]];
+    }
     extra.what = What::Trace(Trace::Count { times: Some(times), steps });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::alpha::fight::{player::Curse, tests};
+
+    #[test]
+    fn something_closes_around_the_number_a_while_after_it_changes() {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        fight.players[1].curse = Some(Curse::new(None, [0, 0]));
+        let count = super::count(&fight.players[0]);
+        fight.players[0].made.push(count);
+        fight.collect_effects();
+        let beside = |fight: &crate::alpha::fight::Fight| {
+            fight.effects.all().map(|one| one.beside().count()).sum::<usize>()
+        };
+        let mut starts = None;
+        for step in 1..=0x20 {
+            fight.step(&program, Default::default()).unwrap();
+            if beside(&fight) != 0 {
+                starts = starts.or(Some(step));
+            }
+        }
+        // The first step is when it is made. There is only one of them until the last number.
+        assert_eq!((starts, beside(&fight)), (Some(6), 1));
+        fight.players[1].curse = None;
+        fight.step(&program, Default::default()).unwrap();
+        assert_eq!(beside(&fight), 0);
+    }
 }

@@ -64,7 +64,7 @@ pub(in crate::alpha::fight) fn visits(by: &Player, chosen: u8) -> Option<Effect>
 }
 
 /// The shadow of the one in a place (`0xA510C`).
-pub(super) fn shadow(of: u8, by: &Player) -> Effect {
+pub(in crate::alpha::fight) fn shadow(of: u8, by: &Player) -> Effect {
     extra(What::Karin(Shadow(of, 0)), by)
 }
 

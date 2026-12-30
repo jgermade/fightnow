@@ -44,6 +44,8 @@ pub(super) enum Other {
     Plane,
     /// One of the stars around who is dizzy: where, whether it is for ever, and of which kind (`0x8351C`).
     Star(u8, bool),
+    /// What *Chun-Li* makes with her biggest ball, near her or in front (`0x91D36`).
+    Wave { is_ahead: bool },
 }
 use Other::*;
 
@@ -96,6 +98,11 @@ pub(in crate::alpha::fight) fn friends(by: &Player) -> [Effect; 6] {
     let mut all = [0, 1, 2, 3, 4, 5].map(|one| other(Friend(one, 0), by));
     change(&mut all[0], |one| one.group = [1, 6]);
     all
+}
+
+/// Both of them (`0x3D574`).
+pub(in crate::alpha::fight) fn waves_of_ball(by: &Player) -> [Effect; 2] {
+    [false, true].map(|is_ahead| other(Wave { is_ahead }, by))
 }
 
 /// The stars of who is dizzy (`0x83628`), or of who has been left like that (`0x836F4`).
@@ -204,6 +211,20 @@ impl Other {
                 effect.animation = Animation::of(program, 0x2F_4284, 0x50)?;
                 effect.see(world.around.view);
             }
+            Wave { is_ahead } => {
+                const BALLS: u32 = 0x17_BEFA;
+                const AHEAD: i32 = 0x80 << 16;
+                effect.animation = if is_ahead {
+                    effect.row = 0;
+                    effect.of = None;
+                    effect.palette = None;
+                    effect.x += by.ahead(AHEAD);
+                    common(0xF)?
+                } else {
+                    Animation::of(program, BALLS, 0)?
+                };
+                extra.speed = [by.ahead(1 << 16), 0];
+            }
             Star(..) => {
                 effect.palette = None;
                 effect.of = None;
@@ -247,6 +268,20 @@ impl Other {
                         effect.animation.step(program)?;
                     }
                     _ => {}
+                }
+            }
+            Wave { .. } => {
+                const FAR: i16 = 0x20;
+                if !world.around.is_still {
+                    effect.x += extra.speed[0];
+                    extra.count += if effect.turns[0] { 1 } else { -1 };
+                    extra.ends = !(-FAR..FAR).contains(&extra.count);
+                }
+                effect.animation.step(program)?;
+                effect.see(view);
+                if !effect.is_seen {
+                    extra.ends = true;
+                    extra.part = super::LINGERS;
                 }
             }
             Honda => {

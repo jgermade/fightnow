@@ -27,7 +27,7 @@ pub(in crate::alpha::fight) use {
     balrog::{bag, fists, raised, wave},
     blanka::{dusts, falls, raises, shadow_of_fruit, surrounds},
     bosses::{cape, falling_bison, floating_bison, glowing_bison, inside_the_ball, landing_bison},
-    cody::{glow_of_cody, pebbles},
+    cody::{car, car_that_comes_back, glow_of_cody, pebbles},
     dropped::dropped,
     flames::{Cause, flames},
     friend::looks_at,
@@ -35,7 +35,7 @@ pub(in crate::alpha::fight) use {
     mika::helpers,
     others::{
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
-        stars,
+        stars, waves_of_ball,
     },
     partners::{blow_of_both, falls_with, gets_health, gets_meter, lights_feet},
     poses::{around_company, company, fruit, gloves, thrown_by_sakura},
@@ -61,6 +61,9 @@ use alloc::vec::Vec;
 
 /// The part of the graphics of what is not of anybody.
 const COMMON: u16 = 0x2000;
+
+/// The part of one that is still there for its last step.
+const LINGERS: u8 = 0xFF;
 
 /// Which one it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +123,9 @@ struct Half {
     faster: [i32; 2],
     animation: Animation,
     is_gone: bool,
+    /// It looks to the right, and this is the last step in which it is seen. Not all of them need them.
+    looks_right: bool,
+    is_last: bool,
 }
 
 /// What it has to know, and what it can change.
@@ -131,6 +137,8 @@ pub(super) struct World<'a> {
     pub more: &'a mut Vec<Effect>,
     /// Steps more for which the picture shakes.
     pub shakes: &'a mut u8,
+    /// What each player is told.
+    pub told: &'a mut [i16; 3],
     /// The one that it goes with, if any.
     pub parent: Option<&'a Effect>,
 }
@@ -193,6 +201,16 @@ impl Extra {
         self.group.map(usize::from)
     }
 
+    /// What goes with it, and is seen even when it is not: where it is, to where it looks and its animation.
+    pub(in crate::alpha) fn beside(self) -> impl Iterator<Item = ([i32; 2], bool, Animation)> {
+        let halves = matches!(self.what, What::Trace(traces::Trace::Count { .. }))
+            .then_some(self.halves)
+            .into_iter()
+            .flatten();
+        let seen = halves.filter(|half| half.animation.frame != 0 && !half.is_gone);
+        seen.map(|half| (half.at, half.looks_right, half.animation))
+    }
+
     /// The place of the one that it goes with.
     pub(super) fn parent(&self) -> Option<u8> {
         if let What::Karin(karin::Karin::Shadow(place, _)) = self.what { Some(place) } else { None }
@@ -206,12 +224,17 @@ impl Extra {
         is_new: bool,
     ) -> Result<bool, DataError> {
         if self.ends {
-            // Those of *Karin* are still there for a step.
-            const LINGERS: u8 = 0xFF;
-            if matches!(self.what, What::Karin(_)) && self.part != LINGERS {
+            // Some are still there for a step.
+            let is_car = matches!(self.what, What::Cody(cody::Cody::Car { .. }));
+            let is_wave = matches!(self.what, What::Other(others::Other::Wave { .. }));
+            if (is_car || is_wave || matches!(self.what, What::Karin(_))) && self.part != LINGERS {
                 self.part = LINGERS;
+                effect.is_seen &= !is_wave;
                 effect.kind = Kind::Extra(self);
                 return Ok(true);
+            }
+            if is_car {
+                world.told[usize::from(effect.side)] = 1;
             }
             effect.is_seen = false;
             return Ok(false);

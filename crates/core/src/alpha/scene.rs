@@ -350,8 +350,22 @@ fn shots(program: &Memory, fight: &Fight, are_shadows: bool) -> Result<Vec<Drawn
 
 /// The effects of one of the rows.
 fn effects(program: &Memory, fight: &Fight, row: u8) -> Result<Vec<Drawn>, DataError> {
-    let seen = fight.effects.iter().filter(|one| one.row == row);
-    seen.map(|one| Drawn::effect(one, fight, program)).collect()
+    let mut pieces = Vec::new();
+    for one in fight.effects.all().filter(|one| one.row == row) {
+        // What goes with one of them is right behind it, and is there even when it is not seen.
+        for (at, looks_right, animation) in one.beside() {
+            let [x, y] = at.map(|at| (at >> 16) as i16);
+            pieces.push(Drawn {
+                turns: [looks_right, false],
+                part: fight.players[usize::from(one.side)].character.part(program)?,
+                ..Drawn::new(animation.content(program)?, x, y, Paint::Own)
+            });
+        }
+        if one.is_seen() {
+            pieces.push(Drawn::effect(one, fight, program)?);
+        }
+    }
+    Ok(pieces)
 }
 
 /// What is behind the players and the bars.
