@@ -187,6 +187,10 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
         // Nobody follows what comes from the rounds before, and a guard also gets smaller when it breaks.
         let has_new = [0, 1].map(|round| before.byte(0x400 * (side + 1) + 0x12A + round));
         let is_new = has_new != theirs.marks;
+        // The script lends a whole meter when a special move starts, before the bars look at it.
+        let meter = PLAYER * (side + 1) + 0x11E;
+        let is_lent = after.byte(PLAYER * (side + 1) + 6) == 0xE
+            && [before, after].map(|one| one.low(meter) == 0x90) == [false, true];
         let theirs = Shown {
             marks: if is_new { theirs.marks } else { ours.marks },
             streak: ours.streak,
@@ -202,7 +206,7 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
             health: if ours.partner.is_some() { ours.health } else { theirs.health },
             partner: ours.partner,
             // The bar of a whole meter writes there that it is full.
-            meter: if ours.is_freezing { ours.meter } else { theirs.meter },
+            meter: if ours.is_freezing || is_lent { ours.meter } else { theirs.meter },
             ..theirs
         };
         if *ours != theirs {

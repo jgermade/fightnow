@@ -333,3 +333,142 @@ impl Players {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests;
+    use crate::alpha::{
+        character::{Character, Style, Way},
+        fight::{
+            Fight,
+            hurt::{End, Hurt},
+            player::{Action, Shadows},
+        },
+        hud::won,
+    };
+
+    /// Three of them, where the second one of the pair is a friend of the third, or a foe of who is alone.
+    fn three(are_friends: bool) -> Fight {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        let character = Character { index: 0, style: Style::A, is_bare: false };
+        if are_friends {
+            fight.join_friend(&program, 1, character).unwrap();
+        } else {
+            fight.join(&program, 0, character).unwrap();
+        }
+        fight
+    }
+
+    #[test]
+    fn nobody_has_jumped_before_a_fight() {
+        let fight = three(false);
+        assert_eq!(
+            fight.players.all().map(|one| one.way).collect::<alloc::vec::Vec<_>>(),
+            [Way::Unknown, Way::Unknown, Way::None]
+        );
+    }
+
+    #[test]
+    fn a_side_has_company_while_another_one_can_fight() {
+        let mut fight = three(true);
+        fight.players.tell_company();
+        assert!(fight.players[0].has_company && fight.players[2].has_company);
+        assert!(!fight.players[1].has_company);
+        fight.players[2].health = -1;
+        fight.players.tell_company();
+        assert!(!fight.players[0].has_company && fight.players[2].has_company);
+    }
+
+    #[test]
+    fn the_victory_is_of_all_the_side() {
+        let mut fight = three(true);
+        for player in fight.players.all_mut() {
+            player.victory = won::PERFECT;
+        }
+        (fight.players[2].victory, fight.players[2].has_decided) = (won::BY_TIME, true);
+        fight.players.share_victory();
+        assert_eq!(
+            [0, 1, 2].map(|one| fight.players[one].victory),
+            [won::BY_TIME, won::PERFECT, won::BY_TIME]
+        );
+    }
+
+    #[test]
+    fn those_together_share_the_meter() {
+        let mut fight = three(true);
+        for player in fight.players.all_mut() {
+            player.meter = 5;
+        }
+        fight.players.share_meter();
+        fight.players[2].meter = 9;
+        fight.players.share_meter();
+        assert_eq!([0, 1, 2].map(|one| fight.players[one].meter), [9, 5, 9]);
+        // The end of style V of the second one does not take what was left.
+        assert_eq!(fight.players[2].number, 1);
+        (fight.players[2].meter, fight.players[2].has_run_out) = (0, true);
+        fight.players.share_meter();
+        assert_eq!([0, 1, 2].map(|one| fight.players[one].meter), [9, 5, 9]);
+        (fight.players[0].meter, fight.players[0].has_run_out) = (0, true);
+        fight.players.share_meter();
+        assert_eq!([0, 1, 2].map(|one| fight.players[one].meter), [0, 5, 0]);
+    }
+
+    #[test]
+    fn style_v_says_when_it_runs_out() {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        fight.players[0].meter = 1;
+        fight.players[0].shadows = Some(Shadows::new(1));
+        for left in [true, true, false] {
+            assert!(!fight.players[0].has_run_out);
+            fight.step(&program, Default::default()).unwrap();
+            assert_eq!(fight.players[0].shadows.is_some(), left);
+        }
+        assert!(fight.players[0].has_run_out);
+    }
+
+    #[test]
+    fn only_juni_and_juli_know_each_other() {
+        let mut fight = three(false);
+        fight.players.meet_partner(1);
+        assert!(fight.players[1].partner.is_none());
+        fight.players[1].character.index = 30;
+        fight.players[2].character.index = 31;
+        fight.players.meet_partner(1);
+        assert!(fight.players[1].partner.is_some());
+        fight.players.leave_partner(1);
+        assert!(fight.players.third.is_some());
+    }
+
+    #[test]
+    fn a_run_staggers_all_the_foes_but_not_two_friends() {
+        for are_friends in [false, true] {
+            let mut fight = three(are_friends);
+            let alone = fight.players.alone();
+            fight.players[alone].staggers = true;
+            for foe in fight.players.foes() {
+                fight.players[foe].action = Action::Hurt(Hurt::End(End::Slide, 2));
+                fight.players[foe].animation.steps = 0xC;
+            }
+            fight.players.stagger(alone);
+            for foe in fight.players.foes() {
+                let steps = fight.players[foe].animation.steps;
+                assert_eq!(steps, if are_friends { 0xC } else { 0x1E });
+            }
+        }
+    }
+
+    #[test]
+    fn each_foe_has_the_last_blow_that_hit() {
+        let mut fight = three(false);
+        fight.players[0].last_hit = 3;
+        fight.players.swap_hits_for(2);
+        assert_eq!(fight.players[0].last_hit, 0);
+        fight.players[0].last_hit = 7;
+        fight.players.swap_hits_for(2);
+        assert_eq!(fight.players[0].last_hit, 3);
+        fight.players.swap_hits_for(1);
+        assert_eq!(fight.players[0].last_hit, 3);
+    }
+}

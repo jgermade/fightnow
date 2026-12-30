@@ -1685,3 +1685,26 @@ impl Computer {
         self.way == 0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_it_wanted_in_the_air_ends_with_the_jump() {
+        let jumps = Computer {
+            has_recovered: true,
+            has_doubted: true,
+            climbs: true,
+            holds: true,
+            ..Computer::new(0)
+        };
+        // A blow leaves what it had thought about guarding.
+        let mut computer = jumps.clone();
+        computer.stop_jump();
+        assert!(!computer.has_recovered && !computer.holds && computer.has_doubted);
+        let mut computer = jumps;
+        computer.reset();
+        assert!(!computer.has_recovered && !computer.has_doubted && !computer.climbs);
+    }
+}

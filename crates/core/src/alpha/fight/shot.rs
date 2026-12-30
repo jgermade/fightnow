@@ -982,6 +982,18 @@ mod tests {
     }
 
     #[test]
+    fn a_new_mirror_is_feared_where_the_last_one_of_its_place_was() {
+        let mut fight = start(&program());
+        let last = fight.shots.places[0].last().copied().unwrap();
+        fight.shots.rests[0][usize::from(last)] = [0x123 << 16, 0];
+        fight.shots.add(&mut fight.players[0], &Cast::new(REFLECT, 0, 0));
+        assert!(fight.shots.feared(1).are_near(0x123));
+        fight.shots.all[0].flight = Flight::Fly;
+        assert!(!fight.shots.feared(1).are_near(0x123));
+        assert!(fight.shots.feared(1).are_near(fight.players[0].column()));
+    }
+
+    #[test]
     fn fruit_stays_on_the_floor_until_it_disappears() {
         let program = program();
         let mut fight = start(&program);
