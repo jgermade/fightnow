@@ -216,10 +216,27 @@ const SUPER_CRUSHER: Script = &[
         When(Mark(2), &[All(GO), Safe([4, 6, 8])]),
         When(Mark(1), &[Freeze, ClearMark]),
     ],
-    &[When(Is(is_last), COMES_BACK), Call(crush::<0x2C>), Next, LowerTo(0), NotInAir, ShowBy(0x2D)],
+    &[
+        When(Is(is_last), COMES_BACK),
+        Call(crush::<0x2C>),
+        Call(stop_flicker),
+        Next,
+        LowerTo(0),
+        NotInAir,
+        ShowBy(0x2D),
+    ],
     &[When(Is(is_last), APPEARS), All(ENDS)],
 ];
 
+/// His colors change in each step (`0x481C4`).
+fn flicker(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.flickers = !player.flickers;
+    Ok(false)
+}
+fn stop_flicker(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.flickers = false;
+    Ok(false)
+}
 fn is_last(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.is_last_bison()
 }
@@ -298,7 +315,7 @@ fn crush<const LAST: u8>(player: &mut Player, scene: &mut Scene<'_>) -> Result<b
     if player.hold.count > 0x7F || is_at_edge(player, scene) {
         return Ok(false);
     }
-    player.follow(scene, &[GoAcross, Step])?;
+    player.follow(scene, &[GoAcross, Call(flicker), Step])?;
     Ok(true)
 }
 
@@ -306,7 +323,7 @@ fn crush<const LAST: u8>(player: &mut Player, scene: &mut Scene<'_>) -> Result<b
 const CRUSHER: Script = &[
     &[Next, Gain(5), Weaken(2), Call(count), Threaten, Show(0x3A)],
     &[Step, When(LowMark, &[]), Next, Fly, Call(forget_hit), StopUp, Pull(0), Call(start_crusher)],
-    &[Call(crush::<0x3B>), Next, LowerTo(0), NotInAir, Show(0x3C)],
+    &[Call(crush::<0x3B>), Call(stop_flicker), Next, LowerTo(0), NotInAir, Show(0x3C)],
     ENDS,
 ];
 fn start_crusher(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {

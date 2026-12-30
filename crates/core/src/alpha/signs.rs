@@ -6,7 +6,7 @@ mod calls;
 use super::{
     character::{byte, long, word},
     fight::{LAST_ROUND, Random},
-    score::Tally,
+    score::{Rest, Tally},
     sound::orders::announcer,
     sprite::{Block, Sprite},
     stage::Animation,
@@ -134,6 +134,8 @@ enum Kind {
 pub enum Count {
     /// Against the computer.
     Points(Tally),
+    /// Against one of those who come one after another, the health that they recover.
+    Rest(Rest),
     /// Against another one, their longest combo and how many matches in a row they have won.
     Matches {
         /// How many blows the combo had.
@@ -152,12 +154,15 @@ enum Under {
     /// It counts for the points, with a round lost or without any.
     Points,
     Clean,
+    /// What they recover (`0x7D43A`).
+    Rest(Rest),
 }
 
 impl Under {
     fn new(count: Count) -> Self {
         match count {
             Count::Matches { .. } => Self::Match,
+            Count::Rest(rest) => Self::Rest(rest),
             Count::Points(Tally { is_last: false, .. }) => Self::Round,
             Count::Points(Tally { bonus: None, .. }) => Self::Points,
             Count::Points(_) => Self::Clean,
@@ -171,6 +176,7 @@ impl Under {
             Self::Round => (4, 3),
             Self::Points => (0xC, 4),
             Self::Clean => (0xA, 5),
+            Self::Rest(_) => (0, 0),
         }
     }
 
@@ -179,7 +185,7 @@ impl Under {
         match self {
             Self::Match => 4,
             Self::Round => 8,
-            Self::Points => 9,
+            Self::Points | Self::Rest(_) => 9,
             Self::Clean => 0xA,
         }
     }
@@ -335,7 +341,7 @@ impl Signs {
             }
             Says::Winner { is_last, count } => {
                 put(Kind::Winner, 6)?;
-                if is_last || matches!(count, Count::Points(_)) {
+                if is_last || !matches!(count, Count::Matches { .. }) {
                     put(Kind::Count(Under::new(count)), 0xA)?;
                     put(Kind::Numbers(count), 8)?;
                 }
@@ -467,7 +473,9 @@ impl Kind {
             Self::Line => 0x82,
             Self::Under => 0x84,
             Self::Side { .. } => 0x88,
+            Self::Count(Under::Rest(_)) => 0x90,
             Self::Count(_) => 0x92,
+            Self::Numbers(Count::Rest(_)) => 0x8E,
             Self::Numbers(_) => 0x9E,
             Self::FirstLetter => 0x94,
             Self::SecondLetter => 0x96,
@@ -655,7 +663,10 @@ impl Sign {
             Kind::Count(under) => {
                 [self.x, self.y] = at(-0x90, 0x78);
                 self.speed[0] = 0x10 * ONE;
-                self.text = Some(wins_text(program, under)?);
+                self.text = Some(match under {
+                    Under::Rest(rest) => rest_text(program, rest)?,
+                    _ => wins_text(program, under)?,
+                });
             }
             Kind::Numbers(count) => {
                 [self.x, self.y] = at(0xF0, 0x78);
@@ -1256,6 +1267,7 @@ fn numbers_text(program: &Memory, count: Count) -> Result<Sprite, DataError> {
         Under::Points => 0x7_E3E4,
         Under::Round => 0x7_E354,
         Under::Match => 0x7_E344,
+        Under::Rest(_) => 0x7_E424,
     };
     let mut codes = Vec::new();
     // The digits of a number, without the zeros before them. It has some more after it.
@@ -1272,6 +1284,19 @@ fn numbers_text(program: &Memory, count: Count) -> Result<Sprite, DataError> {
             put(combo.into(), 2, 0);
             put(streak.into(), 2, 0);
         }
+        Count::Rest(rest) => {
+            for one in [rest.time, rest.victory, rest.combo] {
+                let tens = one >> 4;
+                codes.push(if tens == 0 { NOTHING } else { ZERO + u16::from(tens) });
+                codes.push(ZERO + u16::from(one & 0xF));
+            }
+            let mut is_seen = false;
+            for place in (0..4).rev() {
+                let digit = rest.total >> (4 * place) & 0xF;
+                is_seen |= digit != 0 || place == 0;
+                codes.push(if is_seen { ZERO + digit } else { NOTHING });
+            }
+        }
         Count::Points(tally) => {
             if let Some(bonus) = tally.bonus {
                 put((bonus / 100).into(), 2, 4);
@@ -1287,6 +1312,29 @@ fn numbers_text(program: &Memory, count: Count) -> Result<Sprite, DataError> {
     let blocks = codes.into_iter().zip((from..).step_by(4)).map(|(code, at)| {
         let [x, y] = [word(program, at)?, word(program, at + 2)?].map(|one| one as i16);
         Ok(Block { x, y, code: code.wrapping_add(LETTERS), attributes: ATTRIBUTES })
+    });
+    let blocks = blocks.collect::<Result<_, _>>()?;
+    Ok(Sprite { x: 0, y: 0, part: Some(LETTERS_PART), blocks })
+}
+
+/// What is said of what they recover, with a sign for how they won (`0x7D43A`).
+fn rest_text(program: &Memory, rest: Rest) -> Result<Sprite, DataError> {
+    const CODES: u32 = 0x7_E46A;
+    const PLACES: u32 = 0x7_E48A;
+    const COUNT: u32 = 8;
+    const VICTORIES: u32 = Memory::encrypted(0x7_D4DA);
+    /// The one that is that sign.
+    const VICTORY: u32 = 5;
+    let blocks = (0..COUNT).map(|number| {
+        let from = if number == VICTORY {
+            VICTORIES + 4 * u32::from(rest.kind)
+        } else {
+            CODES + 4 * number
+        };
+        let place = PLACES + 4 * number;
+        let [x, y] = [word(program, place)?, word(program, place + 2)?].map(|one| one as i16);
+        let code = word(program, from)?.wrapping_add(LETTERS);
+        Ok(Block { x, y, code, attributes: word(program, from + 2)? })
     });
     let blocks = blocks.collect::<Result<_, _>>()?;
     Ok(Sprite { x: 0, y: 0, part: Some(LETTERS_PART), blocks })

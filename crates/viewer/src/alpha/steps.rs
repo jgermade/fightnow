@@ -755,6 +755,10 @@ pub fn follow(
             fight.step(program, before.all_controls())?;
             while fight.next_round().is_still {
                 let left = fight.shakes.map(|one| one.saturating_sub(1));
+                // Sometimes there are two steps in a picture.
+                if fight.view.pictures != after.byte(PICTURES).wrapping_sub(1) {
+                    fight.view.pictures = fight.view.pictures.wrapping_add(1);
+                }
                 fight.step(program, Default::default())?;
                 fight.shakes = fight.shakes.or(left);
             }

@@ -639,7 +639,7 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<Compare
         player: contender(first, sides[usize::from(side)]),
         side,
         look: first.low(0x176) as u8,
-        opponents: *opponents,
+        opponents: opponents.to_vec(),
         beaten: beaten as u8,
         stages: [0x100, 0x172].map(|at| (first.low(at) / 2) as u8),
     };
@@ -648,7 +648,7 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<Compare
     let backdrop = Backdrop::new(program, true).map_err(|e| fail(0, format!("{e}")))?;
     // Which one it is depends on the number of the picture, which goes on during this step.
     'ways: for way in 0..2 {
-        let mut map = Map::new(program, route, way).map_err(|e| fail(0, format!("{e}")))?;
+        let mut map = Map::new(program, route.clone(), way).map_err(|e| fail(0, format!("{e}")))?;
         let mut steps = 0;
         let mut seen = [(0, false); 2];
         let mut heard = Heard::default();

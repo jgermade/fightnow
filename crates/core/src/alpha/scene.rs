@@ -3,10 +3,10 @@
 use super::{
     AlphaSet,
     character::{self, Character, byte, long, word},
-    fight::{Accessory, Effect, FLOOR, Fight, Loose, Player, Shot, View},
+    fight::{Accessory, Cover, Effect, FLOOR, Fight, Loose, Player, Shot, View, effects},
     picture::{Frame, Picture, Seen},
     sprite::{ADDED_TILES, Sprite},
-    stage::{Stage, Thing},
+    stage::{Stage, Thing, change_colors},
 };
 use crate::{
     DataError,
@@ -519,6 +519,17 @@ pub fn paint_fixed(
     Ok(())
 }
 
+/// Puts those of what covers the stage.
+pub(super) fn paint_burst(
+    program: &Memory,
+    colors: &mut [u16],
+    list: u32,
+    stage: u8,
+) -> Result<(), DataError> {
+    const TABLES: u32 = Memory::encrypted(0xA_5C90);
+    change_colors(program, colors, list, (TABLES, stage), 0)
+}
+
 /// The colors of the hardware for a fight: those of the stage, with the players and what is always the same.
 pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>, DataError> {
     let mut colors = stage.colors.clone();
@@ -534,6 +545,9 @@ pub fn colors(program: &Memory, fight: &Fight, stage: &Stage) -> Result<Vec<u16>
                 *color = from | 0xF000;
             }
         }
+    }
+    if let Some(list) = fight.effects.colors(program)? {
+        paint_burst(program, &mut colors, list, stage.number)?;
     }
     if let Some((first, palettes)) = fight.hud.colors() {
         for (color, from) in colors[16 * first..].iter_mut().zip(palettes.as_flattened()) {
@@ -567,14 +581,14 @@ pub(super) fn wide_left(fight: &Fight) -> i32 {
 /// Paints some objects over a stage, or over the color that hides it. `over` are those that hide it while the screen changes.
 pub(super) fn paint(
     set: &AlphaSet,
-    (stage, cover): (&Stage, Option<u16>),
+    (stage, cover): (&Stage, Option<Cover>),
     [objects, over]: [&[Object]; 2],
     mut colors: Vec<u16>,
-    frame: Frame,
+    mut frame: Frame,
     canvas: &mut impl Canvas,
 ) -> Result<(), DataError> {
     /// The part of the third layer that hides the rest (`0x17FFC`), and the order of all of them then.
-    const COVER: [i32; 2] = [0x640, 0x710];
+    const COVER: [i32; 2] = [0x600, 0x10];
     const COVERED: [u16; 2] = [0x3900, 0x1111];
     /// The color that is behind everything.
     const BACKGROUND: usize = 0x7F0;
@@ -594,10 +608,19 @@ pub(super) fn paint(
     };
     let mut layers = [layer(0, Vec::new()), layer(1, shifts), layer(2, Vec::new())];
     let mut order = stage.order(&set.program)?;
-    if let Some(color) = cover {
-        [layers[2].x, layers[2].y] = COVER;
+    if let Some(cover) = cover {
         order = COVERED;
-        colors[BACKGROUND] = color;
+        frame.has_neighbors = true;
+        [layers[2].x, layers[2].y] = match cover {
+            Cover::Color(color) => {
+                colors[BACKGROUND] = color;
+                COVER
+            }
+            Cover::Burst(kind) => {
+                let [x, y] = effects::burst_place(&set.program, kind)?;
+                [i32::from(x), HEIGHTS[2] - i32::from(y) + 0x10]
+            }
+        };
     }
     let picture = Picture { layers, order, objects, colors: &colors };
     picture.paint(&set.graphics, frame, over, canvas);

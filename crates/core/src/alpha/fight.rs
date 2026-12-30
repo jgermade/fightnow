@@ -6,7 +6,7 @@
 mod accessories;
 mod blows;
 mod computer;
-mod effects;
+pub(in crate::alpha) mod effects;
 mod end;
 mod glow;
 mod hits;
@@ -53,7 +53,7 @@ pub(super) use accessories::Accessory;
 use super::{
     character::{self, Character},
     hud::{self, Hud, Shown},
-    score::{self, Tally},
+    score::{self, Rest, Tally},
     secret::Secret,
     signs::{Call, Count, Cue, End as Ended, Says, Signs},
     sound,
@@ -96,6 +96,15 @@ pub enum Turn {
     Extra,
 }
 
+/// What hides the stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// Only a color.
+    Color(u16),
+    /// The rays of a last blow, by their number (`$12B`).
+    Burst(u8),
+}
+
 /// A fight between two players.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fight {
@@ -134,6 +143,8 @@ pub struct Fight {
     pub hud: Hud,
     /// The points for the last round, once they are told.
     pub tally: Option<Tally>,
+    /// What who has won recovers, if it is one of those, and the health that they have then.
+    pub rest: Option<(Rest, i16)>,
     /// The texts have already said that they can fight, and who has won.
     are_called: bool,
     /// The round that the texts have to say, once both of them have come in.
@@ -204,6 +215,7 @@ impl Fight {
             has_first: false,
             hud: Hud::default(),
             tally: None,
+            rest: None,
             are_called: false,
             waits_for: None,
             is_told: false,
@@ -369,6 +381,7 @@ impl Fight {
             shots: &self.shots,
             is_still,
             is_frozen,
+            is_finishing: self.round.finish.is_some(),
             knife: self.knife.as_ref(),
             loose: worn.map(|one| one.map_or([None; 2], Worn::loose)),
             has_metal: worn.map(|one| one.is_some_and(Worn::has_claw)),
@@ -413,6 +426,8 @@ impl Fight {
                 && self.round.finish.is_none()
             {
                 self.round.finish = Some(Finish::new(kind));
+                let option = effects::option_of(program, player.victory)?;
+                self.effects.add(effects::burst(kind, player.looks_right, option));
                 self.flash = 0;
                 self.sounds.extend([sound::orders::STOP_MUSIC, sound::orders::FINISH]);
             }
@@ -519,6 +534,7 @@ impl Fight {
                 is_lying: player.harm.is_lying && third.is_none(),
                 marks: self.round.marks[side],
                 streak: self.round.streaks[side],
+                survived: self.round.survived.filter(|_| is_scored),
                 score: is_scored.then_some(player.score),
             }
         })
@@ -577,12 +593,41 @@ impl Fight {
         if before == Phase::Decided && self.round.phase != Phase::Decided {
             let ended = self.how_it_ended();
             self.signs.say(program, Says::End(ended))?;
+            self.see_what_is_left(program)?;
             if let (Ended::Beaten { .. }, Some(Winner::Player(side))) = (ended, self.round.winner) {
                 let side = usize::from(side);
                 self.signs.news.victories[side] = Some(self.players[side].victory);
             }
         }
         Ok(())
+    }
+
+    /// Who has won goes on with the health that they have, and some more (`0xAB2A`).
+    fn see_what_is_left(&mut self, program: &Memory) -> Result<(), DataError> {
+        let Some(Winner::Player(side)) =
+            self.round.winner.filter(|_| self.round.survived.is_some())
+        else {
+            return Ok(());
+        };
+        let winner = &self.players[usize::from(side)];
+        if !winner.is_alone() {
+            let rest = Rest::new(program, winner, &self.round, &mut self.random)?;
+            self.rest = Some((rest, rest.health(winner.health)));
+        }
+        Ok(())
+    }
+
+    /// Their health grows while it is told, one of each two steps (`0xA2AC`).
+    fn recover(&mut self, is_pressed: bool) {
+        let Some(((_, health), Winner::Player(side))) = self.rest.zip(self.round.winner) else {
+            return;
+        };
+        let winner = &mut self.players[usize::from(side)];
+        if is_pressed {
+            winner.health = health;
+        } else if self.view.steps & 1 == 0 && winner.health < health {
+            winner.health += 1;
+        }
     }
 
     fn move_round(&mut self) {
@@ -631,10 +676,13 @@ impl Fight {
                 self.is_told = true;
                 if let Some(Winner::Player(side)) = self.round.winner {
                     let side = usize::from(side);
-                    self.tally(program, side)?;
-                    let count = match self.tally {
-                        Some(tally) => Count::Points(tally),
-                        None => Count::Matches {
+                    if self.round.survived.is_none() {
+                        self.tally(program, side)?;
+                    }
+                    let count = match (self.tally, self.rest) {
+                        (Some(tally), _) => Count::Points(tally),
+                        (None, Some((rest, _))) => Count::Rest(rest),
+                        (None, None) => Count::Matches {
                             combo: self.players[side].longest_combo,
                             streak: self.round.streaks[side],
                         },
@@ -647,7 +695,10 @@ impl Fight {
                 }
             }
             (Phase::Tells, _) => {
-                if is_pressed {
+                let is_whole = |(_, health)| self.players.iter().any(|one| one.health == health);
+                if !self.rest.is_none_or(is_whole) {
+                    self.recover(is_pressed);
+                } else if is_pressed {
                     self.signs.hurry();
                 }
                 Ok(())
@@ -732,13 +783,12 @@ impl Fight {
         !self.hides_signs && (self.cover().is_none() || self.flash != 0)
     }
 
-    /// The color that hides the stage, if any.
-    pub fn cover(&self) -> Option<u16> {
-        const BLUE: u16 = 0xF00F;
+    /// What hides the stage, if anything.
+    pub fn cover(&self) -> Option<Cover> {
+        const BLUE: Cover = Cover::Color(0xF00F);
         let by_players = self.players.all().find_map(|one| one.covers);
-        const BLACK: u16 = 0xF000;
-        let by_round = self.round.finish.map(|_| BLACK);
-        by_players.or(by_round).or((self.flash != 0).then_some(BLUE))
+        let by_round = self.round.finish.map(|finish| Cover::Burst(finish.kind));
+        by_players.map(Cover::Color).or(by_round).or((self.flash != 0).then_some(BLUE))
     }
 
     fn step_one(

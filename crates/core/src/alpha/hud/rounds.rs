@@ -70,11 +70,15 @@ impl Rounds {
         if self.fresh == 0 {
             self.known = marks;
         }
+        // There can be only one round.
+        let is_only = players.iter().any(|one| one.survived.is_some());
         for ((rows, marks), known) in self.marks.iter_mut().zip(marks).zip(self.known) {
-            for ((row, mark), known) in rows.iter_mut().zip(marks).zip(known) {
+            for (round, ((row, mark), known)) in rows.iter_mut().zip(marks).zip(known).enumerate() {
                 let is_known = mark == known;
                 let list = if is_known { KINDS } else { NEW };
-                let kind = if mark == 0 {
+                let kind = if mark == 0 && round != 0 && is_only {
+                    [EMPTY, NONE[1]]
+                } else if mark == 0 {
                     NONE
                 } else {
                     let from = list + 4 * u32::from(mark & KIND);
@@ -101,7 +105,7 @@ impl Rounds {
             self.streak = streak(players);
             return;
         };
-        if players[side].streak != 0 {
+        if players[side].streak != 0 || players[side].survived.is_some() {
             if !pictures.is_multiple_of(TURN) {
                 return;
             }
@@ -174,13 +178,21 @@ fn streak(players: &[Shown; 2]) -> Row<3> {
     /// The columns of the text and of both digits, and how much less they are if it is more than one.
     const COLUMNS: [[u16; 3]; 2] = [[0x63, 0x4D, 0x55], [0x128, 0x111, 0x119]];
     const LESS: [[u16; 3]; 2] = [[8, 8, 8], [8, 7, 7]];
-    let Some(side) = players.iter().position(|one| one.streak != 0) else {
+    /// After the number of the opponent, when they come one after another (`0xB3DBC`).
+    const NUMBERS: [[u16; 2]; 4] = [[0x334, 0x116], [0x336, 0x116], [0x338, 0x116], [0x33A, 0x116]];
+    let is_one = |one: &Shown| one.streak != 0 || one.survived.is_some();
+    let Some(side) = players.iter().position(is_one) else {
         return Row([NO_STREAK; 3]);
     };
-    let count = players[side].streak;
-    let [tile, attributes] = if count == 1 { WIN } else { WINS };
+    let streak = players[side].streak;
+    let count = players[side].survived.map_or(streak, |beaten| beaten + 1);
+    let [tile, attributes] = match players[side].survived {
+        Some(beaten) => NUMBERS[usize::from(beaten).min(NUMBERS.len() - 1)],
+        None if count == 1 => WIN,
+        None => WINS,
+    };
     let mut columns = COLUMNS[side];
-    if count > 1 {
+    if streak != 1 {
         columns.iter_mut().zip(LESS[side]).for_each(|(x, less)| *x -= less);
     }
     let digit = |digit: u8| DIGITS + u16::from(digit);

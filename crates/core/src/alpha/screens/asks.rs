@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 
 /// Those that ask a player to start.
 pub const STARTS: u32 = 0xC;
+/// Those that say that who plays has only a round with each opponent.
+pub const SURVIVES: u32 = 0x23;
 /// Those that ask whether they go on, and those that say that it is over.
 pub(super) const GOES_ON: u32 = 0xE;
 pub(super) const OVER: u32 = 0xF;

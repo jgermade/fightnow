@@ -154,10 +154,28 @@ pub fn starts(program: &Memory) -> Result<Vec<Object>, DataError> {
 pub(super) fn text(program: &Memory, number: u32) -> Result<Vec<Object>, DataError> {
     const LIST: u32 = 0x1_CDD2;
     const LETTERS: u16 = 0x6E00;
+    text_of(program, LIST, number, (LETTERS, None))
+}
+
+/// Where the makers of the game are (`0xBB210`).
+pub(super) fn address(program: &Memory) -> Result<Vec<Object>, DataError> {
+    const LIST: u32 = 0x1_DEDA;
+    const LETTERS: u16 = 0x6E80;
+    const PALETTE: u16 = 0x1F;
+    text_of(program, LIST, 0, (LETTERS, Some(PALETTE)))
+}
+
+/// The same from a list, with some letters, and always of a palette if there is one.
+fn text_of(
+    program: &Memory,
+    list: u32,
+    number: u32,
+    (letters, own): (u16, Option<u16>),
+) -> Result<Vec<Object>, DataError> {
     const PART: u16 = 0x2000;
     const LEFT: u16 = 0x40;
     const WIDTH: u16 = 8;
-    let from = LIST + u32::from(word(program, LIST + 2 * number)?);
+    let from = list + u32::from(word(program, list + 2 * number)?);
     let [column, row, palette] = [0, 1, 2].map(|at| byte(program, from + at).map(u16::from));
     let (mut x, y, attributes) = (WIDTH * column?, 2 * row?, palette?);
     let mut objects = Vec::new();
@@ -168,8 +186,8 @@ pub(super) fn text(program: &Memory, number: u32) -> Result<Vec<Object>, DataErr
             letter => objects.push(Object {
                 x: (LEFT + x) | OVER_ALL,
                 y: y | PART,
-                code: LETTERS + u16::from(letter),
-                attributes,
+                code: letters + u16::from(letter),
+                attributes: own.unwrap_or(attributes),
             }),
         }
         x += WIDTH;

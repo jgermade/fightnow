@@ -1,12 +1,14 @@
 //! What is only seen for a while: the lights of the blows, the dust (`0x3330E`). They do not change the fight, but they
 //! make sounds and take random numbers.
 
+mod burst;
 mod extra;
 mod flash;
 mod friend;
 mod prop;
 mod trail;
 
+pub(in crate::alpha) use burst::{Rays, burst, option_of, place as burst_place};
 pub(super) use flash::flash;
 pub(super) use trail::{run, shadows, trail};
 pub(super) use {
@@ -74,6 +76,8 @@ enum Kind {
     /// Somebody who comes with one of the players.
     Friend(friend::Friend),
     Extra(extra::Extra),
+    /// What covers the stage at the end.
+    Burst(burst::Burst),
 }
 
 /// The light of a blow.
@@ -164,19 +168,30 @@ impl Effect {
 
     fn new(kind: Kind, player: &Player) -> Self {
         Self {
+            x: i32::from(player.column()) << 16,
+            y: i32::from(player.row()) << 16,
+            turns: [player.looks_right, false],
+            side: player.side,
+            ..Self::plain(kind)
+        }
+    }
+
+    /// One that is not of any player.
+    fn plain(kind: Kind) -> Self {
+        Self {
             kind,
             show: 0,
             tile: None,
             animation: Animation::default(),
-            x: i32::from(player.column()) << 16,
-            y: i32::from(player.row()) << 16,
-            turns: [player.looks_right, false],
+            x: 0,
+            y: 0,
+            turns: [false; 2],
             row: 0,
             palette: None,
             layer: Some(FIGHT_LAYER),
             part: PART,
             priority: OVER_ALL,
-            side: player.side,
+            side: 0,
             of: None,
             whose: None,
             place: 0,
@@ -225,6 +240,8 @@ pub(super) struct Around<'a> {
     pub is_still: bool,
     /// Nor now, because something special has started.
     pub is_frozen: bool,
+    /// Something covers the stage because of how they have won.
+    pub is_finishing: bool,
     /// Whether each player still has something in their hands that sounds when it is hit.
     pub has_metal: [bool; 3],
     /// What each one has lost.
@@ -244,6 +261,18 @@ impl Effects {
             Kind::Friend(friend) => Some(([one.x, one.y], friend.look.frame.address, one.turns)),
             _ => None,
         })
+    }
+
+    /// The colors of what covers the stage, if there is something.
+    pub(in crate::alpha) fn colors(&self, program: &Memory) -> Result<Option<u32>, DataError> {
+        for effect in self.all.iter().flatten() {
+            if let (Kind::Burst(burst), false) = (&effect.kind, effect.is_new)
+                && let Some(list) = burst.colors(program)?
+            {
+                return Ok(Some(list));
+            }
+        }
+        Ok(None)
     }
 
     /// Those that a player has made.
@@ -279,7 +308,7 @@ impl Effects {
     }
 
     /// A new one, if there is a place for it.
-    fn add(&mut self, effect: Effect) {
+    pub(in crate::alpha) fn add(&mut self, effect: Effect) {
         if let Some(place) = self.free.pop() {
             let [x, y, rest] = self.left[usize::from(place)];
             let [x, y] = [effect.x & !FRACTION | x, effect.y & !FRACTION | y];
@@ -322,6 +351,15 @@ impl Effects {
                 } else {
                     prop.step(effect, program, around, world)?
                 }
+            } else if let Kind::Burst(mut burst) = effect.kind {
+                if !around.is_finishing {
+                    false
+                } else if is_new {
+                    burst.start(effect, program, random)?;
+                    true
+                } else {
+                    burst.step(effect, program, around.view.pictures, random, &mut more)?
+                }
             } else if is_new {
                 effect.start(program, around, random, said, &mut more)?;
                 true
@@ -357,7 +395,7 @@ impl Effect {
             }
             Kind::Flash(flash) => return (*flash).start(self, program),
             Kind::Friend(friend) => return friend.start(self, program, around, more),
-            Kind::Still | Kind::Prop(_) | Kind::Extra(_) => {}
+            Kind::Still | Kind::Prop(_) | Kind::Extra(_) | Kind::Burst(_) => {}
             Kind::Dust { more, from, .. } => {
                 *from = self.x & !FRACTION | self.rest;
                 *more = i32::from(random.roll() & 0x30) << 8;
@@ -384,7 +422,7 @@ impl Effect {
         const MIDDLE: [i32; 2] = [0xC0, 0x80];
         let has_ended = self.animation.is_over();
         match &mut self.kind {
-            Kind::Prop(_) | Kind::Extra(_) => return Ok(false),
+            Kind::Prop(_) | Kind::Extra(_) | Kind::Burst(_) => return Ok(false),
             Kind::Trail(image) => return Ok((*image).step(self, around, false)),
             Kind::Flash(flash) => return (*flash).step(self, program, around),
             Kind::Friend(friend) => return friend.step(self, program, around),

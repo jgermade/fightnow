@@ -211,11 +211,19 @@ impl Shot {
         }
     }
 
-    /// It is of fire, so it has other colors (`0x72C0E`).
+    /// It is of fire, or one of a super combo of *Akuma* in half of the steps, so it has other colors (`0x72C0E` and `0x73860`).
     pub(in crate::alpha) fn is_burning(&self) -> bool {
-        const WAVE: u8 = 0;
         const FIRE: u8 = 0x16;
-        self.kind[0] == WAVE && self.number >= FIRE
+        match self.kind[0] {
+            kinds::WAVE => self.number >= FIRE,
+            kinds::AKUMA => self.flickers() && self.turns & 1 != 0,
+            _ => false,
+        }
+    }
+
+    fn flickers(&self) -> bool {
+        const SUPER: u8 = 6;
+        self.kind[0] == kinds::AKUMA && self.kind[1] >= SUPER
     }
 
     /// The column where its attack ends, before it (`0x31A04`).
@@ -696,6 +704,9 @@ impl Shots {
             if shot.kind[0] == FRUIT {
                 shot.go_as_fruit(program, players, view, random, is_frozen)?;
                 continue;
+            }
+            if shot.flickers() && !matches!(shot.flight, Flight::End(_)) {
+                shot.turns ^= 1;
             }
             let theirs = players[players.other_of(shot.owner.into())].x;
             let owner = &mut players[usize::from(shot.owner)];

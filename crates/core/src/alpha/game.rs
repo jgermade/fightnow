@@ -108,6 +108,7 @@ impl Match {
             stage,
             computer: self.computer.map(|_| 1),
             is_special: ladder.is_some_and(|one| one.is_against_other()),
+            survived: None,
         }
     }
 
@@ -141,6 +142,8 @@ struct Bout {
     computer: Option<usize>,
     /// One of the fights of a story that are not like the others.
     is_special: bool,
+    /// How many have been beaten if they come one after another with a round for each one, and the health that is left.
+    survived: Option<(u8, i16)>,
 }
 
 impl Bout {
@@ -154,6 +157,10 @@ impl Bout {
         let mut fight = Fight::new(program, self.players)?;
         if let Some((side, partner)) = self.computer.zip(self.partner) {
             fight.join(program, 1 - side, partner)?;
+        }
+        if let Some(((beaten, health), side)) = self.survived.zip(self.computer) {
+            fight.round.survived = Some(beaten);
+            fight.players[1 - side].health = health;
         }
         fight.come_to(self.stage, self.is_special);
         fight.random = random;
@@ -300,6 +307,12 @@ impl Game {
         Ok(self.arcade.is_some())
     }
 
+    /// In the arcade, the first player has beaten everybody in a secret mode, alone or with the second one.
+    pub fn see_congratulations(&mut self, are_two: bool) -> Result<bool, DataError> {
+        self.show_crowned(if are_two { &[0, 1] } else { &[0] })?;
+        Ok(self.arcade.is_some())
+    }
+
     /// In the arcade, the first player is with a character, in style A, in front of the opponent who comes after having beaten
     /// so many. Returns false if there is none.
     pub fn see_opponent(&mut self, who: u8, beaten: usize) -> Result<bool, DataError> {
@@ -352,8 +365,11 @@ impl Game {
     }
 
     fn start_bout(&mut self) -> Result<(), DataError> {
-        let beaten = self.ladder().map_or(0, |ladder| ladder.beaten());
         let program = &self.set.program;
+        let beaten = match self.current.survived {
+            Some((beaten, _)) => Rank::of_survival(program, beaten.into())?,
+            None => self.ladder().map_or(0, |ladder| ladder.beaten()),
+        };
         if let Some(rank) = &mut self.rank {
             rank.meet(program, beaten)?;
         }

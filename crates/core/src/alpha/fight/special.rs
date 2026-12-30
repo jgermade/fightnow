@@ -3,7 +3,7 @@
 use super::{
     FLOOR, GUARDED, Hurt, Jump, Random,
     looks::{Answer, Else, Look, Place, Shots, Strength, looks},
-    motion::{Eye, Input, Motion, Progress},
+    motion::{self, Eye, Input, Motion, Progress},
     moves,
     player::{Action, Doing, Player},
     script::Scene,
@@ -180,7 +180,7 @@ impl Player {
                 }
                 self.call_reversal();
                 self.start_special(id, part, one.is_super);
-                self.doing.to_right = self.looks_right ^ (one.motion == super::motion::ALL_421);
+                self.doing.to_right = self.looks_right ^ (one.motion == motion::ALL_421);
                 self.doing.is_other_way = input.moved() >> 8 & 7 != 7;
                 self.doing.is_kick = input.moved() >> 8 & 7 == 0;
                 if self.character.index == ROLENTO {
@@ -538,6 +538,10 @@ impl Player {
     fn strength(&mut self, one: &Look, input: Input) {
         let buttons = input.moved() >> 8;
         let buttons = match one.strength {
+            // Those that go to another place forget it (`0x37F14`).
+            Strength::Same if [motion::ALL_623, motion::ALL_421].contains(&one.motion) => {
+                return self.last_strength = 0;
+            }
             Strength::Same => return,
             Strength::Punch if buttons & 7 != 0 => buttons & 7,
             Strength::Punch => buttons >> 4 & 7,

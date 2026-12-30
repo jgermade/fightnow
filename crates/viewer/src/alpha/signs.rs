@@ -5,7 +5,7 @@ use fightnow_core::{
     alpha::{
         AlphaSet,
         fight::{Fight, Random},
-        score::Tally,
+        score::{Rest, Tally},
         signs::{Call, Count, Cue, End, News, Says, Signs},
     },
     rom::Memory,
@@ -96,7 +96,9 @@ fn news(before: &Dump, after: &Dump) -> (News, [u8; 2]) {
 pub(super) fn compare_calls(before: &Dump, after: &Dump, fight: &Fight) -> Result<(), String> {
     let theirs = news(before, after).0;
     // They are not seen while something hides the stage, nor when they count something else in the same step.
-    if theirs.is_covered || blows(after, 0).is_none() {
+    // After the last blow only some of the steps are in the dump, and one that is not there may have it.
+    let is_slow = after.byte(0x11C) != 0;
+    if theirs.is_covered || is_slow || blows(after, 0).is_none() {
         return Ok(());
     }
     let ours = &fight.signs.news;
@@ -115,6 +117,27 @@ fn count(program: &Memory, before: &Dump, after: &Dump) -> Option<Count> {
     const FULL: u16 = 0x90;
     let side = (after.low(0x13A) as u16 as usize).checked_sub(0x8000)?;
     let combo = after.byte(side + 0x115);
+    if after.byte(0x15D) != 0 {
+        // What it says is only in the sign.
+        const TEXT: usize = 0x64;
+        const ZERO: u16 = 0x340;
+        const NUMBERS: u8 = 0x0E;
+        let is_it = |at: &usize| [0, 2, 3].map(|byte| after.byte(at + byte)) == [1, 1, NUMBERS];
+        let at = SIGNS.step_by(SIZE).find(is_it)? + TEXT;
+        let digit = |place: usize| {
+            let digit = (after.low(at + 2 * place) as u16).wrapping_sub(ZERO);
+            if digit < 10 { digit } else { 0 }
+        };
+        let two = |place| (digit(place) << 4 | digit(place + 1)) as u8;
+        let kind = if after.byte(0x10D) != 0 { 3 } else { after.byte(side + 0xB4) & 0xF };
+        return Some(Count::Rest(Rest {
+            time: two(0),
+            victory: two(2),
+            kind,
+            combo: two(4),
+            total: (6..10).fold(0, |all, place| all << 4 | digit(place)),
+        }));
+    }
     if after.byte(0x110) != 0 {
         return Some(Count::Matches { combo, streak: after.byte(side + 0x130) });
     }

@@ -634,7 +634,7 @@ pub struct Player {
     /// What is seen for a while after their last blow (`$12B`).
     pub(super) finish: Option<u8>,
     /// How they have won (`$B4`), as the bars say it, and whether they have just started to do what they do then.
-    pub(super) victory: u8,
+    pub(in crate::alpha) victory: u8,
     pub(super) has_posed: bool,
     /// They are going to talk before the first round, the way in which they come in if they have something to settle, and
     /// whether they are already where they talk (`$159`, `$32B` and `$124`).

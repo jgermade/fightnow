@@ -21,7 +21,7 @@ pub(crate) const WAVE: u8 = 0;
 /// That of *Ken*.
 const KEN: u8 = 1;
 /// Those of *Akuma*. The variants are on the floor, down from the air, red, and both super combos.
-const AKUMA: u8 = 2;
+pub(super) const AKUMA: u8 = 2;
 /// That of *Charlie*. While the usual one flies, who presses back guards.
 const CHARLIE: u8 = 3;
 /// Those of *Chun-Li*. The usual one does not go far, and the other one is around her.

@@ -89,11 +89,18 @@ impl Meters {
             const PALETTES: [u16; 2] = [0x1B, 0x3C];
             const COLORS: [u32; 3] = [0x35_F714, 0x35_F854, 0x35_F7B4];
             let style = players[side].meter_style();
+            // The last one has another name for it.
+            const WHOLE: u32 = 0x20;
+            let names = if players[side].has_whole_meter {
+                NAMES[side] - WHOLE
+            } else {
+                NAMES[side] + by_style(style, [0, 0x10, 0x20])
+            };
             colors.put(program, side, 0..16, by_style(style, COLORS))?;
             let mut bar = Row::line(side, COLUMNS, PALETTES[side], LINE);
             bar.fill(program, by_style(style, BARS), players[side].meter.into())?;
             Ok(Side {
-                names: Row::read(program, NAMES[side] + by_style(style, [0, 0x10, 0x20]))?,
+                names: Row::read(program, names)?,
                 frame: Row::read(program, FRAMES[side] + by_style(style, [0, 0x10, 0x20]))?,
                 bar,
                 extras: Row::read(program, by_style(style, EXTRAS[side]) + 8)?,

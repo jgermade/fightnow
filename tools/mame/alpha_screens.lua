@@ -10,6 +10,8 @@ for _, port in pairs(machine.ioport.ports) do
 end
 local out = assert(io.open(os.getenv("FN_OUT"), "wb"))
 local who, style = tonumber(os.getenv("FN_WHO") or ""), tonumber(os.getenv("FN_STYLE") or "")
+-- With FN_SECRET, they play as with some buttons of the start: 4 is for the three punches.
+local secret = os.getenv("FN_SECRET") or ""
 local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_TWO") or "") ~= ""
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
 -- With this (FN_ENDING), the first fight that they win is taken as the last but one, and only their ending is written: one of each so many pictures.
@@ -60,6 +62,10 @@ chosen = memory:install_write_tap(PART, PART + 1, "chosen", function(_, data)
   if data ~= GAME or memory:read_u16(PART) ~= CHOOSING then return end
   if who then memory:write_u8(PLAYERS[1] + 0x102, who) end
   if style then memory:write_u8(PLAYERS[1] + 0x132, style) end
+  if secret == "4" then
+    memory:write_u8(PLAYERS[1] + 0x14B, 0xFF)
+    memory:write_u8(PLAYERS[1] + 0x149, 0xFF)
+  end
 end)
 
 controls = emu.add_machine_frame_notifier(function()

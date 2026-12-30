@@ -98,6 +98,12 @@ pub(super) mod orders {
         Ok(Some(track(number.into())))
     }
 
+    /// When there is only a round with each one (`0x3A64`).
+    pub fn survival_music(program: &Memory) -> Result<Order, DataError> {
+        const MUSIC: u32 = Memory::encrypted(0x3ADB);
+        Ok(track(byte(program, MUSIC)?.into()))
+    }
+
     /// A piece of music by its number.
     pub const fn track(number: u16) -> Order {
         order([0, number])

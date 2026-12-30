@@ -8,6 +8,7 @@ mod scenery;
 mod signs;
 mod sparks;
 mod texts;
+pub(super) use texts::Credits;
 
 use crate::{
     DataError,

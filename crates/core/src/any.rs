@@ -2,7 +2,7 @@
 
 use crate::{
     DataError,
-    alpha::{self, AlphaSet, ladder},
+    alpha::{self, AlphaSet},
     game::{self, View},
     rom::{Kind, RomError, RomSet},
     smooth::{Look, Smoother},
@@ -145,7 +145,7 @@ impl AnyGame {
     pub fn opponents(&self) -> Option<(usize, usize)> {
         match self {
             Self::Street(game) => game.ladder().map(|ladder| (ladder.beaten(), ladder.length())),
-            Self::Alpha(game) => game.ladder().map(|ladder| (ladder.beaten(), ladder::OPPONENTS)),
+            Self::Alpha(game) => game.ladder().map(|ladder| (ladder.beaten(), ladder.length())),
         }
     }
 

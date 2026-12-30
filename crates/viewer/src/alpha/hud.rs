@@ -72,6 +72,7 @@ pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
         marks: [0, 1].map(|round| byte(0x12A + round)),
         streak: byte(0x130),
         score: None,
+        survived: (dump.byte(0x15D) != 0).then(|| dump.low(0x114) as u8),
     })
 }
 
@@ -190,6 +191,7 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
             marks: if is_new { theirs.marks } else { ours.marks },
             streak: ours.streak,
             score: ours.score,
+            survived: ours.survived,
             has_broken: ours.has_broken,
             guard_before: if theirs.guard_before == 0 {
                 ours.guard_before

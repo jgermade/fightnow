@@ -10,15 +10,15 @@ use crate::{
     alpha::{
         AlphaSet,
         character::{Character, Style},
-        fight::Winner,
-        ladder::Ladder,
+        fight::{HEALTH, Winner},
+        ladder::{Ladder, Way},
         picture::{Frame, Picture},
         records::Records,
         scene,
         screens::{
-            Backdrop, Beaten, Choose, Contender, Ending, Enters, GoingOn, Leaving, Logo, Map,
-            Moment, Opening, Over, Prologue, Quote, Ranking, Route, STARTS, Score, Tint, Title,
-            Versus, Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
+            Backdrop, Beaten, Choose, Contender, Crowned, Ending, Enters, GoingOn, Leaving, Logo,
+            Map, Moment, Opening, Over, Prologue, Quote, Ranking, Route, STARTS, SURVIVES, Score,
+            Tint, Title, Versus, Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
         },
         secret::Secret,
         sound::orders,
@@ -44,6 +44,7 @@ enum Screen {
     GoingOn(GoingOn),
     Over(Over),
     Ending(Box<Ending>),
+    Crowned(Box<Crowned>),
     Logo(Logo),
     Opening(Box<Opening>),
     Ranking(Box<Ranking>),
@@ -64,6 +65,8 @@ pub(super) struct Seat {
     lost: u8,
     /// How they play, if they held some of the buttons when they came.
     secret: Option<Secret>,
+    /// The health that is left for the next fight, if there is only a round with each opponent (`$154`).
+    health: i16,
     /// Their points after the last fight that they won, and how many persons they had beaten one after the other the last time.
     won: (u32, u8),
     /// How many they have beaten since they lost.
@@ -89,6 +92,8 @@ pub(super) struct Arcade {
     pub(super) pressed: [bool; 2],
     /// Who comes once everything is covered.
     joining: Option<usize>,
+    /// It is covered because nothing is said between two fights, and this comes then.
+    follows: Option<Next>,
     /// Who has just lost, and can go on.
     asked: Option<usize>,
     /// Whose style covers the screens (`$130`).
@@ -128,6 +133,7 @@ impl Seat {
             talks: 0,
             lost: 0,
             secret: None,
+            health: HEALTH,
             won: (0, 0),
             streak: 0,
         }
@@ -149,6 +155,7 @@ impl Arcade {
             chat: None,
             pressed: [false; 2],
             joining: None,
+            follows: None,
             asked: None,
             champion: 0,
             look: 0,
@@ -214,9 +221,13 @@ impl Arcade {
 
     pub(super) fn is_invited(&self, player: usize) -> bool {
         let is_open = match &self.screen {
-            Some(Screen::Title(_) | Screen::GoingOn(_) | Screen::Over(_) | Screen::Ending(_)) => {
-                false
-            }
+            Some(
+                Screen::Title(_)
+                | Screen::GoingOn(_)
+                | Screen::Over(_)
+                | Screen::Ending(_)
+                | Screen::Crowned(_),
+            ) => false,
             Some(Screen::Quote(_)) => self.asked.is_none(),
             _ => !self.is_touring(),
         };
@@ -230,10 +241,12 @@ impl Arcade {
         let mut objects = Vec::new();
         let is_fight = self.screen.is_none();
         let counts = |side: usize| is_fight && self.tour.leaving[side].is_some();
+        let survives = |one: &Seat| one.is_playing && one.secret == Some(Secret::Survival);
+        let asks = if self.seats.iter().any(survives) { SURVIVES } else { STARTS };
         for side in (0..2).filter(|side| self.is_invited(*side) && !counts(*side)) {
-            objects.extend(words(program, side, STARTS)?);
+            objects.extend(words(program, side, asks)?);
         }
-        let is_ending = matches!(self.screen, Some(Screen::Ending(_)));
+        let is_ending = matches!(self.screen, Some(Screen::Ending(_) | Screen::Crowned(_)));
         objects.extend(self.tour.list(program, is_ending, is_fight)?);
         if self.tour.is_demo() && self.clock & 0x20 == 0 {
             objects.extend(starts(program)?);
@@ -341,7 +354,7 @@ impl Game {
         let Some(arcade) = &mut self.arcade else { return Ok(false) };
         let buttons = [0, 1].map(|side| [inputs[side], pressed[side]].map(all_buttons));
         let is_fight = arcade.screen.is_none() && arcade.wipe.is_none();
-        let is_ending = matches!(arcade.screen, Some(Screen::Ending(_)));
+        let is_ending = matches!(arcade.screen, Some(Screen::Ending(_) | Screen::Crowned(_)));
         arcade.tour.step_leaving(program, buttons, is_fight, is_ending)?;
 
         let comes = (0..2).find(|side| starts[*side] && arcade.is_invited(*side));
@@ -372,6 +385,11 @@ impl Game {
             arcade.sit(player);
             arcade.light(program)?;
             arcade.choose([player == 0, player == 1], true);
+        }
+        if let Some(next) = arcade.follows.take_if(|_| is_covered) {
+            says.into_iter().for_each(|order| self.sound.send(order));
+            self.open(next)?;
+            return Ok(true);
         }
         let chooses = matches!(arcade.screen, Some(Screen::Choose(_)));
         if arcade.wipe.is_some() && !(chooses && is_covered) {
@@ -463,6 +481,12 @@ impl Game {
                 let is_skipped = starts[arcade.champion];
                 next = (ending.is_over() || is_skipped).then_some(Next::Over);
             }
+            Some(Screen::Crowned(screen)) => {
+                screen.step(program)?;
+                says.extend(screen.take_orders());
+                let is_skipped = starts[arcade.champion];
+                next = (screen.is_over() || is_skipped).then_some(Next::Over);
+            }
             Some(Screen::Logo(screen)) => {
                 screen.step();
                 says.extend(screen.take_orders());
@@ -506,6 +530,7 @@ impl Game {
                 Screen::Title(_)
                     | Screen::Choose(_)
                     | Screen::Ending(_)
+                    | Screen::Crowned(_)
                     | Screen::Logo(_)
                     | Screen::Opening(_)
                     | Screen::Ranking(_)
@@ -606,6 +631,7 @@ impl Game {
                         stage,
                         computer: None,
                         is_special: false,
+                        survived: None,
                     };
                     return self.open(Next::Versus);
                 };
@@ -615,9 +641,13 @@ impl Game {
                 let index = own.character.index;
                 let ladder = match seat.ladder {
                     Some(ladder) => ladder.with(program, index)?,
+                    None if seat.secret == Some(Secret::Survival) => {
+                        Ladder::survival(program, random)?
+                    }
                     None => Ladder::new(program, index, random)?,
                 };
                 seat.ladder = Some(ladder);
+                let survives = ladder.way() == Way::Survival;
                 let is_told = core::mem::replace(&mut seat.is_told, true);
                 let (index, style) = ladder.opponent();
                 let opponent = Character { index, style, is_bare: false };
@@ -636,7 +666,11 @@ impl Game {
                     stage: ladder.stage(),
                     computer: Some(1 - side),
                     is_special: ladder.is_against_other(),
+                    survived: survives.then_some((ladder.beaten() as u8, seat.health)),
                 };
+                if survives {
+                    return self.open(Next::Versus);
+                }
                 if is_told {
                     return self.open(Next::Map);
                 }
@@ -757,14 +791,34 @@ impl Game {
             let next = seat.ladder.and_then(Ladder::next);
             seat.is_playing = next.is_some();
             seat.won.0 = self.fight.players[winner].score;
+            seat.health = self.fight.players[winner].health;
             seat.ladder = next;
             if next.is_none() {
                 arcade.champion = winner;
                 arcade.tour.leave(winner, arcade.score(winner), false);
-                return self.show_ending(who, winner);
+                return if self.current.survived.is_some() {
+                    self.show_crowned(&[winner])
+                } else {
+                    self.show_ending(who, winner)
+                };
             }
         }
+        if self.current.survived.is_some() && !has_computer_won {
+            // Nobody talks: the next one comes at once.
+            let style = self.current.players[winner].style;
+            arcade.wipe = Some(Wipe::new(program, style)?);
+            arcade.follows = Some(Next::Match);
+            arcade.champion = winner;
+            return Ok(());
+        }
         arcade.seats[loser].is_playing = false;
+        if self.current.survived.is_some() {
+            // They cannot go on.
+            arcade.tour.leave(loser, arcade.score(loser), false);
+            arcade.colors = scene::colors(program, &self.fight, &self.stage)?;
+            arcade.screen = Some(Screen::Over(Over::new(program, arcade.look)?));
+            return Ok(());
+        }
         if is_duel {
             const MOST: u8 = 99;
             arcade.seats[loser].streak = 0;
@@ -805,6 +859,26 @@ impl Game {
         Ok(())
     }
 
+    /// Nobody is left in a secret mode.
+    pub(super) fn show_crowned(&mut self, winners: &[usize]) -> Result<(), DataError> {
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let winner = |side: &usize| {
+            let contender = Contender {
+                character: self.current.players[*side],
+                has_kick_colors: self.current.kicks[*side],
+                hides_style: false,
+            };
+            (contender, self.fight.players[*side].looks_right)
+        };
+        let winners: Vec<_> = winners.iter().map(winner).collect();
+        let colors = scene::colors(program, &self.fight, &self.stage)?;
+        let crowned = Crowned::new(program, &winners, self.stage.clone(), colors, arcade.look)?;
+        arcade.wipe = None;
+        arcade.screen = Some(Screen::Crowned(crowned.into()));
+        Ok(())
+    }
+
     /// Goes to the fight that comes after some of them, without the screens before it.
     pub(super) fn meet_opponent(&mut self, who: u8, beaten: usize) -> Result<bool, DataError> {
         let program = &self.set.program;
@@ -825,6 +899,9 @@ impl Game {
     pub(super) fn arcade_music(&self) -> Result<Option<second::Order>, DataError> {
         let Some(arcade) = &self.arcade else { return Ok(None) };
         let program = &self.set.program;
+        if self.current.survived.is_some() {
+            return orders::survival_music(program).map(Some);
+        }
         let owner = self.current.players[1 - arcade.champion];
         let place = arcade.ladder().map(|ladder| ladder.beaten());
         let last = match place {
@@ -874,6 +951,10 @@ impl Game {
             ending.paint(&self.set, frame, canvas)?;
             return Ok(true);
         }
+        if let Some(Screen::Crowned(screen)) = &arcade.screen {
+            screen.paint(&self.set, frame, canvas)?;
+            return Ok(true);
+        }
         if let Some(Screen::Opening(screen)) = &arcade.screen {
             screen.paint(&self.set, frame, canvas)?;
             return Ok(true);
@@ -897,7 +978,7 @@ impl Game {
         let mut own_wipe = None;
         let usual = (arcade.backdrop.seen(0x100, false), arcade.backdrop.order);
         let (mut objects, behind) = match &arcade.screen {
-            None | Some(Screen::Ending(_) | Screen::Opening(_)) => {
+            None | Some(Screen::Ending(_) | Screen::Crowned(_) | Screen::Opening(_)) => {
                 colors = scene::colors(program, fight, stage)?;
                 let mut told = [Vec::new(), Vec::new()];
                 if let Some(talk) = arcade.chat.as_ref().and_then(Chat::talk) {
@@ -1042,6 +1123,7 @@ mod tests {
             Some(Screen::GoingOn(_)) => "going on",
             Some(Screen::Over(_)) => "over",
             Some(Screen::Ending(_)) => "ending",
+            Some(Screen::Crowned(_)) => "crowned",
             Some(Screen::Logo(_)) => "logo",
             Some(Screen::Opening(_)) => "opening",
             Some(Screen::Ranking(_)) => "ranking",

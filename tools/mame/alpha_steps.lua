@@ -44,7 +44,8 @@ local level = tonumber(os.getenv("FN_LEVEL") or "")
 -- With FN_LIFE, the first player starts the fight with little health, to see how the others win.
 local life = tonumber(os.getenv("FN_LIFE") or "")
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
--- With FN_SECRET, how each player plays, as with the buttons of the start: 0 for nothing, 1 for LP+LK, 2 for MP+MK and 3 for HP+HK.
+-- With FN_SECRET, how each player plays, as with the buttons of the start: 0 for nothing, 1 for LP+LK, 2 for MP+MK, 3 for HP+HK and 4 for
+-- the three punches.
 local secrets = os.getenv("FN_SECRET") or ""
 local styles = {}
 for player = 1, 2 do
@@ -234,7 +235,7 @@ subscription = emu.add_machine_frame_notifier(function()
       memory:write_u8(address + CHARACTER, who[player])
       memory:write_u8(address + STYLE, styles[player])
       local secret = tonumber(secrets:sub(player, player)) or 0
-      if secret > 0 then memory:write_u8(address + ({ 0x131, 0x15A, 0x15E })[secret], 1) end
+      if secret > 0 then memory:write_u8(address + ({ 0x131, 0x15A, 0x15E, 0x14B })[secret], 1) end
       if moves then memory:write_u16(address + 0x11E, 0x90) end
     end
     if arcade and player == 2 and frame >= CHOOSING then break end
@@ -267,7 +268,8 @@ end)
 -- With FN_WHOLE, everything: all the memory of the game (0x8000), the list of objects that the step before has left (0x2000), and the
 -- colors of the objects (0x400). It starts before the first round does. The list is empty if that step has not drawn anything.
 if (os.getenv("FN_WHOLE") or "") ~= "" then
-  local STARTS = 1850
+  -- With the three punches there is less before the fight.
+  local STARTS = secrets:find("4") and 1600 or 1850
   -- With FN_INTROS, only from when the players come in until the first round starts.
   local intros = (os.getenv("FN_INTROS") or "") ~= ""
   local FIGHT, OPENING, GOES = 0xFF8008, 4, 6

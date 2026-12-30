@@ -27,6 +27,25 @@ pub struct Backdrop {
 /// The pages of a layer, from the left, and how far down they are.
 type Pages<'a> = (&'a [u32], usize);
 
+/// The layer with the name of who made the game, from a tile (`0x4914`).
+fn name(from: [usize; 2]) -> Result<TileLayer, DataError> {
+    /// The first one, and how many there are.
+    const NAME: u16 = 0x150;
+    const SIZE: [usize; 2] = [16, 3];
+    const TILES: usize = 64;
+    let tile = |column: usize, row: usize| {
+        let at = [column.wrapping_sub(from[0]), row.wrapping_sub(from[1])];
+        let is_in = at[0] < SIZE[0] && at[1] < SIZE[1];
+        let code = NAME + (at[0] + SIZE[0] * at[1]) as u16;
+        Ok::<_, DataError>(if is_in {
+            Tile { code, attributes: 1 }
+        } else {
+            Tile { code: EMPTY[0], attributes: 0 }
+        })
+    };
+    Ok(TileLayer::new(8, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS))
+}
+
 impl Backdrop {
     /// The one of the map, or the one of the others.
     pub fn new(program: &Memory, has_map: bool) -> Result<Self, DataError> {
@@ -68,9 +87,6 @@ impl Backdrop {
     /// One of the logos.
     pub(super) fn logo(program: &Memory, whose: Whose) -> Result<Self, DataError> {
         const TILES: usize = 64;
-        /// The first one, how many there are, and where they are.
-        const NAME: u16 = 0x150;
-        const SIZE: [usize; 2] = [16, 3];
         let (pages, from): (&[u32], _) = match whose {
             Whose::Sound => (&[0x4F, 0x50], [16, 25]),
             Whose::Makers => (&[], [15, 15]),
@@ -87,17 +103,19 @@ impl Backdrop {
             };
             own.others[1] = TileLayer::new(32, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS);
         }
-        let tile = |column: usize, row: usize| {
-            let at = [column.wrapping_sub(from[0]), row.wrapping_sub(from[1])];
-            let is_in = at[0] < SIZE[0] && at[1] < SIZE[1];
-            let code = NAME + (at[0] + SIZE[0] * at[1]) as u16;
-            Ok(if is_in {
-                Tile { code, attributes: 1 }
-            } else {
-                Tile { code: EMPTY[0], attributes: 0 }
-            })
-        };
-        own.first.push(TileLayer::new(8, (TILES, TILES), 0, tile)?.with_graphics(GRAPHICS));
+        own.first.push(name(from)?);
+        Ok(own)
+    }
+
+    /// The one of who made the game, with the globe in the middle.
+    pub(super) fn credits(program: &Memory) -> Result<Self, DataError> {
+        Ok(Self { places: [0x40; 2], ..Self::new(program, false)? })
+    }
+
+    /// The one of the last words, with the name of who made the game (`0xAD3A0`).
+    pub(super) fn thanks(program: &Memory) -> Result<Self, DataError> {
+        let mut own = Self::of(program, &[], [&[], &[0x81, 0x82]], [0x40, 0x40], [0x1B0E, 0x2461])?;
+        own.first.push(name([16, 20])?);
         Ok(own)
     }
 
@@ -183,6 +201,24 @@ pub(super) fn put_choosing_colors(
     put_colors(program, colors, 20, 0x35_E854 + 0x160 * look, 11)?;
     put_colors(program, colors, 64, 0x36_3CF4 + 0x60 * look, 1)?;
     put_colors(program, colors, 96, 0x36_4B34 + 0x60 * look, 1)
+}
+
+/// Those of the map, and of what there is behind other things (`0x1F07A`).
+pub(super) fn put_colors_of(
+    program: &Memory,
+    colors: &mut [u16],
+    look: u8,
+) -> Result<(), DataError> {
+    const COLORS: [(usize, u32, usize, u32); 4] = [
+        (10, 0x35_E354, 8, 256),
+        (32, 0x36_2954, 1, 32),
+        (64, 0x36_3CD4, 1, 96),
+        (96, 0x36_4B14, 1, 96),
+    ];
+    for (to, from, count, size) in COLORS {
+        put_colors(program, colors, to, from + size * u32::from(look), count)?;
+    }
+    Ok(())
 }
 
 /// Those that change for the versus and the prologue (`0x1F3C6`).

@@ -105,8 +105,9 @@ impl Bars {
             if bar.shown > player.health && around.steps & 3 == 0 {
                 bar.shown -= 1;
             }
-            bar.shown = bar.shown.max(player.health);
+            // When it grows, the second one is always a bit behind.
             bar.lost.fill(program, LOST, bar.shown)?;
+            bar.shown = bar.shown.max(player.health);
             bar.now.fill(program, BAR, player.health)?;
         }
         self.set_clock(around.time);

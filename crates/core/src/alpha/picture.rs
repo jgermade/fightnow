@@ -86,6 +86,8 @@ pub(crate) struct Frame {
     pub left: i32,
     /// There is nothing more at the sides, so they are as the last column that there is.
     pub is_only: bool,
+    /// The last layer has other pictures beside the one that is seen, so at the sides it goes on as in a mirror.
+    pub has_neighbors: bool,
     /// How much light there is, and how much there can be.
     pub light: [u16; 2],
 }
@@ -93,7 +95,7 @@ pub(crate) struct Frame {
 impl Frame {
     /// What the original shows.
     pub(crate) const ORIGINAL: Self =
-        Self { width: SCREEN.0, left: 0, is_only: false, light: [1; 2] };
+        Self { width: SCREEN.0, left: 0, is_only: false, has_neighbors: false, light: [1; 2] };
 
     /// In a wide one, how far to the right what is always in the same place goes to stay in the middle.
     pub(crate) fn columns(&self) -> Option<i16> {
@@ -147,6 +149,7 @@ impl Picture<'_> {
         const USUAL: usize = 7;
         /// The palette and the pen of the shadows on the floor.
         const SHADOW: (u8, u8) = (0x14, 14);
+        const LAST: usize = 2;
         let shadow = canvas.blends().then_some(SHADOW);
         let left = frame.left as i16 + SCREEN_ORIGIN.0 as i16;
         let objects = ObjectLayer::with_priorities(graphics, self.objects, left, shadow);
@@ -160,16 +163,35 @@ impl Picture<'_> {
         // What there is of the layers, and in which of them.
         let read = |line: usize, stage: &mut [(usize, usize)]| {
             stage.fill((BACKGROUND, 0));
+            let stage_width = stage.len();
             for (place, layer) in order.into_iter().enumerate() {
                 let Some(index) = layer else { continue };
                 let layer = &self.layers[index];
                 let shift = layer.shifts.get(line).copied().unwrap_or(0);
-                let x = layer.x + i32::from(shift) + frame.left;
+                let is_mirrored = frame.has_neighbors && index == LAST;
+                let (left, width) =
+                    if is_mirrored { (0, SCREEN.0) } else { (frame.left, stage_width) };
+                let x = layer.x + i32::from(shift) + left;
                 let y = (layer.y + line as i32).rem_euclid(layer.map.height() as i32);
-                layer.map.read_line(graphics, (x, y), stage.len(), |x, palette, pen| {
-                    let (top, has) = &mut stage[x];
-                    *top = 16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
-                    *has |= 1 << place;
+                layer.map.read_line(graphics, (x, y), width, |x, palette, pen| {
+                    let mut put = |x: usize| {
+                        let (top, has) = &mut stage[x];
+                        *top =
+                            16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
+                        *has |= 1 << place;
+                    };
+                    if !is_mirrored {
+                        return put(x);
+                    }
+                    // It stays in the middle.
+                    let beside = (stage_width - SCREEN.0) / 2;
+                    put(beside + x);
+                    if x < beside {
+                        put(beside - 1 - x);
+                    }
+                    if SCREEN.0 - 1 - x < beside {
+                        put(beside + 2 * SCREEN.0 - 1 - x);
+                    }
                 });
             }
         };

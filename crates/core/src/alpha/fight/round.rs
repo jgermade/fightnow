@@ -67,6 +67,8 @@ pub struct Round {
     pub slow: [u8; 3],
     /// They do not move in this step (`$15C`).
     pub is_still: bool,
+    /// The only one with who is now, after having beaten so many in a row (`$15D` and `$114`).
+    pub survived: Option<u8>,
     /// Who has done what they do at the end (`$10B`).
     pub are_done: [bool; 2],
 }
@@ -113,6 +115,7 @@ impl Default for Round {
             finish: None,
             slow: [0; 3],
             is_still: false,
+            survived: None,
             are_done: [false; 2],
         }
     }
@@ -235,7 +238,7 @@ impl Round {
     /// The match is over, and it has not needed more than two rounds (`$120`).
     pub(in crate::alpha) fn is_clean(&self) -> bool {
         const SHORTEST: u8 = 1;
-        self.is_last() && self.number == SHORTEST
+        self.is_last() && self.number == SHORTEST && self.survived.is_none()
     }
 
     /// The winner of a match has one more, and the other one starts again (`0x9D12`).
@@ -259,6 +262,9 @@ impl Round {
     /// Somebody has won the fight (`$105`).
     pub fn is_last(&self) -> bool {
         const TO_WIN: u8 = 2;
+        if self.survived.is_some() {
+            return self.winner.is_some();
+        }
         self.is_final() && self.winner == Some(Winner::Nobody)
             || self.wins.iter().any(|wins| *wins >= TO_WIN)
     }

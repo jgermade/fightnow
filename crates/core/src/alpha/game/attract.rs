@@ -188,6 +188,7 @@ impl Game {
             stage: players[0].index,
             computer: None,
             is_special: false,
+            survived: None,
         };
         let rank = Rank::new(program, HARDEST)?;
         let mut fight = Fight::new(program, players)?;

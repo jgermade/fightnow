@@ -99,14 +99,21 @@ pub fn arcade(
     Ok(sheet(&pictures, COLUMNS).file())
 }
 
-/// The wide view of how the story of a character ends: one of every some pictures.
+/// The wide view of how the story of a character ends, or of the end of a secret mode: one of every some pictures.
 pub fn ending(set: AlphaSet, who: u8, every: u32, look: Look) -> Result<Vec<u8>, String> {
+    /// These are not characters.
+    const SURVIVED: u8 = 100;
+    const TOGETHER: u8 = 101;
     const LONGEST: u32 = 20_000;
     const COLUMNS: usize = 8;
     const SMALLER: usize = 2;
     let error = |e: fightnow_core::DataError| e.to_string();
     let mut game = Game::new(set, Match::arcade(0), 1).map_err(error)?;
-    game.see_ending(who).map_err(error)?;
+    match who {
+        SURVIVED | TOGETHER => game.see_congratulations(who == TOGETHER),
+        _ => game.see_ending(who),
+    }
+    .map_err(error)?;
     let mut pictures = Vec::new();
     for picture in 0..LONGEST {
         game.step(0).map_err(|e| format!("picture {picture}: {e}"))?;

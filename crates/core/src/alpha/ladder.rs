@@ -5,18 +5,34 @@ use super::{
     fight::Random,
 };
 use crate::{DataError, rom::Memory};
+use alloc::vec::Vec;
 
-/// How many there are.
+/// How many there are in a story.
 pub const OPPONENTS: usize = 10;
+/// The most that there can be in the other ways.
+const MOST: usize = 27;
+
+/// Which opponents they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Way {
+    /// Those of the story of a character.
+    #[default]
+    Story,
+    /// Everybody, with a round for each one and the health that is left (`$15D`).
+    Survival,
+}
 
 /// Those of a character. The first ones are at random, with who they have something to settle with in the middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ladder {
-    opponents: [(u8, Style); OPPONENTS],
+    opponents: [(u8, Style); MOST],
     /// In whose stage each one of them is.
-    stages: [u8; OPPONENTS],
+    stages: [u8; MOST],
     /// The last two are in a stage that is not their own.
-    are_special: [bool; OPPONENTS],
+    are_special: [bool; MOST],
+    /// How many there are.
+    length: usize,
+    way: Way,
     beaten: usize,
     /// Who comes before the last one for some characters, if nobody has beaten them yet (`0xD254`).
     guard: Option<u8>,
@@ -31,6 +47,15 @@ const BALROG_STAGE: u8 = 0xA;
 const JUNI: u8 = 0x1E;
 const JULI: u8 = 0x1F;
 const THEIR_STAGE: u8 = 0x15;
+
+/// As the lists have it.
+fn style(number: u8) -> Style {
+    match number {
+        0 => Style::A,
+        1 => Style::V,
+        _ => Style::X,
+    }
+}
 
 impl Ladder {
     /// In whose stage somebody fights: usually it is their own.
@@ -48,7 +73,44 @@ impl Ladder {
 
     /// Those of another character after having lost with this one: who was beaten does not come again.
     pub fn with(self, program: &Memory, character: u8) -> Result<Self, DataError> {
+        if self.way != Way::Story {
+            return Ok(self);
+        }
         Self::of(program, character, self.lists, self.defeated)
+    }
+
+    /// Everybody, one after another (`0xB914`). Their styles are one of four lists.
+    pub fn survival(program: &Memory, random: &mut Random) -> Result<Self, DataError> {
+        const LIST: u32 = 0xBD3C;
+        const STYLES: u32 = 0xBD58;
+        const EACH: u32 = MOST as u32 + 1;
+        const LAST_STAGE: u8 = 0xA;
+        let styles = STYLES + EACH * u32::from(random.roll() & 3);
+        let mut ladder = Self::empty(Way::Survival, MOST, [0; 2], 0);
+        for place in 0..MOST {
+            let index = byte(program, LIST + place as u32)?;
+            ladder.opponents[place] = (index, style(byte(program, styles + place as u32)?));
+            ladder.stages[place] = match index {
+                JUNI => THEIR_STAGE,
+                _ if place + 1 == MOST => LAST_STAGE,
+                _ => Self::home(program, index)?,
+            };
+        }
+        Ok(ladder)
+    }
+
+    fn empty(way: Way, length: usize, lists: [u8; 2], defeated: u32) -> Self {
+        Self {
+            opponents: [(0, Style::A); MOST],
+            stages: [0; MOST],
+            are_special: [false; MOST],
+            length,
+            way,
+            beaten: 0,
+            guard: None,
+            lists,
+            defeated,
+        }
     }
 
     fn of(
@@ -68,22 +130,11 @@ impl Ladder {
         let own = LISTS + u32::from(word(program, LISTS + 2 * who)?);
         let [list, styles] = lists.map(|one| OPPONENTS as u32 * u32::from(one));
         let (list, styles) = (own + list, STYLES + styles);
-        let mut ladder = Self {
-            opponents: [(0, Style::A); OPPONENTS],
-            stages: [0; OPPONENTS],
-            are_special: [false; OPPONENTS],
-            beaten: 0,
-            guard: Some(byte(program, GUARDS + who)?).filter(|guard| *guard != NONE),
-            lists,
-            defeated,
-        };
+        let mut ladder = Self::empty(Way::Story, OPPONENTS, lists, defeated);
+        ladder.guard = Some(byte(program, GUARDS + who)?).filter(|guard| *guard != NONE);
         for place in 0..OPPONENTS {
             let index = byte(program, list + place as u32)?;
-            let style = match byte(program, styles + place as u32)? {
-                0 => Style::A,
-                1 => Style::V,
-                _ => Style::X,
-            };
+            let style = style(byte(program, styles + place as u32)?);
             ladder.opponents[place] = (index, style);
             let usual = Self::home(program, index)?;
             let other = match place.checked_sub(OPPONENTS - 2) {
@@ -100,7 +151,8 @@ impl Ladder {
     /// The first one who has not been beaten. The last one always comes.
     fn first(&self) -> usize {
         let is_left = |(who, _): &(u8, Style)| self.defeated >> who & 1 == 0;
-        self.opponents[..OPPONENTS - 1].iter().position(is_left).unwrap_or(OPPONENTS - 1)
+        let last = self.length - 1;
+        self.opponents[..last].iter().position(is_left).unwrap_or(last)
     }
 
     /// Who comes now, and how they fight.
@@ -115,7 +167,9 @@ impl Ladder {
 
     /// Who comes with them at the same time.
     pub fn partner(&self) -> Option<(u8, Style)> {
-        self.guard().filter(|guard| *guard == JUNI).map(|_| (JULI, Style::A))
+        let has_both = self.guard() == Some(JUNI)
+            || self.way == Way::Survival && self.opponents[self.beaten].0 == JUNI;
+        has_both.then_some((JULI, Style::A))
     }
 
     /// Where they fight.
@@ -129,7 +183,7 @@ impl Ladder {
 
     /// It is one of the fights that are not like the others (`$13F`).
     pub fn is_against_other(&self) -> bool {
-        matches!(self.beaten(), 4 | 8 | 9)
+        self.way == Way::Story && matches!(self.beaten(), 4 | 8 | 9)
     }
 
     /// They are in a stage that is not their own, to which there is no way on the map (`$111`).
@@ -143,17 +197,27 @@ impl Ladder {
     }
 
     fn guard(&self) -> Option<u8> {
-        self.guard.filter(|one| self.beaten + 1 == OPPONENTS && self.defeated >> one & 1 == 0)
+        self.guard.filter(|one| self.beaten + 1 == self.length && self.defeated >> one & 1 == 0)
     }
 
     /// Nobody comes after the current one.
     pub fn is_last(&self) -> bool {
-        self.beaten + 1 == OPPONENTS && !self.is_guarded()
+        self.beaten + 1 == self.length && !self.is_guarded()
     }
 
     /// All of them, in order.
-    pub fn opponents(&self) -> [u8; OPPONENTS] {
-        self.opponents.map(|(index, _)| index)
+    pub fn opponents(&self) -> Vec<u8> {
+        self.opponents[..self.length].iter().map(|(index, _)| *index).collect()
+    }
+
+    /// How many there are.
+    pub fn length(&self) -> usize {
+        self.length
+    }
+
+    /// Which ones they are.
+    pub fn way(&self) -> Way {
+        self.way
     }
 
     /// How many have been left behind.
@@ -210,5 +274,18 @@ mod tests {
         assert_eq!(count(BIRDIE), (OPPONENTS + 1, Some(((BALROG, Style::A), None, BALROG_STAGE))));
         let both = ((JUNI, Style::A), Some((JULI, Style::A)), THEIR_STAGE);
         assert_eq!(count(ROSE), (OPPONENTS + 1, Some(both)));
+
+        // Everybody comes once in the other way, and those two are together.
+        let mut ladder = Ladder::survival(&set.program, &mut Random(1)).unwrap();
+        let mut seen = std::vec![ladder.opponent().0];
+        while let Some(next) = ladder.next() {
+            ladder = next;
+            seen.push(ladder.opponent().0);
+            assert_eq!(ladder.partner().is_some(), seen.last() == Some(&JUNI));
+        }
+        assert_eq!((seen.len(), seen.last()), (MOST, Some(&10)));
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), MOST);
     }
 }

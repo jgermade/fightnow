@@ -45,6 +45,8 @@ pub struct Shown {
     pub marks: Marks,
     /// Matches won in a row (`$130`).
     pub streak: u8,
+    /// How many opponents they have beaten, if there is only a round with each one (`$114`).
+    pub survived: Option<u8>,
     /// Their points, if they play against the computer.
     pub score: Option<u32>,
 }

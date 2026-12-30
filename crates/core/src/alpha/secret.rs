@@ -13,6 +13,8 @@ pub enum Secret {
     Saikyo,
     /// The computer plays as well as it can (`$F1`).
     Hardest,
+    /// Everybody comes one after another, with only a round for each one and the health that is left (`$14B`).
+    Survival,
 }
 
 impl Secret {
@@ -20,6 +22,7 @@ impl Secret {
     pub(super) fn of(held: u16) -> Option<Self> {
         const BUTTONS: u16 = 0x7700;
         Some(match held & BUTTONS {
+            0x0700 => Self::Survival,
             0x1100 => Self::Classic,
             0x2200 => Self::Mazi,
             0x4400 => Self::Saikyo,

@@ -882,6 +882,10 @@ impl Contact {
         if to.is_beaten() && !was_beaten {
             breaks = false;
             strike.finish(to, is_guarded);
+            if is_guarded {
+                // It counts as any other one (`0x23588`).
+                to.combo = (to.combo + 1).min(LARGEST_COMBO);
+            }
             by.finish = strike.covers(self.source.is_free, self.source.looks_right);
             by.victory = strike.wins(by, self.source.is_free);
             if is_guarded {
@@ -915,7 +919,8 @@ impl Contact {
             by.stop = stop;
         }
         let outcome = Outcome {
-            is_guarded,
+            // The last one is seen as if nothing had stopped it.
+            is_guarded: is_guarded && !to.is_beaten(),
             breaks,
             is_counter: to.harm.is_counter,
             is_strong: is_strong_counter || to.is_beaten(),

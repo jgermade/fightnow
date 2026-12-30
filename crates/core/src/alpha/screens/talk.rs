@@ -11,7 +11,7 @@ use crate::{
     DataError,
     alpha::{
         character::{byte, long, word},
-        ladder::Ladder,
+        ladder::{Ladder, Way},
         scene::{Paint, moved},
         stage::Animation,
     },
@@ -59,6 +59,9 @@ impl Moment {
 
     /// That of the fight with the current opponent of who plays alone, before it.
     pub fn before(ladder: &Ladder) -> Option<Self> {
+        if ladder.way() != Way::Story {
+            return None;
+        }
         match ladder.beaten() {
             4 => Some(Self::Fifth),
             8 => Some(Self::Ninth),

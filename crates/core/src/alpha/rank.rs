@@ -1,7 +1,7 @@
 //! How well the computer plays, which goes up and down with how well the person does (`0x202F6`).
 
 use super::{
-    character::word,
+    character::{byte, word},
     fight::{HEALTH, Random, Round, Winner},
 };
 use crate::{DataError, rom::Memory};
@@ -62,6 +62,12 @@ impl Rank {
     /// (`0x2055C`)
     fn change(&mut self, points: i16) {
         self.points = (self.points + points).clamp(0, Self::LARGEST);
+    }
+
+    /// How many of the usual opponents are like having beaten so many in a row with a round for each one (`0x20976`).
+    pub fn of_survival(program: &Memory, beaten: usize) -> Result<usize, DataError> {
+        const PLACES: u32 = 0x2_0976;
+        Ok(byte(program, PLACES + beaten as u32)?.into())
     }
 
     /// A match starts, after having beaten some opponents: it cannot be harder than usual, or in some of them easier

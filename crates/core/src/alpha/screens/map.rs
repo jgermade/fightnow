@@ -2,6 +2,7 @@
 
 use super::{
     Contender,
+    backdrop::put_colors_of,
     piece::{self, COMMON, ONE, PORTRAITS, Path, Piece, Trip, put_colors},
 };
 use crate::{
@@ -19,7 +20,7 @@ use crate::{
 use alloc::vec::Vec;
 
 /// What the map tells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     /// Who plays, and at which side.
     pub player: Contender,
@@ -28,7 +29,7 @@ pub struct Route {
     /// Its background.
     pub look: u8,
     /// Everybody that they have to beat, in order, and how many they have already beaten.
-    pub opponents: [u8; OPPONENTS],
+    pub opponents: Vec<u8>,
     /// How many of them have been beaten.
     pub beaten: u8,
     /// Where the next fight is, and where the last one was.
@@ -325,15 +326,7 @@ impl Map {
 
     /// Puts its colors over the ones that there are (`0x1F07A`).
     pub fn paint(&self, program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
-        const COLORS: [(usize, u32, usize, u32); 4] = [
-            (10, 0x35_E354, 8, 256),
-            (32, 0x36_2954, 1, 32),
-            (64, 0x36_3CD4, 1, 96),
-            (96, 0x36_4B14, 1, 96),
-        ];
-        for (to, from, count, size) in COLORS {
-            put_colors(program, colors, to, from + size * u32::from(self.route.look), count)?;
-        }
+        put_colors_of(program, colors, self.route.look)?;
         self.route.player.paint(program, colors, 0)?;
         for thing in self.things.iter().rev() {
             if let Kind::World(cycles) = thing.kind {

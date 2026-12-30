@@ -4,7 +4,7 @@ use super::{hud, signs, steps};
 use fightnow_core::{
     alpha::{
         AlphaSet,
-        fight::{Fight, Random},
+        fight::{Cover, Fight, Random},
         scene,
         stage::{Mode, Stage},
     },
@@ -154,6 +154,24 @@ pub fn check_intros(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     compare(set, &records, steps::follow_intros, true)
 }
 
+/// The rays that cover the stage after some of the last blows.
+fn compare_burst(seen: &Dump, kind: u8, colors: &[u16]) -> Result<(), String> {
+    const KIND: usize = 0x12B;
+    const PALETTE: usize = 30;
+    // They do not start until the next step.
+    if seen.byte(0x124) == 0x90 {
+        return Ok(());
+    }
+    if seen.byte(KIND) != kind {
+        return Err(format!("picture {}: rays {kind}, not {}", seen.picture(), seen.byte(KIND)));
+    }
+    let [ours, theirs] = [&colors[16 * PALETTE..][..16], &seen.palette(PALETTE)];
+    if ours.iter().zip(theirs).any(|(a, b)| (a ^ b) & 0xFFF != 0) {
+        return Err(format!("picture {}: rays of {ours:x?}, not {theirs:x?}", seen.picture()));
+    }
+    Ok(())
+}
+
 /// What follows the steps of a dump, and tells each one.
 type Follow = fn(
     &AlphaSet,
@@ -262,6 +280,9 @@ fn compare(
                 painted.entry((number, what)).or_insert((0, seen.word(2))).0 += 1;
             }
         }
+        if let Some(Cover::Burst(kind)) = fight.cover() {
+            compare_burst(seen, kind, &ours)?;
+        }
         let theirs = seen.objects();
         if theirs.is_empty() {
             // The game does not draw every step.
@@ -287,7 +308,13 @@ fn compare(
             // The friend of *Dhalsim*, and what *Cody* leaves when he comes in: they started before the first step here, so
             // they may be in another picture.
             const BEFORE: [core::ops::Range<u32>; 2] = [0x21_AF00..0x21_BA00, 0x27_D800..0x27_DE00];
+            /// And what flies over the rays of a last blow, a step sooner or later.
+            /// And the sparks of *Rose*, which start in the fractions of what was in their place before.
+            const SPARKS: core::ops::Range<u32> = 0x1C_8700..0x1C_9300;
+            const FLIES: core::ops::Range<u32> = 0x2F_4000..0x30_4000;
             let is_effect = EFFECTS.contains(&piece.sprite)
+                || FLIES.contains(&piece.sprite)
+                || SPARKS.contains(&piece.sprite)
                 || BEFORE.iter().any(|some| some.contains(&piece.sprite));
             if (is_effect || comes_in) && !theirs[from..].windows(own.len()).any(|some| some == own)
             {

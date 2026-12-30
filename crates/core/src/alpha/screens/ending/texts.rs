@@ -149,8 +149,6 @@ impl Texts {
     }
 
     pub fn list(&self, program: &Memory) -> Result<Vec<Object>, DataError> {
-        const NAMES: u16 = 0x1F;
-        const WORKS: u16 = 0x1D;
         let mut objects = Vec::new();
         for piece in self.places.iter().flatten() {
             objects.extend(match (piece, &self.credits) {
@@ -170,7 +168,7 @@ impl Texts {
 
 /// Who made the game, and what they did, which go together from a corner to the other one (`0xB3014`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Credits {
+pub(in crate::alpha::screens) struct Credits {
     /// Where the first line of both is, with 16 bits of fraction.
     place: [i32; 2],
     names: u32,
@@ -182,6 +180,9 @@ struct Credits {
 /// How far a line is from the one before, across and down.
 const LINE: i16 = 0x10;
 const NEXT: u8 = 0x7F;
+/// The palettes of the names, and of what they did.
+const NAMES: u16 = 0x1F;
+const WORKS: u16 = 0x1D;
 
 impl Credits {
     /// Those of some characters are shorter.
@@ -194,6 +195,51 @@ impl Credits {
             speed: if QUICK.contains(&ending) { 0x2_0000 } else { 0x1_0000 },
             is_ready: false,
         }
+    }
+
+    /// Those that go straight up (`0xB3064`).
+    pub(in crate::alpha::screens) fn upright() -> Self {
+        Self {
+            place: [0x70 << 16, 0xF0 << 16],
+            names: 0xB_30B4,
+            works: 0xB_3671,
+            speed: 0x1_0000,
+            is_ready: true,
+        }
+    }
+
+    /// Goes on for a step (`0xB2FB0`).
+    pub(in crate::alpha::screens) fn step_upright(
+        &mut self,
+        program: &Memory,
+    ) -> Result<(), DataError> {
+        const TOP: i32 = 0x100;
+        self.place[1] += self.speed;
+        if self.place[1] >> 16 > TOP {
+            self.place[1] -= i32::from(LINE) << 16;
+            for text in [&mut self.names, &mut self.works] {
+                *text = next_line(program, *text)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Those that go straight up, one line under the other one (`0x21A90`). The names are a bit farther to the right.
+    pub(in crate::alpha::screens) fn list_upright(
+        &self,
+        program: &Memory,
+    ) -> Result<Vec<Object>, DataError> {
+        const APART: i32 = 0x10 << 16;
+        const COUNT: i16 = 15;
+        const LAST: u16 = 0xF0;
+        let [x, y] = self.place;
+        let mut objects = Vec::new();
+        for (x, text, palette) in [(x + APART, self.names, NAMES), (x, self.works, WORKS)] {
+            let place = |line| [(x >> 16) as i16, (y >> 16) as i16 - LINE * line];
+            let is_seen = |[_, y]: [u16; 2]| y < LAST;
+            objects.extend(write(program, (text, palette), COUNT, place, is_seen)?);
+        }
+        Ok(objects)
     }
 
     fn step(&mut self, program: &Memory) -> Result<(), DataError> {
@@ -227,22 +273,34 @@ fn next_line(program: &Memory, mut text: u32) -> Result<u32, DataError> {
 fn lines(
     program: &Memory,
     [x, y]: [i32; 2],
-    mut text: u32,
+    text: u32,
     palette: u16,
+) -> Result<Vec<Object>, DataError> {
+    const COUNT: i16 = 12;
+    /// Farther than this it cannot be seen.
+    const EDGE: u16 = 0x1C0;
+    let place = |line| [(x >> 16) as i16 - LINE * line, (y >> 16) as i16 - LINE * line];
+    write(program, (text, palette), COUNT, place, |[x, _]| x < EDGE)
+}
+
+/// So many lines, each one in its place, as far as the hardware can see them.
+fn write(
+    program: &Memory,
+    (mut text, palette): (u32, u16),
+    count: i16,
+    place: impl Fn(i16) -> [i16; 2],
+    is_seen: impl Fn([u16; 2]) -> bool,
 ) -> Result<Vec<Object>, DataError> {
     const FIRST: u16 = 0x6E80;
     const PART: u16 = 0x2000;
     const LEFT: i16 = 0x40;
     const BOTTOM: i16 = 0x100;
     const WIDTH: i16 = 8;
-    const COUNT: i16 = 12;
     const POSITION: u16 = 0x3FF;
-    /// Farther than this it cannot be seen.
-    const EDGE: u16 = 0x1C0;
     let mut objects = Vec::new();
-    for line in 0..COUNT {
-        let mut x = LEFT + (x >> 16) as i16 - LINE * line;
-        let y = BOTTOM - (y >> 16) as i16 + LINE * line;
+    for line in 0..count {
+        let [x, y] = place(line);
+        let (mut x, y) = (LEFT + x, BOTTOM - y);
         loop {
             let letter = byte(program, text)?;
             text += 1;
@@ -251,7 +309,7 @@ fn lines(
                 NEXT => break,
                 _ => {}
             }
-            if (x as u16) < EDGE {
+            if is_seen([x as u16, y as u16]) {
                 objects.push(Object {
                     x: x as u16 & POSITION | OVER_ALL,
                     y: y as u16 & POSITION | PART,

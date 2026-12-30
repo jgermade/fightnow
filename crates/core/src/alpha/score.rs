@@ -2,7 +2,7 @@
 
 use super::{
     character::{byte, long, word},
-    fight::{Player, Round},
+    fight::{HEALTH, Player, Random, Round},
     hud::won,
 };
 use crate::{DataError, rom::Memory};
@@ -27,8 +27,7 @@ const OF_TOLD_COMBO: u32 = Memory::encrypted(0x7_EAD6);
 
 /// Reads the digits of a number.
 fn decimal(program: &Memory, address: u32) -> Result<u32, DataError> {
-    let digits = long(program, address)?;
-    Ok((0..8).rev().fold(0, |sum, place| 10 * sum + (digits >> (4 * place) & 0xF)))
+    Ok(number_of(long(program, address)?))
 }
 
 pub(super) fn add(score: &mut u32, points: u32) {
@@ -63,6 +62,72 @@ pub(super) fn of_told_combo(program: &Memory, blows: u8) -> Result<u32, DataErro
 pub(super) fn of_victory(program: &Memory, kind: u8) -> Result<u32, DataError> {
     let index = (kind & 0xF) + if kind & won::COVERED == 0 { 0 } else { 0x10 };
     decimal(program, OF_VICTORY + 4 * u32::from(index))
+}
+
+/// How much health who has won a round recovers before the next opponent, when there is only one with each (`0xB180`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rest {
+    /// For the time that was left, for how they won, and for their longest combo. They are decimal digits, as the original has them.
+    pub time: u8,
+    /// And which kind of victory it was.
+    pub victory: u8,
+    /// (`$-7082`)
+    pub kind: u8,
+    /// (`$-7081`)
+    pub combo: u8,
+    /// All together.
+    pub total: u16,
+}
+
+impl Rest {
+    pub(super) fn new(
+        program: &Memory,
+        winner: &Player,
+        round: &Round,
+        random: &mut Random,
+    ) -> Result<Self, DataError> {
+        /// Which list each opponent has, and how much more there is by chance.
+        const LISTS: u32 = 0xBF22;
+        const LUCK: u32 = 0xBF3E;
+        const LUCKS: u32 = 0x20;
+        /// For each opponent, by the time.
+        const OF_TIME: u32 = 0xBDC8;
+        const OF_VICTORY: u32 = 0xBF02;
+        const OF_COMBO: u32 = 0xBF12;
+        const LAST: u8 = 0xF;
+        let place = u32::from(round.survived.unwrap_or(0));
+        let list = LUCK + LUCKS * u32::from(byte(program, LISTS + place)?);
+        let luck = byte(program, list + u32::from(random.roll()) % LUCKS)?;
+        let from = OF_TIME + u32::from(word(program, OF_TIME + 2 * place)?);
+        let time = byte(program, from + u32::from(round.time))?;
+        let kind = if round.is_time_over { won::BY_TIME } else { winner.victory & LAST };
+        let mut rest = Self {
+            // What does not fit in two digits is lost.
+            time: digits_of((number_of(time.into()) + number_of(luck.into())) % 100) as u8,
+            victory: byte(program, OF_VICTORY + u32::from(kind))?,
+            kind,
+            combo: byte(program, OF_COMBO + u32::from(winner.longest_combo.min(LAST)))?,
+            total: 0,
+        };
+        let all = [rest.time, rest.victory, rest.combo].map(|one| number_of(one.into()));
+        rest.total = digits_of(all.iter().sum()) as u16;
+        Ok(rest)
+    }
+
+    /// The health that they have then. The original takes the hundreds as sixteen tens.
+    pub fn health(&self, before: i16) -> i16 {
+        let more = 10 * (self.total >> 4) + (self.total & 0xF);
+        (before + more as i16).min(HEALTH)
+    }
+}
+
+/// What some decimal digits say, and the other way round.
+fn number_of(digits: u32) -> u32 {
+    (0..8).rev().fold(0, |sum, place| 10 * sum + (digits >> (4 * place) & 0xF))
+}
+
+fn digits_of(number: u32) -> u32 {
+    (0..8).fold(0, |all, place| all | (number / 10_u32.pow(place) % 10) << (4 * place))
 }
 
 /// What a round gives to who has won it.
