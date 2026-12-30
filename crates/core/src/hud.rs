@@ -412,7 +412,7 @@ impl Board {
             let x = 0x10 * piece as u16;
             let x = if player == 0 { BARS_X[0] - x } else { BARS_X[1] + x };
             self.put(BARS[player] + piece, (x, BARS_Y), code, attributes);
-            if program.is_super() && player == 0 && (0..16).contains(&left) {
+            if program.is_super() && !program.fixes() && player == 0 && (0..16).contains(&left) {
                 // There, the original writes the rest of the bar of the first player in the wrong place.
                 break;
             }

@@ -34,6 +34,12 @@ pub(super) enum Posing {
 }
 use Posing::*;
 
+/// The speed to go so far in 64 steps. The original does not look at the sign, so what goes to the left is not seen
+/// until it arrives.
+fn across(far: i32, fixes: bool) -> i32 {
+    if fixes { far >> 6 } else { (far as u32 >> 6) as i32 }
+}
+
 fn posing(what: Posing, by: &Player, [ahead, up]: [i32; 2]) -> Effect {
     let mut effect = extra(What::Posing(what), by);
     effect.x += by.ahead(ahead << 16);
@@ -123,8 +129,7 @@ impl Posing {
                 let turn = u32::from(turn);
                 let to = world.around.players.against(effect.side).x;
                 let to = to.wrapping_add(long(program, AWAY + 4 * turn)? as i32);
-                // The original does not look at the sign.
-                let across = (to.wrapping_sub(effect.x) as u32 >> 6) as i32;
+                let across = across(to.wrapping_sub(effect.x), program.fixes());
                 extra.floor = FLOOR + near(word(program, HEIGHTS + 2 * turn)? as i16);
                 extra.speed = [across, long(program, UP + 4 * turn)? as i32];
                 extra.faster = [0, -0x5800];
@@ -162,10 +167,6 @@ impl Posing {
         let program = world.program;
         let is_marked = world.owner(effect).animation.frame.mark != 0;
         let is_over = effect.animation.is_over();
-        if world.around.is_still && !matches!(self, Fruit { .. } | Glove { .. }) {
-            extra.end(effect);
-            return Ok(());
-        }
         let show = |index: u8| Animation::of(program, OF_BLANKA, index);
         match (self, extra.part) {
             // They wait for him.
@@ -258,5 +259,19 @@ impl Posing {
             effect.see(world.around.view);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::across;
+
+    #[test]
+    fn what_goes_to_the_left_does_not_go_around() {
+        const FAR: i32 = 0x40 << 16;
+        assert_eq!([false, true].map(|fixes| across(FAR, fixes)), [1 << 16; 2]);
+        assert_eq!([false, true].map(|fixes| across(-FAR, fixes)), [0x3FF << 16, -1 << 16]);
+        // Both arrive at the same place.
+        assert_eq!(across(-FAR, false).wrapping_mul(64), -FAR);
     }
 }

@@ -907,6 +907,31 @@ mod tests {
         assert!(pictures[0] == 0 && pictures[1] > 100, "{pictures:?}");
     }
 
+    /// Everybody does things all the time, with the mistakes of the original corrected.
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn the_game_goes_on_with_its_bugs_fixed() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let mut set = AnySet::from_zip(&data, &[]).unwrap_or_else(|e| panic!("{e}"));
+        set.fix_bugs();
+        let AnySet::Street(rom) = set else { panic!("it is another game") };
+        assert!(rom.program.fixes());
+        for one in 0..8 {
+            let playing =
+                Match::choose(WW, [one, 7 - one], 0, (one % 2 == 0).then_some(7)).unwrap();
+            let mut game = Game::new((*rom).clone(), playing).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..3000 {
+                if frame % 6 == 0 {
+                    let mut number = || u32::from(u16::from_be_bytes([rng.next(), rng.next()]));
+                    pressed = (number() | number() << 16) & 0x077F_077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{one} {frame}: {e}"));
+            }
+        }
+    }
+
     #[test]
     #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
     fn the_opponents_come_one_after_another() {

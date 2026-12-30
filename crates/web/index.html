@@ -477,11 +477,14 @@ const setMatch = () => {
 };
 // Changes to the game, in the order in which they were added. They stay in the browser with the ROM set.
 let mods = [], modsOn = kept("mods", Array.isArray, []);
+// The one that comes with the game, before those of the user.
+const FIXES = { id: "bug-fixes", name: "Bug fixes", about: "Corrects known mistakes of the arcade", game: "all the games" };
+const allMods = () => [FIXES, ...mods];
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
 const chosenMatch = () => [variant, game.value, players.value,
   ...(isArcade() ? choices.slice(3) : isAlpha() ? [...alphaChoices, choices[3]] : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
-const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
+const chosenMods = () => allMods().filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
   byId("resume").textContent = playing === chosenMatch() ? "Go on playing" : "Play with the changes";
@@ -1238,7 +1241,7 @@ let loadedMods = "";
 // Those that were kept before there were some for other games do not say it.
 const gameOf = one => one.game ?? "Street Fighter II";
 function showMods() {
-  byId("mods").replaceChildren(...mods.map(one => {
+  byId("mods").replaceChildren(...allMods().map(one => {
     const row = document.createElement("label"), name = document.createElement("span");
     const select = document.createElement("select");
     row.className = "row option";
@@ -1282,7 +1285,7 @@ function addMod(data) {
   if (!running) { say(`${name} is on.`); return; }
   openMenu();
   openPage("mods-page");
-  byId("mods").children[mods.indexOf(one)].querySelector("select").focus();
+  byId("mods").children[allMods().indexOf(one)].querySelector("select").focus();
 }
 // Without a game there is no menu to say it in.
 function say(what) {
@@ -1306,6 +1309,7 @@ byId("forget-mods").addEventListener("click", () => {
 // Turns on in the game those that are on in the menu.
 function useMods() {
   core.clear_mods();
+  if (isOn(FIXES)) core.fix_bugs();
   for (const one of mods.filter(isOn)) {
     upload(one.data);
     if (!core.add_mod()) turnMod(one.id, false);

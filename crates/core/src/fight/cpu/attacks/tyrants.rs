@@ -29,6 +29,8 @@ pub(in crate::fight) const CRUSHER_SHOUT: u16 = 0x3D;
 /// Speeds of the psycho crushers, and in how many steps they end at most. The original reads two of the numbers of the
 /// steps from the wrong place, and the last one is not even in its list.
 const CRUSHER_SPEEDS: [(i16, u8); 3] = [(0x500, 0x20), (0x700, 0x24), (0x900, 0x3E)];
+/// Those that are in the list for each strength.
+pub(in crate::fight) const FIXED_CRUSHER_STEPS: [u8; 3] = [32, 34, 36];
 const CRUSHER_FALL: i16 = 0xC0;
 const SLIDE: (i16, i16) = (0xE00, 0x80);
 const SCISSOR_SPEEDS: ((i16, i16), (i16, i16)) = ((0x800, 0x200), (-0x10, 0x30));
@@ -237,7 +239,10 @@ impl Fighter {
         opponent: &mut Fighter,
     ) -> Result<(), DataError> {
         let program = world.program;
-        let (speed, steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        let (speed, mut steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        if program.fixes() {
+            steps = FIXED_CRUSHER_STEPS[usize::from(self.strength)];
+        }
         let action = CRUSHERS[usize::from(self.strength)];
         match self.boss.phase {
             0 if !self.animation_ended() => return self.advance_pose(program),

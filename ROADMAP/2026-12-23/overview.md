@@ -140,6 +140,8 @@ with Ryu against Ken.)*
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [x] Smooth edges, as an option. (See the [record](../../RECORD/2026-12-24.smooth-edges.completed.md).)
 - [x] Transparency, as an option, in place of the meshes of the arcade. (See the `2026-12-27.transparency` record.)
+- [x] A mod that comes with the game and corrects the known mistakes of the original, off by default. (See the
+      `2026-12-30.bug-fixes-mod` record.)
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and

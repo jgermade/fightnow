@@ -190,7 +190,7 @@ impl App {
 
     /// Looks at the folder of the mods. Those that are not there any more, or are broken, are off.
     fn list_mods(&mut self) {
-        self.menu.mods = self.mods.as_deref().map(mods::list).unwrap_or_default();
+        self.menu.mods = mods::list(self.mods.as_deref());
         let works = |file: &String| self.menu.mods.iter().any(|one| one.works && one.file == *file);
         self.settings.mods.retain(works);
     }
@@ -258,10 +258,7 @@ impl App {
     }
 
     fn load(&self, path: &Path, data: &[u8]) -> Result<AnyGame, String> {
-        let change = |set: &mut AnySet| match &self.mods {
-            Some(folder) => mods::apply(folder, &self.settings.mods, set),
-            None => Ok(()),
-        };
+        let change = |set: &mut AnySet| mods::apply(self.mods.as_deref(), &self.settings.mods, set);
         let playing = |kind: Kind| {
             let mut settings = self.settings.clone();
             settings.play_kind(kind);

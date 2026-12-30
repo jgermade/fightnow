@@ -120,7 +120,7 @@ impl Effect {
     ) -> Result<(), DataError> {
         if self.phase == Phase::New {
             // The original reads up to twice what the table has. *Champion Edition* does not.
-            let mask = if program.is_champion() { 0x1E } else { 0x3E };
+            let mask = if program.is_champion() || program.fixes() { 0x1E } else { 0x3E };
             let steps = word(program, program.at(SCRAP_STEPS) + u32::from(rng.next() & mask))?;
             [one.steps, one.whole] = steps.to_be_bytes();
             let mut place =

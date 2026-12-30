@@ -1059,7 +1059,9 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             self.start_boss_special(special, input::strength(button));
             // The original forgets to say it, and the computer does not see it.
-            self.attacking = world.program.is_super() || self.character.style != Style::Sagat;
+            self.attacking = world.program.is_super()
+                || world.program.fixes()
+                || self.character.style != Style::Sagat;
         } else {
             if world.program.is_super() {
                 self.forget_motion(special);

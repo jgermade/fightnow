@@ -234,7 +234,7 @@ impl Fighter {
                 return Ok(false);
             }
             // It becomes the punch, by mistake.
-            self.kick = false;
+            self.kick = world.program.fixes();
         }
         let before = self.variant;
         self.choose_button(world, opponent, crouching)?;
@@ -340,7 +340,7 @@ impl Fighter {
         } else if slaps {
             let drift = self.revised.drift;
             // The original forgets the side: his legs always go to the right.
-            self.numbered.slides = (drift != 0).then_some(true);
+            self.numbered.slides = (drift != 0).then_some(drift > 0 || !program.fixes());
             self.x += drift;
             self.numbered.timer = self.numbered.timer.wrapping_sub(1);
             if world.outcome.is_some() || self.numbered.timer == 0 {

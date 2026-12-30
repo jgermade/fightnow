@@ -171,6 +171,10 @@ impl Numbered {
         match self.charge {
             ChargePhase::Holding => {
                 self.reach = 0;
+                if self.wait == 0 && program.fixes() {
+                    // See `new`.
+                    self.wait = CHARGE;
+                }
                 if away {
                     self.wait = self.wait.wrapping_sub(1);
                     if self.wait == 0 {
@@ -680,6 +684,21 @@ mod tests {
         assert_eq!(hold(&mut numbered, 0, 8), 4);
         assert_eq!(hold(&mut numbered, 0, 4), 2);
         assert_eq!(hold(&mut numbered, 0, 4), 0);
+    }
+
+    #[test]
+    fn honda_can_charge_from_the_first_step() {
+        const KIT: Kit = Kit { release_waits: Table(0x100), ..blanka::KIT };
+        let mut program = Program::new(alloc::vec![8; 0x200]);
+        for expected in [ChargePhase::Holding, ChargePhase::Charged] {
+            let mut honda = Numbered::new(Style::Honda);
+            for _ in 0..CHARGE {
+                let rng = &mut Rng::POWER_ON.clone();
+                honda.follow_charge(&program, &KIT, rng, input::RIGHT).unwrap();
+            }
+            assert_eq!(honda.charge, expected);
+            program.fix();
+        }
     }
 
     #[test]

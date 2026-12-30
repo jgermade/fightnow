@@ -768,4 +768,40 @@ mod tests {
         // There was already some of it.
         assert!(green[1] > green[0] + 100, "{green:?}");
     }
+
+    /// *Cammy*, *Blanka* and others do things all the time, with the mistakes of the original corrected.
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_game_goes_on_with_its_bugs_fixed() {
+        use crate::{any::AnySet, rng::Rng};
+        extern crate std;
+        let read = |path| std::fs::read(path).unwrap();
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let mut set = AnySet::from_zip(&read(env!("FIGHTNOW_ALPHA_ROM_PATH")), &keys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        set.fix_bugs();
+        let AnySet::Alpha(set) = set else { panic!("it is another game") };
+        assert!(set.program.fixes());
+        let mut game = Game::new(*set, Match::default(), 1).unwrap();
+        for players in [
+            [(22, Style::A), (25, Style::X)],
+            [(25, Style::V), (22, Style::A)],
+            [(17, Style::V), (28, Style::X)],
+        ] {
+            let one = Match { players, ..Match::default() };
+            game.set_match(one).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..3000 {
+                if frame % 6 == 0 {
+                    let mut number = || u32::from(u16::from_be_bytes([rng.next(), rng.next()]));
+                    pressed = (number() | number() << 16) & 0x077F_077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{players:?} {frame}: {e}"));
+            }
+        }
+    }
 }

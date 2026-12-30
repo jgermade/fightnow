@@ -17,6 +17,8 @@ struct State {
     upload: Vec<u8>,
     /// The mods that are on, in their order.
     mods: Vec<Mod>,
+    /// The known mistakes of the original are corrected.
+    fixes: bool,
     about: String,
     /// Those that came apart from the ROM sets.
     keys: Vec<Vec<u8>>,
@@ -120,10 +122,20 @@ pub extern "C" fn add_mod() -> u32 {
     })
 }
 
+/// Turns on the mod that comes with the game, which corrects the known mistakes of the original. It counts from the next
+/// [`load_rom`] on.
+#[unsafe(no_mangle)]
+pub extern "C" fn fix_bugs() {
+    STATE.with_borrow_mut(|state| state.fixes = true);
+}
+
 /// Turns all the mods off, from the next [`load_rom`] on.
 #[unsafe(no_mangle)]
 pub extern "C" fn clear_mods() {
-    STATE.with_borrow_mut(|state| state.mods.clear());
+    STATE.with_borrow_mut(|state| {
+        state.mods.clear();
+        state.fixes = false;
+    });
 }
 
 /// Where the text of the last mod is, in UTF-8: its name, its author, what it does and the name of its
@@ -147,6 +159,9 @@ pub extern "C" fn load_rom(luck: u32) -> u32 {
         let data = std::mem::take(&mut state.upload);
         let set = AnySet::from_zip(&data, &state.keys);
         let game = set.map_err(|e| e.to_string()).and_then(|mut set| {
+            if state.fixes {
+                set.fix_bugs();
+            }
             state.mods.iter().for_each(|one| one.apply(&mut set));
             let playing = state.chosen(set.kind());
             AnyGame::new(set, playing, luck as u16).map_err(|e| e.to_string())
@@ -389,6 +404,14 @@ mod tests {
         assert_eq!((is_mod(), add_mod()), (0, 0));
         assert_eq!(STATE.with_borrow(|s| s.error.clone()), "not a zip file");
         assert_eq!((STATE.with_borrow(|s| s.mods.len()), mod_length()), (0, 0));
+    }
+
+    #[test]
+    fn the_mod_of_the_game_goes_off_with_the_others() {
+        fix_bugs();
+        assert!(STATE.with_borrow(|s| s.fixes));
+        clear_mods();
+        assert!(!STATE.with_borrow(|s| s.fixes));
     }
 
     #[test]

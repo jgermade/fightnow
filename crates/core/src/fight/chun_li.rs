@@ -227,7 +227,10 @@ impl Fighter {
                 return Ok(true);
             }
             // By mistake, the original does not remember this one (`0x44D2C`).
-            Readiness::Hurt if kind == Special::DashPunch && !world.program.is_super() => {}
+            Readiness::Hurt
+                if kind == Special::DashPunch
+                    && !world.program.is_super()
+                    && !world.program.fixes() => {}
             Readiness::Hurt => {
                 let kick = !matches!(kind, Special::Rush | Special::Rapid | Special::Kikoken);
                 let button = input::attack(kick, strength);
@@ -431,7 +434,8 @@ impl Fighter {
             self.start_lightning(world, kicks, true).map(Some)
         } else {
             // It would depend on the button, but the original looks for it in the wrong place.
-            self.start_spin(world, 0).map(Some)
+            let strength = if world.program.fixes() { input::strength(kicks) } else { 0 };
+            self.start_spin(world, strength).map(Some)
         }
     }
 

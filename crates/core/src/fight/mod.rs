@@ -533,7 +533,8 @@ impl Fight {
         let characters = [0, 1].map(|i| self.fighters[i].character);
         let is_last = self.round + 1 == Self::last_round(program);
         // Who wins the last round wins the fight. *World Warrior* forgets it if somebody has won the one before.
-        let evens = is_last && (program.is_champion() || self.outcome == Some(Outcome::Draw));
+        let evens = is_last
+            && (program.is_champion() || program.fixes() || self.outcome == Some(Outcome::Draw));
         let mut next = Self {
             wins: if evens { [1; 2] } else { self.wins },
             clock: self.clock,
@@ -727,7 +728,7 @@ impl Fight {
         let has_step = self.slow_motion.next_frame();
         if !has_step && self.goes_on(program) {
             let throwing = self.holder().is_some();
-            self.camera.follow(&self.fighters, throwing || self.shaken);
+            self.camera.follow(&self.fighters, throwing || self.shaken, program.fixes());
         }
         has_step
     }
@@ -1011,7 +1012,7 @@ impl Fight {
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
         } else if self.stage != stage::CAR && !self.is_show {
-            self.camera.follow(&self.fighters, throwing || self.shaken);
+            self.camera.follow(&self.fighters, throwing || self.shaken, program.fixes());
         }
         if self.cage.as_mut().is_some_and(stage::Cage::falls) {
             self.cage = None;
@@ -1204,7 +1205,7 @@ const CENTERED: i16 = 0x100;
 
 impl Camera {
     /// Moves after the players (`0x83620`).
-    fn follow(&mut self, fighters: &[Fighter; 2], steady: bool) {
+    fn follow(&mut self, fighters: &[Fighter; 2], steady: bool, fixes: bool) {
         let [one, two] = fighters;
         let (left, right) = if two.pixel_x() > one.pixel_x() { (one, two) } else { (two, one) };
         let left = left.pixel_x() - left.half_width();
@@ -1226,7 +1227,10 @@ impl Camera {
         }
         // The original forgets the sign. It goes up if both are under the floor, or if one is a lot, as below zero is the
         // highest of all.
-        let [one, two] = [one, two].map(|fighter| fighter.height() as u16);
+        let [one, two] = [one, two].map(|fighter| {
+            let height = fighter.height();
+            (if fixes { height.max(Fighter::GROUND) } else { height }) as u16
+        });
         let height = one.max(two).min(0xA8).wrapping_sub(Fighter::GROUND as u16) / 8;
         let wanted = match height as i16 - self.y {
             3.. => 2,
@@ -1251,7 +1255,7 @@ mod tests {
 
     fn follow(one: i16, two: i16) -> i16 {
         let mut fight = fight(one, two);
-        fight.camera.follow(&fight.fighters, false);
+        fight.camera.follow(&fight.fighters, false, false);
         fight.camera.x - 448
     }
 
@@ -1272,7 +1276,7 @@ mod tests {
     fn the_camera_stops_at_the_ends_of_the_stage() {
         let mut fight = fight(300, 400);
         fight.camera.x = 258;
-        fight.camera.follow(&fight.fighters, false);
+        fight.camera.follow(&fight.fighters, false, false);
         assert_eq!(fight.camera.x, 256);
     }
 
@@ -1282,7 +1286,7 @@ mod tests {
         let mut look = |one, two| {
             fight.fighters[0].y = one << 16;
             fight.fighters[1].y = two << 16;
-            fight.camera.follow(&fight.fighters, false);
+            fight.camera.follow(&fight.fighters, false, false);
             fight.camera.y
         };
         assert_eq!(look(40, 104), 2);
@@ -1291,6 +1295,18 @@ mod tests {
         assert_eq!(look(40, 20), 0);
         assert_eq!(look(40, -7), 2);
         assert_eq!(look(40, 20), 0);
+    }
+
+    #[test]
+    fn the_camera_can_stay_down_if_somebody_is_under_the_floor() {
+        for (one, two, fixed, original) in [(33, 20, 0, 2), (40, -7, 0, 2), (40, 104, 2, 2)] {
+            for (fixes, expected) in [(true, fixed), (false, original)] {
+                let mut fight = fight(552, 728);
+                (fight.fighters[0].y, fight.fighters[1].y) = (one << 16, two << 16);
+                fight.camera.follow(&fight.fighters, false, fixes);
+                assert_eq!(fight.camera.y, expected, "{one} {two} {fixes}");
+            }
+        }
     }
 
     #[test]
@@ -1624,6 +1640,18 @@ mod tests {
                 fight.end_now(Outcome::Draw);
                 assert!(fight.is_lost_by_both(&program));
             }
+        }
+    }
+
+    #[test]
+    fn who_wins_the_last_round_can_always_win() {
+        let mut program = Program::new(vec![]);
+        for expected in [[1, 0], [1, 1]] {
+            let mut fight = Fight::new([RYU, KEN], crate::stage::BLANKA, Rng::POWER_ON);
+            (fight.round, fight.wins) = (Fight::last_round(&program) - 1, [1, 0]);
+            fight.end_now(Outcome::Winner(0));
+            assert_eq!(fight.next_round(&program).wins, expected);
+            program.fix();
         }
     }
 

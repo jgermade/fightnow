@@ -14,7 +14,7 @@ use crate::{
         chun_li::ChargedMove,
         cpu::attacks::{
             bosses::{KNEE, SHOUT, UPPERCUT},
-            tyrants::{CRUSHER_SHOUT, CRUSHERS, TO_RIGHT},
+            tyrants::{CRUSHER_SHOUT, CRUSHERS, FIXED_CRUSHER_STEPS, TO_RIGHT},
         },
         fighter::Style,
         guile::SCORES_MORE,
@@ -114,8 +114,7 @@ const KNEES: [Leap; 3] =
 const KNEE_STEPS: [[i16; 4]; 3] = [[0, 10, 7, 15], [0, 18, 7, 20], [0, 26, 7, 25]];
 const KNEE_FALL: Leap = [0x100, 0, 0, 0x60];
 
-/// Speed and steps. The original reads the steps from the wrong place, so they are 32, 36 and 62
-/// and not 32, 34 and 36.
+/// Speed and steps. The original reads the steps from the wrong place. See [`FIXED_CRUSHER_STEPS`].
 const CRUSHER_SPEEDS: [(i16, u8); 3] = [(0x500, 32), (0x700, 36), (0x900, 62)];
 const CRUSHER_FALL: i16 = 0xC0;
 const SCISSORS: u16 = 0x58;
@@ -738,7 +737,10 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         let action = CRUSHERS[usize::from(self.strength)];
-        let (speed, steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        let (speed, mut steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        if program.fixes() {
+            steps = FIXED_CRUSHER_STEPS[usize::from(self.strength)];
+        }
         if starts {
             self.show_entry(program, action, 0)?;
             if !self.cpu.plays {

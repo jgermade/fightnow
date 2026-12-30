@@ -184,7 +184,8 @@ impl Fighter {
             TurnPhase::Charged => {
                 // After the one of the kicks the original forgets that of the punches.
                 let starts = self.start_or_wait(world, Special::TurnPunch, 0)?;
-                self.chosen.turns[if starts { 0 } else { place }].0 = TurnPhase::Idle;
+                let place = if starts && !world.program.fixes() { 0 } else { place };
+                self.chosen.turns[place].0 = TurnPhase::Idle;
             }
             _ => *phase = TurnPhase::Idle,
         }

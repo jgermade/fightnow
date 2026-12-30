@@ -30,6 +30,14 @@ impl AnySet {
         }
     }
 
+    /// Corrects the known mistakes of the original, as a mod does with its changes. `MODS.md` says which ones they are.
+    pub fn fix_bugs(&mut self) {
+        match self {
+            Self::Street(set) => set.program.fix(),
+            Self::Alpha(set) => set.program.fix(),
+        }
+    }
+
     /// Which one it is.
     pub fn kind(&self) -> Kind {
         match self {
