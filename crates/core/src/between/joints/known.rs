@@ -10,6 +10,7 @@ pub(super) const PAIRS: &[[u32; 2]] = &[
     [0xE69B_4699, 0xD4F2_40D9],
     [0xD4F2_40D9, 0x1DAE_4A9D],
     // Light and middle kick from far.
+    [0x26C4_871C, 0xED2C_1FB6],
     [0xED2C_1FB6, 0x288B_7130],
     // Light kick from near.
     [0x86F4_C721, 0xE188_1E8B],
@@ -53,10 +54,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-1, -42), (9, -24), (33, 3)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Middle kick from near.
     Known {
@@ -71,10 +75,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-13, -44), (-26, -28), (7, -15)],
                 side: Side::Over,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[&[(-8, -31), (60, -31), (60, -6), (-11, -6)]],
         mends: &[],
+        bones: None,
     },
     // Middle kick from near.
     Known {
@@ -89,12 +96,69 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-26, -52), (-53, -61), (-39, -28)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-33, -58), (-35, -51), (-35, -43), (-18, -43), (-18, -58)], columns: (-34, -20), rows: (-44, -29) },
         ],
+        bones: None,
+    },
+    // Light and middle kick from far.
+    Known {
+        mark: 0x26C4_871C,
+        ken: Some(0x5C20_9FDE),
+        limbs: &[
+            Limb {
+                parts: Some([
+                    &[(-13, -41), (-2, -41), (7, -40), (7, -34), (3, -28), (-1, -24), (-17, -25), (-15, -34)],
+                    &[(-18, -30), (6, -33), (1, -22), (-4, -12), (-8, -6), (-13, -5), (-13, 4), (-28, 4), (-28, -2), (-22, -8), (-24, -16)],
+                ]),
+                joints: [(-4, -46), (-10, -27), (-19, -5)],
+                side: Side::Front,
+                pens: Limb::NOT_BELT,
+                thick: 7,
+                front: 0,
+            },
+            Limb {
+                parts: Some([
+                    &[(-13, -77), (-19, -77), (-20, -66), (-21, -55), (-13, -56), (-13, -62)],
+                    &[(-33, -78), (-20, -78), (-20, -66), (-13, -60), (-14, -54), (-22, -54), (-30, -60), (-32, -68)],
+                ]),
+                joints: [(-13, -72), (-18, -60), (-26, -74)],
+                side: Side::Front,
+                pens: Limb::SKIN,
+                thick: 5,
+                front: 1,
+            },
+            Limb {
+                parts: None,
+                joints: [(3, -86), (5, -85), (7, -82)],
+                side: Side::Front,
+                pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
+            },
+            Limb {
+                parts: Some([
+                    &[(-1, -51), (9, -51), (9, -44), (-1, -44)],
+                    &[(-1, -45), (9, -45), (9, -33), (-1, -33)],
+                ]),
+                joints: [(4, -51), (4, -44), (5, -35)],
+                side: Side::Front,
+                pens: Limb::BELT,
+                thick: 0,
+                front: 0,
+            },
+        ],
+        gone: &[],
+        mends: &[
+            Mend { around: &[(-1, -51), (9, -51), (9, -41), (-1, -41)], columns: (-5, -3), rows: (-70, -30) },
+            Mend { around: &[(1, -43), (9, -43), (9, -34), (1, -34)], columns: (9, 12), rows: (-70, -30) },
+        ],
+        bones: Some([(17, -8), (25, -1), (19, -26), (12, -46), (-8, -50), (5, -52), (1, -76), (-6, -90), (20, -76), (19, -60), (9, -67), (5, -73)]),
     },
     // Light and middle kick from far.
     Known {
@@ -108,7 +172,20 @@ pub(super) const ALL: &[Known] = &[
                 ]),
                 joints: [(10, -51), (-12, -56), (-7, -24)],
                 side: Side::Front,
-                pens: Limb::ALL,
+                pens: Limb::NOT_BELT,
+                thick: 7,
+                front: 0,
+            },
+            Limb {
+                parts: Some([
+                    &[(7, -85), (2, -85), (-9, -70), (-9, -62), (0, -66), (4, -72), (7, -79)],
+                    &[(-10, -72), (0, -71), (8, -68), (10, -60), (2, -58), (-10, -61)],
+                ]),
+                joints: [(5, -80), (-4, -68), (6, -64)],
+                side: Side::Front,
+                pens: Limb::SKIN,
+                thick: 5,
+                front: 1,
             },
             Limb {
                 parts: Some([
@@ -118,6 +195,8 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(22, -91), (27, -91), (30, -87)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
             Limb {
                 parts: Some([
@@ -127,12 +206,16 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(13, -58), (13, -49), (14, -40)],
                 side: Side::Front,
                 pens: Limb::BELT,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(10, -57), (18, -57), (18, -39), (10, -39)], columns: (18, 22), rows: (-70, -38) },
+            Mend { around: &[(5, -72), (12, -72), (12, -56), (7, -56)], columns: (12, 15), rows: (-90, -38) },
         ],
+        bones: Some([(16, -8), (26, -2), (20, -26), (20, -47), (9, -55), (17, -54), (21, -78), (16, -92), (38, -76), (35, -60), (23, -66), (18, -73)]),
     },
     // Light and middle kick from far.
     Known {
@@ -146,7 +229,20 @@ pub(super) const ALL: &[Known] = &[
                 ]),
                 joints: [(13, -60), (-9, -73), (-45, -88)],
                 side: Side::Front,
-                pens: Limb::ALL,
+                pens: Limb::NOT_BELT,
+                thick: 7,
+                front: 0,
+            },
+            Limb {
+                parts: Some([
+                    &[(33, -85), (20, -81), (8, -73), (8, -68), (24, -71), (32, -73), (35, -78)],
+                    &[(-10, -66), (4, -66), (4, -53), (-10, -53)],
+                ]),
+                joints: [(32, -79), (8, -69), (-3, -60)],
+                side: Side::Back,
+                pens: Limb::SKIN,
+                thick: 5,
+                front: 1,
             },
             Limb {
                 parts: Some([
@@ -156,6 +252,8 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(51, -89), (57, -89), (63, -92)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
             Limb {
                 parts: Some([
@@ -165,13 +263,17 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(24, -66), (28, -52), (31, -41)],
                 side: Side::Front,
                 pens: Limb::BELT,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
+            Mend { around: &[(28, -66), (34, -63), (34, -55), (29, -53)], columns: (34, 36), rows: (-80, -38) },
             Mend { around: &[(8, -64), (20, -64), (20, -48), (10, -48)], columns: (11, 24), rows: (-48, -36) },
             Mend { around: &[(23, -67), (27, -64), (28, -51), (26, -39), (23, -50)], columns: (18, 22), rows: (-70, -38) },
         ],
+        bones: Some([(15, -10), (26, -2), (18, -28), (18, -48), (19, -64), (25, -57), (47, -76), (47, -91), (61, -71), (51, -56), (46, -67), (43, -76)]),
     },
     // Light kick from near.
     Known {
@@ -186,12 +288,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-6, -43), (-30, -35), (-6, -10)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-24, -46), (-4, -44), (-6, -36), (-10, -17), (-27, -17)], columns: (-25, -16), rows: (-17, -10) },
         ],
+        bones: None,
     },
     // Light kick from near.
     Known {
@@ -206,12 +311,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-28, -46), (-55, -45), (-82, -26)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-37, -53), (-24, -48), (-22, -38), (-37, -38)], columns: (-35, -20), rows: (-38, -28) },
         ],
+        bones: None,
     },
     // Light punch from far.
     Known {
@@ -226,10 +334,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-12, -67), (-20, -56), (-27, -73)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Light punch from far.
     Known {
@@ -244,10 +355,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-13, -69), (-32, -68), (-60, -68)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Light punch, crouching.
     Known {
@@ -262,10 +376,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-22, -35), (-31, -30), (-38, -42)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Light punch, crouching.
     Known {
@@ -280,10 +397,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-27, -41), (-40, -41), (-67, -41)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Light kick, crouching.
     Known {
@@ -298,10 +418,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-14, -16), (-35, -14), (-35, -1)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Light kick, crouching.
     Known {
@@ -316,10 +439,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-16, -16), (-37, -10), (-82, -1)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Middle kick, crouching.
     Known {
@@ -334,10 +460,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-29, -14), (-46, -12), (-73, 1)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Middle and hard kick, jumping to a side.
     Known {
@@ -352,16 +481,21 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(2, -67), (-12, -61), (-9, -36)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
             Limb {
                 parts: None,
                 joints: [(-4, -102), (-3, -101), (-2, -100)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Middle and hard kick, jumping to a side.
     Known {
@@ -376,6 +510,8 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(2, -66), (-28, -61), (-62, -55)],
                 side: Side::Behind,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
             Limb {
                 parts: Some([
@@ -385,10 +521,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -103), (6, -104), (12, -107)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Hard kick, jumping up.
     Known {
@@ -403,12 +542,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(5, -56), (-13, -63), (-27, -70)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-10, -64), (10, -58), (9, -48), (-9, -50)], columns: (-10, 6), rows: (-48, -40) },
         ],
+        bones: None,
     },
     // Hard kick, jumping up.
     Known {
@@ -423,12 +565,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(5, -57), (-26, -58), (-62, -57)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-10, -66), (12, -60), (12, -50), (-9, -50)], columns: (-8, 8), rows: (-50, -38) },
         ],
+        bones: None,
     },
     // Hard kick from far.
     Known {
@@ -443,12 +588,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-12, -55), (-30, -59), (-72, -80)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-10, -63), (-9, -46), (-27, -47), (-27, -60)], columns: (-24, -10), rows: (-46, -30) },
         ],
+        bones: None,
     },
     // Hard kick from far.
     Known {
@@ -463,12 +611,15 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-10, -54), (-38, -59), (-58, -44)],
                 side: Side::Front,
                 pens: Limb::ALL,
+                thick: 7,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[
             Mend { around: &[(-20, -62), (-4, -58), (-4, -42), (-20, -42)], columns: (-18, -6), rows: (-42, -28) },
         ],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -480,10 +631,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(-1, -79), (0, -78), (2, -76)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -498,10 +652,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -84), (5, -83), (11, -82)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -516,10 +673,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -86), (5, -87), (10, -86)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -534,10 +694,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -86), (5, -87), (10, -87)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -552,10 +715,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -86), (5, -87), (10, -86)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, walking.
     Known {
@@ -570,10 +736,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -84), (5, -83), (11, -82)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, falling.
     Known {
@@ -588,10 +757,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(0, -98), (4, -96), (5, -92)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, falling.
     Known {
@@ -606,10 +778,13 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(4, -101), (8, -106), (13, -100)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
     // Ribbon, falling.
     Known {
@@ -624,9 +799,12 @@ pub(super) const ALL: &[Known] = &[
                 joints: [(13, -101), (13, -107), (13, -113)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
+                thick: 0,
+                front: 0,
             },
         ],
         gone: &[],
         mends: &[],
+        bones: None,
     },
 ];

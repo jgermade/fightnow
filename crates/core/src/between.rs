@@ -6,6 +6,7 @@
 //! fight never knows.
 
 mod art;
+mod body;
 mod joints;
 mod motion;
 
@@ -22,7 +23,8 @@ use crate::{
     sprite::Placement,
 };
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, vec::Vec};
-use joints::Limbs;
+use body::Body;
+use joints::{Limbs, Rest};
 use motion::{Way, Work};
 
 /// A drawing that is shown for longer waits, and moves to the next one only in its last pictures.
@@ -48,17 +50,36 @@ enum Pair {
 
 /// What there is between two drawings.
 struct Found {
-    way: Way,
-    /// Whether the way can be seen. If not, only the limbs move.
-    is_good: bool,
+    body: Moving,
     limbs: Option<Limbs>,
+}
+
+/// How the body goes from a drawing to the next one. The limbs can be apart.
+enum Moving {
+    Way(Way),
+    /// It changes as in the arcade, because the way is not good.
+    Cut(Way),
+    Bends(Box<Body>),
 }
 
 impl Found {
     fn at(&self, progress: (i32, i32)) -> Art {
-        let mut art = if self.is_good { self.way.at(progress) } else { self.way.nearest(progress) };
+        let mut art = match &self.body {
+            Moving::Way(way) => way.at(progress),
+            Moving::Cut(way) => way.nearest(progress),
+            Moving::Bends(body) => body.at(progress),
+        };
         if let Some(limbs) = &self.limbs {
-            limbs.put(&mut art, progress, self.is_good);
+            let (part, all) = progress;
+            limbs.put(&mut art, progress, |[one, other]| match &self.body {
+                Moving::Way(_) => {
+                    let between = |a: i32, b: i32| a + (b - a) * part / all;
+                    (between(one.0, other.0), between(one.1, other.1))
+                }
+                // They are held where it is.
+                Moving::Cut(_) => [one, other][usize::from(2 * part > all)],
+                Moving::Bends(body) => body.held([one, other], progress),
+            });
         }
         art
     }
@@ -164,7 +185,10 @@ impl Betweens {
             if let Some((way, is_good)) = work.finish()
                 && (is_good || limbs.is_some())
             {
-                *pair = Pair::Known(Box::new(Found { way, is_good, limbs }));
+                *pair = {
+                    let body = if is_good { Moving::Way(way) } else { Moving::Cut(way) };
+                    Pair::Known(Box::new(Found { body, limbs }))
+                };
             }
         }
         self.working.retain(|one| *one != key);
@@ -236,13 +260,19 @@ impl Betweens {
         }
         let pair = match Art::together(&arts[0], &arts[1]) {
             Some(arts) => {
-                let (limbs, arts) = match Limbs::find(&arts) {
-                    Some((limbs, bodies)) => (Some(limbs), bodies),
-                    None => (None, arts),
+                let mut work = |arts, limbs| {
+                    self.working.push(key);
+                    let work = Work::new(arts, palettes.iter().flatten().copied().collect());
+                    Pair::Working(Box::new((work, limbs)))
                 };
-                self.working.push(key);
-                let work = Work::new(arts, palettes.iter().flatten().copied().collect());
-                Pair::Working(Box::new((work, limbs)))
+                match Limbs::find(&arts) {
+                    Some((limbs, Rest::Bends(body))) => {
+                        let (body, limbs) = (Moving::Bends(body), Some(limbs));
+                        Pair::Known(Box::new(Found { body, limbs }))
+                    }
+                    Some((limbs, Rest::Moves(bodies))) => work(bodies, Some(limbs)),
+                    None => work(arts, None),
+                }
             }
             None => Pair::Cut,
         };

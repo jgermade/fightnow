@@ -6,15 +6,16 @@
 
 use super::{
     art::{Art, FINE, LARGER, NOTHING, UNIT, most_common, sine},
+    body::{Body, Skeleton},
     motion::around,
 };
 use crate::checksum::crc32;
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
 use core::ops::Range;
 
 mod known;
 
-type Point = (i32, i32);
+pub(super) type Point = (i32, i32);
 
 /// The points inside a line that goes through these ones.
 type Area = &'static [Point];
@@ -28,6 +29,10 @@ struct Limb {
     side: Side,
     /// Which pens are part of it, one in each bit.
     pens: u16,
+    /// What is so near to its joints goes with both sides of them. Without it there would be a cut.
+    thick: i32,
+    /// Which part is in front of the other one.
+    front: usize,
 }
 
 impl Limb {
@@ -35,6 +40,9 @@ impl Limb {
     /// The headband of *Ryu*. *Ken* does not have it.
     const RIBBON: u16 = 1 << 7 | 1 << 14;
     const BELT: u16 = 1;
+    const NOT_BELT: u16 = !Self::BELT;
+    /// Without the clothes.
+    const SKIN: u16 = !(0xF << 8);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +50,8 @@ enum Side {
     /// In front of the body.
     Front,
     Behind,
+    /// In front of the body, but behind the other limbs.
+    Back,
     /// In front of the body, which keeps what there is in its place.
     Over,
 }
@@ -63,6 +73,8 @@ struct Known {
     /// What goes away with them.
     gone: &'static [Area],
     mends: &'static [Mend],
+    /// If the whole body bends.
+    bones: Option<Skeleton>,
 }
 
 /// What a drawing is known by, in any palette and wherever its tiles are.
@@ -99,12 +111,14 @@ fn only(art: &Art, is_kept: impl Fn(Point, u16) -> bool) -> Art {
 impl Known {
     /// What there is without the limbs.
     fn body(&self, art: &Art, limbs: &[&Limb]) -> Art {
+        // A body that bends keeps what is next to it.
+        let is_cut = |limb: &Limb, place, pen| {
+            let is_kept = self.bones.is_some() && limb.is_next_to(0, place);
+            limb.side != Side::Over && limb.has(place, pen) && !is_kept
+        };
         let is_gone = |place, pen| {
             self.gone.iter().any(|around| is_inside(around, place))
-                || limbs
-                    .iter()
-                    .filter(|limb| limb.side != Side::Over)
-                    .any(|limb| limb.has(place, pen))
+                || limbs.iter().any(|limb| is_cut(limb, place, pen))
         };
         let mut body = only(art, |place, pen| !is_gone(place, pen));
         clean(&mut body, art);
@@ -128,11 +142,10 @@ impl Limb {
         self.pens >> pen & 1 != 0 && self.parts.as_ref().is_some_and(is_in)
     }
 
-    /// Whether a point is so near to where a limb is bent that it goes with both parts. Without it there would be a cut.
-    fn is_bent_at(&self, (x, y): Point) -> bool {
-        const AROUND: i32 = 7;
-        let (x, y) = (x - self.joints[1].0, y - self.joints[1].1);
-        self.pens == Self::ALL && x * x + y * y <= AROUND * AROUND
+    /// Whether a point goes with both sides of a joint.
+    fn is_next_to(&self, joint: usize, (x, y): Point) -> bool {
+        let (x, y) = (x - self.joints[joint].0, y - self.joints[joint].1);
+        x * x + y * y <= self.thick * self.thick && self.thick > 0
     }
 
     /// Where a joint is, in parts of a point.
@@ -183,13 +196,13 @@ fn clean(body: &mut Art, whole: &Art) {
 
 /// How a part of a limb is turned, in tenths of a degree, and its length in parts of a point.
 #[derive(Clone, Copy)]
-struct Bone {
+pub(super) struct Bone {
     angle: i32,
-    length: i32,
+    pub(super) length: i32,
 }
 
 impl Bone {
-    fn new(from: Point, to: Point) -> Self {
+    pub(super) fn new(from: Point, to: Point) -> Self {
         let (x, y) = (to.0 - from.0, to.1 - from.1);
         let to_side = |angle: &i32| (y * sine(angle + 900) - x * sine(*angle)).abs();
         let is_ahead = |angle: &i32| x * sine(angle + 900) + y * sine(*angle) > 0;
@@ -202,25 +215,53 @@ impl Bone {
         Self { angle, length: (x * x + y * y).isqrt().max(1) }
     }
 
+    /// How it is after a part of the way to another one, by the short way around.
+    pub(super) fn between(self, other: Self, (part, all): (i32, i32)) -> Self {
+        let turn = (other.angle - self.angle + 1800).rem_euclid(3600) - 1800;
+        let length = self.length + (other.length - self.length) * part / all;
+        Self { angle: self.angle + turn * part / all, length: length.max(1) }
+    }
+
+    /// The cosine and the sine of its angle.
+    pub(super) fn turn(self) -> [i32; 2] {
+        [sine(self.angle + 900), sine(self.angle)]
+    }
+
     /// Where it ends.
-    fn end(self, from: Point) -> Point {
+    pub(super) fn end(self, from: Point) -> Point {
         let along = |sine: i32| self.length * sine / UNIT;
         (from.0 + along(sine(self.angle + 900)), from.1 + along(sine(self.angle)))
     }
 }
 
 /// What is cut from a drawing.
-struct Part {
+pub(super) struct Part {
     art: Art,
     /// The same points, four times larger.
     larger: Vec<u16>,
 }
 
 impl Part {
-    fn new(whole: &Art) -> Self {
+    pub(super) fn new(whole: &Art) -> Self {
         // Only the place where there is something.
         let art = Art::together(whole, whole).map_or_else(|| whole.clone(), |[art, _]| art);
         Self { larger: art.larger(), art }
+    }
+
+    /// The first and the last places from side to side and from top to bottom, in parts of a point.
+    pub(super) fn frame(&self) -> [[i32; 2]; 2] {
+        let sides = |start: i32, size: usize| [start * FINE, (start + size as i32) * FINE];
+        [sides(self.art.left, self.art.width), sides(self.art.top, self.art.height)]
+    }
+
+    /// What there is in a place, in parts of a point.
+    pub(super) fn get(&self, (x, y): Point) -> u16 {
+        const PART: i32 = FINE / LARGER as i32;
+        let x = (x - self.art.left * FINE).div_euclid(PART);
+        let y = (y - self.art.top * FINE).div_euclid(PART);
+        let (width, height) = ((self.art.width * LARGER) as i32, (self.art.height * LARGER) as i32);
+        let is_in = (0..width).contains(&x) && (0..height).contains(&y);
+        if is_in { self.larger[(y * width + x) as usize] } else { NOTHING }
     }
 }
 
@@ -231,6 +272,13 @@ struct Held {
     parts: Option<[Part; 2]>,
 }
 
+/// What there is in two drawings without the limbs.
+pub(super) enum Rest {
+    /// Its way has to be found.
+    Moves([Art; 2]),
+    Bends(Box<Body>),
+}
+
 /// The limbs of two drawings.
 pub(super) struct Limbs {
     all: Vec<[Held; 2]>,
@@ -238,7 +286,7 @@ pub(super) struct Limbs {
 
 impl Limbs {
     /// If both drawings are known, their limbs and what there is without them.
-    pub(super) fn find(drawings: &[Art; 2]) -> Option<(Self, [Art; 2])> {
+    pub(super) fn find(drawings: &[Art; 2]) -> Option<(Self, Rest)> {
         let marks = [0, 1].map(|i| mark(&drawings[i]));
         let find =
             |mark: u32| known::ALL.iter().find(|one| one.mark == mark || one.ken == Some(mark));
@@ -255,7 +303,7 @@ impl Limbs {
         let held = |i: usize, limb: &'static Limb| {
             let part = |around: Area| {
                 let is_part = |place, pen| {
-                    limb.has(place, pen) && (is_inside(around, place) || limb.is_bent_at(place))
+                    limb.has(place, pen) && (is_inside(around, place) || limb.is_next_to(1, place))
                 };
                 Part::new(&only(&drawings[i], is_part))
             };
@@ -267,30 +315,28 @@ impl Limbs {
         };
         let pairs = limbs[0].iter().zip(&limbs[1]);
         let all = pairs.map(|(one, other)| [held(0, one), held(1, other)]).collect();
-        Some((Self { all }, [0, 1].map(|i| known[i].body(&drawings[i], &limbs[i]))))
+        let bodies = [0, 1].map(|i| known[i].body(&drawings[i], &limbs[i]));
+        let rest = match (known[0].bones, known[1].bones) {
+            (Some(one), Some(other)) => Rest::Bends(Box::new(Body::new([one, other], bodies))),
+            _ => Rest::Moves(bodies),
+        };
+        Some((Self { all }, rest))
     }
 
-    /// Puts the limbs with the rest after a part of the way. If the rest does not move, they are held where it is.
-    pub(super) fn put(&self, over: &mut Art, (part, all): (i32, i32), is_moving: bool) {
+    /// Puts the limbs with the rest after a part of the way. `held` says from where, by the place in each drawing.
+    pub(super) fn put(
+        &self,
+        over: &mut Art,
+        (part, all): (i32, i32),
+        held: impl Fn([Point; 2]) -> Point,
+    ) {
         let nearest = usize::from(2 * part > all);
-        let between = |one: i32, other: i32| one + (other - one) * part / all;
-        for both in &self.all {
+        let is_back = |both: &&[Held; 2]| both[nearest].limb.side == Side::Back;
+        let others = self.all.iter().filter(|both| !is_back(both));
+        for both in self.all.iter().filter(is_back).chain(others) {
             let joint = |i: usize| both.each_ref().map(|held| held.limb.joint(i));
-            let [one, other] = joint(0);
-            let hip = if is_moving {
-                (between(one.0, other.0), between(one.1, other.1))
-            } else {
-                [one, other][nearest]
-            };
-            let mut bones = [0, 1].map(|i| {
-                let [one, other] = both.each_ref().map(|held| held.bones[i]);
-                // The short way around.
-                let turn = (other.angle - one.angle + 1800).rem_euclid(3600) - 1800;
-                Bone {
-                    angle: one.angle + turn * part / all,
-                    length: between(one.length, other.length),
-                }
-            });
+            let hip = held(joint(0));
+            let mut bones = [0, 1].map(|i| both[0].bones[i].between(both[1].bones[i], (part, all)));
             let mut knee = bones[0].end(hip);
             // A foot that is on the ground does not go into it.
             let ground = joint(2).map(|foot| foot.1);
@@ -302,8 +348,8 @@ impl Limbs {
             let Some(from) = from(both, &bones, nearest) else { continue };
             let Some(parts) = &both[from].parts else { continue };
             let (held, is_behind) = (&both[from], both[from].limb.side == Side::Behind);
-            // What is held from the body is in front of what is after it.
-            for i in if is_behind { [0, 1] } else { [1, 0] } {
+            let front = held.limb.front;
+            for i in if is_behind { [front, 1 - front] } else { [1 - front, front] } {
                 let at = (held.limb.joint(i), held.bones[i]);
                 let turned = turned(over, &parts[i], at, ([hip, knee][i], bones[i]));
                 for (dot, part) in over.dots.iter_mut().zip(turned) {
@@ -331,34 +377,28 @@ fn from(both: &[Held; 2], bones: &[Bone; 2], nearest: usize) -> Option<usize> {
 /// Turns a part around a joint, which goes to another place, and makes it as long as it has to be.
 fn turned(
     like: &Art,
-    Part { art, larger }: &Part,
+    part: &Part,
     (at, bone): (Point, Bone),
     (to, now): (Point, Bone),
 ) -> Vec<u16> {
     const PART: i32 = FINE / LARGER as i32;
-    let (cos, sin) = (sine(now.angle + 900), sine(now.angle));
-    let (cos_from, sin_from) = (sine(bone.angle + 900), sine(bone.angle));
-    let (width, height) = ((art.width * LARGER) as i32, (art.height * LARGER) as i32);
+    let ([cos, sin], [cos_from, sin_from]) = (now.turn(), bone.turn());
     let from = |x: i32, y: i32| {
         // How far along the part it is, and how far from its middle.
         let along = (x * cos + y * sin) / UNIT * bone.length / now.length;
         let side = (y * cos - x * sin) / UNIT;
-        let x = at.0 + (along * cos_from - side * sin_from) / UNIT - art.left * FINE;
-        let y = at.1 + (along * sin_from + side * cos_from) / UNIT - art.top * FINE;
-        (x.div_euclid(PART), y.div_euclid(PART))
+        let x = at.0 + (along * cos_from - side * sin_from) / UNIT;
+        (x, at.1 + (along * sin_from + side * cos_from) / UNIT)
     };
     let point = |x: i32, y: i32| {
-        let mut parts = [NOTHING; LARGER * LARGER];
-        for (i, part) in parts.iter_mut().enumerate() {
-            let inside = |at: usize| at as i32 * PART + PART / 2;
-            let (x, y) = from(x + inside(i % LARGER), y + inside(i / LARGER));
-            if (0..width).contains(&x) && (0..height).contains(&y) {
-                *part = larger[(y * width + x) as usize];
-            }
-        }
+        let inside = |at: usize| at as i32 * PART + PART / 2;
+        let parts = core::array::from_fn(|i| {
+            part.get(from(x + inside(i % LARGER), y + inside(i / LARGER)))
+        });
         most_common(&parts)
     };
     // Only where its corners go there can be something.
+    let art = &part.art;
     let corner = |i: usize| {
         let x = (art.left + if i & 1 == 0 { 0 } else { art.width as i32 }) * FINE - at.0;
         let y = (art.top + if i & 2 == 0 { 0 } else { art.height as i32 }) * FINE - at.1;
@@ -422,7 +462,8 @@ mod tests {
     #[test]
     fn the_angle_and_the_length_come_from_the_joints() {
         let joints = [(0, 0), (-10, 0), (-7, 4)];
-        let limb = Limb { parts: None, joints, side: Side::Front, pens: Limb::ALL };
+        let limb =
+            Limb { parts: None, joints, side: Side::Front, pens: Limb::ALL, thick: 0, front: 0 };
         let [one, other] = [limb.bone(0), limb.bone(1)];
         assert_eq!((one.angle, one.length), (1800, 10 * FINE));
         assert!((other.angle - 531).abs() < 5, "{}", other.angle);
@@ -452,9 +493,11 @@ mod tests {
         for pair in known::PAIRS {
             let known = pair.map(|mark| known::ALL.iter().find(|one| one.mark == mark).unwrap());
             // The same limbs are in both.
+            assert_eq!(known[0].bones.is_some(), known[1].bones.is_some());
             assert_eq!(known[0].limbs.len(), known[1].limbs.len());
             for (one, other) in known[0].limbs.iter().zip(known[1].limbs) {
-                assert_eq!(one.pens, other.pens);
+                let is_ribbon = |limb: &Limb| limb.pens == Limb::RIBBON;
+                assert_eq!(is_ribbon(one), is_ribbon(other));
                 assert!(one.parts.is_some() || other.parts.is_some());
             }
         }
