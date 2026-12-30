@@ -45,10 +45,6 @@ impl Looks {
     ) -> Result<(), DataError> {
         const LIST: u32 = 0x21_2EF6;
         let program = world.program;
-        if world.around.is_still {
-            extra.end(effect);
-            return Ok(());
-        }
         let around = world.around;
         let by = &around.players[usize::from(effect.side)];
         let other = around.players.against(effect.side);

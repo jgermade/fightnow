@@ -113,10 +113,6 @@ impl Sodom {
             effect.animation = Animation::of(program, list, show)?;
             return Ok(());
         }
-        if world.around.is_still {
-            extra.end(effect);
-            return Ok(());
-        }
         let has_landed = |effect: &Effect| effect.y >> 16 <= FLOOR >> 16;
         match (thing, extra.part) {
             (Thing::Floats | Thing::FloatsToo, _) => {

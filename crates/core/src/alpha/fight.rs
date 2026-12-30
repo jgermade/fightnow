@@ -1824,6 +1824,40 @@ mod tests {
         assert!((25..30).contains(&still), "{still}");
     }
 
+    /// Only the players and some lights look at it (`$15C`).
+    #[test]
+    fn what_the_characters_leave_does_not_go_slower() {
+        const LIST: usize = 0x20_44B0;
+        let mut data = bytes(&program_with_blows());
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        for i in 0..0x100 {
+            put(LIST + 2 * i, &[2, 0]);
+        }
+        // Eight pictures of two steps, and then the one that ends.
+        for i in 0..8 {
+            put(LIST + 0x200 + 8 * i, &[2, 0]);
+        }
+        put(LIST + 0x240, &[2, 0x80]);
+        let program = Memory::plain(data);
+        let steps = [1, -1].map(|health| {
+            let mut fight = start_near(&program);
+            let pole = effects::pole(&fight.players[0]);
+            fight.effects.extend(&mut vec![pole]);
+            fight.players[1].health = health;
+            let mut still = 0;
+            for steps in 0..200 {
+                if fight.effects.count() == 0 {
+                    return (steps, still > 0);
+                }
+                fight.step(&program, sticks([NONE; 2])).unwrap();
+                still += u32::from(fight.round.is_still);
+            }
+            panic!("it does not end");
+        });
+        let [usual, slow] = steps;
+        assert!(usual.0 > 10 && !usual.1 && slow == (usual.0, true), "{steps:?}");
+    }
+
     #[test]
     fn when_the_time_is_over_who_has_more_health_wins() {
         let program = program_with_blows();

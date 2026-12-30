@@ -164,9 +164,7 @@ impl Rolento {
             return Ok(());
         }
         if let Self::Strip { changes } = self {
-            if world.around.is_still {
-                extra.end(effect);
-            } else if world.around.is_frozen {
+            if world.around.is_frozen {
             } else if changes && extra.part == 0 && by.animation.is_over() {
                 extra.next();
                 effect.show += 2;
@@ -176,7 +174,7 @@ impl Rolento {
             }
             return Ok(());
         }
-        if world.around.is_still {
+        if world.around.is_frozen {
             return Ok(());
         }
         match (self, extra.part) {

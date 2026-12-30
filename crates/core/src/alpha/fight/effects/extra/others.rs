@@ -272,11 +272,9 @@ impl Other {
             }
             Wave { .. } => {
                 const FAR: i16 = 0x20;
-                if !world.around.is_still {
-                    effect.x += extra.speed[0];
-                    extra.count += if effect.turns[0] { 1 } else { -1 };
-                    extra.ends = !(-FAR..FAR).contains(&extra.count);
-                }
+                effect.x += extra.speed[0];
+                extra.count += if effect.turns[0] { 1 } else { -1 };
+                extra.ends = !(-FAR..FAR).contains(&extra.count);
                 effect.animation.step(program)?;
                 effect.see(view);
                 if !effect.is_seen {
@@ -502,9 +500,6 @@ impl Other {
         world: &World<'_>,
     ) -> Result<(), DataError> {
         let Star(place, is_for_ever) = self else { return Ok(()) };
-        if world.around.is_still {
-            return Ok(());
-        }
         if !is_for_ever && !world.owner(effect).is_seeing_stars() {
             extra.end(effect);
             return Ok(());

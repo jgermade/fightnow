@@ -159,9 +159,9 @@ fn count_down(
     [effect.x, effect.y] = at(other);
     let row = ROWS + 2 * u32::from(other.character.index);
     effect.y += i32::from(word(program, row)? as i16) << 16;
-    let left = other.curse_left().filter(|_| {
-        !world.around.is_still && !world.around.players.iter().any(|player| player.is_beaten())
-    });
+    let left = other
+        .curse_left()
+        .filter(|_| !world.around.players.iter().any(|player| player.is_beaten()));
     let Some((times, damage)) = left else {
         extra.halves = Default::default();
         extra.end(effect);

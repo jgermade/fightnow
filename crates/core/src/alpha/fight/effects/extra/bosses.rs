@@ -216,10 +216,6 @@ fn step_floats(extra: &mut Extra, effect: &mut Effect, world: &World<'_>) -> Res
     const SPEEDS: u32 = Memory::encrypted(0xA_3D7C);
     const TIMES: i16 = 0x20;
     let program = world.program;
-    if world.around.is_still {
-        extra.end(effect);
-        return Ok(());
-    }
     match extra.part {
         0 => {
             effect.animation.step(program)?;

@@ -218,10 +218,7 @@ impl Rose {
                     return Ok(());
                 }
                 let by = world.owner(effect);
-                if world.around.is_still
-                    || by.is_in_air
-                    || !matches!(by.action, Action::Throw { .. })
-                {
+                if by.is_in_air || !matches!(by.action, Action::Throw { .. }) {
                     extra.end(effect);
                     return Ok(());
                 }
@@ -254,8 +251,6 @@ impl Rose {
                     extra.floor = FLOOR;
                     effect.animation = Animation::of(world.program, ANIMATIONS, 9)?;
                     effect.is_seen = false;
-                } else if world.around.is_still {
-                    extra.end(effect);
                 } else if extra.part == 0 {
                     extra.go(effect);
                     if extra.lands(effect) {
@@ -279,10 +274,6 @@ impl Rose {
                     extra.faster = [by.ahead(-0xC000), 0];
                     effect.animation = Animation::of(world.program, RAYS, 0)?;
                     effect.is_seen = false;
-                    return Ok(());
-                }
-                if world.around.is_still {
-                    extra.end(effect);
                     return Ok(());
                 }
                 if world.around.is_frozen {
@@ -371,10 +362,6 @@ fn turn(
         extra.faster = [by.ahead(-0x8000), -0x4000];
         effect.animation = Animation::of(program, ANIMATIONS, 2)?;
         effect.is_seen = false;
-        return Ok(());
-    }
-    if world.around.is_still {
-        extra.end(effect);
         return Ok(());
     }
     let (blinks, is_bright) =
