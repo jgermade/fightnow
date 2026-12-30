@@ -45,7 +45,7 @@ pub(in crate::alpha::fight) fn spark_of_dhalsim(
 
 /// The three of who calls their shadows (`0x97CD6`). In the air there is only the first one.
 pub(in crate::alpha::fight) fn calls_shadows(by: &Player) -> impl Iterator<Item = Effect> + use<> {
-    /// How far ahead and up, on the floor and in the air. They are in the instructions of each one.
+    /// How far behind and up, on the floor and in the air. They are in the instructions of each one.
     const PLACES: [[[i16; 2]; 2]; 32] = [
         [[0x13, 0x33], [-3, 0x41]],
         [[-0x24, 0x55], [-5, 0x45]],
@@ -83,7 +83,7 @@ pub(in crate::alpha::fight) fn calls_shadows(by: &Player) -> impl Iterator<Item 
     let [ahead, up] =
         PLACES[usize::from(by.character.index) % PLACES.len()][usize::from(by.is_in_air)];
     let mut shine = start(Start::Shine, by);
-    shine.x += by.ahead(i32::from(ahead) << 16);
+    shine.x -= by.ahead(i32::from(ahead) << 16);
     shine.y += i32::from(up) << 16;
     let floor =
         [false, true].map(|is_second| Effect { y: FLOOR, ..start(Start::Floor { is_second }, by) });
@@ -129,22 +129,22 @@ fn fly(
         effect.turns = [by.looks_right, false];
         extra.count = STEPS;
         effect.animation = Animation::of(world.program, LIST, 0xC)?;
-        effect.is_seen = false;
-        return Ok(());
+        // It starts some steps away, and does the first one at once.
+        effect.x += extra.speed[0] << 3;
+        effect.y += extra.speed[1] << 4;
     }
     if !world.around.is_frozen && by.stop == 0 {
-        if extra.part == 0 {
+        let is_ending = extra.part != 0;
+        if !is_ending {
             extra.count -= 1;
             if extra.count == 0 {
                 extra.next();
                 effect.animation = Animation::of(world.program, LIST, 0x11)?;
             }
-            extra.go(effect);
-        } else {
-            extra.go(effect);
-            extra.ends = effect.animation.is_over();
         }
+        extra.go(effect);
         effect.animation.step_by(world.program, 0x14)?;
+        extra.ends = is_ending && effect.animation.is_over();
     }
     effect.see(world.around.view);
     Ok(())
@@ -210,7 +210,7 @@ impl Start {
                     /// How far each one is from the middle of who calls them.
                     const AWAY: u32 = Memory::encrypted(0x9_7DC6);
                     let away = word(program, AWAY + 2 * u32::from(by.character.index))? as i16;
-                    effect.x += by.ahead(i32::from(away) << 16);
+                    effect.x -= by.ahead(i32::from(away) << 16);
                     effect.row = if is_second { 4 } else { 2 };
                     (super::super::ANIMATIONS, 0x25 + u8::from(is_second))
                 }

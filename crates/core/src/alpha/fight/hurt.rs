@@ -863,6 +863,10 @@ impl Player {
         match part {
             0 | 2 => {
                 let is_over = self.slide(program, random, false)?;
+                if is_over {
+                    // The flames start to end now, before they stand again (`0x292D4`).
+                    self.harm.is_burning = false;
+                }
                 self.end(if is_over { 4 } else { 2 });
                 if self.is_beaten() && self.harm.slid >= DYING {
                     self.end(6);

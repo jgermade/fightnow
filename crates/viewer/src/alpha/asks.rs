@@ -32,6 +32,22 @@ impl<'a> Asks<'a> {
         })
     }
 
+    /// Which things are seen, and their columns and rows.
+    fn whereabouts(self) -> impl Iterator<Item = (u16, [i16; 2])> + 'a {
+        self.0[steps::RECORD + 2 + SOUNDS * SOUND..].chunks_exact(PLACE).filter_map(|one| {
+            let word = |at: usize| u16::from_be_bytes([one[at], one[at + 1]]);
+            (one[1] != 0 && one[2] != SIGN)
+                .then(|| (word(2), [word(4), word(6)].map(|at| at as i16)))
+        })
+    }
+
+    /// Whether there is something in each place, also a sign.
+    fn all_places(self) -> impl DoubleEndedIterator<Item = bool> + ExactSizeIterator + 'a {
+        self.0[steps::RECORD + 2 + SOUNDS * SOUND..]
+            .chunks_exact(PLACE)
+            .map(|one| one[..2] != [0, 0])
+    }
+
     /// Who is there, their special move and what they do.
     fn doing(self, side: usize) -> String {
         let at = 4 + 0x400 * (side + 1);
@@ -39,6 +55,25 @@ impl<'a> Asks<'a> {
         let name = NAMES.get(usize::from(who)).copied().unwrap_or_default();
         format!("{name} {who} #{:x} {:02x?}", self.0[at + 0xAA], &self.0[at + 4..at + 8])
     }
+}
+
+/// The places for what is seen for a while, as they were free before the fight: the last one is taken first, and one that is left
+/// goes back to the end. What there was before the dump has left them in any order, and what is in a later place than who makes
+/// it starts in the same step. Each place is used for the first time after all of those that were over it, which tells the order.
+fn first_places(records: &[Asks<'_>]) -> Vec<u8> {
+    let mut order: Vec<u8> = Vec::new();
+    for one in records {
+        // When there is more than one in a step, they are usually images, which go from the last place to the first one.
+        for (place, _) in one.all_places().enumerate().filter(|(_, is_taken)| *is_taken).rev() {
+            if !order.contains(&(place as u8)) {
+                order.push(place as u8);
+            }
+        }
+    }
+    let rest: Vec<u8> = (0..PLACES as u8).rev().filter(|place| !order.contains(place)).collect();
+    order.extend(rest);
+    order.reverse();
+    order
 }
 
 /// Follows the fight of a dump, and tells what differs.
@@ -51,9 +86,16 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut same = 0;
     let mut others: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut more = None;
+    let mut away: BTreeMap<u16, (usize, usize, [i16; 2])> = BTreeMap::new();
     // The dump is made when the signs have already done the next step, so what the announcer says is there before.
     let mut announced: Vec<([u8; SOUND], String)> = Vec::new();
+    let mut order = Some(first_places(&records));
     let mut look = |index: usize, fight: &mut Fight| {
+        if let Some(order) = order.take()
+            && fight.effects.count() == 0
+        {
+            fight.effects.follow_on(order, [[0; 3]; PLACES]);
+        }
         let [before, seen] = [records[index - 1], records[index]];
         let who = format!("{} | {}", seen.doing(0), seen.doing(1));
         let mut ours: Vec<_> = fight.sounds.iter().map(|one| one.bytes()).collect();
@@ -94,6 +136,19 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         for one in ours {
             add(format!("extra sound {:02x?}", &one[2..]));
         }
+        // The fractions that the places had before the dump are not known, so they can be one point away.
+        let mut ours: Vec<_> = fight.effects.whereabouts().collect();
+        let mut theirs: Vec<_> = seen.whereabouts().collect();
+        for most in 0..=1 {
+            theirs.retain(|(_, at)| {
+                let is_near = |one: &[i16; 2]| (0..2).all(|i| one[i].abs_diff(at[i]) <= most);
+                let place = ours.iter().position(is_near);
+                place.map(|place| ours.swap_remove(place)).is_none()
+            });
+        }
+        for (kind, at) in theirs {
+            away.entry(kind).or_insert((0, index, at)).0 += 1;
+        }
         // They may be in other places, so only how many there are is compared.
         let taken = fight.effects.count() as i32;
         let now = seen.places().flatten().count() as i32 - taken;
@@ -116,6 +171,13 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         .iter()
         .map(|(what, (times, step))| format!("\n  {times} {what}, from step {step}"))
         .collect();
+    let far: String = away
+        .iter()
+        .map(|(kind, (times, step, at))| {
+            format!("\n  {times} away {kind:04x} at {at:x?}, from step {step}")
+        })
+        .collect();
+    let told = told + &far;
     let result = result.unwrap_or_else(|e| format!("stops: {}", e.replace('\n', ";")));
     Ok(format!("{result}, and {same} sounds, and {} others:{told}", others.len()))
 }

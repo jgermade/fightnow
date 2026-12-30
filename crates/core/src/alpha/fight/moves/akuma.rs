@@ -3,7 +3,7 @@
 use super::{
     super::{
         Edge, FLOOR, Player,
-        effects::{DUST, flash_again, slides},
+        effects::{DUST, flash_in_air, slides},
         hold::Reach,
         script::{
             Do::{self, *},
@@ -200,12 +200,14 @@ const DISAPPEAR: Script = &[
 
 const LAND_FROM_SUPER: Part =
     &[Part(0xA), Lower, NotInAir, When(JumpedForward, &[Show(0x24)]), Show(0x25)];
-/// The lights come twice, and it sounds only the first time (`0x39014`).
+/// The lights come more than once, in one of two places by the mark, and it sounds only the first time (`0x39014`).
 fn freeze_in_air(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if !player.doing.is_freezing {
         return player.follow(scene, &[Freeze]);
     }
-    player.made.extend(flash_again(scene.program, player)?);
+    const FURTHER: u8 = 2;
+    let is_further = player.animation.frame.mark == FURTHER;
+    player.made.extend(flash_in_air(scene.program, player, is_further)?);
     Ok(false)
 }
 const SUPER_WAVES_IN_AIR: Script = &[

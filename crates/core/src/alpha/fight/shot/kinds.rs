@@ -621,7 +621,7 @@ impl Shot {
         view: &View,
         owner: &mut Player,
     ) -> Result<(), DataError> {
-        const WAYS: u32 = 0x7_9E1C;
+        const WAYS: u32 = Memory::encrypted(0x7_9E1C);
         const TURN: i32 = 3;
         let mark = owner.animation.frame.mark;
         if view.steps.wrapping_add(owner.number) & 3 != 0 || mark == 0 {
@@ -632,7 +632,6 @@ impl Shot {
         let [x, y] = [0, 2].map(|at| word(program, way + at).map(|one| i32::from(one as i16) << 8));
         let speed = [owner.ahead(x?), y?];
         let at = [owner.x + (owner.ahead(0x28) << 16), owner.y + (0x3A << 16)];
-        let at = [(at[0] & !0xFFFF) + (speed[0] << 3), (at[1] & !0xFFFF) + (speed[1] << 4)];
         owner.made.push(effects::spark_of_dhalsim(owner, at, speed));
         Ok(())
     }

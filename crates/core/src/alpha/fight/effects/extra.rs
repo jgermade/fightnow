@@ -227,9 +227,12 @@ impl Extra {
             // Some are still there for a step.
             let is_car = matches!(self.what, What::Cody(cody::Cody::Car { .. }));
             let is_wave = matches!(self.what, What::Other(others::Other::Wave { .. }));
-            if (is_car || is_wave || matches!(self.what, What::Karin(_))) && self.part != LINGERS {
+            let is_of_rose = matches!(self.what, What::Rose(which) if which.lingers());
+            if (is_car || is_wave || is_of_rose || matches!(self.what, What::Karin(_)))
+                && self.part != LINGERS
+            {
                 self.part = LINGERS;
-                effect.is_seen &= !is_wave;
+                effect.is_seen &= !is_wave && !is_of_rose;
                 effect.kind = Kind::Extra(self);
                 return Ok(true);
             }

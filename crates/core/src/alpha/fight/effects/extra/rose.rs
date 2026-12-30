@@ -147,6 +147,11 @@ pub(in crate::alpha::fight) fn pose_of_rose(by: &Player, pose: u8) -> Option<Eff
 }
 
 impl Rose {
+    /// It keeps its place for a step more after it has been seen for the last time (`0x977AE`).
+    pub(super) fn lingers(self) -> bool {
+        !matches!(self, Self::Sparks(..) | Self::Thrown)
+    }
+
     pub(super) fn step(
         self,
         extra: &mut Extra,

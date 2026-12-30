@@ -23,7 +23,7 @@ pub(super) enum Balrog {
     Fist {
         is_second: bool,
     },
-    /// What goes ahead of him in it.
+    /// What goes behind him in it.
     Wave,
 }
 use Balrog::*;
@@ -159,21 +159,24 @@ impl Balrog {
                     extra.end(effect);
                     return Ok(());
                 }
-                /// Behind and up, for each mark of his.
+                effect.animation.step(program)?;
+                let [turn, mark] = effect.animation.mark;
+                /// Behind and up, for each mark of its own animation (`0x9512C`).
                 const PLACES: [[i16; 2]; 5] =
                     [[-0x70, 0x37], [-0x67, 0x56], [-0x51, 0x38], [-0x3F, 0x4C], [-0x24, 0x3F]];
-                let [x, y] = PLACES[usize::from(frame.mark / 4).min(PLACES.len() - 1)];
+                let [x, y] = PLACES[usize::from(mark / 4).min(PLACES.len() - 1)];
                 effect.is_seen = true;
-                effect.turns[0] = (frame.stride & 1 != 0) != by.looks_right;
+                effect.turns[0] = (turn & 1 != 0) != by.looks_right;
                 effect.x = near(by.column() + if by.looks_right { -x } else { x });
                 effect.y = near(by.row() + y);
+                return Ok(());
             }
             (Wave, _) => {
                 if by.motion.x < 0 || !goes_on(by) {
                     extra.end(effect);
                     return Ok(());
                 }
-                effect.x = near(by.column()) + ahead(by, 0x50);
+                effect.x = near(by.column()) - ahead(by, 0x50);
                 effect.is_seen = world.is_turn(effect);
             }
             (Dust, _) => {

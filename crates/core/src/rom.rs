@@ -685,6 +685,12 @@ impl Memory {
         Self { code: data.clone(), data, fixes: false }
     }
 
+    /// One where what is encrypted has nothing to do with the rest.
+    #[cfg(test)]
+    pub(crate) fn with_code(data: Vec<u8>, code: Vec<u8>) -> Self {
+        Self { data, code, fixes: false }
+    }
+
     /// Whether the known mistakes of the original are corrected, which nobody does if they are not asked to.
     pub fn fixes(&self) -> bool {
         self.fixes

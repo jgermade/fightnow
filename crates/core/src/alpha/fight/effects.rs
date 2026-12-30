@@ -9,7 +9,7 @@ mod prop;
 mod trail;
 
 pub(in crate::alpha) use burst::{Rays, burst, option_of, place as burst_place};
-pub(super) use flash::{flash, flash_again};
+pub(super) use flash::{flash, flash_in_air};
 pub(super) use trail::{run, shadows, slides, trail};
 pub(super) use {
     extra::{
@@ -335,6 +335,12 @@ impl Effects {
         self.all.each_ref().map(Option::is_some)
     }
 
+    /// The column and the row of each one of them, also of those that are not seen now.
+    pub fn whereabouts(&self) -> impl Iterator<Item = [i16; 2]> {
+        let all = self.all.iter().flatten().filter(|one| !matches!(one.kind, Kind::Burst(_)));
+        all.map(|one| [one.x, one.y].map(|at| (at >> 16) as i16))
+    }
+
     /// How many there are, without what covers the stage at the end, which the original has among the signs.
     pub fn count(&self) -> usize {
         self.all.iter().flatten().filter(|one| !matches!(one.kind, Kind::Burst(_))).count()
@@ -625,6 +631,10 @@ impl Effect {
         }
         let show = byte(program, SHOWS + u32::from(number))?;
         self.animation = Animation::of(program, ANIMATIONS, show)?;
+        if number == light::OVER_FLOOR && !around.is_still {
+            // It does its first step at once (`0x809AC`), so it ends with the one that it comes with, or before.
+            self.animation.step(program)?;
+        }
         Ok(())
     }
 

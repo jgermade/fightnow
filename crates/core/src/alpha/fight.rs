@@ -201,7 +201,7 @@ impl Fight {
 
     /// Before a round between two people, some help for who has won less of them (`0x2036A`).
     pub fn help_loser(&mut self, program: &Memory) -> Result<(), DataError> {
-        const HELP: u32 = 0x2_039C;
+        const HELP: u32 = Memory::encrypted(0x2_039C);
         let more = character::byte(program, HELP + u32::from(self.random.roll() & 0xF))?;
         let loser = match self.round.wins {
             [one, two] if one == two => return Ok(()),
@@ -1357,7 +1357,61 @@ mod tests {
         player.last_strength = 4;
         let lights = |id: u8| effects::flash(&program, player, id).unwrap().len();
         assert_eq!([IN_AIR, ON_FLOOR].map(lights), [1, 3]);
-        assert_eq!(effects::flash_again(&program, player).unwrap().len(), 1);
+        // They come in two places.
+        let places = [false, true].map(|is_further| {
+            let lights = effects::flash_in_air(&program, player, is_further).unwrap();
+            assert_eq!(lights.len(), 1);
+            alloc::format!("{lights:?}")
+        });
+        assert_ne!(places[0], places[1]);
+    }
+
+    #[test]
+    fn the_last_super_combo_of_ryu_and_sagat_has_other_lights() {
+        const SAGAT: u8 = 0xB;
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        let mut lights = |who: u8, id: u8, style: Style, strength: u8| {
+            (player.character.index, player.character.style) = (who, style);
+            player.last_strength = strength;
+            effects::flash(&program, player, id).unwrap().len()
+        };
+        for (who, id) in [(0, 8), (SAGAT, 0xC)] {
+            assert_eq!([0, 2, 4].map(|strength| lights(who, id, Style::A, strength)), [0, 2, 3]);
+        }
+        assert_eq!(lights(0, 8, Style::X, 4), 1);
+        assert_eq!(lights(SAGAT, 0xC, Style::X, 4), 3);
+        assert_eq!(lights(0, 0xA, Style::A, 0), 1, "the others have one with the weakest");
+    }
+
+    #[test]
+    fn who_calls_their_shadows_shines_on_the_side_that_they_are_drawn() {
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        let mut shine = |looks_right: bool| {
+            player.looks_right = looks_right;
+            let x = effects::calls_shadows(player).next().unwrap().x;
+            (x - player.x) >> 16
+        };
+        assert_eq!([shine(true), shine(false)], [-0x13, 0x13]);
+    }
+
+    #[test]
+    fn the_help_for_who_loses_is_read_from_the_code() {
+        const HELP: usize = 0x2_039C;
+        const MORE: u8 = 4;
+        let plain = program();
+        let mut code = bytes(&plain);
+        code[HELP..HELP + 0x10].fill(MORE);
+        let mut data = bytes(&plain);
+        data[HELP..HELP + 0x10].fill(0xEE);
+        let program = Memory::with_code(data, code);
+        let mut fight = start(&plain);
+        fight.round.wins = [1, 0];
+        fight.help_loser(&program).unwrap();
+        assert_eq!(fight.players[1].level, player::PERSON_LEVEL + MORE);
     }
 
     #[test]
@@ -1534,6 +1588,23 @@ mod tests {
         assert_eq!((first.action, second.action), (Action::Stand, Action::Stand));
         assert_eq!(second.combo, 0);
         assert_eq!(columns(&fight), [before[0], before[1] + 6]);
+    }
+
+    #[test]
+    fn the_flames_end_before_who_burns_stands_again() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        fight.players[1].harm.is_burning = true;
+        let mut was_hurt = false;
+        for _ in 0..12 {
+            fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+            if !fight.players[1].harm.is_burning {
+                was_hurt = matches!(fight.players[1].action, Action::Hurt(_));
+                break;
+            }
+        }
+        assert!(was_hurt);
     }
 
     /// Presses a button with the stick forward, and keeps the frame that comes with this mark.

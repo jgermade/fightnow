@@ -5,7 +5,7 @@ use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
     computer::{self, Computer, Whole},
-    effects::{self, Effect, LOW_DUST},
+    effects::{self, Effect},
     end::End,
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
@@ -1317,7 +1317,7 @@ impl Player {
             Action::Attack { blow, part, own } => {
                 self.attack(program, asked, blow, part, own)?;
                 if own.is_some_and(|own| own.raises_dust(part)) && asked.view.pictures & 3 == 0 {
-                    self.raise_dust(program, LOW_DUST, 0, random)?;
+                    self.raise_dust(program, effects::DUST, 0, random)?;
                 }
             }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,

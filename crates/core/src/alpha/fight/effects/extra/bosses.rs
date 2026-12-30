@@ -109,7 +109,7 @@ impl Boss {
             }
             if (!world.around.is_frozen || by.doing.is_freezing) && extra.has_counted() {
                 extra.count = -1;
-                if effect.animation.mark[0] & 0x80 == 0 {
+                if effect.animation.mark[1] & 0x80 == 0 {
                     extra.go(effect);
                 }
                 effect.animation.step(program)?;

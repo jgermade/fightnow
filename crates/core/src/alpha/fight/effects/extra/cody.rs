@@ -59,7 +59,7 @@ impl Cody {
             effect.turns = [by.looks_right, false];
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
-            [effect.x, effect.y] = [by.x, by.y];
+            put(effect, by.x, by.y);
             extra.floor = FLOOR;
             let show = match self {
                 Glow => 0xAB,
@@ -96,8 +96,7 @@ impl Cody {
                 };
                 let [ahead, up] = if is_small { [-0xA, 3] } else { [6, 6] };
                 let ahead = if effect.turns[0] { ahead } else { -ahead };
-                effect.x = stone.x + (ahead << 16);
-                effect.y = stone.y + (up << 16);
+                put(effect, stone.x + (ahead << 16), stone.y + (up << 16));
                 if matches!(stone.flight, Flight::End(_)) {
                     extra.what = What::Cody(Pebble { is_small, falls: true });
                 }
@@ -117,6 +116,12 @@ impl Cody {
         }
         Ok(())
     }
+}
+
+/// It goes there, with the fractions that it already has.
+fn put(effect: &mut Effect, x: i32, y: i32) {
+    effect.x = x & !FRACTION | effect.x & FRACTION;
+    effect.y = y & !FRACTION | effect.y & FRACTION;
 }
 
 /// It stops for him and leaves. When it comes back, it flies away as soon as he hits it.
