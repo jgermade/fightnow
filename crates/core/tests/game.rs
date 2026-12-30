@@ -333,3 +333,34 @@ fn the_fighters_move_between_their_drawings() {
     assert!(known > 8 && seen >= known, "{known} of {seen}");
     assert!(changes[1] > 2 * changes[0], "{changes:?}");
 }
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn a_kick_from_far_has_its_drawings_in_between() {
+    const LIGHT_KICK: u32 = 0x100;
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    for fighter in [0, 4] {
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let players = Match::choose(Variant::default(), [fighter, 2], 3, None).unwrap();
+        let mut game = Game::new(rom, players).unwrap();
+        let mut smoother = Smoother::default();
+        let mut changes = 0;
+        for frame in 0..420 {
+            // The first time the drawings are not ready.
+            let is_kick = matches!(frame, 300..304 | 380..384);
+            game.step(if is_kick { LIGHT_KICK } else { 0 }).unwrap();
+            let mut pictures = [false, true].map(|between| {
+                let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+                let look = Look { between, ..Look::default() };
+                game.draw_smooth(View::Original, look, &mut smoother, &mut picture).unwrap();
+                // Only the fighter: the other one moves too.
+                picture.chunks(SCREEN.0 * 4).flat_map(|row| row[..150 * 4].to_vec()).collect()
+            });
+            let [arcade, between]: &mut [Vec<u8>; 2] = &mut pictures;
+            let points = arcade.chunks(4).zip(between.chunks(4)).filter(|(a, b)| a != b).count();
+            // A leg that is somewhere else are many points.
+            changes += u32::from(frame >= 380 && points > 500);
+        }
+        assert!(changes >= 10, "{fighter}: {changes}");
+    }
+}

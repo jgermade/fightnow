@@ -8,6 +8,7 @@ use super::{
     joints::{Bone, Part, Point},
 };
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 /// Where the joints of a body are: the ankle that is on the ground, its toe, knee and hip, the other hip, the middle of both, the
 /// neck, the top of the head, and the shoulder, elbow, wrist and fist of the arm that is nearer.
@@ -26,14 +27,16 @@ pub(super) struct Body {
     parts: [Part; 2],
     /// Something with the place and size of the drawings.
     like: Art,
+    /// Which drawing it is bent from in the middle of the way.
+    middle: usize,
 }
 
 impl Body {
-    pub(super) fn new(bones: [Skeleton; 2], drawings: [Art; 2]) -> Self {
+    pub(super) fn new(bones: [Skeleton; 2], drawings: [Art; 2], middle: usize) -> Self {
         let bones = bones.map(|all| all.map(|(x, y)| (x * FINE, y * FINE)));
         let parts = drawings.each_ref().map(Part::new);
         let [like, _] = drawings;
-        Self { bones, parts, like }
+        Self { bones, parts, like, middle }
     }
 
     /// Where the bones are after a part of the way.
@@ -52,7 +55,11 @@ impl Body {
 
     /// What there is after a part of the way.
     pub(super) fn at(&self, progress: (i32, i32)) -> Art {
-        let nearest = usize::from(2 * progress.0 > progress.1);
+        let nearest = match (2 * progress.0).cmp(&progress.1) {
+            Ordering::Less => 0,
+            Ordering::Equal => self.middle,
+            Ordering::Greater => 1,
+        };
         let bend = Bend::new(&self.bones_at(progress), &self.bones[nearest]);
         Art { dots: bent(&self.like, &self.parts[nearest], &bend), ..self.like }
     }
@@ -166,7 +173,7 @@ mod tests {
     #[test]
     fn a_body_is_the_same_at_both_ends() {
         let drawings = [drawing(46), drawing(56)];
-        let body = Body::new([bones(4), bones(8)], drawings.clone());
+        let body = Body::new([bones(4), bones(8)], drawings.clone(), 0);
         for (part, drawing) in [(0, &drawings[0]), (4, &drawings[1])] {
             let art = body.at((part, 4));
             let others = art.dots.iter().zip(&drawing.dots).filter(|(a, b)| a != b).count();
@@ -176,7 +183,7 @@ mod tests {
 
     #[test]
     fn an_arm_is_half_as_long_in_the_middle() {
-        let body = Body::new([bones(4), bones(8)], [drawing(46), drawing(56)]);
+        let body = Body::new([bones(4), bones(8)], [drawing(46), drawing(56)], 0);
         let right = |art: Art| art.dots().filter(|dot| dot.2 == 2).map(|dot| dot.0).max();
         let ends = [0, 2, 4].map(|part| right(body.at((part, 4))).unwrap());
         assert!((ends[0] + 3..=ends[0] + 7).contains(&ends[1]), "{ends:?}");

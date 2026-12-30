@@ -1,5 +1,6 @@
 //! Drawings of the fighters, apart from the screen.
 
+use super::motion::around;
 use crate::video::{Object, TRANSPARENT_PEN, each_tile};
 use alloc::{vec, vec::Vec};
 
@@ -74,6 +75,39 @@ impl Art {
         let (x, y) = (x - self.left, y - self.top);
         let is_in = (0..self.width as i32).contains(&x) && (0..self.height as i32).contains(&y);
         if is_in { self.dots[y as usize * self.width + x as usize] } else { NOTHING }
+    }
+
+    /// Takes away the few points that are alone, and fills the holes of only one.
+    pub(super) fn tidy(&mut self) {
+        const FEW: usize = 12;
+        let (width, count) = (self.width, self.dots.len());
+        let mut is_seen = vec![false; count];
+        for start in 0..count {
+            if self.dots[start] == NOTHING || is_seen[start] {
+                continue;
+            }
+            is_seen[start] = true;
+            let mut piece = vec![start];
+            let mut next = 0;
+            while next < piece.len() {
+                for place in around(piece[next], width, count) {
+                    if self.dots[place] != NOTHING && !is_seen[place] {
+                        is_seen[place] = true;
+                        piece.push(place);
+                    }
+                }
+                next += 1;
+            }
+            if piece.len() < FEW {
+                piece.iter().for_each(|place| self.dots[*place] = NOTHING);
+            }
+        }
+        for i in width..count.saturating_sub(width) {
+            let sides = [i - 1, i + 1, i - width, i + width].map(|side| self.dots[side]);
+            if self.dots[i] == NOTHING && sides.iter().all(|side| *side != NOTHING) {
+                self.dots[i] = sides[0];
+            }
+        }
     }
 
     /// Without the empty lines at its sides.
@@ -217,6 +251,25 @@ mod tests {
         assert_eq!((a.width, a.height, a.left, a.top), (b.width, b.height, b.left, b.top));
         assert_eq!((a.get(0, 0), a.get(1, 0), b.get(6, -3)), (5, NOTHING, 7));
         assert!(Art::together(&one, &Art { dots: vec![NOTHING], ..other }).is_none());
+    }
+
+    #[test]
+    fn tidying_takes_the_loose_points_and_fills_the_small_holes() {
+        let mut dots = vec![NOTHING; 16 * 16];
+        (2..8).for_each(|y| (2..8).for_each(|x| dots[y * 16 + x] = 4));
+        let whole = dots.clone();
+        // A hole of one point.
+        dots[4 * 16 + 4] = NOTHING;
+        // Two points that are alone.
+        (12..14).for_each(|x| dots[12 * 16 + x] = 6);
+        let mut art = Art { left: 0, top: 0, width: 16, height: 16, dots };
+        art.tidy();
+        assert!(art.dots == whole);
+        // One of two points stays.
+        (4..6).for_each(|x| art.dots[5 * 16 + x] = NOTHING);
+        let before = art.dots.clone();
+        art.tidy();
+        assert!(art.dots == before);
     }
 
     #[test]

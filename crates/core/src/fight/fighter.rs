@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     DataError,
-    animation::Pose,
+    animation::{Animation, Pose},
     edges::Edges,
     rng::Rng,
     rom::{Program, Table},
@@ -1679,6 +1679,18 @@ impl Fighter {
     fn actions(&self, program: &Program, offset: u16) -> Result<u32, DataError> {
         let (table, offset) = (self.character.actions, offset.into());
         program.list(table, offset).ok_or(DataError { address: program.at(table) + offset })
+    }
+
+    /// The poses of a variant of an action, by its place in the table.
+    pub(crate) fn poses(
+        &self,
+        program: &Program,
+        action: u16,
+        variant: u8,
+    ) -> Result<alloc::vec::Vec<Pose>, DataError> {
+        let list = self.actions(program, 2 * action)?;
+        let first = word(program, list + 2 * u32::from(variant))?;
+        Ok(Animation::read(program, list + u32::from(first))?.poses)
     }
 
     /// Shows the action at an offset of the table. Returns the offset of the pose from the list of

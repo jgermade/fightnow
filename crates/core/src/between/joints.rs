@@ -16,6 +16,10 @@ use core::ops::Range;
 
 mod known;
 mod side;
+mod swing;
+
+pub(super) use swing::Borrowed;
+use swing::{KICK, Swinging};
 
 pub(super) type Point = (i32, i32);
 
@@ -386,11 +390,17 @@ pub(super) enum Rest {
 /// The limbs of two drawings.
 pub(super) struct Limbs {
     all: Vec<[Held; 2]>,
+    /// The arms, if they do not go by the short way.
+    arms: Option<Swinging>,
 }
 
 impl Limbs {
-    /// If both drawings are known, their limbs and what there is without them.
-    pub(super) fn find(drawings: &[Art; 2]) -> Option<(Self, Rest)> {
+    /// If both drawings are known, their limbs and what there is without them. `borrow` looks for another drawing of the same
+    /// fighter.
+    pub(super) fn find(
+        drawings: &[Art; 2],
+        borrow: impl Fn(&Borrowed) -> Option<Art>,
+    ) -> Option<(Self, Rest)> {
         let marks = [0, 1].map(|i| mark(&drawings[i]));
         let find =
             |mark: u32| known::ALL.iter().find(|one| one.mark == mark || one.ken == Some(mark));
@@ -400,6 +410,15 @@ impl Limbs {
             return None;
         }
         let is_ryu = known[0].mark == marks[0];
+        let is_back = pair != KICK.pair;
+        let mut arms = None;
+        let mut bare = None;
+        if (!is_back || [pair[1], pair[0]] == KICK.pair)
+            && let [Some(one), Some(other)] = KICK.borrowed.each_ref().map(borrow)
+        {
+            arms = Some(Swinging::new(&KICK, is_back, drawings, &[one, other]));
+            bare = Some(Swinging::bare(&KICK, is_back, drawings));
+        }
         let limbs = [0, 1].map(|i| {
             let limbs = known[i].limbs.iter();
             limbs.filter(|limb| is_ryu || limb.pens != Limb::RIBBON).collect::<Vec<_>>()
@@ -432,14 +451,21 @@ impl Limbs {
                 foot: limb.foot.as_ref().map(foot),
             }
         };
-        let pairs = limbs[0].iter().zip(&limbs[1]);
-        let all = pairs.map(|(one, other)| [held(0, one), held(1, other)]).collect();
-        let bodies = [0, 1].map(|i| known[i].body(&drawings[i], &limbs[i]));
+        let bodies = bare.as_ref().unwrap_or(drawings);
+        let bodies = [0, 1].map(|i| known[i].body(&bodies[i], &limbs[i]));
+        let pairs = limbs[0].iter().zip(&limbs[1]).enumerate();
+        // The arm that goes in another way is not needed twice.
+        let pairs = pairs.filter(|(i, _)| arms.is_none() || *i != KICK.instead);
+        let all = pairs.map(|(_, (one, other))| [held(0, one), held(1, other)]).collect();
         let rest = match (known[0].bones, known[1].bones) {
-            (Some(one), Some(other)) => Rest::Bends(Box::new(Body::new([one, other], bodies))),
+            (Some(one), Some(other)) => {
+                // In the middle it is the same one in both ways.
+                let middle = usize::from(!known::PAIRS.contains(&pair));
+                Rest::Bends(Box::new(Body::new([one, other], bodies, middle)))
+            }
             _ => Rest::Moves(bodies),
         };
-        Some((Self { all }, rest))
+        Some((Self { all, arms }, rest))
     }
 
     /// Puts the limbs with the rest after a part of the way. `held` says from where, by the place in each drawing.
@@ -450,6 +476,9 @@ impl Limbs {
         held: impl Fn([Point; 2]) -> Point,
     ) {
         let nearest = usize::from(2 * part > all);
+        if let Some(arms) = &self.arms {
+            arms.put(over, (part, all), |side| side == Side::Back, &held);
+        }
         let is_back = |both: &&[Held; 2]| both[nearest].limb.side == Side::Back;
         let others = self.all.iter().filter(|both| !is_back(both));
         for both in self.all.iter().filter(is_back).chain(others) {
@@ -464,6 +493,9 @@ impl Limbs {
                 knee.1 -= below;
                 bones[0] = Bone::new(hip, knee);
             }
+            // In the middle, what bends as cloth is better.
+            let is_cloth = both.iter().position(|held| held.limb.is_cloth);
+            let nearest = is_cloth.filter(|_| 2 * part == all).unwrap_or(nearest);
             let Some(from) = from(both, &bones, nearest) else { continue };
             let Some(parts) = &both[from].parts else { continue };
             let (held, is_behind) = (&both[from], both[from].limb.side == Side::Behind);
@@ -512,6 +544,9 @@ impl Limbs {
                     }
                 }
             }
+        }
+        if let Some(arms) = &self.arms {
+            arms.put(over, (part, all), |side| side != Side::Back, &held);
         }
     }
 }

@@ -25,7 +25,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, vec::Vec};
 use body::Body;
-use joints::{Limbs, Rest};
+use joints::{Borrowed, Limbs, Rest};
 use motion::{Way, Work};
 
 /// A drawing that is shown for longer waits, and moves to the next one only in its last pictures.
@@ -81,6 +81,9 @@ impl Found {
                 Moving::Cut(_) => [one, other][usize::from(2 * part > all)],
                 Moving::Bends(body) => body.held([one, other], progress),
             });
+        }
+        if matches!(self.body, Moving::Bends(_)) {
+            art.tidy();
         }
         art
     }
@@ -266,7 +269,12 @@ impl Betweens {
                     let work = Work::new(arts, palettes.iter().flatten().copied().collect());
                     Pair::Working(Box::new((work, limbs)))
                 };
-                match Limbs::find(&arts) {
+                let borrow = |one: &Borrowed| {
+                    let poses = fighter.poses(&rom.program, one.action, one.variant).ok()?;
+                    let mut arts = poses.iter().filter(|pose| pose.sprite != 0).map(draw);
+                    arts.find_map(|art| art.ok().filter(|art| one.is(art)))
+                };
+                match Limbs::find(&arts, borrow) {
                     Some((limbs, Rest::Bends(body))) => {
                         let (body, limbs) = (Moving::Bends(body), Some(limbs));
                         Pair::Known(Box::new(Found { body, limbs }))
