@@ -24,7 +24,8 @@
 # With `talks`, it is what is said before the fight with some opponents and after it, and how the players come in then. 8:9 is the character with
 # number 8 before the last one: it can be 4, 8 or 9. It writes around 130 MB for each one.
 # With FN_SECRET=12, the first player plays as with LP+LK at the start, and the second one as with MP+MK. 3 is for HP+HK, and 4 for
-# the three punches, with which everybody comes one after another.
+# the three punches, with which everybody comes one after another. In `screens`, 5 is for the three kicks, with which two fight together against
+# one, and with FN_LOSE=1 they lose, so that it is asked whether they go on.
 # With FN_LAST=1, the second round of the matches of `signs` is the one that decides, as after some draws.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #

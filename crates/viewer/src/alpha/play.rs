@@ -78,6 +78,9 @@ pub fn arcade(
     let mut random = Random(luck);
     let mut inputs = [0; 2];
     let mut pictures = Vec::new();
+    // For the secret ways of playing.
+    let held = std::env::var("FN_HELD").ok();
+    let held = held.and_then(|held| u32::from_str_radix(&held, 16).ok()).unwrap_or(0);
     for picture in 0..count {
         if picture % HELD == 0 {
             inputs = [(); 2].map(|()| at_random(&mut random));
@@ -86,7 +89,9 @@ pub fn arcade(
         if players == NOBODY {
             now = 0;
         } else if picture == STARTS || players > 0 && picture % STARTS == 0 {
-            let start = u32::from(input::START);
+            let start = u32::from(input::START) | held;
+            // Only what is held with the start counts.
+            now = 0;
             let has_second = players > 1 && picture > SECOND;
             now |= if has_second { start | (start << 16) } else { start };
         }

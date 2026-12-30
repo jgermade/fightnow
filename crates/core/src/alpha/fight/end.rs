@@ -185,7 +185,7 @@ impl Player {
                 self.meter = self.meter.saturating_sub(PRICE);
             }
             self.ending.has_won && !self.ending.is_draw
-        } else if other.is_dead() {
+        } else if other.is_dead() && other.is_company_dead {
             true
         } else {
             return Ok(false);

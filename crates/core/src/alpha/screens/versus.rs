@@ -9,7 +9,7 @@ use super::{
 use crate::{
     DataError,
     alpha::{
-        character::{Character, word},
+        character::{Character, Style, word},
         scene::Paint,
         sound::orders,
         stage::Animation,
@@ -77,6 +77,8 @@ enum State {
 struct Thing {
     kind: Kind,
     side: u8,
+    /// Whose it is, among all of them.
+    who: u8,
     state: State,
     piece: Piece,
     trip: Option<Trip>,
@@ -88,7 +90,8 @@ struct Thing {
 /// The screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Versus {
-    contenders: [Contender; 2],
+    /// Those who fight, and at which side. With a friend, who plays is the first one, and the friend the last one.
+    people: Vec<(Contender, u8)>,
     champion: usize,
     look: u8,
     things: Vec<Thing>,
@@ -113,23 +116,44 @@ const COLORS: usize = 4;
 
 impl Versus {
     /// The one of two characters. There are four ways of coming, and what covers it at the end has the style of who won the last
-    /// match, or of the first one. The background has a look.
+    /// match, or of the first one. The background has a look. One of them can have a friend, with the side where they are.
     pub fn new(
         program: &Memory,
         contenders: [Contender; 2],
+        friend: Option<(usize, Contender)>,
         champion: usize,
         way: u8,
         look: u8,
     ) -> Result<Self, DataError> {
         const PORTRAIT_HEIGHT: i16 = 0x88;
-        // Of each side.
-        const ACROSS: [[Path; 2]; 2] = [
-            [[-0x40, 0x40, 0xF0F, -0xF0], [0x1C0, 0x140, -0xF0F, 0xF0]],
-            [[0x1C0, 0x40, -0x2D2D, 0x2D2], [-0x40, 0x140, 0x2D2D, -0x2D2]],
+        // Of each side, and then the ones of two friends: both of the first side, and both of the other one.
+        const ACROSS: [[Path; 6]; 2] = [
+            [
+                [-0x40, 0x40, 0xF0F, -0xF0],
+                [0x1C0, 0x140, -0xF0F, 0xF0],
+                [-0x40, 0x30, 0xD0D, -0xD0],
+                [-0x40, 0x60, 0x1313, -0x130],
+                [0x1C0, 0x150, -0xD0D, 0xD0],
+                [0x1C0, 0x120, -0x1313, 0x130],
+            ],
+            [
+                [0x1C0, 0x40, -0x2D2D, 0x2D2],
+                [-0x40, 0x140, 0x2D2D, -0x2D2],
+                [0x1C0, 0x30, -0x2F2F, 0x2F2],
+                [0x1C0, 0x60, -0x2A2A, 0x2A2],
+                [-0x40, 0x150, 0x2F2F, -0x2F2],
+                [-0x40, 0x120, 0x2A2A, -0x2A2],
+            ],
         ];
         // The fourth way should have been the opposite one, but its table is never read (`0x8436A`).
-        const UPRIGHT: [Path; 2] = [[0x40, 0x188, -0x1E1E, 0x1E1], [0x140, -0x78, 0x1E1E, -0x1E1]];
+        const DOWN: Path = [0, 0x188, -0x1E1E, 0x1E1];
+        const UP: Path = [0, -0x78, 0x1E1E, -0x1E1];
         const BAND_HEIGHT: i16 = 0x1C;
+        /// By number, when there are three.
+        const BAND_HEIGHTS: [i16; 3] = [0x24, 0x14, 0x1C];
+        const BANDS_FROM: [[i16; 2]; 3] = [[0xFC, 0x24], [0xE8, 0x12], [0xF4, 0x1C]];
+        const NAME_HEIGHTS: [i16; 3] = [0x27, 0x17, 0x1F];
+        const LOWER_STYLE: i16 = 0x35;
         const BANDS_ACROSS: [Path; 2] =
             [[-0x50, 0x50, 0x12D2, -0x12D], [0x1D0, 0x130, -0x12D2, 0x12D]];
         const BANDS_UPRIGHT: [Path; 2] =
@@ -142,55 +166,86 @@ impl Versus {
         /// Palettes that the bands use before the name comes.
         const OPENING: u8 = 0x1B;
 
+        let mut people: Vec<_> = contenders.into_iter().zip(0..).collect();
+        // Which one of the three each one is for the game: the friends are the first two.
+        let mut numbers = [0, 1, 2];
+        if let Some((side, friend)) = friend {
+            if side == 1 {
+                people.swap(0, 1);
+            }
+            people.push((friend, side as u8));
+            numbers = [side, 2, 1 - side];
+        }
+        let is_of_three = friend.is_some();
         let is_upright = way & 2 != 0;
         let mut things = Vec::new();
-        let mut add = |kind, side: u8, animation, (place, trip): ([i16; 2], Option<Trip>), part| {
+        let mut add = |kind,
+                       (who, side): (usize, u8),
+                       animation,
+                       (place, trip): ([i16; 2], Option<Trip>),
+                       part| {
             let mut piece = Piece::new(animation, place, part);
             piece.paint = Paint::Further(match kind {
-                Kind::Portrait => COLORS as u8 * side,
+                Kind::Portrait => (COLORS * numbers[who]) as u8,
                 Kind::Band | Kind::Style => side,
                 _ => 0,
             });
             let state = if kind == Kind::Portrait { State::Moves } else { State::Waits };
-            things.push(Thing { kind, side, state, piece, trip, body: None, is_seen: false });
+            let who = who as u8;
+            things.push(Thing { kind, side, who, state, piece, trip, body: None, is_seen: false });
         };
         let with = |(place, trip)| (place, Some(trip));
         // The first ones are in front of the rest.
-        for side in 0..2 {
+        for (who, &(_, side)) in people.iter().enumerate() {
             let animation = Animation::of(program, LETTERS, 0x1C)?;
-            add(Kind::Name, side, animation, (NAME[usize::from(side)], None), COMMON);
+            let [x, usual] = NAME[usize::from(side)];
+            let y = if is_of_three { NAME_HEIGHTS[numbers[who]] } else { usual };
+            add(Kind::Name, (who, side), animation, ([x, y], None), COMMON);
         }
-        for (side, one) in (0..).zip(contenders) {
+        for (who, &(one, side)) in people.iter().enumerate().take(2) {
             if one.hides_style {
                 continue;
             }
             let animation = FRAME_OF_STYLE + one.character.style.colors() * Animation::FRAME;
             let animation = Animation::at(program, FRAMES + animation)?;
-            let trip = with(Trip::across(STYLES[usize::from(side)], STYLE_HEIGHT));
-            add(Kind::Style, side, animation, trip, PORTRAITS);
+            let height = if is_of_three { LOWER_STYLE } else { STYLE_HEIGHT };
+            let trip = with(Trip::across(STYLES[usize::from(side)], height));
+            add(Kind::Style, (who, side), animation, trip, PORTRAITS);
         }
         let animation = Animation::of(program, LETTERS, 0x1D)?;
-        add(Kind::Letters, 0, animation, with(Trip::upright(FALL, LANDS)), COMMON);
-        for side in 0..2 {
+        add(Kind::Letters, (0, 0), animation, with(Trip::upright(FALL, LANDS)), COMMON);
+        for (who, &(_, side)) in people.iter().enumerate() {
             let at = usize::from(side);
+            let number = numbers[who];
             let trip = if is_upright {
-                Trip::across(BANDS_ACROSS[at], BAND_HEIGHT)
+                let height = if is_of_three { BAND_HEIGHTS[number] } else { BAND_HEIGHT };
+                Trip::across(BANDS_ACROSS[at], height)
+            } else if is_of_three {
+                let [x, _, speed, more] = BANDS_UPRIGHT[at];
+                let [from, stops] = BANDS_FROM[number];
+                Trip::upright([x, from, speed, more], stops)
             } else {
                 Trip::upright(BANDS_UPRIGHT[at], BAND_HEIGHT)
             };
-            add(Kind::Band, side, Animation::of(program, FRAMES, 0)?, with(trip), PORTRAITS);
+            add(Kind::Band, (who, side), Animation::of(program, FRAMES, 0)?, with(trip), PORTRAITS);
         }
-        for (side, one) in (0..).zip(contenders) {
-            let at = usize::from(side);
+        for (who, &(one, side)) in people.iter().enumerate() {
+            let at = match (is_of_three && who != 1, side) {
+                (true, 0) => 2 + numbers[who],
+                (true, _) => 5 - numbers[who],
+                (false, _) => usize::from(side),
+            };
             let trip = if is_upright {
-                Trip::upright(UPRIGHT[at], PORTRAIT_HEIGHT)
+                let [_, from, speed, more] = if side == 0 { DOWN } else { UP };
+                // It is where it stops with the first way.
+                Trip::upright([ACROSS[0][at][1], from, speed, more], PORTRAIT_HEIGHT)
             } else {
                 Trip::across(ACROSS[usize::from(way & 1)][at], PORTRAIT_HEIGHT)
             };
             let list = LISTS + 2 * (FIRST_PORTRAITS + 2 * one.character.style.colors());
             let own = Animation::FRAME * u32::from(one.character.index);
             let animation = Animation::at(program, LISTS + u32::from(word(program, list)?) + own)?;
-            add(Kind::Portrait, side, animation, with(trip), PORTRAITS);
+            add(Kind::Portrait, (who, side), animation, with(trip), PORTRAITS);
         }
         for thing in &mut things {
             thing.piece.looks_right = match thing.kind {
@@ -203,13 +258,15 @@ impl Versus {
             }
             if thing.kind == Kind::Portrait && thing.piece.animation.mark[1] != 0 {
                 const ANIMATION: u8 = 0x2A;
-                let character = contenders[usize::from(thing.side)].character;
+                let character = people[usize::from(thing.who)].0.character;
                 thing.body = Some(Body::new(program, character, ANIMATION)?);
             }
         }
+        // Who comes alone against two also covers the screen (`0x337B6`).
+        let champion = friend.map_or(champion & 1, |(side, _)| 1 - side);
         Ok(Self {
-            contenders,
-            champion: champion & 1,
+            people,
+            champion,
             look,
             things,
             come: 0,
@@ -264,13 +321,15 @@ impl Versus {
         }
         if leaves {
             self.says = self.comes_talk.then_some(orders::TALK_ENDS);
-            self.wipe = Some(Wipe::new(program, self.contenders[self.champion].character.style)?);
+            let champion = self.people.iter().find(|one| usize::from(one.1) == self.champion);
+            let style = champion.map_or(Style::A, |one| one.0.character.style);
+            self.wipe = Some(Wipe::new(program, style)?);
         }
         // The bodies do not move behind what covers them.
         let moves = self.wipe.is_none() || leaves;
         // What is behind goes first.
         for thing in self.things.iter_mut().rev() {
-            let name = self.contenders[usize::from(thing.side)].character.index;
+            let name = self.people[usize::from(thing.who)].0.character.index;
             thing.step(program, &mut self.come, self.is_hurried, name)?;
             if let (true, Some(body)) = (moves, &mut thing.body) {
                 body.step(program)?;
@@ -311,10 +370,13 @@ impl Versus {
         const STYLES: u32 = 0x35_CC34 + 0x125 * 32;
         const STYLE: usize = 12;
         put_fight_colors(program, colors, self.look)?;
-        for (side, one) in self.contenders.iter().enumerate() {
-            one.paint(program, colors, COLORS * side)?;
+        for thing in self.things.iter().filter(|one| one.kind == Kind::Portrait) {
+            let Paint::Further(palette) = thing.piece.paint else { continue };
+            self.people[usize::from(thing.who)].0.paint(program, colors, palette.into())?;
+        }
+        for (one, side) in self.people.iter().take(2) {
             let from = STYLES + 32 * one.character.style.colors() - 32;
-            put_colors(program, colors, STYLE + side, from, 1)?;
+            put_colors(program, colors, STYLE + usize::from(*side), from, 1)?;
         }
         if let Some(wipe) = &self.wipe {
             wipe.paint(program, colors)?;

@@ -20,6 +20,8 @@ pub struct Players {
     apart: Apart,
     /// Who plays goes with the third one, and it is the opponent who is alone (`$138` is 6).
     pub(super) are_friends: bool,
+    /// The number of who has given the last blow (`$144`).
+    pub(in crate::alpha) decided_by: u8,
 }
 
 /// What is not the same with each of the other two.
@@ -40,6 +42,7 @@ impl From<[Player; 2]> for Players {
             keeps_target: 0,
             apart: Apart::default(),
             are_friends: false,
+            decided_by: 0,
         }
     }
 }
@@ -271,19 +274,28 @@ impl Players {
             let own = usize::from(!player.is_beaten());
             player.has_company = able[usize::from(player.team)] > own;
         }
+        let are_alive =
+            [0, 1].map(|side| self.all().filter(|one| one.team == side && !one.is_dead()).count());
+        for player in self.all_mut() {
+            let own = usize::from(!player.is_dead());
+            player.is_company_dead = are_alive[usize::from(player.team)] == own;
+        }
     }
 
     /// Who has won the round has done it for all those of their side (`$148`).
     pub(super) fn share_victory(&mut self) {
         let mut won = [None; 2];
+        let mut decided_by = self.decided_by;
         for player in self.all_mut() {
             if core::mem::take(&mut player.has_decided) {
+                decided_by = player.number;
                 won[usize::from(player.team)] = Some(player.victory);
             }
         }
         for player in self.all_mut() {
             player.victory = won[usize::from(player.team)].unwrap_or(player.victory);
         }
+        self.decided_by = decided_by;
     }
 
     /// Whether each side is beaten.
@@ -388,10 +400,22 @@ mod tests {
         }
         (fight.players[2].victory, fight.players[2].has_decided) = (won::BY_TIME, true);
         fight.players.share_victory();
+        // The third one is the second of two friends, who are counted from the first side.
+        assert_eq!(fight.players.decided_by, fight.players[2].number);
         assert_eq!(
             [0, 1, 2].map(|one| fight.players[one].victory),
             [won::BY_TIME, won::PERFECT, won::BY_TIME]
         );
+    }
+
+    #[test]
+    fn nobody_comes_in_when_there_are_two_friends() {
+        let program = tests::program();
+        for are_friends in [false, true] {
+            let mut fight = three(are_friends);
+            let _ = fight.open(&program, 0);
+            assert_eq!(fight.waits_for.is_none(), are_friends);
+        }
     }
 
     #[test]

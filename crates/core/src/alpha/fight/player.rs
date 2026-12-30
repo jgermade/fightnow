@@ -665,6 +665,8 @@ pub struct Player {
     pub(super) was_beaten: bool,
     /// Somebody else of their side can still fight, so that the round goes on without them (`0x9ED0`).
     pub(super) has_company: bool,
+    /// Those of their side are all already on the floor for good, or there is nobody else (`0x2AF7A`).
+    pub(super) is_company_dead: bool,
     /// Style V has just ended because there is nothing left of the meter.
     pub(super) has_run_out: bool,
     /// *Balrog* leaves whoever he has hit with the same frame for longer.
@@ -811,6 +813,7 @@ impl Default for Player {
             is_done: false,
             was_beaten: false,
             has_company: false,
+            is_company_dead: true,
             has_run_out: false,
             staggers: false,
             has_decided: false,

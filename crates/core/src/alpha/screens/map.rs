@@ -9,8 +9,7 @@ use crate::{
     DataError,
     alpha::{
         character::{Character, long, word},
-        ladder::OPPONENTS,
-        scene::OVER_ALL,
+        scene::{OVER_ALL, Paint},
         sprite::{ADDED_PART, ADDED_TILES, Block, Sprite},
         stage::Animation,
     },
@@ -24,6 +23,8 @@ use alloc::vec::Vec;
 pub struct Route {
     /// Who plays, and at which side.
     pub player: Contender,
+    /// Who fights with them, and whether they are the first one of both.
+    pub friend: Option<(Contender, bool)>,
     /// The side where they are.
     pub side: u8,
     /// Its background.
@@ -34,6 +35,13 @@ pub struct Route {
     pub beaten: u8,
     /// Where the next fight is, and where the last one was.
     pub stages: [u8; 2],
+}
+
+impl Route {
+    /// The place of the last opponent.
+    fn last(&self) -> usize {
+        self.opponents.len().saturating_sub(1)
+    }
 }
 
 /// The lists with the names of the places and the map, and with the strips.
@@ -71,6 +79,8 @@ enum Kind {
     /// Who comes now.
     Next,
     Portrait,
+    /// The one of the friend, behind it.
+    Friend,
     /// What goes across behind the portrait.
     Crossing(u8),
 }
@@ -296,7 +306,7 @@ impl Map {
         self.is_other = !self.is_other;
         let origin = [FIRST_LAYER[0], self.height()];
         for thing in self.things.iter_mut().rev() {
-            if matches!(thing.kind, Kind::Portrait | Kind::Crossing(_)) {
+            if matches!(thing.kind, Kind::Portrait | Kind::Friend | Kind::Crossing(_)) {
                 thing.piece.origin = origin;
             }
             thing.step(program, &self.route, self.phase, &mut self.come, self.is_hurried)?;
@@ -328,6 +338,9 @@ impl Map {
     pub fn paint(&self, program: &Memory, colors: &mut [u16]) -> Result<(), DataError> {
         put_colors_of(program, colors, self.route.look)?;
         self.route.player.paint(program, colors, 0)?;
+        if let Some((friend, _)) = self.route.friend {
+            friend.paint(program, colors, FRIEND_COLORS)?;
+        }
         for thing in self.things.iter().rev() {
             if let Kind::World(cycles) = thing.kind {
                 for cycle in cycles {
@@ -356,8 +369,8 @@ fn is_nowhere(stage: u8) -> bool {
     matches!(stage, 10 | 21 | 23 | 30 | 31)
 }
 
-/// One of the places where the last opponent is.
-const LAST: usize = OPPONENTS - 1;
+/// The palette of the portrait of a friend.
+const FRIEND_COLORS: usize = 4;
 
 impl Thing {
     /// One that comes in a phase, or that is already coming.
@@ -387,6 +400,7 @@ impl Thing {
 /// All that there is, from what is in front to what is behind.
 fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataError> {
     let side = usize::from(route.side & 1);
+    let last = route.last();
     let of = |list, index, row| Animation::row(program, list, index, row);
     let empty = Animation::default();
     let across = |speed, more, stops| Trip { is_across: true, speed, more, stops };
@@ -396,7 +410,7 @@ fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataEr
     const NEXT: [Path; 2] = [[0x1D0, 0x150, -0x800, 0], [-0x50, 0x30, 0x800, 0]];
     const LEAVE: [(i16, i16); 2] = [(-0x2B4, -0x20), (0x2B4, 0x1A0)];
     let leaves = across(0, LEAVE[side].0, LEAVE[side].1);
-    let height = column(LAST) + 0x10 * i16::from(route.beaten);
+    let height = column(last) + 0x10 * i16::from(route.beaten);
     let (at, trip) = Trip::across(NEXT[side], height);
     things.push(Thing::new(Kind::Next, 4, 6, empty, at).with(trip, leaves));
     const COLUMN: [Path; 2] = [[-0x20, 0x150, 0x2B4B, -0x2B4], [0x1A0, 0x30, -0x2B4B, 0x2B4]];
@@ -405,12 +419,12 @@ fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataEr
         let back = Trip { speed: 0, stops: at[0], ..trip };
         Thing::new(kind, 2, bit, animation, at).with(trip, back)
     };
-    let height = if LAST & 1 == 0 { 0x88 } else { 0x80 };
+    let height = if last & 1 == 0 { 0x88 } else { 0x80 };
     things.push(in_column(Kind::Column, 0, of(STRIPS, 5, 0)?, height));
-    things.push(in_column(Kind::Numbers, 1, empty, column(LAST)));
+    things.push(in_column(Kind::Numbers, 1, empty, column(last)));
     const MARKS: [i16; 2] = [0x150, 0x30];
     let kind = Kind::Beaten { left: 0x10, seen: 0 };
-    let marks = Thing::new(kind, 3, 5, empty, [MARKS[side], column(LAST)]);
+    let marks = Thing::new(kind, 3, 5, empty, [MARKS[side], column(last)]);
     things.push(marks.with(Trip::default(), leaves));
     things.push(in_column(Kind::Falling, 2, of(STRIPS, 4, 0)?, 0));
 
@@ -419,10 +433,18 @@ fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataEr
     const PORTRAIT_HEIGHT: i16 = 0xD0;
     const LISTS: u32 = 0x30_1FA2;
     const FIRST: u32 = 7;
-    let Character { index, style, .. } = route.player.character;
-    let animation = of(LISTS, FIRST + 2 * style.colors(), index.into())?;
-    let at = [PORTRAIT[side], PORTRAIT_HEIGHT];
-    things.push(Thing::new(Kind::Portrait, 5, 0, animation, at));
+    let portrait = |kind, character: Character, x| {
+        let list = FIRST + 2 * character.style.colors();
+        let animation = of(LISTS, list, character.index.into())?;
+        Ok::<_, DataError>(Thing::new(kind, 5, 0, animation, [x, PORTRAIT_HEIGHT]))
+    };
+    things.push(portrait(Kind::Portrait, route.player.character, PORTRAIT[side])?);
+    if let Some((friend, _)) = route.friend {
+        const PORTRAIT: [i16; 2] = [0x80, 0x100];
+        let mut thing = portrait(Kind::Friend, friend.character, PORTRAIT[side])?;
+        thing.piece.paint = Paint::Further(FRIEND_COLORS as u8);
+        things.push(thing);
+    }
     let animation = of(STRIPS, way.into(), 0)?;
     let mut crossing = Thing::new(Kind::Crossing(way), 5, 0, animation, [0, PORTRAIT_HEIGHT]);
     crossing.round = ROW;
@@ -436,11 +458,20 @@ fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataEr
     let mut name = Thing::new(Kind::Place, 2, 3, animation, at).with(trip, back);
     name.piece.part = COMMON;
     things.push(name);
-    const NAME: [Path; 2] = [[-8, 0x18, 0x3C3, -0x3C], [0x188, 0x168, -0x3C3, 0x3C]];
-    let (at, trip) = Trip::across(NAME[side], 0);
-    let back = Trip { speed: 0, stops: at[0], ..trip };
-    things
-        .push(Thing::new(Kind::Name, LEAVES, 1, of(STRIPS, 3, index.into())?, at).with(trip, back));
+    const NAMES: [[Path; 2]; 2] = [
+        [[-8, 0x18, 0x3C3, -0x3C], [0x188, 0x168, -0x3C3, 0x3C]],
+        // The one of the second of two friends.
+        [[-8, 0x28, 0x5C5, -0x5C], [0x188, 0x158, -0x5C5, 0x5C]],
+    ];
+    let is_second = route.friend.is_some_and(|(_, is_first)| is_first);
+    let names = core::iter::once((route.player, is_second))
+        .chain(route.friend.map(|(friend, is_first)| (friend, !is_first)));
+    for (one, is_second) in names {
+        let (at, trip) = Trip::across(NAMES[usize::from(is_second)][side], 0);
+        let back = Trip { speed: 0, stops: at[0], ..trip };
+        let animation = of(STRIPS, 3, one.character.index.into())?;
+        things.push(Thing::new(Kind::Name, LEAVES, 1, animation, at).with(trip, back));
+    }
     let from = if is_nowhere(route.stages[1]) { route.stages[0] } else { route.stages[1] };
     let (from, to) = (place(program, from)?, place(program, route.stages[0])?);
     let trips = [0, 1].map(|at| {
@@ -478,7 +509,8 @@ fn things(program: &Memory, route: &Route, way: u8) -> Result<Vec<Thing>, DataEr
             Kind::World(_) => (UNDER_MOST, THIRD_LAYER),
             _ => (OVER_ALL, ORIGIN),
         };
-        thing.piece.looks_right = thing.kind == Kind::Portrait && side == 0;
+        let is_portrait = matches!(thing.kind, Kind::Portrait | Kind::Friend);
+        thing.piece.looks_right = is_portrait && side == 0;
     }
     Ok(things)
 }
@@ -511,7 +543,7 @@ impl Thing {
             }
             return Ok(());
         }
-        let is_whole = matches!(self.kind, Kind::Portrait | Kind::Crossing(_));
+        let is_whole = matches!(self.kind, Kind::Portrait | Kind::Friend | Kind::Crossing(_));
         match self.state {
             State::Waits(needs) => {
                 // What the portrait has moves with its layer, so it does not come on its own.
@@ -598,7 +630,7 @@ impl Thing {
                 *left -= 1;
                 if *left == 0 {
                     *left = 4;
-                    *seen = (*seen + 1).min(OPPONENTS as u8);
+                    *seen = (*seen + 1).min(route.last() as u8 + 1);
                 }
                 *seen >= route.beaten
             }
@@ -638,7 +670,7 @@ impl Thing {
             Kind::Numbers => {
                 const FIRST: u16 = 0x7C2;
                 const ATTRIBUTES: u16 = 0xA;
-                for (at, code) in (0..OPPONENTS as u32).zip(FIRST..) {
+                for (at, code) in (0..=route.last() as u32).zip(FIRST..) {
                     let place = place(SIDES + SIDE_BYTES * side + 4 * at)?;
                     blocks.push(block(place, code, ATTRIBUTES));
                 }
@@ -664,7 +696,7 @@ impl Thing {
                 /// Those whose name is longer.
                 const LONG: u32 = Memory::encrypted(0x8_EAF4);
                 const ENDS: [[u16; 2]; 2] = [[0x7B4, 0x7B4], [0x7B2, 0x7B3]];
-                let who = u32::from(route.opponents[usize::from(route.beaten).min(LAST)]);
+                let who = u32::from(route.opponents[usize::from(route.beaten).min(route.last())]);
                 let number = word(program, CODES + 2 * u32::from(route.beaten) + 0x18 * side)?;
                 let is_long = long(program, LONG)? >> (who & 31) & 1 != 0;
                 let [left, right] = ENDS[usize::from(is_long)];

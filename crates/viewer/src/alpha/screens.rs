@@ -259,7 +259,10 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let of =
         |state: u16| dump.chunks_exact(RECORD).map(Dump).filter(move |one| one.low(0) == state);
     let mut told = Vec::new();
-    let first: Vec<_> = of(TITLE).collect();
+    // Only the first time: it comes again when nobody plays any more.
+    let mut first: Vec<_> = of(TITLE).collect();
+    let is_later = |two: &[Dump]| two[1].picture() > two[0].picture() + 0x100;
+    first.truncate(first.windows(2).position(is_later).map_or(first.len(), |at| at + 1));
     if !first.is_empty() {
         told.push(format!("title of {}", title(set, &first)?));
     }
@@ -357,7 +360,12 @@ fn title(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
 fn quote(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let program = &set.program;
     let first = all[0];
-    let side = first.low(0x13A) as usize - 0x8000;
+    let mut side = first.low(0x13A) as usize - 0x8000;
+    // Of two friends, who gave the last blow talks.
+    let are_friends = first.low(0x138) == 6;
+    if are_friends && side != 0xC00 {
+        side = if first.byte(0x144) & 1 == 0 { 0x400 } else { 0x800 };
+    }
     let character = Character {
         index: first.byte(side + 0x102),
         style: style(first.byte(side + 0x132)),
@@ -371,6 +379,7 @@ fn quote(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
         asks: first.byte(0xB8) != 0,
         has_beaten_player: first.byte(0x141) != 0,
         is_silent: first.byte(0x163) >> 7 != 0,
+        next: are_friends.then(|| style(first.byte(0xD32))),
     };
     let fail = |step: usize, e: String| format!("picture {}: quote, {e}", all[step].picture());
     let error = |step| move |e| fail(step, format!("{e}"));
@@ -451,6 +460,10 @@ fn choose(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
     let mut screen =
         Choose::new(choosers, first.low(0x176) as u8, clock, first.byte(0xEE) != 0, is_back);
+    // Only a machine that has been on for some days does it (`$EE`).
+    if first.byte(0x168) != 0 && first.byte(0xEE) >= 4 {
+        screen.share_style();
+    }
     let mut steps = 0;
     let mut heard = Heard::default();
     for (step, dump) in all.iter().enumerate() {
@@ -634,9 +647,15 @@ fn map(set: &AlphaSet, all: &[Dump], opponents: &mut [u8; 10]) -> Result<Compare
     let side = 1 - (first.byte(0xAC) & 1);
     let sides = [0x400, 0x800];
     let beaten = first.low(0x114);
-    opponents[usize::from(beaten)] = first.byte(sides[usize::from(1 - side)] + 0x102);
+    let are_friends = first.low(0x138) == 6;
+    let foe = if are_friends { 0xC00 } else { sides[usize::from(1 - side)] };
+    opponents[usize::from(beaten)] = first.byte(foe + 0x102);
+    let friend = contender(first, sides[usize::from(1 - side)]);
+    // Two together have fewer opponents.
+    let opponents = &opponents[..=usize::from(first.low(0x14C))];
     let route = Route {
         player: contender(first, sides[usize::from(side)]),
+        friend: are_friends.then_some((friend, side == 1)),
         side,
         look: first.low(0x176) as u8,
         opponents: opponents.to_vec(),
@@ -687,21 +706,28 @@ fn versus(set: &AlphaSet, all: &[Dump]) -> Result<Compared, String> {
     /// It is set in what they have already talked about when they know that there are guards.
     const KNOWN: u8 = 0x20;
     let is_of_three = first.low(0x138) == 2 && first.byte(0x549) & KNOWN != 0;
-    let sides = [0x400, if is_of_three { 0xC00 } else { 0x800 }];
-    let contenders = sides.map(|side| contender(first, side));
-    let fail = |step: usize, e: String| format!("picture {}: versus, {e}", all[step].picture());
-    // The way depends on the number of the picture, which goes on during this step: here it is known by where a portrait starts.
-    const PORTRAIT: usize = 0x3C00;
-    let way = match (first.low(PORTRAIT + 0x10), first.low(PORTRAIT + 0x14)) {
-        (0xFFC0, _) => 0,
-        (0x1C0, _) => 1,
-        (_, 0x188) => 2,
-        _ => 3,
+    // Two friends are at the side of who plays.
+    let friends = (first.low(0x138) == 6).then(|| 1 - usize::from(first.byte(0xAC) & 1));
+    let sides = match friends {
+        Some(0) => [0x400, 0xC00],
+        Some(_) => [0xC00, 0x800],
+        None => [0x400, if is_of_three { 0xC00 } else { 0x800 }],
     };
-    let champion = usize::from(first.byte(0x130) != 0);
+    let contenders = sides.map(|side| contender(first, side));
+    let friend = friends.map(|side| (side, contender(first, [0x800, 0x400][side])));
+    let fail = |step: usize, e: String| format!("picture {}: versus, {e}", all[step].picture());
+    // The way depends on the number of the picture, which goes on during this step: here it is known by one of the portraits, which
+    // keeps it.
+    const KIND: u16 = 0xE00;
+    let is_portrait = |at: &usize| {
+        first.byte(*at) == 1 && first.low(at + 2) == KIND && first.low(at + 0x38) >= 0x8400
+    };
+    let portrait = (0x2000..0x5000).step_by(2).find(is_portrait);
+    let way = portrait.map(|at| first.byte(at + 0xA) & 3).ok_or("there is no portrait")?;
+    let champion = friends.unwrap_or(usize::from(first.byte(0x130) != 0));
     let look = first.low(0x176) as u8;
     let backdrop = Backdrop::new(program, false).map_err(|e| fail(0, format!("{e}")))?;
-    let mut versus = Versus::new(program, contenders, champion, way, look)
+    let mut versus = Versus::new(program, contenders, friend, champion, way, look)
         .map_err(|e| fail(0, format!("{e}")))?;
     if first.byte(0x178) != 0 {
         versus.expect_talk();

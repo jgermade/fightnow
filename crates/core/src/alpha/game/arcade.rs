@@ -1,7 +1,7 @@
 //! The game of the arcade: the screens around the fights of *Street Fighter Alpha 3*, and who plays.
 
 use super::{
-    Bout, Game,
+    Bout, Friend, Game,
     attract::{Tour, all_buttons},
     chat::Chat,
 };
@@ -9,7 +9,7 @@ use crate::{
     DataError,
     alpha::{
         AlphaSet,
-        character::{Character, Style},
+        character::{Character, Style, byte},
         fight::{HEALTH, Winner},
         ladder::{Ladder, Way},
         picture::{Frame, Picture},
@@ -18,7 +18,8 @@ use crate::{
         screens::{
             Backdrop, Beaten, Choose, Contender, Crowned, Ending, Enters, GoingOn, Leaving, Logo,
             Map, Moment, Opening, Over, Prologue, Quote, Ranking, Route, STARTS, SURVIVES, Score,
-            Tint, Title, Versus, Whose, Wipe, Won, put_plain_colors, starts, tiles, words,
+            Tint, Title, Versus, Whose, Wipe, Won, announce, put_plain_colors, starts, tiles,
+            words,
         },
         secret::Secret,
         sound::orders,
@@ -59,6 +60,8 @@ pub(super) struct Seat {
     ladder: Option<Ladder>,
     /// Their story has been told (`$149`).
     is_told: bool,
+    /// Their next opponent is the last one.
+    is_straight: bool,
     /// What they have already talked about, as a bit for each moment.
     pub(super) talks: u8,
     /// How many times they have lost against the computer.
@@ -94,8 +97,10 @@ pub(super) struct Arcade {
     joining: Option<usize>,
     /// It is covered because nothing is said between two fights, and this comes then.
     follows: Option<Next>,
-    /// Who has just lost, and can go on.
-    asked: Option<usize>,
+    /// Who has just lost, and can go on. If two fought together, it can be both of them.
+    asked: [bool; 2],
+    /// Two fight together against each opponent in all of the game, even if there is only a person (`$168`).
+    is_together: bool,
     /// Whose style covers the screens (`$130`).
     champion: usize,
     /// The background that the screens have (`$176`).
@@ -117,8 +122,6 @@ const HAS_ALL: bool = true;
 
 /// Buttons of the machine (`0xAF70`).
 const BUTTONS: u16 = 0x7700;
-/// Those of the start are not among what the screens look at.
-const PAD: u16 = BUTTONS | 0xF;
 
 impl Seat {
     /// Nobody, who would start at one of the first two characters.
@@ -130,6 +133,7 @@ impl Seat {
             contender,
             ladder: None,
             is_told: false,
+            is_straight: false,
             talks: 0,
             lost: 0,
             secret: None,
@@ -156,7 +160,8 @@ impl Arcade {
             pressed: [false; 2],
             joining: None,
             follows: None,
-            asked: None,
+            asked: [false; 2],
+            is_together: false,
             champion: 0,
             look: 0,
             remark: 0xFF,
@@ -188,16 +193,45 @@ impl Arcade {
         }
     }
 
-    /// The opponents of who plays alone.
+    /// Whose opponents they are: who plays alone, or the first one of two friends.
+    fn leader(&self) -> Option<usize> {
+        match self.lone_player() {
+            None if self.is_together && self.seats[0].is_playing => Some(0),
+            alone => alone,
+        }
+    }
+
+    /// The opponents of who plays alone, or with a friend.
     pub(super) fn ladder(&self) -> Option<Ladder> {
-        self.lone_player().and_then(|side| self.seats[side].ladder)
+        self.leader().and_then(|side| self.seats[side].ladder)
+    }
+
+    /// Some of those who have just lost can go on.
+    fn asks_somebody(&self) -> bool {
+        self.asked != [false; 2]
+    }
+
+    /// Those who have lost do not go on.
+    fn leave_asked(&mut self) {
+        let asked = core::mem::take(&mut self.asked);
+        for player in (0..2).filter(|side| asked[*side]) {
+            self.tour.leave(player, self.score(player), false);
+        }
+    }
+
+    /// How who covers a screen to show the next one fights (`0x337B6`).
+    fn wipe_style(&self) -> Style {
+        match self.ladder().filter(|_| self.is_together) {
+            Some(ladder) => ladder.opponent().1,
+            None => self.seats[self.champion].contender.character.style,
+        }
     }
 
     pub(super) fn waits_for_start(&self) -> bool {
         match &self.screen {
             Some(Screen::Title(title)) => !title.is_leaving(),
             Some(Screen::GoingOn(_)) => true,
-            Some(Screen::Quote(_)) => self.asked.is_some(),
+            Some(Screen::Quote(_)) => self.asks_somebody(),
             _ => self.is_touring(),
         }
     }
@@ -228,7 +262,7 @@ impl Arcade {
                 | Screen::Ending(_)
                 | Screen::Crowned(_),
             ) => false,
-            Some(Screen::Quote(_)) => self.asked.is_none(),
+            Some(Screen::Quote(_)) => !self.asks_somebody(),
             _ => !self.is_touring(),
         };
         // Who writes their name has to end.
@@ -256,17 +290,49 @@ impl Arcade {
 
     /// Whoever comes starts from nothing, but for who has just lost.
     pub(super) fn sit(&mut self, player: usize) {
-        let secret = Secret::of(self.held[player]);
-        let goes_on = self.asked.take() == Some(player);
+        let secret = Secret::of(pad(self.held[player])).filter(|_| !self.is_together);
+        let goes_on = core::mem::take(&mut self.asked[player]);
+        if !goes_on {
+            self.asked = [false; 2];
+        }
         if self.tour.leaving[player].take().is_none() && !goes_on {
             self.seats[player] = Seat::new(player);
         }
         self.seats[player].is_playing = true;
         self.seats[player].secret = secret;
-        // It is told again to who has chosen again.
-        self.seats[player].is_told = false;
-        self.seats[player].talks = 0;
         self.chat = None;
+    }
+
+    /// Somebody starts while nobody plays. If they hold the three kicks, two fight together in all of the game (`0x8F1E`).
+    pub(super) fn start(&mut self, starts: [bool; 2]) {
+        self.is_together =
+            (0..2).any(|side| starts[side] && Secret::is_together(pad(self.held[side])));
+        // Nothing is left of the game before.
+        self.seats = [0, 1].map(Seat::new);
+        for player in (0..2).filter(|side| starts[*side]) {
+            self.sit(player);
+        }
+    }
+
+    /// Somebody has chosen. With another character than before, everybody comes again and all of it is told again (`0x1E77C`).
+    fn take_choices(
+        &mut self,
+        program: &Memory,
+        chosen: [Option<Contender>; 2],
+    ) -> Result<(), DataError> {
+        for (seat, chosen) in self.seats.iter_mut().zip(chosen) {
+            let Some(chosen) = chosen else { continue };
+            if seat.contender.character.index != chosen.character.index {
+                (seat.is_told, seat.talks) = (false, 0);
+                // One of two friends still knows who has been beaten.
+                seat.ladder = match seat.ladder.filter(|_| !self.is_together) {
+                    Some(ladder) => Some(ladder.with(program, chosen.character.index)?),
+                    None => None,
+                };
+            }
+            seat.contender = chosen;
+        }
+        Ok(())
     }
 
     /// Everybody who plays chooses, but for those who have already done it.
@@ -282,6 +348,9 @@ impl Arcade {
         let mut screen = Choose::new(choosers, self.look, self.clock, HAS_ALL, is_back);
         for side in (0..2).filter(|side| self.seats[*side].secret == Some(Secret::Saikyo)) {
             screen.keep_to_x(side);
+        }
+        if self.is_together {
+            screen.share_style();
         }
         self.screen = Some(Screen::Choose(screen));
     }
@@ -362,14 +431,16 @@ impl Game {
             if let Some(Screen::Choose(screen)) = &arcade.screen {
                 // They choose together.
                 let chosen = screen.chosen();
+                let is_back = arcade.asked[player];
                 arcade.sit(player);
-                for (seat, chosen) in arcade.seats.iter_mut().zip(chosen) {
-                    seat.contender = chosen.unwrap_or(seat.contender);
-                }
+                arcade.take_choices(program, chosen)?;
                 arcade.choose([true; 2], false);
+                if is_back {
+                    self.go_on(player)?;
+                }
             } else {
                 const MUSIC: u16 = 3;
-                let style = arcade.seats[arcade.champion].contender.character.style;
+                let style = arcade.wipe_style();
                 arcade.joining = Some(player);
                 arcade.wipe = Some(Wipe::new(program, style)?);
                 self.sound.send(orders::STOP_MUSIC);
@@ -377,6 +448,8 @@ impl Game {
             }
         }
 
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(false) };
         let mut says = Vec::new();
         arcade.step_wipe(program, is_pressed, &mut says)?;
         let is_covered = arcade.wipe.as_ref().is_some_and(Wipe::is_covered);
@@ -408,8 +481,8 @@ impl Game {
                 screen.step(starts != [false; 2]);
                 says.extend(screen.take_orders());
                 let (is_over, is_ignored) = (screen.is_over(), screen.is_ignored());
-                for player in (0..2).filter(|side| starts[*side]) {
-                    arcade.sit(player);
+                if starts != [false; 2] {
+                    arcade.start(starts);
                 }
                 next = if is_over { Some(Next::Choose) } else { is_ignored.then_some(Next::Demo) };
             }
@@ -418,8 +491,14 @@ impl Game {
                 says.extend(screen.take_orders());
                 if screen.is_over() {
                     arcade.speed = screen.speed();
-                    for (seat, chosen) in arcade.seats.iter_mut().zip(screen.chosen()) {
-                        seat.contender = chosen.unwrap_or(seat.contender);
+                    let chosen = screen.chosen();
+                    arcade.leave_asked();
+                    arcade.take_choices(program, chosen)?;
+                    for (seat, held) in arcade.seats.iter_mut().zip(inputs.map(all_buttons)) {
+                        let can_skip = seat.is_playing && seat.secret != Some(Secret::Survival);
+                        if can_skip && !arcade.is_together && Secret::is_straight(held) {
+                            (seat.is_told, seat.talks, seat.is_straight) = (true, 0xFF, true);
+                        }
                     }
                     next = Some(Next::Match);
                 }
@@ -445,12 +524,13 @@ impl Game {
             }
             Some(Screen::Quote(screen)) => {
                 // Somebody has to be able to leave it if the computer has won.
-                let is_pressed = is_pressed || arcade.asked.is_some_and(|side| are_pressed[side]);
+                let is_pressed =
+                    is_pressed || (0..2).any(|side| arcade.asked[side] && are_pressed[side]);
                 screen.step(program, is_pressed, random)?;
                 says.extend(screen.take_orders());
                 if screen.is_over() {
                     arcade.wipe = screen.wipe().cloned();
-                    next = Some(if arcade.asked.is_some() {
+                    next = Some(if arcade.asks_somebody() {
                         Next::GoingOn
                     } else if arcade.seats.iter().any(|seat| seat.is_playing) {
                         Next::Match
@@ -460,12 +540,11 @@ impl Game {
                 }
             }
             Some(Screen::GoingOn(screen)) => {
-                screen.step(program, arcade.asked.is_some_and(|side| are_pressed[side]))?;
+                let is_pressed = (0..2).any(|side| arcade.asked[side] && are_pressed[side]);
+                screen.step(program, is_pressed)?;
                 says.extend(screen.take_orders());
                 if screen.is_over() {
-                    if let Some(player) = arcade.asked {
-                        arcade.tour.leave(player, arcade.score(player), false);
-                    }
+                    arcade.leave_asked();
                     next = Some(Next::Over);
                 }
             }
@@ -512,9 +591,9 @@ impl Game {
         }
         // One of them goes on, or the other one starts.
         let is_asked = matches!(arcade.screen, Some(Screen::GoingOn(_) | Screen::Quote(_)))
-            && arcade.asked.is_some();
+            && arcade.asks_somebody();
         if let Some(player) = (0..2).find(|side| is_asked && starts[*side]) {
-            let is_back = arcade.asked == Some(player);
+            let is_back = arcade.asked[player];
             arcade.sit(player);
             next = Some(Next::Choose);
             if is_back {
@@ -608,6 +687,9 @@ impl Game {
             }
             Next::Match => {
                 arcade.light(program)?;
+                if arcade.is_together {
+                    return self.meet_together();
+                }
                 let Some(side) = arcade.lone_player() else {
                     // Two players go straight to it, in the stage of who has come last.
                     let new = [0, 1].map(|side| arcade.seats[side].ladder.is_none());
@@ -626,6 +708,7 @@ impl Game {
                     self.current = Bout {
                         players,
                         partner: None,
+                        friend: None,
                         kicks,
                         secrets,
                         stage,
@@ -640,12 +723,14 @@ impl Game {
                 let own = seat.contender;
                 let index = own.character.index;
                 let ladder = match seat.ladder {
-                    Some(ladder) => ladder.with(program, index)?,
+                    Some(ladder) => ladder,
                     None if seat.secret == Some(Secret::Survival) => {
                         Ladder::survival(program, random)?
                     }
                     None => Ladder::new(program, index, random)?,
                 };
+                let is_straight = core::mem::take(&mut seat.is_straight);
+                let ladder = if is_straight { ladder.to_last() } else { ladder };
                 seat.ladder = Some(ladder);
                 let survives = ladder.way() == Way::Survival;
                 let is_told = core::mem::replace(&mut seat.is_told, true);
@@ -661,6 +746,7 @@ impl Game {
                 self.current = Bout {
                     players,
                     partner: super::partner(&ladder),
+                    friend: None,
                     kicks,
                     secrets,
                     stage: ladder.stage(),
@@ -680,7 +766,7 @@ impl Game {
                 Ok(())
             }
             Next::Map => {
-                let Some((side, ladder)) = arcade.lone_player().zip(arcade.ladder()) else {
+                let Some((side, ladder)) = arcade.leader().zip(arcade.ladder()) else {
                     return self.open(Next::Versus);
                 };
                 if ladder.is_special() {
@@ -688,12 +774,19 @@ impl Game {
                 }
                 let route = Route {
                     player: arcade.seats[side].contender,
+                    // The first one of both is the one of the first side.
+                    friend: self.current.friend.map(|one| (one.contender(), side == 1)),
                     side: side as u8,
                     look: arcade.look,
                     opponents: ladder.opponents(),
                     beaten: ladder.beaten() as u8,
                     stages: [ladder.stage(), arcade.last_stage],
                 };
+                // After what somebody has said the announcer talks again, if they are not still talking (`0x1ECE4`).
+                const TALKS: u16 = 0x11;
+                if arcade.wipe.is_some() && self.sound.read_shared(TALKS) == 0 {
+                    self.sound.send(announce(&mut arcade.remark, &mut self.fight.random));
+                }
                 arcade.map_before = [(0, true); 2];
                 arcade.screen =
                     Some(Screen::Map(Map::new(program, route, arcade.clock & 1)?.into()));
@@ -719,8 +812,11 @@ impl Game {
                     }
                 });
                 let way = arcade.clock & 3;
+                let friend = self.current.friend.map(Friend::contender);
+                let friend = self.current.computer.map(|side| 1 - side).zip(friend);
+                let look = arcade.look;
                 let mut screen =
-                    Versus::new(program, contenders, arcade.champion, way, arcade.look)?;
+                    Versus::new(program, contenders, friend, arcade.champion, way, look)?;
                 if self.will_chat()? {
                     screen.expect_talk();
                 }
@@ -744,7 +840,7 @@ impl Game {
                 if let Some(Screen::Quote(quote)) = &arcade.screen {
                     quote.paint(program, &mut arcade.colors)?;
                 }
-                let winner = 1 - arcade.asked.unwrap_or(0);
+                let winner = self.current.computer.unwrap_or(0);
                 let winner = Contender {
                     character: self.current.players[winner],
                     has_kick_colors: self.current.kicks[winner],
@@ -764,7 +860,7 @@ impl Game {
                         arcade.light(program)?;
                     }
                 }
-                arcade.asked = None;
+                arcade.asked = [false; 2];
                 arcade.screen = Some(Screen::Over(Over::new(program, arcade.look)?));
                 Ok(())
             }
@@ -781,6 +877,9 @@ impl Game {
             Some(Winner::Player(side)) => usize::from(side),
             _ => self.current.computer.unwrap_or(arcade.champion),
         };
+        if self.current.friend.is_some() {
+            return self.end_together(self.current.computer != Some(winner));
+        }
         let loser = 1 - winner;
         let has_computer_won = self.current.computer == Some(winner);
         let is_duel = self.current.computer.is_none();
@@ -827,7 +926,7 @@ impl Game {
             seat.won.1 = seat.streak;
             arcade.tour.leave(loser, arcade.score(loser), true);
         }
-        arcade.asked = has_computer_won.then_some(loser);
+        arcade.asked = [0, 1].map(|side| has_computer_won && side == loser);
         arcade.champion = winner;
         let won = Won {
             character: self.current.players[winner],
@@ -837,6 +936,123 @@ impl Game {
             asks: has_computer_won,
             has_beaten_player: is_duel,
             is_silent: !has_computer_won && moment.is_some_and(|one| one.is_silent(who)),
+            next: None,
+        };
+        let quote = Quote::new(program, won, &mut arcade.remark, &mut self.fight.random)?;
+        arcade.look = quote.look();
+        arcade.screen = Some(Screen::Quote(quote));
+        Ok(())
+    }
+
+    /// The next opponent of two who fight together (`0xB94C`).
+    fn meet_together(&mut self) -> Result<(), DataError> {
+        /// With whom the computer goes with each character. The second half is the same.
+        const FRIENDS: u32 = Memory::encrypted(0xBA26);
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let Some(side) = arcade.leader() else { return Ok(()) };
+        // Both know who has been beaten, also the one that the computer moves (`$540`, `$940`).
+        let ladder = match arcade.seats[side].ladder.or(arcade.seats[1 - side].ladder) {
+            Some(ladder) => ladder,
+            None => Ladder::together(program)?,
+        };
+        arcade.seats.iter_mut().for_each(|seat| seat.ladder = Some(ladder));
+        arcade.champion = side;
+        let own = arcade.seats[side].contender;
+        let other = arcade.seats[1 - side];
+        let friend = if other.is_playing {
+            let Contender { character, has_kick_colors, .. } = other.contender;
+            let character = Character { style: own.character.style, ..character };
+            Friend { character, has_kick_colors, is_person: true }
+        } else {
+            let half = u32::from(self.fight.random.roll() & 0x20);
+            let index = byte(program, FRIENDS + half + u32::from(own.character.index))?;
+            let character = Character { index, ..own.character };
+            Friend { character, has_kick_colors: false, is_person: false }
+        };
+        let (index, style) = ladder.opponent();
+        let opponent = Character { index, style, is_bare: false };
+        // The opponent does not have the colors of any of them (`0x93DC`), who go by their number.
+        let mut friends =
+            [(own.character, own.has_kick_colors), (friend.character, friend.has_kick_colors)];
+        if side == 1 {
+            friends.swap(0, 1);
+        }
+        let mut has_kick_colors = friends[0] == (opponent, false);
+        has_kick_colors |= friends[1] == (opponent, has_kick_colors);
+        let mut players = [own.character; 2];
+        players[1 - side] = opponent;
+        let mut kicks = [own.has_kick_colors; 2];
+        kicks[1 - side] = has_kick_colors;
+        self.current = Bout {
+            players,
+            partner: None,
+            friend: Some(friend),
+            kicks,
+            secrets: [None; 2],
+            stage: ladder.stage(),
+            computer: Some(1 - side),
+            is_special: false,
+            survived: None,
+        };
+        self.open(Next::Map)
+    }
+
+    /// The same as [`end_bout`](Self::end_bout) for two who fight together. Who gave the last blow talks (`0x9DA6`).
+    fn end_together(&mut self, have_won: bool) -> Result<(), DataError> {
+        let program = &self.set.program;
+        let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let Some((foe, friend)) = self.current.computer.zip(self.current.friend) else {
+            return Ok(());
+        };
+        let side = 1 - foe;
+        let play = arcade.seats.map(|one| one.is_playing);
+        if have_won {
+            let next = arcade.ladder().and_then(Ladder::next);
+            if !friend.is_person {
+                arcade.seats[side].won.0 = self.fight.players[side].score;
+            }
+            arcade.champion = side;
+            arcade.seats.iter_mut().for_each(|seat| seat.ladder = next);
+            for player in (0..2).filter(|side| play[*side]) {
+                if next.is_none() {
+                    arcade.seats[player].is_playing = false;
+                    arcade.tour.leave(player, arcade.score(player), false);
+                }
+            }
+            if next.is_none() {
+                return self.show_crowned(&[0, 1]);
+            }
+        } else {
+            arcade.champion = foe;
+            arcade.seats.iter_mut().for_each(|seat| seat.is_playing = false);
+            arcade.asked = play;
+        }
+        let talks = usize::from(self.fight.players.decided_by & 1);
+        let who = if !have_won {
+            Contender {
+                character: self.current.players[foe],
+                has_kick_colors: self.current.kicks[foe],
+                hides_style: false,
+            }
+        } else if talks == side {
+            Contender {
+                character: self.current.players[side],
+                has_kick_colors: self.current.kicks[side],
+                hides_style: false,
+            }
+        } else {
+            friend.contender()
+        };
+        let won = Won {
+            character: who.character,
+            has_kick_colors: who.has_kick_colors,
+            is_computer: !have_won || talks != side && !friend.is_person,
+            streak: 0,
+            asks: !have_won,
+            has_beaten_player: false,
+            is_silent: false,
+            next: arcade.ladder().map(|ladder| ladder.opponent().1),
         };
         let quote = Quote::new(program, won, &mut arcade.remark, &mut self.fight.random)?;
         arcade.look = quote.look();
@@ -863,7 +1079,12 @@ impl Game {
     pub(super) fn show_crowned(&mut self, winners: &[usize]) -> Result<(), DataError> {
         let program = &self.set.program;
         let Some(arcade) = &mut self.arcade else { return Ok(()) };
+        let leader = self.current.computer.map(|side| 1 - side);
+        let friend = self.current.friend.zip(self.fight.players.third.as_ref());
         let winner = |side: &usize| {
+            if let Some((friend, third)) = friend.filter(|_| leader != Some(*side)) {
+                return (friend.contender(), third.looks_right);
+            }
             let contender = Contender {
                 character: self.current.players[*side],
                 has_kick_colors: self.current.kicks[*side],
@@ -899,11 +1120,16 @@ impl Game {
     pub(super) fn arcade_music(&self) -> Result<Option<second::Order>, DataError> {
         let Some(arcade) = &self.arcade else { return Ok(None) };
         let program = &self.set.program;
-        if self.current.survived.is_some() {
-            return orders::survival_music(program).map(Some);
+        let side = 1 - arcade.champion;
+        let owner = self.current.players[side];
+        // The last one that the computer moves has his own (`0x3A64`).
+        const BISON: u8 = 10;
+        if self.current.computer == Some(side) && owner.index == BISON {
+            return orders::bison_music(program).map(Some);
         }
-        let owner = self.current.players[1 - arcade.champion];
-        let place = arcade.ladder().map(|ladder| ladder.beaten());
+        // In the survival, everybody has their own (`0x3A6E`).
+        let place = arcade.ladder().filter(|_| self.current.survived.is_none());
+        let place = place.map(|ladder| ladder.beaten());
         let last = match place {
             Some(place) => orders::last_music(program, place, self.current.stage, owner.index)?,
             None => None,
@@ -1078,9 +1304,16 @@ impl Game {
     }
 }
 
-/// What a player has pressed, as the machine has it.
-fn pad(inputs: u16) -> u16 {
-    inputs & PAD
+/// What a player has pressed, as the machine has it: the punches from `0x100`, and the kicks from `0x1000` (`$11A`).
+pub(super) fn pad(inputs: u16) -> u16 {
+    inputs & input::DIRECTIONS | (inputs & input::ATTACKS) << 4
+}
+
+impl Friend {
+    fn contender(self) -> Contender {
+        let Self { character, has_kick_colors, .. } = self;
+        Contender { character, has_kick_colors, hides_style: false }
+    }
 }
 
 impl Bout {
@@ -1312,6 +1545,205 @@ mod tests {
         assert_eq!(go_on(&mut game, START), "choose");
         assert_eq!(come(&mut game, both), ["versus", "fight"]);
         assert_eq!(plays(&game), [true; 2]);
+    }
+
+    #[test]
+    fn the_screens_have_the_buttons_of_the_machine() {
+        assert_eq!(pad(input::RIGHT | input::LOW_PUNCH | input::HIGH_PUNCH), 0x0501);
+        assert_eq!(pad(input::LOW_KICK | input::HIGH_KICK), 0x5000);
+        assert_eq!(pad(input::START), 0);
+        assert_eq!(all_buttons(input::START | input::MIDDLE_KICK), 0xA000);
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn some_buttons_at_the_end_of_the_choice_go_straight_to_the_last_one() {
+        let mut game = game();
+        go_on(&mut game, START);
+        // They choose, and then hold them until they are taken.
+        let held = START | (input::LOW_PUNCH | input::HIGH_PUNCH | input::MIDDLE_KICK) as u32;
+        let mut pictures = 0;
+        while screen(&game) == "choose" {
+            let is_done = pictures > 1200;
+            game.step(if is_done { held } else { 0 }).unwrap();
+            pictures += 1;
+        }
+        assert_eq!(come(&mut game, BUTTON).last(), Some(&"fight"));
+        let ladder = game.ladder().unwrap();
+        assert!(ladder.is_last() && ladder.beaten() == 9);
+        assert_eq!(win(&mut game, 0), []);
+        assert_eq!(screen(&game), "ending");
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_announcer_talks_again_on_the_map_if_they_have_ended() {
+        let mut game = game();
+        go_on(&mut game, START);
+        come(&mut game, BUTTON);
+        let remark = |game: &Game| game.arcade.as_ref().unwrap().remark;
+        let is_talking = |game: &Game| game.sound.read_shared(0x11) != 0;
+        let (mut again, mut not) = (0, 0);
+        for _ in 0..6 {
+            win(&mut game, 0);
+            assert_eq!(screen(&game), "quote");
+            let first = remark(&game);
+            for _ in 0..30 {
+                game.step(0).unwrap();
+            }
+            assert!(is_talking(&game));
+            let mut was_talking = false;
+            while screen(&game) == "quote" {
+                was_talking = is_talking(&game);
+                game.step(if remark(&game) % 2 == 0 { BUTTON } else { 0 }).unwrap();
+            }
+            if screen(&game) == "map" {
+                assert_eq!(remark(&game) == first, was_talking);
+                *(if was_talking { &mut not } else { &mut again }) += 1;
+            }
+            come(&mut game, BUTTON);
+        }
+        assert!(again + not > 3, "{again} {not}");
+    }
+
+    const KICKS: u32 = (input::LOW_KICK | input::MIDDLE_KICK | input::HIGH_KICK) as u32;
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn with_another_character_everybody_comes_again() {
+        let mut game = game();
+        go_on(&mut game, START);
+        come(&mut game, BUTTON);
+        win(&mut game, 0);
+        come(&mut game, BUTTON);
+        let before = game.ladder().unwrap();
+        win(&mut game, 1);
+        go_on(&mut game, BUTTON);
+        go_on(&mut game, START);
+        // They go to somebody else before they choose.
+        for picture in 0..40 {
+            game.step(if picture == 20 { input::RIGHT as u32 } else { 0 }).unwrap();
+        }
+        assert_eq!(come(&mut game, BUTTON)[0], "prologue");
+        let after = game.ladder().unwrap();
+        assert_eq!((before.beaten(), after.beaten()), (1, 0));
+        assert_ne!(before.opponents(), after.opponents());
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn one_goes_with_the_computer_against_each_of_six() {
+        for side in 0..2 {
+            let mut game = game();
+            assert_eq!(go_on(&mut game, (START | KICKS) << (SECOND_PLAYER * side)), "choose");
+            let button = BUTTON << (SECOND_PLAYER * side);
+            assert_eq!(come(&mut game, button), ["map", "versus", "fight"], "{side}");
+            for beaten in 0..6 {
+                let (lead, foe) = (side as usize, 1 - side as usize);
+                assert_eq!(game.current.computer, Some(foe));
+                assert_eq!(game.ladder().unwrap().beaten(), beaten);
+                assert!(game.is_invited(foe));
+                let friend = game.current.friend.unwrap();
+                assert!(!friend.is_person);
+                assert_eq!(friend.character.style, game.current.players[lead].style);
+                let players = &game.fight.players;
+                let third = players.third.as_ref().unwrap();
+                assert!(third.computer().is_some() && players[lead].computer().is_none());
+                assert_eq!((players[foe].level(), third.level()), (0x1F, 0x1F));
+                assert_eq!(win(&mut game, lead), []);
+                if beaten < 5 {
+                    assert_eq!(screen(&game), "quote");
+                    assert_eq!(come(&mut game, button), ["map", "versus", "fight"]);
+                }
+            }
+            assert_eq!(screen(&game), "crowned");
+            assert_eq!(plays(&game), [false; 2]);
+            assert_eq!(go_on(&mut game, 0), "over");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn two_people_fight_together_and_go_on_or_not() {
+        let mut game = game();
+        let both = BUTTON | BUTTON << SECOND_PLAYER;
+        assert_eq!(go_on(&mut game, START | KICKS | START << SECOND_PLAYER), "choose");
+        assert_eq!(plays(&game), [true; 2]);
+        assert_eq!(come(&mut game, both), ["map", "versus", "fight"]);
+        assert_eq!((game.current.computer, plays(&game)), (Some(1), [true; 2]));
+        let friend = game.current.friend.unwrap();
+        assert!(friend.is_person);
+        // Both fight in the way that one of them has chosen.
+        assert_eq!(friend.character.style, game.current.players[0].style);
+        assert!(!game.is_invited(1));
+        let third = |game: &Game| game.fight.players.third.as_ref().unwrap().x;
+        // The second one moves the third one.
+        while game.fight.round.phase != Phase::Fight {
+            game.step(0).unwrap();
+        }
+        let before = third(&game);
+        for _ in 0..60 {
+            game.step((input::LEFT as u32) << SECOND_PLAYER).unwrap();
+        }
+        assert_ne!(third(&game), before);
+        win(&mut game, 0);
+        // Nobody gets points when there are two people.
+        assert_eq!(game.fight.players[0].score, 0);
+        come(&mut game, both);
+        assert_eq!(game.ladder().unwrap().beaten(), 1);
+        // Both of them are asked, and only the second one goes on.
+        lose_together(&mut game);
+        assert_eq!((plays(&game), game.arcade.as_ref().unwrap().asked), ([false; 2], [true; 2]));
+        assert_eq!(go_on(&mut game, BUTTON), "going on");
+        assert_eq!(go_on(&mut game, START << SECOND_PLAYER), "choose");
+        assert_eq!(plays(&game), [false, true]);
+        assert_eq!(come(&mut game, BUTTON << SECOND_PLAYER), ["map", "versus", "fight"]);
+        assert_eq!((game.current.computer, game.ladder().unwrap().beaten()), (Some(0), 1));
+        assert!(!game.current.friend.unwrap().is_person);
+        // Somebody comes in the middle, to the same side.
+        assert_eq!(go_on(&mut game, START), "choose");
+        assert_eq!(come(&mut game, both), ["map", "versus", "fight"]);
+        assert_eq!((plays(&game), game.ladder().unwrap().beaten()), ([true; 2], 1));
+        lose_together(&mut game);
+        assert_eq!(go_on(&mut game, BUTTON), "going on");
+        assert_eq!(go_on(&mut game, 0), "over");
+        // The next game is a usual one.
+        go_on(&mut game, 0);
+        go_on(&mut game, START);
+        come(&mut game, BUTTON);
+        assert!(game.current.friend.is_none());
+        assert_eq!(game.ladder().unwrap().way(), Way::Story);
+    }
+
+    /// The opponent wins because both of the others have less health when the time is over.
+    fn lose_together(game: &mut Game) {
+        let mut pictures = 0;
+        while screen(game) == "fight" {
+            assert!(pictures < 12_000, "the fight does not end: {:?}", game.fight.round);
+            if game.fight.round.phase == Phase::Fight {
+                let foe = game.current.computer.unwrap();
+                game.fight.players[1 - foe].health = 1;
+                game.fight.players.third.as_mut().unwrap().health = 1;
+                (game.fight.round.time, game.fight.round.ticks) = (0, 1);
+            }
+            game.step(0).unwrap();
+            pictures += 1;
+        }
     }
 
     fn draw(game: &Game, view: View) -> Vec<u32> {

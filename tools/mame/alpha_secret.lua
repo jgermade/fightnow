@@ -22,7 +22,7 @@ sub=emu.add_machine_frame_notifier(function() frame=frame+1
  if frame>1410 and part==2 then press("P1 Button 1",frame%40<4) if two then press("P2 Button 1",frame%40<4) end end
  if state==0x60000 and s2==6 then
   if jump and not jumped then jumped=true memory:write_u32(0xFF8540,jump) memory:write_u32(0xFF8940,jump) end
-  if os.getenv("FN_LOSE") then memory:write_u16(P[1]+0x50,1) memory:write_u16(P[1]+0x52,1) press("P1 Right",true) return end
+  if os.getenv("FN_LOSE") then for i=1,MODE=="5" and 2 or 1 do memory:write_u16(P[i]+0x50,1) memory:write_u16(P[i]+0x52,1) end if MODE=="5" then memory:write_u16(0xFF8C50,0x90) memory:write_u16(0xFF8C52,0x90) end press("P1 Right",true) return end
   for _,o in ipairs(MODE=="4" and {P[2],0xFF8C00,0xFF9000} or {0xFF8C00,0xFF9000}) do local h=o+0x50 if memory:read_i16(h)>8 then memory:write_u16(h,4) memory:write_u16(h+2,4) end end
   memory:write_u16(P[1]+0x50,0x60) memory:write_u16(P[1]+0x52,0x60)
   press("P1 Button 3",frame%9<4) press("P1 Right",frame%200<150)

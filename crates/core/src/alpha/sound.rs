@@ -98,8 +98,8 @@ pub(super) mod orders {
         Ok(Some(track(number.into())))
     }
 
-    /// When there is only a round with each one (`0x3A64`).
-    pub fn survival_music(program: &Memory) -> Result<Order, DataError> {
+    /// That of the last *M. Bison*, whom the computer moves (`0x3A64`).
+    pub fn bison_music(program: &Memory) -> Result<Order, DataError> {
         const MUSIC: u32 = Memory::encrypted(0x3ADB);
         Ok(track(byte(program, MUSIC)?.into()))
     }

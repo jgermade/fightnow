@@ -305,7 +305,8 @@ impl Fight {
     pub fn open(&mut self, program: &Memory, round: u8) -> Result<(), DataError> {
         self.round.phase = Phase::Opening;
         self.round.number = round;
-        if round != 0 {
+        // Nobody comes in when there are two friends (`0x27C34`).
+        if round != 0 || self.players.are_friends {
             return self.signs.say(program, Says::Round(round));
         }
         self.waits_for = Some(round);
@@ -780,11 +781,17 @@ impl Fight {
 
     fn how_it_ended(&self) -> Ended {
         let is_draw = self.round.winner == Some(Winner::Nobody);
-        // It is not told if there were three.
-        let can_be_perfect = [self.players.third.is_none(), true];
+        // It is not told if there were three, but for two friends if both are whole.
+        let can_be_perfect = [self.players.third.is_none() || self.players.are_friends, true];
+        let are_whole = self.players.are_sides(|one| one.health == HEALTH);
         let is_perfect = (0..2).any(|side| {
+            let is_whole = if self.players.are_friends {
+                are_whole[side]
+            } else {
+                self.players[side].health == HEALTH
+            };
             self.round.winner == Some(Winner::Player(side as u8))
-                && self.players[side].health == HEALTH
+                && is_whole
                 && can_be_perfect[side]
         });
         match (self.round.is_time_over, is_draw) {

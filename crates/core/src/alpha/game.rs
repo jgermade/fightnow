@@ -49,6 +49,8 @@ const FADE_STEP: u16 = 2;
 /// What the meter grows in each step before the first round (`0x9B96`).
 const FILLS: u8 = 2;
 const FULL_METER: u8 = 0x90;
+/// The level of the computer when there are two friends (`0x20538`).
+const HIGHEST: u8 = 0x1F;
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +105,7 @@ impl Match {
         Bout {
             players,
             partner: ladder.and_then(|one| partner(&one)),
+            friend: None,
             kicks: [false, players[0].index == players[1].index],
             secrets: [None; 2],
             stage,
@@ -127,12 +130,23 @@ fn partner(ladder: &Ladder) -> Option<Character> {
     ladder.partner().map(|(index, style)| Character { index, style, is_bare: false })
 }
 
+/// Who goes with the player against each opponent (`$168`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Friend {
+    character: Character,
+    has_kick_colors: bool,
+    /// Somebody else plays with them, and not the computer.
+    is_person: bool,
+}
+
 /// Who fights now.
 #[derive(Debug, Clone, Copy)]
 struct Bout {
     players: [Character; 2],
     /// Who fights with the one that the computer moves.
     partner: Option<Character>,
+    /// Who fights with the one that the computer does not move.
+    friend: Option<Friend>,
     /// They have the colors of the kicks.
     kicks: [bool; 2],
     /// How they play.
@@ -158,6 +172,12 @@ impl Bout {
         if let Some((side, partner)) = self.computer.zip(self.partner) {
             fight.join(program, 1 - side, partner)?;
         }
+        if let Some((side, friend)) = self.computer.zip(self.friend) {
+            fight.join_friend(program, side, friend.character)?;
+            if let Some(third) = &mut fight.players.third {
+                third.has_kick_colors = friend.has_kick_colors;
+            }
+        }
         if let Some(((beaten, health), side)) = self.survived.zip(self.computer) {
             fight.survive(beaten, 1 - side, health);
         }
@@ -167,12 +187,15 @@ impl Bout {
         if let Some(side) = self.computer {
             // The level comes with the first step.
             let mut computer = Computer::new(0);
-            if let Some((rank, beaten)) = rank.filter(|_| self.partner.is_none()) {
+            let is_usual = self.partner.is_none() && self.friend.is_none();
+            if let Some((rank, beaten)) = rank.filter(|_| is_usual) {
                 computer.row = rank.row(program, beaten, round, &mut fight.random)?;
             }
             if let Some(third) = &mut fight.players.third {
                 computer.row = HARDEST_ROW;
-                third.play_alone(Some(computer.clone()));
+                if self.friend.is_none_or(|friend| !friend.is_person) {
+                    third.play_alone(Some(computer.clone()));
+                }
             }
             if self.secrets[1 - side] == Some(Secret::Hardest) {
                 computer.row = HARDEST_ROW;
@@ -250,7 +273,7 @@ impl Game {
         }
         let current = playing.against(ladder);
         let mut fight = current.start(&set.program, random, 0, rank.map(|rank| (rank, 0)))?;
-        fight.players.iter_mut().for_each(|one| one.meter = 0);
+        fight.players.all_mut().for_each(|one| one.meter = 0);
         let stage = new_stage(&set.program, current, &mut fight, 0)?;
         let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
         sound.set_tracks(set.tracks.clone());
@@ -369,7 +392,7 @@ impl Game {
             Some((beaten, _)) => Rank::of_survival(program, beaten.into())?,
             None => self.ladder().map_or(0, |ladder| ladder.beaten()),
         };
-        if let Some(rank) = &mut self.rank {
+        if let Some(rank) = self.rank.as_mut().filter(|_| self.current.friend.is_none()) {
             rank.meet(program, beaten)?;
         }
         let (streaks, clean) = (self.fight.round.streaks, self.fight.round.clean);
@@ -380,8 +403,8 @@ impl Game {
         self.fight.round.clean = clean;
         for (player, score) in self.fight.players.iter_mut().zip(scores) {
             (player.score, player.score_before) = (score, score);
-            player.meter = 0;
         }
+        self.fight.players.all_mut().for_each(|one| one.meter = 0);
         if self.current.computer.is_none() {
             self.fight.help_loser(program)?;
         }
@@ -397,7 +420,7 @@ impl Game {
         let beaten = self.ladder().map_or(0, |ladder| ladder.beaten());
         let rank = self.rank.map(|rank| (rank, beaten));
         let mut next = self.current.start(program, self.fight.random, round, rank)?;
-        for (player, before) in next.players.iter_mut().zip(self.fight.players.iter()) {
+        for (player, before) in next.players.all_mut().zip(self.fight.players.all()) {
             player.meter = before.meter;
             (player.score, player.score_before) = (before.score, before.score);
             player.longest_combo = before.longest_combo;
@@ -456,6 +479,11 @@ impl Game {
             let is_idle = self.arcade.is_some() && self.current.computer == Some(side);
             controls(if is_idle { 0 } else { inputs[side] })
         });
+        // The second person has the stick of the side where the opponent is.
+        let friend = self.current.friend.filter(|friend| friend.is_person);
+        if let Some(side) = self.current.computer.filter(|_| friend.is_some()) {
+            self.fight.friend = self::controls(inputs[side]);
+        }
         let view = &mut self.fight.view;
         view.pictures = view.pictures.wrapping_add(1);
         view.all_pictures = view.all_pictures.wrapping_add(1);
@@ -475,8 +503,10 @@ impl Game {
             if let Some(rank) = self.rank {
                 // Two at once know half as much each (`0x20522`).
                 let half = u8::from(self.fight.players.third.is_some());
+                let level =
+                    if self.current.friend.is_some() { HIGHEST } else { rank.level() >> half };
                 let foes = self.fight.players.all_mut().filter(|one| one.is_alone());
-                foes.for_each(|one| one.set_level(rank.level() >> half));
+                foes.for_each(|one| one.set_level(level));
             }
             self.step_chat()?;
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
@@ -484,7 +514,7 @@ impl Game {
             if let (Some(rank), Some(side)) = (&mut self.rank, self.current.computer) {
                 let person = 1 - side;
                 let Fight { round, random, players, .. } = &mut self.fight;
-                if was_fight && round.phase != Phase::Fight {
+                if was_fight && round.phase != Phase::Fight && friend.is_none() {
                     let health = players[person].health;
                     rank.end_round(&self.set.program, round, person, health, random)?;
                 }

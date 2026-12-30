@@ -656,7 +656,8 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     Ok(fight)
 }
 
-/// Follows how the players come in before the first round, from the first step of a dump until the round starts.
+/// Follows how the players come in before the first round, from the first step of a dump until the round starts. If two of them go
+/// together nobody comes in, and it goes on until the end of the dump.
 pub fn follow_intros(
     set: &AlphaSet,
     dump: &[u8],
@@ -665,12 +666,15 @@ pub fn follow_intros(
     let program: &Memory = &set.program;
     let error = |e: DataError| e.to_string();
     let records: Vec<_> = dump.chunks_exact(RECORD).map(Seen).collect();
-    let has_started = |seen: &Seen| PLAYERS.iter().all(|at| seen.word(at + 4) == 0x20E);
-    let Some(first) = records.get(1).filter(|seen| has_started(seen)).copied() else {
+    let are_friends = records.first().is_some_and(|seen| seen.word(0x138) == 6);
+    let (starts, state) = if are_friends { (2, 0x200) } else { (1, 0x20E) };
+    let places = records.first().map(|seen| seen.places()).unwrap_or_default();
+    let has_started = |seen: &Seen| places.iter().all(|at| seen.word(at + 4) == state);
+    let Some(first) = records.get(starts).filter(|seen| has_started(seen)).copied() else {
         return Err("they do not come in".into());
     };
-    let mut fight = Fight::new(program, PLAYERS.map(|at| first.character(at))).map_err(error)?;
-    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+    let mut fight = new(program, first).map_err(error)?;
+    for (player, at) in fight.players.all_mut().zip(first.places()) {
         player.play_alone(first.computer(at));
         player.has_last_bison = first.byte(at + 0x15D) != 0;
         player.has_kick_colors = first.byte(at + 0x128) != 0;
@@ -678,18 +682,23 @@ pub fn follow_intros(
     fight.open(program, 0).map_err(error)?;
     let mut steps = 0;
     let mut shakes = Shakes::default();
-    for (index, pair) in records.windows(2).enumerate() {
+    for (index, pair) in records.windows(2).enumerate().skip(starts - 1) {
         let [before, after] = pair else { break };
         fight.random = Random(before.word(RANDOM));
+        fight.friend = if index == starts - 1 { Controls::default() } else { before.friend() };
         fight.view.pictures = before.byte(PICTURES);
         fight.view.all_pictures = before.byte(ALL_PICTURES);
         fight.view.steps = before.byte(STEPS);
-        for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+        for (player, at) in fight.players.all_mut().zip(before.places()) {
+            player.set_level(before.byte(at + 0x127));
             // It fills in the first round.
             player.meter = after.byte(at + 0x11F);
         }
         fight.sounds.clear();
-        fight.step(program, before.all_controls()).map_err(error)?;
+        // The first step only prepares them, and does not look at their sticks.
+        let controls =
+            if index == starts - 1 { [Controls::default(); 2] } else { before.all_controls() };
+        fight.step(program, controls).map_err(error)?;
         steps += 1;
         let found = differences(&fight, *after);
         if !found.is_empty() {

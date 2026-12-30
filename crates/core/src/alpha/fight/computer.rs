@@ -765,7 +765,7 @@ impl Player {
     }
 
     /// How well the computer plays, or what counts for a person (`$127`).
-    pub(super) fn level(&self) -> u32 {
+    pub(in crate::alpha) fn level(&self) -> u32 {
         self.computer.as_ref().map_or(self.level, |one| one.level).into()
     }
 

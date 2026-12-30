@@ -1201,8 +1201,19 @@ function alphaMove(text) {
   const style = STYLES[only.replace("!", "")];
   return words + (style ? ` (${style}${only.endsWith("!") ? ", the whole meter" : ""})` : "");
 }
-const allAlphaMoves = () => Object.fromEntries(Object.entries(ALPHA_MOVES).map(([who, list]) =>
-  [who, Object.fromEntries(Object.entries(list).map(([move, how]) => [move, alphaMove(how)]))]));
+// The secret ways of playing the arcade: what is held while the start button is pressed.
+const ALPHA_SECRETS = {
+  "Two against one, with a friend or with the computer": "the three kicks",
+  "Survival: 27 opponents, a round for each one": "the three punches",
+  "Classic: no special move stops a blow, and guards break sooner": "light punch and light kick",
+  "Mazi: all blows hurt more, and a lost round is the last": "medium punch and medium kick",
+  "Saikyo: style X without its meter, and a guard that does not break": "heavy punch and heavy kick",
+  "The computer plays as well as it can": "the six buttons",
+  "Straight to the last fight": "start, light and heavy punch, and medium kick, held until everything is chosen",
+};
+const allAlphaMoves = () => ({ "Arcade: hold, and press start": ALPHA_SECRETS,
+  ...Object.fromEntries(Object.entries(ALPHA_MOVES).map(([who, list]) =>
+    [who, Object.fromEntries(Object.entries(list).map(([move, how]) => [move, alphaMove(how)]))])) });
 const usualMoves = () => ({ ...MOVES,
   ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) });
 const showMoves = () => byId("moves-page").replaceChildren(...Object.entries(
