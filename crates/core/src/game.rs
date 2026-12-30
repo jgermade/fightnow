@@ -734,9 +734,8 @@ impl Game {
                 (left, layer, 0)
             }
         };
-        let art = self.art().map(|art| {
-            art.scene(i32::from(camera.0) + left, width, camera.1.into(), self.room_time())
-        });
+        let art =
+            self.art().map(|art| art.scene(i32::from(camera.0) + left, width, camera.1.into()));
         let margin = (width - SCREEN.0) / 2;
         let open = ending.map_or(0..SCREEN.1, Ending::open_lines);
         let words = ending.map(|ending| ending.words(&rom.program)).transpose()?;

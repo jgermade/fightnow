@@ -53,11 +53,6 @@ impl Game {
         self.session().and_then(Session::art)
     }
 
-    /// For what moves in the room.
-    pub(super) fn room_time(&self) -> u32 {
-        self.session().map_or(0, Session::time)
-    }
-
     pub(super) fn show_room(&mut self) {
         self.stage.is_bare = self.art().is_some();
         if self.stage.is_bare {
@@ -101,9 +96,6 @@ impl Game {
 
     /// After a step.
     pub(super) fn follow_training(&mut self) -> Result<(), DataError> {
-        if let Some(training) = &mut self.training {
-            training.session.tick();
-        }
         if self.playing.everyone || self.hud.is_waiting() {
             return Ok(());
         }

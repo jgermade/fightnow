@@ -2,7 +2,6 @@
 //! boxes over the picture. It is the same in every game. Each one says what the players do, in [`Seen`], and draws what
 //! this module gives.
 
-mod crowd;
 mod meter;
 mod overlay;
 mod room;
@@ -145,8 +144,6 @@ pub(crate) struct Session {
     meter: Meter,
     /// Steps left for which the partner guards.
     guards_for: u8,
-    /// Steps since it was started, for what moves in the room.
-    time: u32,
 }
 
 /// Changes the side of the stick, if the other one is not at the right.
@@ -168,7 +165,6 @@ impl Session {
             seen: [Seen::default(); 2],
             meter: Meter::default(),
             guards_for: 0,
-            time: 0,
         }
     }
 
@@ -177,15 +173,6 @@ impl Session {
             self.art = options.room.map(Art::new);
         }
         self.options = options;
-    }
-
-    /// After each step, also when nobody can move yet.
-    pub fn tick(&mut self) {
-        self.time = self.time.wrapping_add(1);
-    }
-
-    pub fn time(&self) -> u32 {
-        self.time
     }
 
     /// What is seen instead of the stage.

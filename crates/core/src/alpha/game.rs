@@ -633,7 +633,7 @@ impl Game {
         // What hides the stage also hides the room.
         let room = self.art().filter(|_| fight.cover().is_none()).map(|art| {
             let (x, y) = (i32::from(fight.view.x), i32::from(fight.view.y - stage.shaken));
-            art.scene(x + left, width, y, self.room_time())
+            art.scene(x + left, width, y)
         });
         scene::paint(set, (stage, fight.cover(), room), [&objects, &[]], colors, frame, canvas)
     }
