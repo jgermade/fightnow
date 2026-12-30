@@ -1,5 +1,6 @@
 //! Those who come to see *R. Mika* win, who carry something and may let it fall (`0x91032`, `0x912C4` and `0x9140A`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, change, extra, near};
 use crate::{
     DataError,
@@ -105,7 +106,7 @@ impl Mika {
                 extra.part = 0;
                 extra.speed = [0; 2];
                 extra.faster = [0, -0x8000];
-                effect.x = near(by.column());
+                place_at(&mut effect.x, near(by.column()));
                 effect.y += 0x10 << 16;
                 effect.turns = [by.looks_right, false];
                 effect.animation = show(FALLS)?;
@@ -134,7 +135,7 @@ impl Mika {
             extra.next();
             extra.count = 0x78;
             extra.speed = [speed << 16, 0];
-            effect.x = world.view() + (from << 16);
+            place_at(&mut effect.x, world.view() + (from << 16));
             effect.turns = [!by.looks_right, false];
             effect.animation = show(if self.visit == Visit::Gives { 0x3D } else { 0x30 })?;
             return Ok(());
@@ -179,7 +180,7 @@ impl Mika {
                 extra.go(effect);
                 if effect.y >> 16 <= FLOOR >> 16 {
                     extra.next();
-                    effect.y = FLOOR;
+                    place_at(&mut effect.y, FLOOR);
                     effect.animation = Animation::of(program, ANIMATIONS, LIES)?;
                 }
             }

@@ -76,8 +76,21 @@ fn first_places(records: &[Asks<'_>]) -> Vec<u8> {
     order
 }
 
+/// What is in a dump before its first step: the places that are free, from the next one, and the fractions that are left in each one.
+/// Older dumps do not have it.
+const START: usize = PLACES + 6 * PLACES;
+
+fn start(bytes: &[u8]) -> (Vec<u8>, [[i32; 3]; PLACES]) {
+    let (free, left) = bytes.split_at(PLACES);
+    let free = free.iter().copied().take_while(|place| *place != 0xFF).collect::<Vec<_>>();
+    let half = |at: usize| i32::from(u16::from_be_bytes([left[at], left[at + 1]]));
+    let left = core::array::from_fn(|place| [0, 2, 4].map(|at| half(6 * place + at)));
+    (free.into_iter().rev().collect(), left)
+}
+
 /// Follows the fight of a dump, and tells what differs.
 pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
+    let (known, dump) = dump.split_at(if dump.len() % RECORD == START { START } else { 0 });
     if dump.is_empty() || !dump.len().is_multiple_of(RECORD) {
         return Err("not a dump made with FN_ASKS and tools/mame/alpha_steps.lua".into());
     }
@@ -89,12 +102,16 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut away: BTreeMap<u16, (usize, usize, [i16; 2])> = BTreeMap::new();
     // The dump is made when the signs have already done the next step, so what the announcer says is there before.
     let mut announced: Vec<([u8; SOUND], String)> = Vec::new();
-    let mut order = Some(first_places(&records));
+    let mut order = Some(if known.is_empty() {
+        (first_places(&records), [[0; 3]; PLACES])
+    } else {
+        start(known)
+    });
     let mut look = |index: usize, fight: &mut Fight| {
-        if let Some(order) = order.take()
+        if let Some((free, left)) = order.take()
             && fight.effects.count() == 0
         {
-            fight.effects.follow_on(order, [[0; 3]; PLACES]);
+            fight.effects.follow_on(free, left);
         }
         let [before, seen] = [records[index - 1], records[index]];
         let who = format!("{} | {}", seen.doing(0), seen.doing(1));
@@ -136,7 +153,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
         for one in ours {
             add(format!("extra sound {:02x?}", &one[2..]));
         }
-        // The fractions that the places had before the dump are not known, so they can be one point away.
+        // The fractions that the places had before the dump are not known, unless it says it, so they can be one point away.
         let mut ours: Vec<_> = fight.effects.whereabouts().collect();
         let mut theirs: Vec<_> = seen.whereabouts().collect();
         for most in 0..=1 {

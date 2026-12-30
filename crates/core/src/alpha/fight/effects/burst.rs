@@ -122,7 +122,7 @@ impl Burst {
             show += self.option;
             self.left = STEPS;
         }
-        [effect.x, effect.y] = [x, y].map(|one| i32::from(one) << 16);
+        effect.go_to([x, y].map(|one| i32::from(one) << 16));
         effect.animation = Animation::of(program, PICTURES, show)?;
         effect.is_seen = true;
         effect.kind = Kind::Burst(*self);

@@ -3,7 +3,7 @@
 use super::glow::glows;
 use super::{
     Fight, Player, Random, View,
-    effects::{self, Outcome, Seen},
+    effects::{self, Effect, Outcome, Seen},
     hold::Link,
     hurt::Hurt,
     player::Action,
@@ -605,7 +605,7 @@ impl Fight {
             glow.flash(glows::WINS, 6);
             glow.trembles = 0xC;
         }
-        let Self { players, random, view, .. } = self;
+        let Self { players, random, view, effects, .. } = self;
         // The blows of friends go first.
         let are_friends = players.are_friends;
         let [first, second] = players.lone_first();
@@ -613,11 +613,16 @@ impl Fight {
             if is_first {
                 if let Some(contact) = by_first.filter(|_| goes_first) {
                     contact.apply(program, first, second, random, view)?;
+                    // What each blow makes comes before that of the next one.
+                    effects.extend(&mut second.made);
+                    effects.extend(&mut first.made);
                 }
             } else if let Some(contact) =
                 by_second.filter(|_| goes_second && (is_by_second || is_draw))
             {
                 contact.apply(program, second, first, random, view)?;
+                effects.extend(&mut first.made);
+                effects.extend(&mut second.made);
             }
         }
         Ok(())
@@ -648,6 +653,13 @@ impl Random {
 }
 
 impl Player {
+    /// What covers the stage because of how they have won (`0x810A8`), if it does. It comes before the light of the blow.
+    pub(super) fn covers_stage(&self, program: &Memory) -> Result<Option<Effect>, DataError> {
+        let Some(kind) = self.finish else { return Ok(None) };
+        let option = effects::option_of(program, self.victory)?;
+        Ok(Some(effects::burst(kind, self.looks_right, option)))
+    }
+
     /// Whether their attack touches the other one (`0x22F54`).
     fn touches(&self, program: &Memory, other: &Self) -> Result<Option<Contact>, DataError> {
         let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
@@ -919,6 +931,7 @@ impl Contact {
                 if is_guarded {
                     by.victory |= won::COVERED;
                 }
+                to.made.extend(by.covers_stage(program)?);
                 if self.source.is_free {
                     by.meter = by.meter.saturating_sub(PRICE);
                 }

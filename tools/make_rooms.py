@@ -3,17 +3,17 @@
 
     tools/make_rooms.py dojo FOLDER            the four HD layers of the dojo: 01-mountains.png ... 04-floor.png
     tools/make_rooms.py gym WALL HANGING PROPS SIGNS FLOOR    the layers of the gym, of 2000x1125
-    tools/make_rooms.py square CITY PEOPLE THINGS FLOOR LAMPS    those of the city square, with the same size
+    tools/make_rooms.py square CITY THINGS FLOOR LAMPS PEOPLE...    those of the city square, with the same size,
+                                               and its people, with five of them in each picture of 1500x2000
 
 It needs Pillow. Each picture has up to 256 colors and is as tall as all that the view can show: 224 rows, and 16 more at
 the top for when it goes up. The feet of the players are in the row 216. The first color is nothing.
 """
 
 import sys
-from math import cos, hypot, pi, sin
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image
 
 OUT = Path(__file__).resolve().parent.parent / "crates/core/assets/rooms"
 HEIGHT, FEET = 240, 216
@@ -147,176 +147,61 @@ FRONT = [
 ]
 
 
-# How many ways each one is drawn in, one after another. They are `POSES` in the program.
-POSES = 16
-# The rows of the room where there is somebody.
-PEOPLE_ROWS = 88, 200
-# How far up they are in a jump, how much their body stretches, and how much a fist or a hand turns, in half of the poses.
-JUMP = [0, 0, 0.5, 0.85, 1, 0.85, 0.5, 0]
-STRETCH = [0.955, 0.97, 1.03, 1.02, 1, 1, 1.01, 0.985]
+# The people of the square: how large each one is with all that they can do, and the poses of each one, which are six: still, two ways to
+# cheer, a jump, and two more ways. The first picture has only four, and not all of them jump.
+PERSON = (72, 88)
+FEW = [(0, 1, 3, 2, 1, 3)] * 3 + [(0, 1, 2, 3, 1, 2), (0, 1, 3, 2, 1, 2)]
 
 
-def whose(solid):
-    """The place in `lines` of whom each point is, in pictures of the size of the art."""
-    bodies = []
-    for who, (body, arms) in enumerate(BACK + FRONT):
-        bodies += [(2 * who, line) for line in body] + [(2 * who + 1, line) for line in arms]
-        # The fists are wider than the arms.
-        bodies += [(2 * who + 1, (x, y, x, y + 1, 13)) for x, y, *_ in arms]
+def clean(art):
+    """Without the specks around who is there, which is the largest thing."""
+    alpha = art.getchannel("A")
+    left = {(x, y) for y in range(art.height) for x in range(art.width) if alpha.getpixel((x, y)) > 127}
+    pieces = []
+    while left:
+        piece, edge = set(), [left.pop()]
+        while edge:
+            x, y = edge.pop()
+            piece.add((x, y))
+            around = {(x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)} & left
+            left -= around
+            edge.extend(around)
+        pieces.append(piece)
+    for piece in sorted(pieces, key=len)[:-1]:
+        for place in piece:
+            art.putpixel(place, (0, 0, 0, 0))
+    return art
 
-    def far(x, y, line):
-        left, top, right, bottom, thick = line
-        along = ((x - left) * (right - left) + (y - top) * (bottom - top)) / ((right - left) ** 2 + (bottom - top) ** 2)
-        along = min(max(along, 0), 1)
-        return hypot(x - left - along * (right - left), y - top - along * (bottom - top)) - thick
 
-    # The points of the art are squares of more than two.
-    left, top, right, bottom = solid.getbbox()
-    out = Image.new("L", solid.size)
-    for x in range(left // 2 * 2, right, 2):
-        near = [one for one in bodies if min(one[1][0], one[1][2]) - 75 < x < max(one[1][0], one[1][2]) + 75]
-        for y in range(top // 2 * 2, bottom, 2):
-            if near and solid.crop((x, y, x + 2, y + 2)).getbbox():
-                part = min(near, key=lambda one: far(x + 1, y + 1, one[1]))[0]
-                # The sleeves are also wider.
-                arms = [one for one in near if one[0] == part + 1]
-                if part % 2 == 0 and any(far(x + 1, y + 1, one[1]) < 10 for one in arms):
-                    part += 1
-                out.paste(part + 1, (x, y, x + 2, y + 2))
-    out.paste(0, mask=ImageChops.invert(solid))
+def crowd(sheets):
+    """All of them, one over another, with their poses side by side. Each sheet has five people."""
+    wide, tall = PERSON
+    out = Image.new("RGBA", (6 * wide, 5 * len(sheets) * tall))
+    size, floor = 0.21, 392
+    for number, sheet in enumerate(sheets):
+        poses = [few if number == 0 else range(6) for few in FEW]
+        columns = 4 if number == 0 else 6
+        cell = sheet.width / columns
+        for row in range(5):
+            for place, pose in enumerate(poses[row]):
+                box = (round(pose * cell), 400 * row, round((pose + 1) * cell), 400 * (row + 1))
+                art = sheet.crop(box)
+                solid = art.getchannel("A").point(lambda alpha: 255 if alpha > 127 else 0)
+                # They turn around their hips.
+                left, _, right, _ = solid.crop((0, 225, art.width, 255)).getbbox()
+                middle = (left + right) / 2
+                half = wide / 2 * NARROW / size
+                box = [round(one) for one in (middle - half, floor - tall / size, middle + half, floor)]
+                larger = Image.new("RGBA", (art.width + 400, 800))
+                larger.paste(art, (200, 200))
+                box = [one + 200 for one in box]
+                out.paste(clean(scaled(larger, PERSON, box)), (place * wide, (5 * number + row) * tall))
     return out
 
 
-def grown(part, hidden, steps):
-    """What somebody hides of a part, which is not known, takes the colors that are next to it."""
-    for _ in range(steps):
-        around = Image.new("RGBA", part.size)
-        for way in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-            moved = ImageChops.offset(part, *way)
-            around.paste(moved, mask=moved.getchannel("A").point(lambda alpha: 255 if alpha > 127 else 0))
-        known = part.getchannel("A").point(lambda alpha: 255 if alpha > 127 else 0)
-        part = part.copy()
-        part.paste(around, mask=ImageChops.multiply(hidden, ImageChops.invert(known)))
-    return part
-
-
-def inside(size, box, lines, more):
-    """Where these lines are, and a bit around them."""
-    out = Image.new("L", size)
-    draw = ImageDraw.Draw(out)
-    for left, top, right, bottom, thick in lines:
-        thick += more
-        x, y, x2, y2 = left - box[0], top - box[1], right - box[0], bottom - box[1]
-        draw.line((x, y, x2, y2), fill=255, width=2 * thick)
-        for at in [(x, y), (x2, y2)]:
-            draw.ellipse((at[0] - thick, at[1] - thick, at[0] + thick, at[1] + thick), fill=255)
-    return out
-
-
-def moved(part, middle, turn=0.0, lean=0.0, stretch=1.0, move=(0, 0)):
-    """Turns a part around a point, and leans it, stretches it from there and moves it."""
-    x, y = middle
-    c, s = cos(turn), sin(turn)
-    # From where it was to where it is, and back.
-    a, b, d, e = c, -s - lean, s * stretch, c * stretch
-    whole = a * e - b * d
-    a, b, d, e = e / whole, -b / whole, -d / whole, a / whole
-    x2, y2 = x + move[0], y + move[1]
-    back = (a, b, x - a * x2 - b * y2, d, e, y - d * x2 - e * y2)
-    return part.convert("RGBa").transform(part.size, Image.AFFINE, back, Image.BICUBIC).convert("RGBA")
-
-
-def alive(people, up):
-    """The people in each pose. `up` is what a jump goes up."""
-    around = 60
-    solid = people.getchannel("A").point(lambda alpha: 255 if alpha > 127 else 0)
-    owners = whose(solid)
-    cuts = []
-    for who, (body, arms) in enumerate(BACK + FRONT):
-        xs = [x for line in body + arms for x in (line[0], line[2])]
-        box = (min(xs) - around, 600, max(xs) + around, 960)
-        art, own = people.crop(box), owners.crop(box)
-        near = own.point(lambda part, who=who: 255 if part > 2 * who + 2 else 0)
-
-        def cut(part, more=None):
-            mask = own.point(lambda one: 255 if one == part else 0)
-            if more:
-                mask = ImageChops.lighter(mask, more)
-            only = Image.new("RGBA", art.size)
-            only.paste(art, mask=ImageChops.multiply(mask, art.getchannel("A")))
-            return only
-
-        joints, turning = Image.new("L", art.size), []
-        arm = cut(2 * who + 2) if arms else None
-        for index, line in enumerate(arms):
-            joint = (line[2] - box[0], line[3] - box[1])
-            size = line[4] + 2
-            # It goes on inside the body, so that nothing opens when it turns.
-            round_joint = Image.new("L", art.size)
-            ImageDraw.Draw(round_joint).ellipse(
-                (joint[0] - size, joint[1] - size, joint[0] + size, joint[1] + size), fill=255)
-            joints = ImageChops.lighter(joints, ImageChops.multiply(round_joint, own.point(
-                lambda one: 255 if one in (2 * who + 1, 2 * who + 2) else 0)))
-            side = Image.new("L", art.size, 255)
-            if len(arms) == 2:
-                half = (arms[0][0] + arms[0][2] + arms[1][0] + arms[1][2]) / 4 - box[0]
-                is_left = line[0] < arms[1 - index][0]
-                ImageDraw.Draw(side).rectangle((half, 0, 9999, 9999) if is_left else (0, 0, half, 9999), fill=0)
-            one = Image.new("RGBA", art.size)
-            one.paste(arm, mask=ImageChops.multiply(side, arm.getchannel("A")))
-            turning.append((grown(one, ImageChops.multiply(near, inside(art.size, box, [line], 2)), 8), joint, line[0] < line[2]))
-        # Its own arms also hide it.
-        hidden = ImageChops.lighter(near, own.point(lambda one: 255 if one == 2 * who + 2 else 0))
-        hull = inside(art.size, box, body, 18)
-        # Around the head there is nothing else.
-        hull.paste(inside(art.size, box, body, 0), mask=inside(art.size, box, [(0, 0, 4000, 0, body[0][1] + 38)], 0))
-        trunk = grown(cut(2 * who + 1, joints), ImageChops.multiply(hidden, hull), 16)
-        feet = (body[0][2] - box[0], body[0][3] + 12 - box[1])
-        cuts.append((who, box, trunk, feet, turning))
-
-    poses = []
-    for pose in range(POSES):
-        out = Image.new("RGBA", people.size)
-        for who, box, trunk, feet, turning in cuts:
-            wave = 2 * pi * (pose + 5 * who) / POSES
-            now, half = (pose + 5 * who) % POSES, POSES // 2
-            kind = who % 3
-            lean, stretch, high = 0.0, 1.0, 0.0
-            turns = [0.0 for _ in turning]
-            if not turning:
-                # They shout, or only look.
-                lean, stretch = 0.035 * sin(wave), 1 + 0.012 * cos(2 * wave)
-            elif kind == 0:
-                # Jumps twice, and brings the fists down in between.
-                high, stretch = up * JUMP[now % half], STRETCH[now % half]
-                turns = [0.42 * (1 - JUMP[now % half]) - 0.1 for _ in turning]
-            elif kind == 1:
-                # Jumps once, and then shakes the fist.
-                if now < half:
-                    high, stretch = 1.25 * up * JUMP[now], STRETCH[now]
-                turns = [0.05 if now < half else 0.3 * abs(sin(2 * wave)) for _ in turning]
-            else:
-                # Waves from side to side.
-                lean, stretch = 0.05 * sin(wave), 1 + 0.01 * cos(2 * wave)
-                turns = [0.33 * sin(wave + 0.5) for _ in turning]
-            out.alpha_composite(moved(trunk, feet, 0, lean, stretch, (0, -high)), (max(box[0], 0), box[1]),
-                                (max(-box[0], 0), 0))
-            for (arm, joint, is_left), turn in zip(turning, turns):
-                # Both fists go out at the same time, but both hands wave to the same side.
-                turn = turn if kind == 2 or not is_left else -turn
-                above = feet[1] - joint[1]
-                to = (lean * above, -high - (stretch - 1) * above)
-                out.alpha_composite(moved(arm, joint, turn, 0, 1, to), (max(box[0], 0), box[1]), (max(-box[0], 0), 0))
-        # Small holes between two of them.
-        seen = out.getchannel("A").point(lambda alpha: 255 if alpha > 127 else 0)
-        closed = seen.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.MinFilter(7))
-        poses.append(grown(out, closed, 4))
-    return poses
-
-
-def square(city, people, things, floor, lamps):
-    city, people, things, floor, lamps = [
-        Image.open(path).convert("RGBA") for path in (city, people, things, floor, lamps)
+def square(city, things, floor, lamps, *people):
+    city, things, floor, lamps, *people = [
+        Image.open(path).convert("RGBA") for path in (city, things, floor, lamps, *people)
     ]
     # Where the pavement of the city ends, and the ground that the players walk on starts.
     curb, base, feet, end = 878, 174, 1000, 1117
@@ -335,12 +220,7 @@ def square(city, people, things, floor, lamps):
         return rows(art, 896, [((foot - row / tall, foot), (0, row))])
 
     tall = 896 / 2000 * NARROW
-    # All the poses are one over another, only with the rows where there is something.
-    first, last = PEOPLE_ROWS
-    sheet = Image.new("RGBA", (896, POSES * (last - first)))
-    for index, pose in enumerate(alive(people, 15)):
-        sheet.paste(standing(pose, 918, tall).crop((0, first, 896, last)), (0, index * (last - first)))
-    save("square-people", sheet)
+    save("square-people", crowd(people))
     front = standing(things, 938, tall)
     # Not as tall as they were, for their lights to be seen.
     front.alpha_composite(standing(lamps, 938, 0.3))

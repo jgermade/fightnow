@@ -461,7 +461,8 @@ impl Fight {
             shots: &self.shots,
             is_still,
             is_frozen,
-            is_finishing: self.round.finish.is_some(),
+            is_finishing: self.round.finish.is_some()
+                || self.players.all().any(|one| one.finish.is_some()),
             knife: self.knife.as_ref(),
             loose: worn.map(|one| one.map_or([None; 2], Worn::loose)),
             has_metal: worn.map(|one| one.is_some_and(Worn::has_claw)),
@@ -513,8 +514,6 @@ impl Fight {
                 && self.round.finish.is_none()
             {
                 self.round.finish = Some(Finish::new(kind));
-                let option = effects::option_of(program, player.victory)?;
-                self.effects.add(effects::burst(kind, player.looks_right, option));
                 self.flash = 0;
                 self.sounds.extend([sound::orders::STOP_MUSIC, sound::orders::FINISH]);
             }

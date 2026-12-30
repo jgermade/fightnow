@@ -1,6 +1,7 @@
 //! What some characters come in with: the rope that *Blanka* hangs from (`0x9650E`), and what brings *Karin*
 //! (`0x93B22`). Each one has three pieces that move together, and here each piece follows the whole motion by itself.
 
+use super::place_at;
 use super::{Around, Effect, FRACTION, Kind};
 use crate::{
     DataError,
@@ -89,8 +90,8 @@ impl Prop {
                 effect.palette = Some(Paint::of(effect.side));
                 let (from, speed) =
                     if owner.looks_right { (0x10, -0x8000) } else { (0x170, 0x8000) };
-                effect.x = (view + from) << 16;
-                effect.y = HEIGHT << 16;
+                place_at(&mut effect.x, (view + from) << 16);
+                place_at(&mut effect.y, HEIGHT << 16);
                 (self.count, self.speed) = (0xA, [speed, 0]);
                 self.leads = Animation::of(program, BLANKA, 0xD)?;
                 effect.animation = match self.piece {
@@ -105,8 +106,8 @@ impl Prop {
                 effect.of = Some(effect.side);
                 effect.palette = Some(Paint::of(effect.side));
                 let from = if effect.side == 0 { 0x30 } else { 0x150 };
-                effect.x = (view + from) << 16;
-                effect.y = FLOOR + if self.piece == 1 { 0 } else { 8 << 16 };
+                place_at(&mut effect.x, (view + from) << 16);
+                place_at(&mut effect.y, FLOOR + if self.piece == 1 { 0 } else { 8 << 16 });
                 (self.speed, self.faster) = ([0, -0x4000], [0, 0x400]);
                 // Steps until it goes the other way.
                 self.count = 0x20;
@@ -227,7 +228,7 @@ impl Prop {
                         world.random,
                     )?);
                 }
-                effect.y = HEIGHT << 16;
+                place_at(&mut effect.y, HEIGHT << 16);
                 self.speed[0] *= 3;
             }
             1 => {
@@ -256,7 +257,7 @@ impl Prop {
         match self.piece {
             0 => effect.animation = self.leads,
             1 => {
-                effect.y = HEIGHT << 16;
+                place_at(&mut effect.y, HEIGHT << 16);
                 effect.animation.step(program)?;
             }
             _ => {
@@ -279,7 +280,7 @@ impl Prop {
         const LEAVES: [i32; 2] = [-0x2_0000, -0x800];
         self.go(effect);
         if self.piece == 1 {
-            effect.y = FLOOR;
+            place_at(&mut effect.y, FLOOR);
         }
         let leads = self.piece == 0;
         let drops = |world: &mut World<'_>, effect: &Effect, place: u8| {

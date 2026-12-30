@@ -50,6 +50,12 @@ const PART: u16 = 0x6000;
 /// The list of animations that most of them use.
 const ANIMATIONS: u32 = 0x2E_50A0;
 
+/// Moves it to a column or a row. What there was after the point is left there, as in the original: it is still in the place for who
+/// comes next.
+fn place_at(at: &mut i32, to: i32) {
+    *at = to & !FRACTION | *at & FRACTION;
+}
+
 /// How far from its place one can be, at random (`0x80B08`).
 fn away(program: &Memory, random: &mut Random) -> Result<i32, DataError> {
     const DISTANCES: u32 = Memory::encrypted(0x8_0B08);
@@ -159,6 +165,12 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// The same with both: see [`place_at`].
+    fn go_to(&mut self, [x, y]: [i32; 2]) {
+        place_at(&mut self.x, x);
+        place_at(&mut self.y, y);
+    }
+
     /// Whether it is that thing that *Vega* has lost.
     fn is_dropped(&self, which: usize) -> bool {
         matches!(&self.kind, Kind::Extra(extra) if extra.is_dropped(which))
@@ -312,6 +324,11 @@ impl Effects {
                 Kind::Extra(extra) => extra.group(),
                 _ => [1; 2],
             };
+            // The stage is only covered by one at once (`$162`).
+            let is_burst = |one: &Effect| matches!(one.kind, Kind::Burst(_));
+            if is_burst(&effect) && self.all().any(is_burst) {
+                continue;
+            }
             // Some are always from the last place to the first one, and without places for all of them there are none.
             let mut images = core::iter::once(effect).chain(made.by_ref().take(count - 1));
             let Some(first) = self.free.len().checked_sub(count) else {
@@ -517,10 +534,10 @@ impl Effect {
                     return Ok(false);
                 }
                 if self.animation.mark[0] != 0 {
-                    self.x = (i32::from(around.view.x) + MIDDLE[0]) << 16;
+                    place_at(&mut self.x, (i32::from(around.view.x) + MIDDLE[0]) << 16);
                 }
                 if core::mem::take(&mut self.animation.mark[1]) != 0 {
-                    self.x = i32::from(light.from) << 16;
+                    place_at(&mut self.x, i32::from(light.from) << 16);
                 }
             }
             Kind::Light(light) => {
@@ -533,7 +550,7 @@ impl Effect {
                         return Ok(is_white);
                     }
                     if light.number == light::PLAIN {
-                        self.y = (i32::from(around.view.y) + MIDDLE[1]) << 16;
+                        place_at(&mut self.y, (i32::from(around.view.y) + MIDDLE[1]) << 16);
                     }
                     let light = *light;
                     if light::ON_THEM.contains(&light.number) {
@@ -556,8 +573,8 @@ impl Effect {
         let [x, y] = word(program, list + 2 * u32::from(which))?.to_be_bytes().map(|one| one as i8);
         self.turns = [player.looks_right, false];
         let x = i32::from(if player.looks_right { -i16::from(x) } else { x.into() });
-        self.x = (i32::from(player.column()) + x) << 16;
-        self.y = (i32::from(player.row()) + i32::from(y)) << 16;
+        place_at(&mut self.x, (i32::from(player.column()) + x) << 16);
+        place_at(&mut self.y, (i32::from(player.row()) + i32::from(y)) << 16);
         Ok(())
     }
 
@@ -584,7 +601,7 @@ impl Effect {
             return Ok(());
         }
         if number == light::FROM_FLOOR {
-            self.y = FLOOR;
+            place_at(&mut self.y, FLOOR);
         }
         let is_exact = light::STILL.contains(&number)
             || [light::FROM_FLOOR, light::OVER_FLOOR].contains(&number);
@@ -908,4 +925,37 @@ pub(super) fn loose(
     effect.x += away(program, random)?;
     effect.y += away(program, random)?;
     Ok(effect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::alpha::fight::tests;
+    use alloc::vec;
+
+    #[test]
+    fn what_is_after_the_point_stays_in_the_place_for_the_next_one() {
+        let fight = tests::start(&tests::program());
+        let by = &fight.players[0];
+        let mut effects = Effects::default();
+        let mut left = [[0; 3]; PLACES];
+        left[5] = [0x1234, 0xC000, 0];
+        effects.follow_on(vec![5], left);
+        effects.add(still(by, 0, 2));
+        let one = effects.all[5].as_mut().unwrap();
+        // It goes to another column and another row, and has the same there.
+        one.go_to([0x40_0000, 0x28_FFFF]);
+        assert_eq!([one.x, one.y], [0x40_1234, 0x28_C000]);
+    }
+
+    #[test]
+    fn the_stage_is_covered_only_once() {
+        let mut effects = Effects::default();
+        let one = || burst(0, true, 0);
+        effects.extend(&mut vec![one(), one()]);
+        effects.extend(&mut vec![one()]);
+        assert_eq!(effects.taken().iter().filter(|is_taken| **is_taken).count(), 1);
+        // And what covers it is not one of those that are counted.
+        assert_eq!(effects.count(), 0);
+    }
 }

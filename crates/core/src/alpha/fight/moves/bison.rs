@@ -336,11 +336,12 @@ fn start_crusher(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
 const SUPER_KICKS: Script = &[
     &[
         Next,
-        Threaten,
         Spend,
+        // Only here the lights take their places before the images that he leaves (`0x48450`).
+        Flash,
+        Threaten,
         Fly,
         Speed([8 << 16, 0x2_8000, -0x4000, -0x4000]),
-        Flash,
         ShowBy(0x1D),
     ],
     &[
@@ -471,4 +472,15 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0x16 => CRUSHER,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lights_of_his_kicks_come_before_his_images() {
+        let place = |wanted: fn(&Do) -> bool| SUPER_KICKS[0].iter().position(wanted).unwrap();
+        assert!(place(|one| matches!(one, Flash)) < place(|one| matches!(one, Threaten)));
+    }
 }

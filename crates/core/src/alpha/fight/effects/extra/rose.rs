@@ -1,6 +1,7 @@
 //! What *Rose* waves when she comes in, and what she throws away in front of *M. Bison* (`0x972E4`).
 
 use super::super::FRACTION;
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -199,7 +200,7 @@ impl Rose {
                 }
                 if what == Once::Around {
                     let by = world.owner(effect);
-                    [effect.x, effect.y] = [near(by.column()), near(by.row())];
+                    effect.go_to([by.column(), by.row()].map(near));
                 }
                 if what == Once::Posing && effect.animation.is_over() {
                     extra.end(effect);
@@ -215,8 +216,8 @@ impl Rose {
                     effect.row = 2;
                     effect.of = Some(effect.side);
                     effect.palette = Some(Paint::of(effect.side));
-                    effect.x = near(by.column()) - by.ahead(7 << 16);
-                    effect.y = near(by.row() - 5);
+                    place_at(&mut effect.x, near(by.column()) - by.ahead(7 << 16));
+                    place_at(&mut effect.y, near(by.row() - 5));
                     extra.count = i16::from(world.random.roll() & 0x1F) + 0x10;
                     effect.animation = Animation::of(program, ANIMATIONS, 3)?;
                     effect.is_seen = false;
@@ -274,7 +275,7 @@ impl Rose {
                     effect.of = Some(effect.side);
                     effect.palette = Some(Paint::of(effect.side));
                     extra.count = 0x10;
-                    effect.x = near(by.column()) - by.ahead(0x60 << 16);
+                    place_at(&mut effect.x, near(by.column()) - by.ahead(0x60 << 16));
                     extra.speed = [by.ahead(0xC << 16), 0];
                     extra.faster = [by.ahead(-0xC000), 0];
                     effect.animation = Animation::of(world.program, RAYS, 0)?;
@@ -307,7 +308,7 @@ impl Rose {
                 effect.turns = [world.owner(effect).looks_right, false];
                 let other = world.around.players.against(effect.side);
                 effect.x = other.x + other.ahead(0x40 << 16);
-                effect.y = FLOOR + (0x40 << 16);
+                place_at(&mut effect.y, FLOOR + (0x40 << 16));
                 extra.speed = [other.ahead(2 << 16), 8 << 16];
                 extra.faster = [0, -0x8000];
                 extra.floor = FLOOR;
@@ -501,7 +502,7 @@ fn spark(
         return Ok(());
     }
     spark.at = [0, 1].map(|one| spark.at[one] + spark.speed[one]);
-    [effect.x, effect.y] = spark.at.map(near);
+    effect.go_to(spark.at.map(near));
     effect.animation = spark.animation;
     effect.rest = sparks[0].animation.frame as i32 & super::super::FRACTION;
     extra.what = What::Rose(Rose::Sparks(sparks, turn, from));

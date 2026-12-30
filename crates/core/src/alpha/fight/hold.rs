@@ -399,19 +399,27 @@ impl Player {
         other.lose(strike, damage.into());
         self.earn(strike.points(scene.program, self.is(Secret::Classic))?);
         if other.is_beaten() {
-            self.decide(strike, other);
+            self.decide(scene.program, strike, other)?;
             other.harm.has_fallen = true;
         }
         Ok(())
     }
 
     /// Wins the round, unless there is somebody else with who has just been beaten (`0x23F5C`).
-    fn decide(&mut self, strike: Strike, other: &Player) {
+    fn decide(
+        &mut self,
+        program: &Memory,
+        strike: Strike,
+        other: &Player,
+    ) -> Result<(), DataError> {
         if !other.has_company {
             self.finish = strike.covers(self.doing.is_free, self.looks_right);
             self.has_decided = true;
             self.victory = strike.wins(self, self.doing.is_free);
+            let burst = self.covers_stage(program)?;
+            self.made.extend(burst);
         }
+        Ok(())
     }
 
     /// Lets the other one go, as if a blow had hit them (`0x2E7F2`).
@@ -436,7 +444,7 @@ impl Player {
             other.lose(strike, damage);
             self.earn(strike.points(program, self.is(Secret::Classic))?);
             if other.is_beaten() {
-                self.decide(strike, other);
+                self.decide(program, strike, other)?;
                 strike.finish(other, false);
             }
         }

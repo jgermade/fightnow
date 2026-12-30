@@ -1,5 +1,6 @@
 //! What *Rolento* leaves around: his wire, his bombs and what explodes (`0xA42FA`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -200,7 +201,7 @@ impl Rolento {
                 extra.go(effect);
                 extra.floor = FLOOR;
                 if effect.y >> 16 < FLOOR >> 16 {
-                    effect.y = FLOOR;
+                    place_at(&mut effect.y, FLOOR);
                     let bounce = match (falls, part) {
                         (Falls::Bounces, 0) => Some([away(7), 4 << 16, -0x8000]),
                         (Falls::Bounces, 1) => Some([away(8), 2 << 16, -0x4000]),
@@ -266,8 +267,11 @@ impl Rolento {
                 let [x, y] = [word(program, at)? as i16, word(program, at + 2)? as i16];
                 let x = x.wrapping_add(away[0]);
                 effect.turns = [other.looks_right, false];
-                effect.x = near(other.column() + if other.looks_right { -x } else { x });
-                effect.y = near(other.row() + y + away[1]);
+                place_at(
+                    &mut effect.x,
+                    near(other.column() + if other.looks_right { -x } else { x }),
+                );
+                place_at(&mut effect.y, near(other.row() + y + away[1]));
                 effect.animation.step(program)?;
             }
             (Self::Grenade(_), 1) => {

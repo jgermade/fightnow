@@ -1,6 +1,7 @@
 //! Who comes with one of the players when they are going to talk (`0xA51F6`): somebody they hold, or who goes away when the
 //! round starts.
 
+use super::place_at;
 use super::{Around, Effect, FRACTION, Kind, prop};
 use crate::{
     DataError,
@@ -75,7 +76,7 @@ impl Friend {
         effect.palette = Some(Paint::Further(COLORS * effect.side + 1));
         effect.is_seen = true;
         effect.row = 4;
-        effect.y = FLOOR;
+        place_at(&mut effect.y, FLOOR);
         // So far from the edge of the view.
         let place = |away: i16| {
             let away = if owner.looks_right { away } else { 0x180 - away };
@@ -88,18 +89,18 @@ impl Friend {
                 self.look = self.held(program, 0)?;
             }
             BISON => {
-                effect.x = place(0x30);
+                place_at(&mut effect.x, place(0x30));
                 effect.y += OVER_FLOOR;
                 (self.speed, self.faster) = ([0, -0x8000], [0, 0x400]);
                 self.count = 0x40;
                 self.look = self.show(program, false, 0x22)?;
             }
             ZANGIEF => {
-                effect.x = place(0x28);
+                place_at(&mut effect.x, place(0x28));
                 self.look = self.show(program, false, 0)?;
             }
             _ => {
-                effect.x = place(0x30);
+                place_at(&mut effect.x, place(0x30));
                 self.look = self.show(program, false, 0)?;
             }
         }
@@ -184,7 +185,7 @@ impl Friend {
                 const TIMES: u8 = 0xE;
                 let away = i32::from(self.count) * 2;
                 let away = if self.count & 1 == 0 { -away } else { away };
-                effect.x = self.from + (away << 16);
+                place_at(&mut effect.x, self.from + (away << 16));
                 if self.count == TIMES {
                     return Ok(false);
                 }

@@ -1,5 +1,6 @@
 //! What goes with *Cody* and his stones (`0x931C4`).
 
+use super::super::place_at;
 use super::{super::FRACTION, Effect, Extra, What, World, extra, karin::shadow, near};
 use crate::{
     DataError,
@@ -147,11 +148,14 @@ fn step_car(
         effect.y = FLOOR | effect.y & FRACTION;
         effect.is_seen = false;
         if comes_back {
-            effect.x = rest + world.view() + (if by.looks_right { -0x160 } else { 0x2E0 } << 16);
+            place_at(
+                &mut effect.x,
+                rest + world.view() + (if by.looks_right { -0x160 } else { 0x2E0 } << 16),
+            );
             extra.speed = [by.ahead(0xC << 16), 0];
             effect.animation = show(0xAC)?;
         } else {
-            effect.x = rest + near(by.column()) - by.ahead(0x180 << 16);
+            place_at(&mut effect.x, rest + near(by.column()) - by.ahead(0x180 << 16));
             extra.speed = [by.ahead(4 << 16), 0];
             effect.animation = show(0xA3)?;
             world.more.push(shadow(effect.place, by));

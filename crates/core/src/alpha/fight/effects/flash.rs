@@ -1,6 +1,6 @@
 //! What shines when all stops because of a super combo (`0x82A60`). The stronger it is, the more lights there are.
 
-use super::{ANIMATIONS, Around, Effect, Kind, Player};
+use super::{ANIMATIONS, Around, Effect, FRACTION, Kind, Player};
 use crate::{
     DataError,
     alpha::{
@@ -210,8 +210,8 @@ impl Flash {
     pub(super) fn start(self, effect: &mut Effect, program: &Memory) -> Result<(), DataError> {
         if matches!(self.form, Form::Plain | Form::Twice { .. }) {
             let player = [effect.x, effect.y];
-            effect.x = player[0] + self.ahead(effect);
-            effect.y = player[1] + (i32::from(self.away[1]) << 16);
+            let y = player[1] + (i32::from(self.away[1]) << 16);
+            effect.go_to([player[0] + self.ahead(effect), y]);
             if self.form != Form::Plain {
                 effect.turns[0] = false;
             }
@@ -230,8 +230,10 @@ impl Flash {
     /// Goes with them.
     fn follow(self, effect: &mut Effect, by: &Player, [x, y]: [i32; 2]) {
         effect.turns[0] = by.looks_right;
-        effect.x = (i32::from(by.column()) << 16) + self.ahead(effect) + x;
-        effect.y = (i32::from(by.row() + self.away[1]) << 16) + y;
+        let far = [self.ahead(effect) + x, (i32::from(self.away[1]) << 16) + y];
+        effect.go_to([by.column(), by.row()].map(|at| i32::from(at) << 16));
+        effect.x += far[0] & !FRACTION;
+        effect.y += far[1] & !FRACTION;
     }
 
     /// Goes on for a step, and says whether it is still there.
@@ -424,7 +426,10 @@ impl Flash {
         self.turn = self.turn.saturating_sub(1);
         let place = PLACES + 8 * u32::from(self.turn);
         let away = [long(program, place)? as i32, long(program, place + 4)? as i32];
-        self.follow(effect, by, away);
+        self.follow(effect, by, [0; 2]);
+        // This one is exactly there, also after the point (`0x82D9A`).
+        effect.x = (effect.x & !FRACTION) + away[0];
+        effect.y = (effect.y & !FRACTION) + away[1];
         Ok(())
     }
 

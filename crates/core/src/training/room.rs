@@ -1,8 +1,9 @@
 //! The stages of the training, which are of this project and not of any of the games. `tools/make_rooms.py` makes their
 //! pictures.
 
+use super::crowd;
 use crate::{palette::Rgb, png::Picture, video::SCREEN};
-use alloc::{vec, vec::Vec};
+use alloc::{borrow::Cow, vec::Vec};
 
 /// One of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ macro_rules! art {
     };
 }
 
-/// The people of the square, in all their poses.
+/// The people of the square, one over another, each one with all their poses.
 const PEOPLE: &[u8] = art!("square-people");
 
 impl Room {
@@ -59,23 +60,24 @@ const WHOLE: i32 = 20;
 const MIDDLE: i32 = 640;
 /// Rows of the pictures over what is seen when the view is not up.
 const OVER: i32 = 16;
+/// How wide the layer of the people is, as those that move with the players.
+const WIDTH: usize = 896;
 
-/// The people who look are drawn in this many ways, one after another, each one for some pictures.
-const POSES: usize = 16;
-const EACH_POSE: u32 = 5;
-/// The first row of the room that they have.
-const PEOPLE_TOP: usize = 88;
+enum Layer {
+    Still(Picture),
+    /// What there is of the people to draw them, and how wide their layer is.
+    People(Picture, usize),
+}
 
 /// Its pictures, ready to be seen.
 pub(crate) struct Art {
-    /// Each layer has one picture, or several if it moves.
-    layers: Vec<(Vec<Picture>, i32)>,
+    layers: Vec<(Layer, i32)>,
 }
 
 /// What is seen of it.
 pub struct Scene<'a> {
     /// Each layer, with the column that is at the left of the picture.
-    layers: Vec<(&'a Picture, i32)>,
+    layers: Vec<(Cow<'a, Picture>, i32)>,
     top: i32,
 }
 
@@ -83,8 +85,10 @@ impl Art {
     pub fn new(room: Room) -> Self {
         let read = |&(data, speed): &(&'static [u8], i32)| {
             let picture = Picture::read_any(data).ok()?;
-            let poses = if data == PEOPLE { poses(&picture) } else { vec![picture] };
-            Some((poses, speed))
+            let is_people = data == PEOPLE;
+            let layer =
+                if is_people { Layer::People(picture, WIDTH) } else { Layer::Still(picture) };
+            Some((layer, speed))
         };
         Self { layers: room.files().iter().filter_map(read).collect() }
     }
@@ -93,36 +97,25 @@ impl Art {
     /// The people move with the `time`, in steps of the game.
     pub fn scene(&self, left: i32, width: usize, up: i32, time: u32) -> Scene<'_> {
         let half = width as i32 / 2;
-        let layers = self.layers.iter().map(|(poses, speed)| {
-            let picture = &poses[(time / EACH_POSE) as usize % poses.len()];
+        let layers = self.layers.iter().map(|(layer, speed)| {
+            let picture = match layer {
+                Layer::Still(picture) => Cow::Borrowed(picture),
+                Layer::People(people, width) => {
+                    Cow::Owned(crowd::draw(people, [*width, SCREEN.1 + OVER as usize], time))
+                }
+            };
             let moved = (left + half - MIDDLE) * speed / WHOLE;
-            (picture, picture.width as i32 / 2 + moved - half)
+            let middle = picture.width as i32 / 2;
+            (picture, middle + moved - half)
         });
         Scene { layers: layers.collect(), top: OVER - up }
     }
 }
 
-/// Each of the ways in which the people are drawn, from the picture that has them one over another.
-fn poses(sheet: &Picture) -> Vec<Picture> {
-    let each = sheet.pens.len() / POSES;
-    let all = sheet.pens.chunks_exact(each.max(1)).take(POSES).map(|own| {
-        let mut pens = vec![0; sheet.width * PEOPLE_TOP];
-        pens.extend_from_slice(own);
-        pens.resize(sheet.width * (SCREEN.1 + OVER as usize), 0);
-        Picture {
-            width: sheet.width,
-            height: SCREEN.1 + OVER as usize,
-            colors: sheet.colors.clone(),
-            pens,
-        }
-    });
-    all.collect()
-}
-
 impl Scene<'_> {
     /// The color of a place of the picture.
     pub fn pixel(&self, x: usize, y: usize) -> Rgb {
-        let color = |&(picture, left): &(&Picture, i32)| {
+        let color = |(picture, left): &(Cow<'_, Picture>, i32)| {
             let column = (left + x as i32).clamp(0, picture.width as i32 - 1) as usize;
             let row = (self.top + y as i32).clamp(0, picture.height as i32 - 1) as usize;
             // The first one is nothing.
@@ -144,11 +137,9 @@ mod tests {
         for room in Room::ALL {
             let art = Art::new(room);
             assert_eq!(art.layers.len(), room.files().len());
-            let all = art
-                .layers
-                .iter()
-                .flat_map(|(poses, speed)| poses.iter().map(move |picture| (picture, speed)));
-            for (picture, speed) in all {
+            let scene = art.scene(384, 512, 0, 0);
+            let speeds = room.files().iter().map(|(_, speed)| speed);
+            for ((picture, _), speed) in scene.layers.iter().zip(speeds) {
                 // As wide as the widest view, and all that it moves.
                 assert!(picture.width as i32 >= 512 + 2 * 192 * speed / WHOLE);
                 assert_eq!(picture.height as i32, SCREEN.1 as i32 + OVER);
@@ -157,7 +148,7 @@ mod tests {
             for (left, up) in [(192, 0), (576, 16), (384, 8)] {
                 let scene = art.scene(left, 512, up, 0);
                 let is_seen = |x, y| {
-                    scene.layers.iter().any(|&(picture, left)| {
+                    scene.layers.iter().any(|(picture, left)| {
                         let row = (scene.top + y) as usize * picture.width;
                         picture.pens[row + (left + x) as usize] != 0
                     })
@@ -170,22 +161,18 @@ mod tests {
     #[test]
     fn the_people_of_the_square_move() {
         let art = Art::new(Room::Square);
-        let people = |time| art.scene(384, 512, 0, time).layers[2].0;
-        let steps = POSES as u32 * EACH_POSE;
-        assert_eq!(people(0), people(steps));
-        assert!(
-            (0..steps)
-                .step_by(EACH_POSE as usize)
-                .all(|one| people(one) != people(one + EACH_POSE))
-        );
+        let seen = |time| art.scene(384, 512, 0, time).layers;
+        let people = |time| seen(time)[2].0.clone().into_owned();
+        assert_eq!(people(7), people(7));
+        assert!((0..200).step_by(20).all(|time| people(time) != people(time + 20)));
         // The rest is still.
-        let others = |time| {
-            let scene = art.scene(384, 512, 0, time);
-            [0, 1, 3].map(|layer| scene.layers[layer].0 as *const Picture)
-        };
-        assert_eq!(others(0), others(EACH_POSE));
-        // Everybody has somewhere to go up to.
-        assert!(people(0).pens[..4 * people(0).width].iter().all(|pen| *pen == 0));
+        assert!([0, 1, 3].iter().all(|layer| seen(0)[*layer].0 == seen(20)[*layer].0));
+        // Nobody is cut at the top, and they do not stand where the players are.
+        for time in (0..400).step_by(5) {
+            let people = people(time);
+            assert!(people.pens[..4 * WIDTH].iter().all(|pen| *pen == 0));
+            assert!(people.pens[196 * WIDTH..].iter().all(|pen| *pen == 0));
+        }
     }
 
     #[test]

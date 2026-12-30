@@ -1,6 +1,7 @@
 //! What some of the others come in with: the plane of *Charlie*, the ring of *Mika*, what *Zangief* waits with... And the
 //! knife that *Cody* can take from the floor.
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, change, extra, near};
 use crate::{
     DataError,
@@ -135,7 +136,7 @@ impl Other {
         effect.turns = [by.looks_right, false];
         effect.of = Some(effect.side);
         effect.palette = Some(Paint::of(effect.side));
-        [effect.x, effect.y] = [by.column(), by.row()].map(near);
+        effect.go_to([by.column(), by.row()].map(near));
         extra.floor = FLOOR;
         match self {
             Glint(_) => {
@@ -151,7 +152,7 @@ impl Other {
             }
             KnifeGlint => {
                 if let Some(knife) = world.around.knife {
-                    [effect.x, effect.y] = [knife.x, knife.y];
+                    effect.go_to([knife.x, knife.y]);
                 }
                 effect.animation = Animation::of(program, CODY, 0xAA)?;
             }
@@ -171,7 +172,7 @@ impl Other {
                 effect.see(world.around.view);
             }
             Cammy => {
-                effect.y = FLOOR;
+                place_at(&mut effect.y, FLOOR);
                 effect.animation = Animation::of(program, 0x24_5AD6, 1)?;
             }
             Sodom => {
@@ -189,12 +190,12 @@ impl Other {
                 effect.animation = Animation::of(program, 0x21_2EF0, 0)?;
             }
             Ring => {
-                effect.y = FLOOR - (0x10 << 16);
+                place_at(&mut effect.y, FLOOR - (0x10 << 16));
                 extra.count = 0x10;
                 let is_second = effect.side != 0;
                 effect.turns = [!is_second, false];
                 let (from, speed) = if is_second { (0x1E0, -10) } else { (-0x60, 10) };
-                effect.x = world.view() + (from << 16);
+                place_at(&mut effect.x, world.view() + (from << 16));
                 extra.speed = [speed << 16, 0];
                 effect.animation = Animation::of(program, MIKA, 0x13)?;
                 effect.see(world.around.view);
@@ -366,7 +367,7 @@ impl Other {
             Ribbon(shows) => {
                 /// What it looks like in a frame.
                 const WHICH: u32 = 0x13;
-                [effect.x, effect.y] = [by.column(), by.row()].map(near);
+                effect.go_to([by.column(), by.row()].map(near));
                 effect.turns = [by.looks_right, false];
                 let which = byte(program, by.animation.frame.address + WHICH)?;
                 if which == shows {
@@ -387,7 +388,7 @@ impl Other {
     fn follow(self, effect: &mut Effect, by: &Player) {
         if let Glint([behind, up]) = self {
             let behind = if effect.turns[0] { -behind } else { behind };
-            [effect.x, effect.y] = [by.column() + behind, by.row() + up].map(near);
+            effect.go_to([by.column() + behind, by.row() + up].map(near));
         }
     }
 
@@ -396,7 +397,7 @@ impl Other {
         if let Some(knife) = world.around.knife
             && knife.is_loose()
         {
-            [effect.x, effect.y] = [knife.x, knife.y];
+            effect.go_to([knife.x, knife.y]);
             effect.see(world.around.view);
         }
     }
@@ -418,7 +419,7 @@ impl Other {
         let [turns, row] = turns?.to_be_bytes();
         let [wait, again] = waits?.to_be_bytes();
         effect.turns = [turns != 0, false];
-        (effect.x, effect.y) = (near(x? as i16), near(y? as i16));
+        effect.go_to([near(x? as i16), near(y? as i16)]);
         effect.row = row;
         (effect.of, effect.palette) = (None, None);
         extra.count = wait.into();
@@ -485,8 +486,8 @@ impl Other {
         let read = |at: u32| word(program, at).map(|one| one as i16);
         let ahead = read(head)?;
         let ahead = if by.looks_right { -ahead } else { ahead };
-        effect.x = near(by.column() + ahead + read(away)?);
-        effect.y = near(by.row() + read(head + 2)? + read(away + 2)?);
+        place_at(&mut effect.x, near(by.column() + ahead + read(away)?));
+        place_at(&mut effect.y, near(by.row() + read(head + 2)? + read(away + 2)?));
         let is_behind = place >= BEHIND;
         effect.row = if is_behind { 4 } else { 2 };
         effect.turns = [!is_behind, false];

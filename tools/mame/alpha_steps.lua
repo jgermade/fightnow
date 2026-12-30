@@ -387,6 +387,22 @@ local SHOT = { 0x00, 0x02, 0x04, 0x06, 0x0A, 0x10, 0x12, 0x14, 0x16, 0x1C, 0x1E,
 local asks = (os.getenv("FN_ASKS") or "") ~= ""
 local QUEUE, NEXT, EFFECTS = 0xFFDE80, 0xFFEE80, 0xFFB000
 local next_ask
+-- Before the first step: the places that are free, from the next one, and what is after the point in the column, the row and the speed
+-- that the last one has left in each place.
+local EFFECT_LIST, FREE_EFFECTS = 0xFFEE8A, 0xFFEEB9
+local function first_asks()
+  local count, list = memory:read_u8(FREE_EFFECTS), 0xFF0000 | memory:read_u16(EFFECT_LIST)
+  local bytes = {}
+  for one = 0, 31 do
+    bytes[#bytes + 1] = string.char(one < count and ((memory:read_u16(list + 2 * one) - (EFFECTS & 0xFFFF)) // 0x80) or 0xFF)
+  end
+  for effect = 0, 31 do
+    for _, at in ipairs({ 0x12, 0x16, 0x42 }) do
+      bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(EFFECTS + 0x80 * effect + at))
+    end
+  end
+  return table.concat(bytes)
+end
 local function add_asks(bytes)
   local place = memory:read_u16(NEXT)
   local all = {}
@@ -425,6 +441,9 @@ tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
     local list = 0xFF0000 | memory:read_u16(FREE + 2 * player)
     for one = 0, 11 do bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(list + 2 * one)) end
   end
-  if asks then add_asks(bytes) end
+  if asks then
+    if not next_ask then table.insert(bytes, 1, first_asks()) end
+    add_asks(bytes)
+  end
   out:write(table.concat(bytes))
 end)

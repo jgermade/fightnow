@@ -1,6 +1,7 @@
 //! What is seen on somebody because of what happens to them: that their guard is almost broken, that *Akuma* calls his
 //! shadows, and how much is left of the touch of *Gen*.
 
+use super::super::place_at;
 use super::{Effect, Extra, Half, What, World, extra};
 use crate::{
     DataError,
@@ -72,7 +73,7 @@ impl Trace {
                     return Ok(());
                 }
                 extra.picture = Some(by.animation.frame.sprite);
-                [effect.x, effect.y] = at(by);
+                effect.go_to(at(by));
                 effect.turns = [by.looks_right, false];
             }
             Self::Aura(show) => {
@@ -84,12 +85,17 @@ impl Trace {
                     effect.palette = Some(Paint::Further(PALETTES * effect.side));
                     extra.count = STEPS;
                 }
-                let mark = by.animation.frame.mark;
-                if extra.has_counted() || mark & 0x80 != 0 {
+                if extra.part != 0 {
+                    // It waits for one step more when it is over.
                     extra.end(effect);
                     return Ok(());
                 }
-                [effect.x, effect.y] = at(by);
+                let mark = by.animation.frame.mark;
+                if extra.has_counted() || mark & 0x80 != 0 {
+                    extra.next();
+                    return Ok(());
+                }
+                effect.go_to(at(by));
                 if by.looks_right {
                     effect.x -= BEHIND;
                 }
@@ -123,7 +129,7 @@ impl Trace {
                             != 0;
                 }
                 let ahead = if effect.turns[0] { AHEAD[which] } else { -AHEAD[which] };
-                effect.x = super::near(by.column()) + ahead;
+                place_at(&mut effect.x, super::near(by.column()) + ahead);
             }
             Self::Count { times, steps } => count_down(extra, effect, world, (times, steps))?,
         }
@@ -156,7 +162,7 @@ fn count_down(
     effect.row = 4;
     effect.turns = [false; 2];
     extra.picture = Some(PICTURE);
-    [effect.x, effect.y] = at(other);
+    effect.go_to(at(other));
     let row = ROWS + 2 * u32::from(other.character.index);
     effect.y += i32::from(word(program, row)? as i16) << 16;
     let left = other

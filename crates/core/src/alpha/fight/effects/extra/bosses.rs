@@ -1,5 +1,6 @@
 //! What comes in with *M. Bison* (`0x9380E`), and what *Sagat* wears when he waits for *Ryu* (`0x91866`).
 
+use super::super::place_at;
 use super::{Effect, Extra, Half, What, World, extra, near};
 use crate::{
     DataError,
@@ -127,18 +128,18 @@ impl Boss {
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
             effect.row = 2;
-            [effect.x, effect.y] = [by.column(), by.row()].map(near);
+            effect.go_to([by.column(), by.row()].map(near));
             match self {
                 Follows(_) => {}
                 Falls => {
                     effect.row = 4;
-                    effect.y = FLOOR;
+                    place_at(&mut effect.y, FLOOR);
                     (effect.of, effect.palette) = (None, None);
                     effect.animation = Animation::of(program, super::super::ANIMATIONS, 0x47)?;
                 }
                 Glows(_) => effect.animation = Animation::of(program, BISON, 0x43)?,
                 Lands => {
-                    effect.y = FLOOR;
+                    place_at(&mut effect.y, FLOOR);
                     effect.animation = Animation::of(program, BISON, 0x15)?;
                 }
                 Waits => {
@@ -154,7 +155,7 @@ impl Boss {
                     (effect.of, effect.whose) = (None, Some(HIM));
                     effect.palette = Some(Paint::of(effect.side).and(4));
                     put(effect, by, AHEAD);
-                    effect.y = FLOOR + near(AHEAD[1]);
+                    place_at(&mut effect.y, FLOOR + near(AHEAD[1]));
                     effect.turns[0] = !by.looks_right;
                     effect.animation = Animation::of(program, BISON, 0x42)?;
                     effect.is_seen = false;
@@ -251,7 +252,8 @@ fn piece(program: &Memory, at: u32) -> Result<Animation, DataError> {
 /// So far ahead of who wears it, and up.
 fn put(effect: &mut Effect, by: &Player, [ahead, up]: [i16; 2]) {
     let ahead = if effect.turns[0] { ahead } else { -ahead };
-    [effect.x, effect.y] = [by.column() + ahead, by.row() + up].map(near);
+    place_at(&mut effect.x, near(by.column() + ahead));
+    place_at(&mut effect.y, near(by.row() + up));
 }
 
 fn step_cape(

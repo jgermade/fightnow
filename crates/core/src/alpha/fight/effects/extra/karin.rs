@@ -1,5 +1,6 @@
 //! Those who carry *Karin* when she comes from the sky, and who come to see her win (`0xA4B90`), with their shadows (`0xA510C`).
 
+use super::super::place_at;
 use super::{Effect, Extra, Kind, Said, What, World, extra, near};
 use crate::{
     DataError,
@@ -82,7 +83,7 @@ impl Karin {
             effect.turns = [world.owner(effect).looks_right, false];
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
-            effect.y = FLOOR;
+            place_at(&mut effect.y, FLOOR);
             effect.is_seen = false;
         }
         // Those that wait count in every step.
@@ -90,7 +91,8 @@ impl Karin {
         match self {
             Waits if is_new => {
                 effect.row = 4;
-                effect.x = near(world.owner(effect).column());
+                let column = near(world.owner(effect).column());
+                place_at(&mut effect.x, column);
                 extra.count = 0x60;
                 effect.animation = show(8)?;
                 world.more.push(shadow(effect.place, world.owner(effect)));
@@ -103,8 +105,8 @@ impl Karin {
                 let sign = if effect.turns[0] { 1 } else { -1 };
                 extra.speed = [sign * (8 << 16), 3 << 16];
                 extra.faster = [0, -0x2000];
-                effect.x = world.view() + (0xC0 << 16) - sign * FROM;
-                effect.y = FLOOR + (0x38 << 16);
+                place_at(&mut effect.x, world.view() + (0xC0 << 16) - sign * FROM);
+                place_at(&mut effect.y, FLOOR + (0x38 << 16));
                 effect.animation = show(0xB)?;
                 return Ok(());
             }
@@ -118,7 +120,7 @@ impl Karin {
                 };
                 let sign = if effect.turns[0] { 1 } else { -1 };
                 effect.row = row;
-                effect.x = world.view() + (0xC0 << 16) - sign * FROM;
+                place_at(&mut effect.x, world.view() + (0xC0 << 16) - sign * FROM);
                 effect.animation = show(shows)?;
                 extra.speed = [sign * (speed << 16), 0];
                 let by = world.owner(effect);

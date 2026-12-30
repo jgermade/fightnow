@@ -157,8 +157,8 @@ impl Image {
         let seen = trail.get(at);
         effect.animation = Animation { frame: seen.frame, ..effect.animation };
         effect.turns[0] = seen.looks_right;
-        effect.x = i32::from(seen.x) << 16;
-        effect.y = i32::from(seen.y) << 16;
+        super::place_at(&mut effect.x, i32::from(seen.x) << 16);
+        super::place_at(&mut effect.y, i32::from(seen.y) << 16);
         true
     }
 }

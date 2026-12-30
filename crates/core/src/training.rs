@@ -2,6 +2,7 @@
 //! boxes over the picture. It is the same in every game. Each one says what the players do, in [`Seen`], and draws what
 //! this module gives.
 
+mod crowd;
 mod meter;
 mod overlay;
 mod room;

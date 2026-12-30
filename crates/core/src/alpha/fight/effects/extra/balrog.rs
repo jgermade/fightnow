@@ -1,5 +1,6 @@
 //! What *Balrog* runs through when he comes in, and the dust that he raises (`0x94C78`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -71,15 +72,15 @@ impl Balrog {
                 effect.turns = [by.looks_right, false];
                 effect.of = Some(effect.side);
                 effect.palette = Some(Paint::of(effect.side));
-                effect.y = near(by.row());
+                place_at(&mut effect.y, near(by.row()));
             }
             match self {
                 Bag => {
-                    effect.x = world.view() + MIDDLE + ahead(by, 8);
+                    place_at(&mut effect.x, world.view() + MIDDLE + ahead(by, 8));
                     effect.animation = Animation::of(program, ANIMATIONS, 2)?;
                 }
                 Chain => {
-                    effect.x = world.view() + MIDDLE - ahead(by, 0x40);
+                    place_at(&mut effect.x, world.view() + MIDDLE - ahead(by, 0x40));
                     effect.animation = Animation::of(program, ANIMATIONS, 3)?;
                 }
                 Fist { is_second } => {
@@ -96,8 +97,8 @@ impl Balrog {
                     const SHOW: u8 = 0x15;
                     effect.row = 2;
                     effect.turns = [false; 2];
-                    effect.x = near(by.column()) - ahead(by, 0x30);
-                    effect.y = FLOOR;
+                    place_at(&mut effect.x, near(by.column()) - ahead(by, 0x30));
+                    place_at(&mut effect.y, FLOOR);
                     extra.faster = [0, 0x3000];
                     effect.animation = Animation::of(program, super::super::ANIMATIONS, SHOW)?;
                 }
@@ -167,8 +168,8 @@ impl Balrog {
                 let [x, y] = PLACES[usize::from(mark / 4).min(PLACES.len() - 1)];
                 effect.is_seen = true;
                 effect.turns[0] = (turn & 1 != 0) != by.looks_right;
-                effect.x = near(by.column() + if by.looks_right { -x } else { x });
-                effect.y = near(by.row() + y);
+                place_at(&mut effect.x, near(by.column() + if by.looks_right { -x } else { x }));
+                place_at(&mut effect.y, near(by.row() + y));
                 return Ok(());
             }
             (Wave, _) => {
@@ -176,7 +177,7 @@ impl Balrog {
                     extra.end(effect);
                     return Ok(());
                 }
-                effect.x = near(by.column()) - ahead(by, 0x50);
+                place_at(&mut effect.x, near(by.column()) - ahead(by, 0x50));
                 effect.is_seen = world.is_turn(effect);
             }
             (Dust, _) => {
