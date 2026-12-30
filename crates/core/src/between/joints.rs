@@ -7,6 +7,7 @@
 use super::{
     art::{Art, FINE, LARGER, NOTHING, UNIT, most_common, sine},
     body::{Body, Skeleton},
+    leg::Leg,
     motion::around,
 };
 use crate::checksum::crc32;
@@ -14,6 +15,7 @@ use alloc::{boxed::Box, vec, vec::Vec};
 use core::ops::Range;
 
 mod known;
+mod side;
 
 pub(super) type Point = (i32, i32);
 
@@ -34,16 +36,27 @@ struct Limb {
     /// Which part is in front of the other one.
     front: usize,
     foot: Option<Foot>,
+    /// If it is a leg in trousers that is almost straight in the drawing. It is one piece, which [bends](Leg) at the knee.
+    is_cloth: bool,
 }
 
 /// A foot that does not go as it is with the leg.
 struct Foot {
     around: Area,
     ankle: Point,
-    /// How much it is turned to be in line with the leg, in tenths of a degree. It is so while the leg goes from a place to another
-    /// one, as in people: an ankle does not bend more than that to the side of the sole.
-    turn: i32,
+    /// How much it is turned to be in line with the leg, in tenths of a degree. It is so while the leg goes from a place to another one:
+    /// an ankle does not bend more than that to the side of the sole.
+    bend: i32,
+    /// How much it would roll around the leg on all the way to the other drawing, in tenths of a degree. In a real kick the instep is
+    /// towards the opponent, and only near the end of the way up the leg turns and it goes towards the camera. In a drawing the front
+    /// is at the left or at the top.
+    roll: i32,
+    /// If it points down in the drawing, and not to the left.
+    is_down: bool,
 }
+
+/// From so much of a roll, in tenths of a degree, a foot is seen from the side.
+const SIDE_FROM: i32 = 400;
 
 impl Foot {
     /// Whether a point goes with the foot and with the leg.
@@ -53,9 +66,9 @@ impl Foot {
         x * x + y * y <= THICK * THICK
     }
 
-    /// How much it is turned after a part of the way from its drawing: soon it is in line.
-    fn turn_at(&self, (part, all): (i32, i32)) -> i32 {
-        self.turn * (4 * part).min(all) / all
+    /// How much it is bent after a part of the way from its drawing: soon it is in line.
+    fn bend_at(&self, (part, all): (i32, i32)) -> i32 {
+        self.bend * (4 * part).min(all) / all
     }
 }
 
@@ -221,7 +234,7 @@ fn clean(body: &mut Art, whole: &Art) {
 /// How a part of a limb is turned, in tenths of a degree, and its length in parts of a point.
 #[derive(Clone, Copy)]
 pub(super) struct Bone {
-    angle: i32,
+    pub(super) angle: i32,
     pub(super) length: i32,
 }
 
@@ -239,9 +252,14 @@ impl Bone {
         Self { angle, length: (x * x + y * y).isqrt().max(1) }
     }
 
+    /// How much it turns to be as another one, by the short way around.
+    pub(super) fn turn_to(self, other: Self) -> i32 {
+        (other.angle - self.angle + 1800).rem_euclid(3600) - 1800
+    }
+
     /// How it is after a part of the way to another one, by the short way around.
     pub(super) fn between(self, other: Self, (part, all): (i32, i32)) -> Self {
-        let turn = (other.angle - self.angle + 1800).rem_euclid(3600) - 1800;
+        let turn = self.turn_to(other);
         let length = self.length + (other.length - self.length) * part / all;
         Self { angle: self.angle + turn * part / all, length: length.max(1) }
     }
@@ -282,6 +300,50 @@ impl Part {
         Self { larger: art.larger(), art }
     }
 
+    /// A [foot from the side](side) in the palette of this one. The ankle is where the places start.
+    fn seen_from_side(&self) -> Self {
+        let palette = self.art.dots().next().map_or(0, |dot| dot.2 & !0xF);
+        let dot = |pen: &u8| if *pen == b'.' { NOTHING } else { palette | u16::from(*pen - b'0') };
+        let [width, height] = [side::ROWS[0].len(), side::ROWS.len()];
+        let dots = side::ROWS.iter().flat_map(|row| row.iter()).map(dot).collect();
+        Self::new(&Art { left: side::START.0, top: side::START.1, width, height, dots })
+    }
+
+    /// What is seen when it rolls around itself to the front, as if it were round. It goes down or to the left.
+    fn rolled(&self, is_down: bool, angle: i32) -> Self {
+        /// The side of the foot, which was not seen, and its edge.
+        const SIDE: u16 = 3;
+        const EDGE: u16 = 5;
+        let (width, height) = (self.art.width * LARGER, self.art.height * LARGER);
+        let (lines, count) = if is_down { (height, width) } else { (width, height) };
+        let (cos, sin) = (sine(angle + 900), sine(angle));
+        let mut larger = self.larger.clone();
+        for line in (0..lines).filter(|_| angle > 0) {
+            // From the front to the back.
+            let place = |i: usize| if is_down { line * width + i } else { i * width + line };
+            let is_there = |i: &usize| self.larger[place(*i)] != NOTHING;
+            let ends = ((0..count).find(is_there), (0..count).rev().find(is_there));
+            let (Some(first), Some(last)) = ends else { continue };
+            // Everything is twice as large, to have a middle.
+            let (middle, half) = ((first + last) as i32, (last - first + 1) as i32);
+            for i in first..=last {
+                let side = (2 * i as i32 - middle) * UNIT / half;
+                let near = (UNIT * UNIT - side * side).max(0).isqrt();
+                let from = (side * cos + near * sin) / UNIT;
+                let from = (middle + (from * half).div_euclid(UNIT) + 1).div_euclid(2);
+                let from = from.clamp(first as i32, last as i32) as usize;
+                // Past its edge it was not seen.
+                let is_new = side * sin > near * cos || from + LARGER > last;
+                larger[place(i)] = match self.larger[place(from)] {
+                    NOTHING => self.larger[place(i)],
+                    dot if is_new => dot & !0xF | if i + LARGER > last { EDGE } else { SIDE },
+                    dot => dot,
+                };
+            }
+        }
+        Self { art: self.art.clone(), larger }
+    }
+
     /// The first and the last places from side to side and from top to bottom, in parts of a point.
     pub(super) fn frame(&self) -> [[i32; 2]; 2] {
         let sides = |start: i32, size: usize| [start * FINE, (start + size as i32) * FINE];
@@ -303,8 +365,15 @@ impl Part {
 struct Held {
     limb: &'static Limb,
     bones: [Bone; 2],
-    parts: Option<[Part; 2]>,
+    parts: Option<Cut>,
     foot: Option<Part>,
+}
+
+/// How a limb is cut from its drawing.
+enum Cut {
+    Two([Part; 2]),
+    /// It bends as cloth.
+    One(Part),
 }
 
 /// What there is in two drawings without the limbs.
@@ -348,11 +417,18 @@ impl Limbs {
                 let is_in = |place| is_inside(around, place) && !is_foot(place);
                 cut(&|place| is_in(place) || limb.is_next_to(1, place))
             };
+            let parts = |parts: [Area; 2]| {
+                if limb.is_cloth {
+                    Cut::One(cut(&|place| !is_foot(place)))
+                } else {
+                    Cut::Two(parts.map(part))
+                }
+            };
             let foot = |foot: &Foot| cut(&|place| is_foot(place) || foot.is_ankle(place));
             Held {
                 limb,
                 bones: [0, 1].map(|j| limb.bone(j)),
-                parts: limb.parts.map(|parts| parts.map(part)),
+                parts: limb.parts.map(parts),
                 foot: limb.foot.as_ref().map(foot),
             }
         };
@@ -400,19 +476,41 @@ impl Limbs {
                 }
             };
             let like = Art { dots: Vec::new(), ..*over };
-            for i in if is_behind { [front, 1 - front] } else { [1 - front, front] } {
-                let at = (held.limb.joint(i), held.bones[i]);
-                let to = ([hip, knee][i], bones[i]);
-                // The leg is over the foot.
-                if let (1, Some(foot), Some(part_of_foot)) = (i, &held.limb.foot, &held.foot) {
-                    let gone = if from == 0 { part } else { all - part };
-                    let ankle = (foot.ankle.0 * FINE, foot.ankle.1 * FINE);
-                    let place = at.1.moved(at.0, ankle, to);
-                    let angle = to.1.angle + foot.turn_at((gone, all));
-                    let now = Bone { angle, ..at.1 };
-                    put(turned(&like, part_of_foot, (ankle, at.1), (place, now)));
+            let place = |i: usize| ([hip, knee][i], bones[i]);
+            let drawing = |i: usize| (held.limb.joint(i), held.bones[i]);
+            // The leg is over the foot.
+            if let (Some(foot), Some(toes)) = (&held.limb.foot, &held.foot) {
+                let gone = if from == 0 { part } else { all - part };
+                let ((knee, shin), now) = (drawing(1), place(1));
+                let ankle = (foot.ankle.0 * FINE, foot.ankle.1 * FINE);
+                let to = shin.moved(knee, ankle, now);
+                let turn = Bone { angle: now.1.angle + foot.bend_at((gone, all)), ..shin };
+                let at = ((ankle, shin), (to, turn));
+                if both.iter().all(|held| held.foot.is_some()) {
+                    let roll = foot.roll * gone / all;
+                    if roll > SIDE_FROM {
+                        // Its toes are to the left.
+                        let side = Bone { angle: 1800, ..shin };
+                        let to = (to, Bone { angle: now.1.angle, ..shin });
+                        put(turned(&like, &toes.seen_from_side(), ((0, 0), side), to));
+                    } else {
+                        let toes = toes.rolled(foot.is_down, roll);
+                        put(turned(&like, &toes, at.0, at.1));
+                    }
+                } else {
+                    put(turned(&like, toes, at.0, at.1));
                 }
-                put(turned(&like, &parts[i], at, to));
+            }
+            match parts {
+                Cut::One(leg) => {
+                    let drawing = Leg::new(drawing(0).0, held.bones);
+                    put(Leg::new(hip, bones).drawn(&like, leg, &drawing));
+                }
+                Cut::Two(parts) => {
+                    for i in if is_behind { [front, 1 - front] } else { [1 - front, front] } {
+                        put(turned(&like, &parts[i], drawing(i), place(i)));
+                    }
+                }
             }
         }
     }
@@ -519,7 +617,16 @@ mod tests {
     fn the_angle_and_the_length_come_from_the_joints() {
         let joints = [(0, 0), (-10, 0), (-7, 4)];
         let (side, pens) = (Side::Front, Limb::ALL);
-        let limb = Limb { parts: None, joints, side, pens, thick: 0, front: 0, foot: None };
+        let limb = Limb {
+            parts: None,
+            joints,
+            side,
+            pens,
+            thick: 0,
+            front: 0,
+            foot: None,
+            is_cloth: false,
+        };
         let [one, other] = [limb.bone(0), limb.bone(1)];
         assert_eq!((one.angle, one.length), (1800, 10 * FINE));
         assert!((other.angle - 531).abs() < 5, "{}", other.angle);
@@ -534,9 +641,40 @@ mod tests {
         let ankle = bone(1800, 20).moved(from, (-10 * FINE, 0), (to, bone(900, 10)));
         assert!((ankle.0 - 5 * FINE).abs() < 2 && (ankle.1 - 5 * FINE).abs() < 2, "{ankle:?}");
         // As it is in its drawing, and in line from a quarter of the way.
-        let foot = Foot { around: &[(0, 0), (4, 0), (4, 4)], ankle: (0, 0), turn: 300 };
-        let turns = [0, 1, 2, 4, 8].map(|part| foot.turn_at((part, 8)));
-        assert_eq!(turns, [0, 150, 300, 300, 300]);
+        let around = &[(0, 0), (4, 0), (4, 4)];
+        let foot = Foot { around, ankle: (0, 0), bend: 300, roll: 0, is_down: false };
+        let bends = [0, 1, 2, 4, 8].map(|part| foot.bend_at((part, 8)));
+        assert_eq!(bends, [0, 150, 300, 300, 300]);
+    }
+
+    #[test]
+    fn a_foot_that_rolls_shows_its_side() {
+        // Its toes are one after another from side to side.
+        let mut dots = vec![NOTHING; 16 * 16];
+        (2..14).for_each(|y| (4..12).for_each(|x| dots[y * 16 + x] = 0x20 | (x as u16 / 2 + 6)));
+        let part = Part::new(&Art { left: 0, top: 0, width: 16, height: 16, dots });
+        let row = |angle| {
+            let rolled = part.rolled(true, angle);
+            (4..12).map(|x| rolled.get((x * FINE + 8, 6 * FINE + 8))).collect::<Vec<_>>()
+        };
+        assert_eq!(row(0), [0x28, 0x28, 0x29, 0x29, 0x2A, 0x2A, 0x2B, 0x2B]);
+        // The side comes from the back, and the first toe is hardly there.
+        let turned = row(300);
+        assert_eq!((turned[7], turned[6]), (0x25, 0x23), "{turned:X?}");
+        assert!(
+            turned[2] >= 0x2A && turned[..6].is_sorted_by_key(|dot| dot & 8 == 0),
+            "{turned:X?}"
+        );
+    }
+
+    #[test]
+    fn a_foot_from_the_side_is_in_the_same_palette() {
+        let part = Part::new(&Art { left: 5, top: 5, width: 1, height: 1, dots: vec![0x51] });
+        let foot = part.seen_from_side().art;
+        assert!(foot.dots().all(|dot| dot.2 >> 4 == 5 && (1..=5).contains(&(dot.2 & 0xF))));
+        // The ankle is in it, and the toes are far to the left.
+        assert!(foot.get(0, 0) != NOTHING);
+        assert!((-19..-15).contains(&foot.dots().map(|dot| dot.0).min().unwrap()));
     }
 
     #[test]

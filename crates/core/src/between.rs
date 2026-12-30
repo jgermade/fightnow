@@ -8,6 +8,7 @@
 mod art;
 mod body;
 mod joints;
+mod leg;
 mod motion;
 
 pub(crate) use art::Art;
