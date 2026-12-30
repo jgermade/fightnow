@@ -12,7 +12,7 @@ use super::{
     },
     ACROSS, END, RECOVER, is_down,
 };
-use crate::DataError;
+use crate::{DataError, alpha::character::Way};
 
 /// The mark of the frames that stay until he is on the floor.
 const STAYS: u8 = 2;
@@ -51,7 +51,7 @@ const WIDTH: i32 = (View::WIDTH as i32) << 16;
 /// Goes to the edge that he does not look at, and from there to the other one.
 const WALL_KICK: Script = &[
     &[Next, Bind, Gain(2), Call(go_to_edge), ShowByLevel(5)],
-    &[Step, When(Marked, &[]), Next, Fly, Call(look_at_view)],
+    &[Step, When(Marked, &[]), Next, Fly, Goes(Way::Back), Call(look_at_view)],
     &[
         Call(go_with_view),
         When(Falls, WALL_KICK_LANDS),
@@ -59,7 +59,15 @@ const WALL_KICK: Script = &[
         When(Marked, &[]),
         Step,
     ],
-    &[Call(stay_at_edge), When(Marked, &[Step]), Next, Speed([0; 4]), LaunchBy(0x3_E6B0), Step],
+    &[
+        Call(stay_at_edge),
+        When(Marked, &[Step]),
+        Next,
+        Goes(Way::Forward),
+        Speed([0; 4]),
+        LaunchBy(0x3_E6B0),
+        Step,
+    ],
     &[ACROSS, When(TouchesStraight, WALL_KICK_LANDS), Step],
     &[When(HasFlags, &[SaveOther, Crouch]), AllowBlows, Step],
 ];

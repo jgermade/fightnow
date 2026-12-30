@@ -221,6 +221,53 @@ impl Players {
         [second.meter, third.meter] = [*meter; 2];
     }
 
+    /// The computer looks at how far the blows of somebody go in two tables, and all but the first player share the second one.
+    /// It has the blows of the last of them (`0x2F15C`).
+    pub(super) fn share_reach(&mut self, shares: impl Fn(u8) -> bool) {
+        let last = self.all().max_by_key(|one| one.number).map(|one| one.character);
+        for player in self.all_mut() {
+            player.reaches_as = last.filter(|_| shares(player.number));
+        }
+    }
+
+    /// *Balrog* does it to all of his foes, but not if they are two friends, as then he would do it to himself (`0x2FCF8`).
+    pub(super) fn stagger(&mut self, number: usize) {
+        if !core::mem::take(&mut self[number].staggers) {
+            return;
+        }
+        if number != self.alone {
+            let alone = self.alone;
+            self[alone].stagger();
+        } else if !self.are_friends {
+            for foe in self.foes() {
+                self[foe].stagger();
+            }
+        }
+    }
+
+    /// Everybody knows whether there is somebody else of their side who can still fight.
+    pub(super) fn tell_company(&mut self) {
+        let able = [0, 1]
+            .map(|side| self.all().filter(|one| one.team == side && !one.is_beaten()).count());
+        for player in self.all_mut() {
+            let own = usize::from(!player.is_beaten());
+            player.has_company = able[usize::from(player.team)] > own;
+        }
+    }
+
+    /// Who has won the round has done it for all those of their side (`$148`).
+    pub(super) fn share_victory(&mut self) {
+        let mut won = [None; 2];
+        for player in self.all_mut() {
+            if core::mem::take(&mut player.has_decided) {
+                won[usize::from(player.team)] = Some(player.victory);
+            }
+        }
+        for player in self.all_mut() {
+            player.victory = won[usize::from(player.team)].unwrap_or(player.victory);
+        }
+    }
+
     /// Whether each side is beaten.
     pub(super) fn beaten(&self) -> [bool; 2] {
         self.are_sides(Player::is_beaten)

@@ -189,6 +189,8 @@ impl Strike {
         let harm = &mut to.harm;
         to.action = Action::Hurt(Hurt::Start);
         if is_guarded && !to.is_in_air {
+            // Without going slowly (`0x23768`).
+            to.was_beaten = true;
             harm.is_counter = false;
             harm.reaction = if to.is_low { 0xB } else { 5 };
             return;
@@ -508,7 +510,7 @@ impl Fight {
     /// Looks for the attacks that touch the other one, and applies them (`0x22DAE`).
     pub(super) fn hit(&mut self, program: &Memory) -> Result<(), DataError> {
         // Those of each player go first against those of the other one.
-        self.shots.meet(program, &self.view)?;
+        self.shots.meet(program, &mut self.players, &self.view)?;
         // If both of the others touch the first one, only the last one counts.
         let (mut by_first, mut by_others, mut last) = ([None; 2], None, 0);
         for (foe, by_first) in self.players.foes().zip(&mut by_first) {
@@ -521,6 +523,7 @@ impl Fight {
             self.players.swap_for(foe);
         }
         for (foe, by_first) in self.players.foes().zip(by_first) {
+            self.players.tell_company();
             self.players.swap_for(foe);
             self.settle(program, by_first, by_others, foe == last)?;
             self.players.swap_for(foe);
@@ -547,6 +550,7 @@ impl Fight {
                         continue;
                     };
                     is_free[who] = false;
+                    players.tell_company();
                     let foe = if who == alone { shot.owner.into() } else { who };
                     let [first, second] = players.with(foe);
                     let [by, to] = if team == alone { [first, second] } else { [second, first] };
@@ -893,13 +897,16 @@ impl Contact {
                 // It counts as any other one (`0x23588`).
                 to.combo = (to.combo + 1).min(LARGEST_COMBO);
             }
-            by.finish = strike.covers(self.source.is_free, self.source.looks_right);
-            by.victory = strike.wins(by, self.source.is_free);
-            if is_guarded {
-                by.victory |= won::COVERED;
-            }
-            if self.source.is_free {
-                by.meter = by.meter.saturating_sub(PRICE);
+            if !to.has_company {
+                by.finish = strike.covers(self.source.is_free, self.source.looks_right);
+                by.has_decided = true;
+                by.victory = strike.wins(by, self.source.is_free);
+                if is_guarded {
+                    by.victory |= won::COVERED;
+                }
+                if self.source.is_free {
+                    by.meter = by.meter.saturating_sub(PRICE);
+                }
             }
         }
         const LONGER: u8 = 0x10;

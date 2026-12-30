@@ -136,6 +136,7 @@ fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> 
 fn appear(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x = player.goes_to;
     player.y = FLOOR | player.y & 0xFFFF;
+    player.harm.has_fallen = false;
     player.combo = 0;
     Ok(false)
 }

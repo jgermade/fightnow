@@ -103,9 +103,30 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
     kind == FIRE
 }
 
+/// Whether the computer does not count on it since it starts to end. It knows of the others until they are gone.
+pub(super) fn is_forgotten_soon(kind: u8) -> bool {
+    matches!(
+        kind,
+        WAVE | KEN
+            | CHUN_LI
+            | BALL
+            | TIGER
+            | SMALL_WAVE
+            | GROWING
+            | STAFF
+            | FIRE
+            | FIRE_X
+            | WHISTLE
+            | STONE
+            | WHOLE_CRUSHER
+            | TORNADO
+    )
+}
+
 /// Whether its owner cannot throw another one because of it.
 pub(super) fn is_counted(kind: u8) -> bool {
-    !matches!(kind, FRUIT | GRENADE | SHADOW | DOUBLE)
+    is_forgotten_soon(kind)
+        || matches!(kind, AKUMA | CHARLIE | SPARK | PSYCHO | FLAME | SUPER_FLAME)
 }
 
 /// Whether there are two of them with style V active. Some are not projectiles, or only of the other styles.
@@ -624,6 +645,14 @@ impl Shot {
             // That of *Charlie* only starts to end.
             Flight::End(has_started) => self.kind[0] != CHARLIE || !has_started,
             _ => false,
+        }
+    }
+
+    /// The one that crosses the whole view starts to end while nothing moves, but it does not move either (`0x7BD22`).
+    pub(super) fn starts_to_end_still(&mut self) {
+        if self.kind[0] == WHOLE_CRUSHER && self.flight == Flight::End(false) {
+            self.flight = Flight::End(true);
+            self.is_ready = false;
         }
     }
 

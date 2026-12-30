@@ -9,7 +9,7 @@ use super::{
     end::End,
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
-    hurt::{Harm, Hurt, Roll},
+    hurt::{self, Harm, Hurt, Roll},
     knife::{CODY, Hand},
     motion::Progress,
     own::{self, InAir, Own},
@@ -601,7 +601,7 @@ pub struct Player {
     /// meter (`$23E` and `$293`).
     pub(super) stops_for: [u8; 2],
     /// How many projectiles of theirs there are (`$238`).
-    pub(super) shots: u8,
+    pub shots: u8,
     /// How many times they can still provoke the other one in this round (`$BC`).
     pub(super) taunts: u8,
     /// How many random numbers the things that have just started around them take, once both players have done
@@ -643,6 +643,8 @@ pub struct Player {
     pub(super) team: u8,
     /// In those, the one that fights at their side (`$276`). They are only here while this one moves.
     pub(super) partner: Option<Box<Player>>,
+    /// When there are three, whose blows the computer thinks that these are.
+    pub(super) reaches_as: Option<Character>,
     /// How the round is.
     pub(super) ending: Ending,
     /// What is seen for a while after their last blow (`$12B`).
@@ -659,6 +661,12 @@ pub struct Player {
     pub(super) is_done: bool,
     /// They have already been left without health in this round (`$2A4`).
     pub(super) was_beaten: bool,
+    /// Somebody else of their side can still fight, so that the round goes on without them (`0x9ED0`).
+    pub(super) has_company: bool,
+    /// *Balrog* leaves whoever he has hit with the same frame for longer.
+    pub(super) staggers: bool,
+    /// They have just won the round, for all those of their side.
+    pub(super) has_decided: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
     pub(super) has_come_near: bool,
     /// The other one does not push them (`$DE`).
@@ -717,7 +725,7 @@ impl Default for Player {
             wants_right: true,
             action: Action::Start,
             animation: Animation::new(frame),
-            way: Way::None,
+            way: Way::Unknown,
             stays: false,
             is_in_air: false,
             was_in_air: false,
@@ -740,6 +748,7 @@ impl Default for Player {
             level: PERSON_LEVEL,
             team: 0,
             partner: None,
+            reaches_as: None,
             score: 0,
             score_before: 0,
             has_kick_colors: false,
@@ -796,6 +805,9 @@ impl Default for Player {
             ending: Ending::default(),
             is_done: false,
             was_beaten: false,
+            has_company: false,
+            staggers: false,
+            has_decided: false,
             finish: None,
             has_come_near: false,
             goes_through: false,
@@ -1313,7 +1325,7 @@ impl Player {
     }
 
     /// The computer decides what to do next. Not while *Sodom* and *Dhalsim* do the move that they fall with (`0x28002`).
-    fn can_think(&self) -> bool {
+    pub(super) fn can_think(&self) -> bool {
         const SODOM: u8 = 6;
         const DHALSIM: u8 = 15;
         const FALLS: Special = Special { id: 0xC, is_super: false };
@@ -1341,6 +1353,20 @@ impl Player {
         )
     }
 
+    /// Stays longer with what they do after a blow, if it has just started (`0x2FD28`).
+    pub(super) fn stagger(&mut self) {
+        const FRESH: u8 = 0xA;
+        const LONGER: u8 = 0x1E;
+        if self.action == Action::Hurt(Hurt::End(hurt::End::Slide, 2))
+            && !self.is_beaten()
+            && !self.is_in_air
+            && self.animation.steps >= FRESH
+        {
+            self.has_hit = false;
+            self.animation.steps = LONGER;
+        }
+    }
+
     /// How many times the touch of *Gen* is still going to hurt them, if any, and how much each time.
     pub(super) fn curse_left(&self) -> Option<(u8, u8)> {
         self.curse.map(|curse| (curse.times, curse.damage))
@@ -1359,7 +1385,8 @@ impl Player {
         self.curse = left;
         if hurts {
             self.health -= i16::from(curse.damage);
-            if self.is_beaten() {
+            if self.is_beaten() && !self.has_company {
+                other.has_decided = true;
                 other.victory = curse.victory;
             }
         }
@@ -1696,7 +1723,7 @@ impl Player {
         stick: Stick,
     ) -> Result<(), DataError> {
         let index = match self.way {
-            Way::None => animations::JUMP,
+            Way::None | Way::Unknown => animations::JUMP,
             Way::Forward => animations::JUMP_FORWARD,
             Way::Back => animations::JUMP_BACK,
         };
@@ -1763,9 +1790,11 @@ impl Player {
                 }
             }
             Jump::Wall if self.animation.is_over() => {
-                self.way = Way::Forward;
+                // The computer still sees the jump as it was before.
+                let before = core::mem::replace(&mut self.way, Way::Forward);
                 self.looks_right = !self.looks_right;
                 self.take_off(program)?;
+                self.way = before;
                 self.start(program, Action::Jump(Jump::Air), animations::JUMP_FORWARD)
             }
             _ => self.animation.step(program),

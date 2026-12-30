@@ -52,7 +52,7 @@ use accessories::Accessories;
 pub(super) use accessories::Accessory;
 
 use super::{
-    character::{self, Character},
+    character::{self, Character, Way},
     hud::{self, Hud, Shown},
     score::{self, Rest, Tally},
     secret::Secret,
@@ -241,12 +241,15 @@ impl Fight {
         let [near, far] = if with == 1 { [NEAR, START] } else { [-NEAR, -START] };
         let mut third = Player::new(program, character, MIDDLE + far, with == 0)?;
         (third.side, third.number, third.team) = (2, 2, with as u8);
+        third.way = Way::None;
         self.players[with].x = MIDDLE + near;
         self.worn[2] = Worn::new(&third);
         self.players.join(alone, third);
         self.knife = Knife::new(&self.players);
         self.players.all_mut().for_each(|one| one.is_of_three = true);
         self.players[alone].level = LEVEL;
+        // Who plays first has a table of their own.
+        self.players.share_reach(|number| number != 0 || alone != 0);
         Ok(())
     }
 
@@ -270,6 +273,7 @@ impl Fight {
             self.players[place].level = LEVEL;
         }
         self.players.are_friends = true;
+        self.players.share_reach(|number| number != 0);
         self.players[alone].whole = Whole::More;
         self.players[2].whole = Whole::Nobody;
         Ok(())
@@ -463,6 +467,7 @@ impl Fight {
             self.collect_effects();
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
+        self.players.share_victory();
         for player in self.players.all_mut() {
             if let Some(kind) = player.finish.take()
                 && self.round.finish.is_none()
@@ -846,11 +851,13 @@ impl Fight {
             None => Some(Threat::default()),
         };
         self.players[index].second = second;
+        self.players.tell_company();
         // The other two know each other, who may do something together.
         self.players.meet_partner(index);
         let done = self.step_alone(program, controls, index);
         self.players.leave_partner(index);
         done?;
+        self.players.stagger(index);
         self.players.look_at_holder(index);
         self.players.share_meter();
         Ok(())

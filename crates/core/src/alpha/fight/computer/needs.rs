@@ -56,7 +56,7 @@ const NEEDS: [&[u16]; 32] = [
     &[ANY, NO_SHOT, ANY, ANY, ONLY_A | NO_SHOT | LEVEL, LEVEL, ONLY_A | LEVEL, ANY, ANY, ANY, ANY, LEVEL, ANY, ANY, NEVER],
     &[NO_SHOT, ANY, ANY, ANY, ANY, ANY, ONLY_A | LEVEL, LEVEL, ONLY_A | LEVEL, TAUNTS, ANY, IN_AIR],
     &[NO_SHOT, ANY, NEVER, NOT_X | NOT_STOPS, NEVER, ONLY_A | LEVEL, NOT_V | LEVEL, ANY, NOT_X | TAUNTS | OR_ACTIVE, NOT_X, NOT_X, ANY, ANY, ANY, NEVER],
-    &[NOT_X, NO_SHOT, NO_SHOT, NO_SHOT, ANY, LEVEL, NOT_X | ON_FLOOR, ONLY_A | LEVEL | NO_SHOT, ONLY_A | LEVEL, LEVEL, NOT_X | TAUNTS, NOT_X | TAUNTS, LEVEL | NO_SHOT, ONLY_A | LEVEL | NO_SHOT],
+    &[ANY, NO_SHOT, NO_SHOT, NO_SHOT, ANY, LEVEL, NOT_X | ON_FLOOR, ONLY_A | LEVEL | NO_SHOT, ONLY_A | LEVEL, LEVEL, NOT_X | TAUNTS, NOT_X | TAUNTS, LEVEL | NO_SHOT, ONLY_A | LEVEL | NO_SHOT],
     &[ANY, TAUNTS, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ANY, ONLY_A | LEVEL, LEVEL],
     &[ANY, ANY, ANY, NOT_X, ONLY_A | LEVEL, NOT_V | LEVEL, NOT_V | LEVEL, ONLY_A, NOT_X, TAUNTS, ANY, ANY, ANY],
     &[],
@@ -130,6 +130,8 @@ impl Player {
             // The worst ones climb the cage first.
             (28, 6 | 0x14) if self.has_cage && computer.level < 0x10 => blow.special = 0x1E,
             (6 | 15, 0xC) | (27, 0xA) => return false,
+            // With style X, only on the floor.
+            (15, 0) if self.is_in_air && style == Style::X => return false,
             (2 | 10, 0x10) | (10, 6) | (15, 0) => {
                 blow.goes_back = computer.way != 0;
             }

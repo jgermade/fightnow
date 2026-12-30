@@ -529,8 +529,8 @@ pub struct Shots {
     rests: [[[u16; 2]; PLACES as usize]; 2],
     /// Where the players have been, for their shadows.
     trails: [Trail; 3],
-    /// The place of the last one of each player (`$A4`).
-    last: [Option<u8>; 2],
+    /// The place of the last one of each player, until any of theirs ends (`$A4`).
+    last: [Option<[u8; 2]>; 3],
 }
 
 impl Default for Shots {
@@ -541,7 +541,7 @@ impl Default for Shots {
             places: [places(), places()],
             rests: [[[0; 2]; PLACES as usize]; 2],
             trails: Default::default(),
-            last: [None; 2],
+            last: [None; 3],
         }
     }
 }
@@ -563,10 +563,15 @@ impl Shots {
         self.all.iter()
     }
 
-    /// The last one that a player has thrown, if it is still there.
-    pub(super) fn last_of(&self, team: u8) -> Option<&Shot> {
-        let place = self.last[usize::from(team)]?;
-        self.all.iter().find(|shot| shot.place == [team, place])
+    /// The last one that a player has thrown, if none of theirs has ended since.
+    pub(super) fn last_of(&self, player: u8) -> Option<&Shot> {
+        let place = self.last[usize::from(player)]?;
+        self.all.iter().find(|shot| shot.place == place)
+    }
+
+    /// Whether the computer still knows of the last one of a player.
+    pub fn is_known(&self, player: usize) -> bool {
+        self.last.get(player).is_some_and(Option::is_some)
     }
 
     /// Those of the other player.
@@ -638,7 +643,7 @@ impl Shots {
         };
         if kinds::is_counted(cast.kind) {
             by.shots += 1;
-            self.last[side] = Some(place);
+            self.last[usize::from(by.side)] = Some(shot.place);
         }
         let at = self.all.partition_point(|one| one.place < shot.place);
         self.all.insert(at, shot);
@@ -680,6 +685,9 @@ impl Shots {
                 let owner = &mut players[usize::from(shot.owner)];
                 if kinds::is_counted(shot.kind[0]) {
                     owner.shots = owner.shots.wrapping_sub(1);
+                    if owner.shots == 0 {
+                        self.last[usize::from(shot.owner)] = None;
+                    }
                 }
                 if shot.kind[0] == DOUBLE {
                     owner.doubles -= 1;
@@ -688,6 +696,29 @@ impl Shots {
             }
             !is_gone
         });
+        let before: Vec<_> = self.all.iter().map(|shot| shot.flight).collect();
+        self.go_on(program, players, view, random, is_frozen)?;
+        for (shot, before) in self.all.iter().zip(before) {
+            let ends = match shot.flight {
+                Flight::End(true) => before != shot.flight,
+                Flight::Gone => before == Flight::End(false) && shot.kind != kinds::KNIFE,
+                _ => false,
+            };
+            if ends && kinds::is_forgotten_soon(shot.kind[0]) {
+                self.last[usize::from(shot.owner)] = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn go_on(
+        &mut self,
+        program: &Memory,
+        players: &mut Players,
+        view: &View,
+        random: &mut Random,
+        is_frozen: bool,
+    ) -> Result<(), DataError> {
         for shot in &mut self.all {
             if shot.delay != 0 {
                 shot.delay -= 1;
@@ -740,7 +771,11 @@ impl Shots {
                 continue;
             }
             let owner = &mut players[usize::from(shot.owner)];
-            if (!is_frozen || shot.always_goes_on(owner)) && !waits {
+            let goes_on = shot.always_goes_on(owner);
+            if is_frozen && !goes_on {
+                shot.starts_to_end_still();
+            }
+            if (!is_frozen || goes_on) && !waits {
                 shot.step(program, view, owner)?;
                 shot.push(program, players)?;
             }
@@ -749,7 +784,12 @@ impl Shots {
     }
 
     /// Those of a player touch those of the other one (`0x24D6C`).
-    pub(super) fn meet(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
+    pub(super) fn meet(
+        &mut self,
+        program: &Memory,
+        players: &mut Players,
+        view: &View,
+    ) -> Result<(), DataError> {
         let of = |owner: usize, all: &[Shot]| {
             let is_there = |shot: &Shot| usize::from(shot.team) == owner && shot.is_near(view);
             (0..all.len()).filter(|one| is_there(&all[*one])).collect::<Vec<_>>()
@@ -779,6 +819,15 @@ impl Shots {
                         self.all[shot].is_ready = false;
                         self.all[shot].flight = how;
                     }
+                    // It counts for its new owner (`0x24F64`).
+                    let before = self.all[to].owner;
+                    let left = players[usize::from(before)].shots.wrapping_sub(1);
+                    players[usize::from(before)].shots = left;
+                    if left == 0 {
+                        self.last[usize::from(before)] = None;
+                    }
+                    players[usize::from(owner)].shots += 1;
+                    self.last[usize::from(owner)] = Some(self.all[to].place);
                     (self.all[to].owner, self.all[to].team) = (owner, team);
                     self.all[from].met = [self.all[to].x, self.all[to].y];
                 } else {

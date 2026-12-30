@@ -399,7 +399,7 @@ impl Player {
 
     /// Not when the round has been decided, but with style V active they can until the time is over (`0x2EDBC`).
     fn can_still_start(&self) -> bool {
-        if self.doing.is_free { !self.ending.is_time_over } else { !self.ending.is_near() }
+        if self.shadows.is_some() { !self.ending.is_time_over } else { !self.ending.is_near() }
     }
 
     /// The same, in the air (`0x2ED28`). Some usual blows go up a bit.

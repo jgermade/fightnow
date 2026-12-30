@@ -36,9 +36,8 @@ fn name(from: [usize; 2]) -> Result<TileLayer, DataError> {
     let tile = |column: usize, row: usize| {
         let at = [column.wrapping_sub(from[0]), row.wrapping_sub(from[1])];
         let is_in = at[0] < SIZE[0] && at[1] < SIZE[1];
-        let code = NAME + (at[0] + SIZE[0] * at[1]) as u16;
         Ok::<_, DataError>(if is_in {
-            Tile { code, attributes: 1 }
+            Tile { code: NAME + (at[0] + SIZE[0] * at[1]) as u16, attributes: 1 }
         } else {
             Tile { code: EMPTY[0], attributes: 0 }
         })

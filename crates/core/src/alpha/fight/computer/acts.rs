@@ -57,7 +57,12 @@ impl Player {
     ) -> Result<bool, DataError> {
         let Some(mut computer) = self.computer.take() else { return Ok(false) };
         let start = computer.start.take();
+        let had_reset = core::mem::take(&mut self.has_reset);
         let done = self.act_with(&mut computer, program, asked, random, start);
+        if self.has_reset {
+            computer.reset();
+        }
+        self.has_reset |= had_reset;
         self.computer = Some(computer);
         let done = done?;
         if matches!(done, Done::Leaves) {
@@ -261,7 +266,7 @@ impl Player {
         Ok(())
     }
 
-    /// Some blows in the air of *Akuma* (`0x37B48`) and *Chun-Li* (`0x3C2F4`) are special moves.
+    /// Some blows in the air of *Ryu* (`0x346B4`), *Ken* (`0x35F60`), *Akuma* (`0x37B48`) and *Chun-Li* (`0x3C2F4`) are special moves.
     fn starts_special_in_air(&mut self, computer: &mut Computer) -> bool {
         const IS_SPECIAL: u16 = 0x800;
         const HIGH: i16 = (super::super::FLOOR >> 16) as i16 + 0x30;
@@ -272,6 +277,7 @@ impl Player {
         }
         let blow = computer.blow;
         let chosen = match (self.character.index, self.character.style) {
+            (0 | 1, _) => Some((6, false)),
             (4, Style::X) => Some((4, false)),
             (2, Style::A) if blow.stick & FORWARD != 0 => {
                 (self.meter >= LEVEL && self.shots == 0).then_some((0x12, true))

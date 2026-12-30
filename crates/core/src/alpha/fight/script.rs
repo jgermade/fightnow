@@ -147,6 +147,8 @@ pub(super) enum Do {
     Pull(i32),
     /// They leave the floor.
     Fly,
+    /// It is as if they jumped that way (`$3C`).
+    Goes(Way),
     NotInAir,
     /// They are not crouched.
     NotLow,
@@ -562,6 +564,7 @@ impl Player {
             Do::Pull(speed) => self.motion.more_y = speed,
             Do::LookAtBoth => scene.other.hold.is_left_out = false,
             Do::Fly => self.is_in_air = true,
+            Do::Goes(way) => self.way = way,
             Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),

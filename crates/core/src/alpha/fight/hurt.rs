@@ -273,7 +273,7 @@ impl Player {
         self.dodges = 0;
         self.end_combo();
         if let Some(computer) = &mut self.computer {
-            computer.has_recovered = false;
+            computer.reset();
         }
         self.guard.blows = 0;
         self.guard.recent = 0;
@@ -823,6 +823,11 @@ impl Player {
     pub(super) fn stop_burning(&mut self) {
         self.glow.kind = glows::NONE;
         self.harm.is_burning = false;
+    }
+
+    /// They will come to the floor lying, or have done it.
+    pub fn has_fallen(&self) -> bool {
+        self.harm.has_fallen
     }
 
     fn start_recover(&mut self) {
@@ -1425,7 +1430,9 @@ impl Player {
                 if !self.fall() {
                     return self.animation.step(program);
                 }
+                let has_fallen = self.harm.has_fallen;
                 self.reset();
+                self.harm.has_fallen = has_fallen;
                 self.stop = 0;
                 self.land();
                 self.say_on_floor(common::LAND);
