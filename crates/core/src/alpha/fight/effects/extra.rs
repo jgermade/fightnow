@@ -39,7 +39,7 @@ pub(in crate::alpha::fight) use {
     rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},
     starts::{calls_shadows, puff, spark_of_dhalsim, streaks, twisters},
-    traces::{aura, count, weak_guard},
+    traces::{aura, count, flame_of_ken, weak_guard},
     vega::unmasks,
 };
 
@@ -177,6 +177,10 @@ fn extra(what: What, by: &Player) -> Effect {
 }
 
 impl Extra {
+    pub(super) fn is_dropped(&self, which: usize) -> bool {
+        matches!(&self.what, What::Dropped(one) if one.is(which))
+    }
+
     /// How many of them are made at once in order, and how many places they need.
     pub(super) fn group(&self) -> [usize; 2] {
         self.group.map(usize::from)

@@ -20,6 +20,8 @@ pub(super) enum Trace {
     Guard,
     /// Around *Akuma*, and which one of its pictures it is (`0xA4FB8`).
     Aura(u8),
+    /// What the strongest punch of *Ken* that goes up leaves, while he goes down or not (`0x97E06`).
+    Flame(bool),
     /// How many times the touch of *Gen* is still going to hurt, over who has it, and for how many steps more it is seen
     /// (`0x9152E`).
     Count { times: Option<u8>, steps: u8 },
@@ -31,6 +33,13 @@ pub(in crate::alpha::fight) fn weak_guard(by: &Player) -> Effect {
 
 pub(in crate::alpha::fight) fn aura(by: &Player) -> Effect {
     extra(What::Trace(Trace::Aura(0)), by)
+}
+
+/// It stays in the row where he is now, and goes with his column (`0x97E88`).
+pub(in crate::alpha::fight) fn flame_of_ken(by: &Player) -> Effect {
+    const UP: i32 = 0x74 << 16;
+    let flame = extra(What::Trace(Trace::Flame(by.motion.y < 0)), by);
+    Effect { row: 2, y: super::near(by.row()) + UP, ..flame }
 }
 
 /// Those who have it are always the other ones.
@@ -94,6 +103,27 @@ impl Trace {
                 if mark != 0 {
                     effect.animation = Animation::of(program, LIST, mark - 1)?;
                 }
+            }
+            Self::Flame(goes_down) => {
+                const LIST: u32 = 0x15_7980;
+                const SHOWS: [u8; 2] = [7, 8];
+                const AHEAD: [i32; 2] = [0x18 << 16, -0x14 << 16];
+                let which = usize::from(goes_down);
+                if is_new {
+                    effect.of = Some(effect.side);
+                    effect.palette = Some(Paint::Further(PALETTES * effect.side));
+                    effect.turns = [by.looks_right, false];
+                    effect.is_seen = false;
+                    effect.animation = Animation::of(program, LIST, SHOWS[which])?;
+                } else {
+                    extra.ends = effect.animation.is_over();
+                    effect.animation.step(program)?;
+                    effect.is_seen =
+                        world.around.view.pictures.wrapping_add(effect.side ^ SHOWS[which]) & 1
+                            != 0;
+                }
+                let ahead = if effect.turns[0] { AHEAD[which] } else { -AHEAD[which] };
+                effect.x = super::near(by.column()) + ahead;
             }
             Self::Count { times, steps } => count_down(extra, effect, world, (times, steps))?,
         }

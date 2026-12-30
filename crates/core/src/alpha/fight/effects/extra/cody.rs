@@ -75,8 +75,7 @@ impl Cody {
                 effect.see(world.around.view);
             }
             Pebble { is_small, falls: false } => {
-                let stone = world.around.shots.last_of(effect.side);
-                let Some(stone) = stone.filter(|one| one.flight != Flight::Gone) else {
+                let Some(stone) = world.around.shots.stone_of(effect.side) else {
                     extra.end(effect);
                     return Ok(());
                 };

@@ -388,7 +388,7 @@ const SKULL_DIVER: Script = &[
     &[DIVES, Also(NoMark, &[Call(steer::<4>)]), Step],
     ENDS,
 ];
-const DIVES: Do = When(Is(goes_under), &[Part(8), LowerTo(0), Show(0x30)]);
+const DIVES: Do = When(Is(goes_under), &[Part(8), SayLand, LowerTo(0), Show(0x30)]);
 fn is_fast(player: &mut Player, _: &mut Scene<'_>) -> bool {
     let fast = if player.is_alone() { 4 } else { 5 };
     (player.motion.y >> 16).abs() > fast

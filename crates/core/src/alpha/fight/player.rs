@@ -1496,6 +1496,8 @@ impl Player {
         let is_other = list == List::Fourth && index < LAST_BISON && self.is_last_bison();
         let index = if is_other { index + LAST_BISON } else { index };
         let frame = self.character.first_frame(program, list, index)?;
+        // A frame that comes and goes in the same step is not seen, but it is heard.
+        self.say_frame(program)?;
         if list == List::Fourth {
             self.stops_for = if self.is(Secret::Classic) {
                 [0; 2]
@@ -1504,7 +1506,8 @@ impl Player {
             };
         }
         self.animation = Animation::new(frame);
-        Ok(())
+        // It is heard from where they are now, and not from where they end the step.
+        self.say_frame(program)
     }
 
     /// Shows the one of a few animations that the frame says.

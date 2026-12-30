@@ -717,6 +717,8 @@ impl Shot {
         const HIT: u8 = 2;
         /// For how many steps she carries it, for each strength, and those of the super combo.
         const CARRIED: [[u8; 3]; 2] = [[0xA, 0xE, 0x12], [0xA, 0x12, 0xE]];
+        /// When something starts to be seen around it.
+        const FIRST: u8 = 12;
         const RISES: [i32; 4] = [0x1_8000, 0x2_0000, 0x2_8000, 0x2_8000];
         if self.kind[0] != SPARK {
             return Ok(false);
@@ -726,7 +728,8 @@ impl Shot {
             Flight::Fly if self.part == 0 => {
                 self.carry(owner);
                 self.wait += 1;
-                if self.wait & 1 != 0 && self.wait < CARRIED[usize::from(self.is_strong())][index] {
+                let is_long = self.wait >= FIRST && self.wait.is_multiple_of(2);
+                if is_long && self.wait < CARRIED[usize::from(self.is_strong())][index] {
                     owner.counts[0] = owner.counts[0].wrapping_add(1);
                     owner.made.push(effects::held(owner, [self.x, self.y], owner.counts[0]));
                 }

@@ -244,7 +244,7 @@ const THROW_DOWN: Script = &[
         BY_STRIDE,
         Part(6),
         Call(look_to_side),
-        Also(Is(is_low), &[LandQuietly, Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
+        Also(Is(is_low), &[LowerTo(0), Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
         Show(0x19),
     ],
     &[BY_STRIDE, When(IsLeft, &[]), Next, All(RISES)],

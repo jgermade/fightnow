@@ -32,6 +32,8 @@ enum Until {
     Used,
     /// They run while they come in.
     Runs,
+    /// *Akuma* slides.
+    Slides,
 }
 
 /// What they have to be doing.
@@ -43,6 +45,7 @@ fn goes_on(player: &Player, until: Until) -> bool {
         Until::Free => matches!(player.action, Action::Held { .. }),
         Until::Used => player.shadows.is_some(),
         Until::Runs => player.is_running_in(),
+        Until::Slides => matches!(player.action, Action::Special { .. } | Action::Intro { .. }),
     }
 }
 
@@ -68,6 +71,16 @@ pub(in crate::alpha::fight) fn run(of: &Player) -> [Effect; 3] {
     const PALETTES: [u8; 3] = [3, 4, 4];
     [0, 1, 2].map(|index| {
         let image = Image { who: of.side, wait: LATE[index], at: None, until: Until::Runs };
+        image.of(of, PALETTES[index])
+    })
+}
+
+/// Those of *Akuma* while he slides (`0x83DDA`).
+pub(in crate::alpha::fight) fn slides(of: &Player) -> [Effect; 3] {
+    const LATE: [u8; 3] = [5, 0xA, 0xF];
+    const PALETTES: [u8; 3] = [0, 3, 4];
+    [0, 1, 2].map(|index| {
+        let image = Image { who: of.side, wait: LATE[index], at: None, until: Until::Slides };
         image.of(of, PALETTES[index])
     })
 }
@@ -133,7 +146,7 @@ impl Image {
             }
             effect.is_last = !goes_on(player, self.until);
             effect.is_seen = !player.is_unseen;
-            if effect.is_last && self.until == Until::Used {
+            if effect.is_last && matches!(self.until, Until::Used | Until::Slides) {
                 effect.is_seen = false;
                 return true;
             }

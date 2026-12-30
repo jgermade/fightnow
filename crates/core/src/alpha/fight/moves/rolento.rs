@@ -779,8 +779,9 @@ const SPRINGS: Script = &[
     SPRINGS_AWAY,
     RECOVER,
 ];
-const SPRINGS_AWAY: Part = &[When(Floats, &[Step]), All(SPRING_ENDS)];
-const SPRING_ENDS: &[Do] = &[Part(0xE), LandWhole, Unbind, Show(0x26)];
+const SPRINGS_AWAY: Part = &[When(Floats, &[Step]), Part(0xE), LandWhole, Unbind, Show(0x26)];
+/// He is on the floor already, and nothing is heard (`0x51530`).
+const SPRING_ENDS: &[Do] = &[Part(0xE), LandQuietlyWhole, Unbind, Show(0x26)];
 const LEAVES: &[Do] = &[
     When(Is(is_free), SPRING_ENDS),
     Next,

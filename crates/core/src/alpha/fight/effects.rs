@@ -9,18 +9,18 @@ mod prop;
 mod trail;
 
 pub(in crate::alpha) use burst::{Rays, burst, option_of, place as burst_place};
-pub(super) use flash::flash;
-pub(super) use trail::{run, shadows, trail};
+pub(super) use flash::{flash, flash_again};
+pub(super) use trail::{run, shadows, slides, trail};
 pub(super) use {
     extra::{
         Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, blow_of_both, bomb,
         calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes,
-        falling_bison, falls, falls_off, falls_with, fan, fists, flames, floating_bison, friends,
-        gets_health, gets_meter, glint, glow_of_cody, glowing_bison, grenades, held, images,
-        inside_the_ball, knife, landing_bison, leaves, leaves_her, lights_feet, looks_at, mask,
-        orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises, returned, ribbon, ring,
-        seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks, surrounds,
-        thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
+        falling_bison, falls, falls_off, falls_with, fan, fists, flame_of_ken, flames,
+        floating_bison, friends, gets_health, gets_meter, glint, glow_of_cody, glowing_bison,
+        grenades, held, images, inside_the_ball, knife, landing_bison, leaves, leaves_her,
+        lights_feet, looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises,
+        returned, ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars,
+        streaks, surrounds, thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
@@ -157,6 +157,11 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// Whether it is that thing that *Vega* has lost.
+    fn is_dropped(&self, which: usize) -> bool {
+        matches!(&self.kind, Kind::Extra(extra) if extra.is_dropped(which))
+    }
+
     /// The picture that is seen.
     pub(in crate::alpha) fn sprite(&self, program: &Memory) -> Result<u32, DataError> {
         match self.kind {
@@ -211,6 +216,8 @@ pub struct Effects {
     free: Vec<u8>,
     /// The game leaves the fractions of where the last one was in each place, and the next one starts with them.
     left: [[i32; 3]; PLACES],
+    /// Whose light has been the last one in each place. Some that are not of anybody sound as if they were theirs.
+    lit: [u8; PLACES],
     /// How far what brings each player is, for them.
     pub(super) told: [i16; 3],
     /// For how many steps more the picture shakes, because something has fallen.
@@ -223,6 +230,7 @@ impl Default for Effects {
             all: [const { None }; PLACES],
             free: (0..PLACES as u8).collect(),
             left: [[0; 3]; PLACES],
+            lit: [0; PLACES],
             told: [0; 3],
             shakes: 0,
         }
@@ -307,13 +315,29 @@ impl Effects {
         self.all.each_ref().map(Option::is_some)
     }
 
+    /// How many there are, without what covers the stage at the end, which the original has among the signs.
+    pub fn count(&self) -> usize {
+        self.all.iter().flatten().filter(|one| !matches!(one.kind, Kind::Burst(_))).count()
+    }
+
     /// A new one, if there is a place for it.
     pub(in crate::alpha) fn add(&mut self, effect: Effect) {
         if let Some(place) = self.free.pop() {
             let [x, y, rest] = self.left[usize::from(place)];
+            if let Kind::Light(Light { number, .. }) = effect.kind
+                && number != light::PLAIN
+            {
+                self.lit[usize::from(place)] = effect.side;
+            }
             let [x, y] = [effect.x & !FRACTION | x, effect.y & !FRACTION | y];
             self.all[usize::from(place)] = Some(Effect { place, x, y, rest, ..effect });
         }
+    }
+
+    /// As whose what *Vega* has lost sounds: see [`Self::lit`].
+    pub(super) fn sounds_like(&self, owner: u8, which: usize) -> u8 {
+        let is_it = |one: &&Effect| one.side == owner && one.is_dropped(which);
+        self.all.iter().flatten().find(is_it).map_or(0, |one| self.lit[usize::from(one.place)])
     }
 
     pub(super) fn step(

@@ -3,7 +3,7 @@
 use super::{
     super::{
         Edge, FLOOR, Player,
-        effects::DUST,
+        effects::{DUST, flash_again, slides},
         hold::Reach,
         script::{
             Do::{self, *},
@@ -172,6 +172,7 @@ fn has_arrived(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn fade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if !player.doing.is_free {
         player.glow.kind = 0x22;
+        player.made.extend(slides(player));
     }
     Ok(false)
 }
@@ -199,13 +200,21 @@ const DISAPPEAR: Script = &[
 
 const LAND_FROM_SUPER: Part =
     &[Part(0xA), Lower, NotInAir, When(JumpedForward, &[Show(0x24)]), Show(0x25)];
+/// The lights come twice, and it sounds only the first time (`0x39014`).
+fn freeze_in_air(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !player.doing.is_freezing {
+        return player.follow(scene, &[Freeze]);
+    }
+    player.made.extend(flash_again(scene.program, player)?);
+    Ok(false)
+}
 const SUPER_WAVES_IN_AIR: Script = &[
     &[Next, Attack, Spend, Threaten, ShowBy(0x21)],
     &[
         Step,
         When(NoMark, &[]),
         When(HighMark, &[Next, Unfreeze, Safe([2, 4, 6])]),
-        Freeze,
+        Call(freeze_in_air),
         ClearMark,
     ],
     &[Step, When(NotMark(1), &[]), Next, Wait(8), Cast(&SUPER_WAVE_IN_AIR)],

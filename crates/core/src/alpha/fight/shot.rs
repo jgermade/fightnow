@@ -571,6 +571,14 @@ impl Shots {
         self.all.iter().find(|shot| shot.place == place)
     }
 
+    /// The stone that a player has thrown, also while it breaks.
+    pub(super) fn stone_of(&self, player: u8) -> Option<&Shot> {
+        let is_it = |shot: &&Shot| {
+            shot.owner == player && shot.kind[0] == STONE && shot.flight != Flight::Gone
+        };
+        self.all.iter().find(is_it)
+    }
+
     /// Whether the computer still knows of the last one of a player.
     pub fn is_known(&self, player: usize) -> bool {
         self.last.get(player).is_some_and(Option::is_some)

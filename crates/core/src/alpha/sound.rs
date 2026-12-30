@@ -125,7 +125,10 @@ impl Character {
     /// One of the sounds of their voice list, if there is one.
     pub(super) fn voice(self, program: &Memory, number: u8) -> Result<Option<u16>, DataError> {
         const BYTES: u32 = 8;
-        let list = long(program, VOICES + 4 * u32::from(self.index))?;
+        /// That of *Vega* without his claw, whose blows sound like those of the others (`0xB1874`).
+        const BARE: u32 = 0x14_1764;
+        let list =
+            if self.is_bare { BARE } else { long(program, VOICES + 4 * u32::from(self.index))? };
         Ok(Some(word(program, list + BYTES * u32::from(number))?).filter(|sound| *sound != 0))
     }
 

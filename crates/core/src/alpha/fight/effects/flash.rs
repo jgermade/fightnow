@@ -54,6 +54,7 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
         (2, 0xE) => [-0x12, 0x30],
         (2, 0x16) => [-0x10, 0x58],
         (2, 0x12) => [-0x34, 0x2C],
+        (2, 0x13) => [-0x40, 0x2E],
         (3, 4) => [0xF, 0x4E],
         (3, 6) => [-0x18, 0x28],
         (3, 8) => [0x34, 0x4C],
@@ -125,6 +126,16 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
     }
 }
 
+/// Those of *Akuma* in the air when they come once more, a bit further (`0x39054`).
+pub(in crate::alpha::fight) fn flash_again(
+    program: &Memory,
+    by: &Player,
+) -> Result<Vec<Effect>, DataError> {
+    /// No move of his has this number.
+    const AGAIN: u8 = 0x13;
+    flash(program, by, AGAIN)
+}
+
 /// The lights of a super combo (`0x82E36`), the last one first.
 pub(in crate::alpha::fight) fn flash(
     program: &Memory,
@@ -155,6 +166,8 @@ pub(in crate::alpha::fight) fn flash(
     const TURNS: [u8; 3] = [0x15, 0x1A, 0x20];
     let away = place(who, id, level);
     let mut all: Vec<_> = match level {
+        // That of *Akuma* in the air is always alone (`0x82DF2`).
+        _ if who == AKUMA && matches!(id, 0x12 | 0x13) => [new(Form::One, away, 0, 0)].into(),
         0 => [new(Form::One, away, 0, 0)].into(),
         1 => [1, 0].map(|index| new(Form::Two, away, index, 0)).into(),
         _ => [2, 1, 0].map(|index| new(Form::Three, away, index, TURNS[usize::from(index)])).into(),

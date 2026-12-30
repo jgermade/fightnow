@@ -425,7 +425,7 @@ const ROSE: [Script; 2] = [
             Speed([2 << 16, 4 << 16, 0, -0x4000]),
         ],
         &[StopBack, Move, When(Rises, &[Step]), Next, Turn, Show(0xB)],
-        MISSED_IN_AIR,
+        MISSED_ALOUD,
     ],
 ];
 
@@ -586,8 +586,16 @@ const ROLENTO_KICK: [Part; 4] = [
         ClearMark,
         Speed([0xA << 16, 0x2_8000, -0x2000, -0x4000]),
     ],
-    &[Put(Still), Move, Step, When(NoMark, &[]), Next, ClearMark, Also(HasFallen, &[Voice(0xD)])],
-    &[When(Sinks, &[Next, NotInAir, LandWhole, Hurry, Step]), Put(Still)],
+    &[
+        Put(Still),
+        Move,
+        Step,
+        When(NoMark, &[]),
+        Next,
+        ClearMark,
+        Also(HasFallen, &[Glow(0x2E), Voice(0xD)]),
+    ],
+    &[When(Sinks, &[Next, NotInAir, LandWhole, Glow(0), Hurry, Step]), Put(Still)],
 ];
 const ROLENTO: [Script; 3] = [
     &[

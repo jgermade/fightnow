@@ -1,7 +1,10 @@
 //! What *Vega* wears, which falls to the floor when he is hit many times: his claw and his mask. He takes each one again
 //! when he stands on it. Without the claw his boxes are others.
 
-use super::{FLOOR, Player, Random, View, effects};
+use super::{
+    FLOOR, Player, Random, View,
+    effects::{self, Effects},
+};
 use crate::{
     DataError,
     alpha::{
@@ -132,19 +135,21 @@ impl Worn {
         is_still: bool,
         is_frozen: bool,
         random: &mut Random,
+        effects: &Effects,
     ) -> Result<(), DataError> {
         const FALLS: u8 = 0x1F;
         const TAKES: u8 = 0x20;
-        for piece in &mut self.0 {
+        for (which, piece) in self.0.iter_mut().enumerate() {
+            let side = effects.sounds_like(player.side, which);
             let Some(loose) = &mut piece.loose else { continue };
             if core::mem::take(&mut loose.is_new) {
-                loose.say(program, player, FALLS)?;
+                loose.say(program, player, FALLS, side)?;
             }
             if is_still {
                 loose.state = State::Gone;
             }
             if loose.step(program, player, is_frozen, random)? {
-                loose.say(program, player, TAKES)?;
+                loose.say(program, player, TAKES, side)?;
                 piece.loose = None;
             }
         }
@@ -223,10 +228,15 @@ impl Loose {
         self.state != State::Gone
     }
 
-    fn say(&self, program: &Memory, player: &mut Player, voice: u8) -> Result<(), DataError> {
+    fn say(
+        &self,
+        program: &Memory,
+        player: &mut Player,
+        voice: u8,
+        side: u8,
+    ) -> Result<(), DataError> {
         if let Some(sound) = player.character.voice(program, voice)? {
-            // It sounds as if it were of the first player.
-            player.said.push(Said { sound, x: (self.x >> 16) as i16, side: 0 });
+            player.said.push(Said { sound, x: (self.x >> 16) as i16, side });
         }
         Ok(())
     }

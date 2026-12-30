@@ -414,7 +414,7 @@ impl Fight {
         self.shots.bounce(&self.players, stops);
         for (player, worn) in self.players.all_mut().zip(&mut self.worn) {
             if let Some(worn) = worn {
-                worn.fall(program, player, is_still, is_frozen, &mut self.random)?;
+                worn.fall(program, player, is_still, is_frozen, &mut self.random, &self.effects)?;
             }
         }
         self.collect_effects();
@@ -1222,6 +1222,91 @@ mod tests {
         fight.players[0].health = -1;
         fight.players[0].see_stars(&mut fight.random);
         assert!(fight.players[0].made.is_empty() && fight.players[0].said.is_empty());
+    }
+
+    /// The same as the usual one, and the frame that all of them show has a voice.
+    fn program_with_voice(sound: u16, bare: u16) -> Memory {
+        const LIST: usize = 0x900;
+        const FRAME_ACTIONS: usize = 0xD_D112;
+        const VOICES: usize = 0xD_F812;
+        const BARE: usize = 0x14_1764;
+        let mut data = bytes(&program());
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        for i in [0, 2, 28] {
+            put(FRAME_ACTIONS + 4 * i, &(LIST as u32).to_be_bytes());
+            put(VOICES + 4 * i, &(LIST as u32 + 0x10).to_be_bytes());
+        }
+        put(LIST + 2, &[1]);
+        put(LIST + 0x18, &sound.to_be_bytes());
+        put(BARE + 8, &bare.to_be_bytes());
+        Memory::plain(data)
+    }
+
+    fn heard(player: &mut Player) -> Vec<(u16, i16)> {
+        core::mem::take(&mut player.said).iter().map(|one| (one.sound, one.x)).collect()
+    }
+
+    #[test]
+    fn a_frame_is_heard_at_once_and_where_they_are() {
+        const SOUND: u16 = 0x224;
+        let program = program_with_voice(SOUND, 0);
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.say_frame(&program).unwrap();
+        heard(player);
+        let column = player.column();
+        player.show(&program, 0).unwrap();
+        player.x += 0x40 << 16;
+        player.show(&program, 1).unwrap();
+        // The first one is never seen, and the second one is not said again at the end of the step.
+        player.say_frame(&program).unwrap();
+        assert_eq!(heard(player), [(SOUND, column), (SOUND, column + 0x40)]);
+    }
+
+    #[test]
+    fn vega_sounds_like_the_others_without_his_claw() {
+        let program = program_with_voice(0x224, 0x220);
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.character.index = worn::VEGA;
+        let mut voice = |is_bare: bool| {
+            player.character.is_bare = is_bare;
+            player.character.voice(&program, 1).unwrap()
+        };
+        assert_eq!([voice(false), voice(true)], [Some(0x224), Some(0x220)]);
+    }
+
+    #[test]
+    fn the_images_of_who_slides_end_with_the_move() {
+        let program = program();
+        let mut fight = start(&program);
+        let special = Special { id: 0x10, is_super: false };
+        let seen = |fight: &Fight| fight.effects.count();
+        let slides = effects::slides(&fight.players[0]);
+        fight.players[0].made.extend(slides);
+        fight.players[0].action = Action::Special { special, part: 0 };
+        fight.collect_effects();
+        assert_eq!(seen(&fight), 3);
+        fight.players[0].action = Action::Stand;
+        for _ in 0..0x14 {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+        }
+        assert_eq!(seen(&fight), 0);
+    }
+
+    #[test]
+    fn the_lights_of_akuma_in_the_air_are_not_more_when_it_is_stronger() {
+        const AKUMA: u8 = 2;
+        const IN_AIR: u8 = 0x12;
+        const ON_FLOOR: u8 = 0x16;
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.character.index = AKUMA;
+        player.last_strength = 4;
+        let lights = |id: u8| effects::flash(&program, player, id).unwrap().len();
+        assert_eq!([IN_AIR, ON_FLOOR].map(lights), [1, 3]);
+        assert_eq!(effects::flash_again(&program, player).unwrap().len(), 1);
     }
 
     #[test]

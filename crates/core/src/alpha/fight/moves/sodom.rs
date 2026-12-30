@@ -94,9 +94,10 @@ const COME_BACK: &[Do] =
     &[MoveStraight, When(Is(is_down), &[NotInAir, SayLand, Lower, Stand]), ACROSS];
 
 const SUPER_TAKE_UP: Script = &[
-    &[Next, Freeze, Wait(0x32), Spend, Threaten, Show(9)],
+    &[Next, FreezeQuietly, Wait(0x32), Spend, Threaten, Show(9)],
     &[Next, All(HOP)],
     &[
+        Also(Is(has_just_waited), &[Flash]),
         When(IsWaiting, &[When(Waits, &[]), Unfreeze, StopOther([0, 2, 5]), Safe([0; 3])]),
         All(GO_AT_THEM),
     ],
@@ -215,6 +216,9 @@ const RUN: &[Do] = &[
 ];
 const FALL_AFTER_A_WHILE: &[Do] =
     &[When(Is(has_stopped), &[Step]), When(Is(rises), &[]), Call(stop_in_air), Step];
+fn has_just_waited(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.hold.count == 0x31
+}
 fn has_to_freeze(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.hold.count == 0x2F
 }

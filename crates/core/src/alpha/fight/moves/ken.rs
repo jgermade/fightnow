@@ -3,8 +3,12 @@
 use super::{
     super::{
         FLOOR, Player,
-        effects::DUST,
-        script::{Do::*, If::*, Part, Scene, Script},
+        effects::{DUST, flame_of_ken},
+        script::{
+            Do::{self, *},
+            If::*,
+            Part, Scene, Script,
+        },
         shot::Cast,
     },
     END, FALLS, FINISH, RECOVER, SLIDE, ryu,
@@ -17,6 +21,12 @@ use crate::{
 const WAVE: Cast = Cast { fades: [2, 8], ..Cast::new(1, 0, 0xB) };
 
 const LAND: Part = &[Next, LandAsIs, StopAttack, Unbind, Step];
+
+const FLAME: Do = Also(IsStrength(4), &[Call(leave_flame)]);
+fn leave_flame(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(flame_of_ken(player));
+    Ok(false)
+}
 
 /// The punch that goes up.
 const RISING_PUNCH: Script = &[
@@ -31,8 +41,8 @@ const RISING_PUNCH: Script = &[
         ShowBy(5),
     ],
     &[Also(NoMark, &[Next, Fly]), Step],
-    &[MoveStraight, Also(HasSlowed, &[Next]), Step],
-    &[When(TouchesStraight, LAND), When(Marked, &[]), Step],
+    &[MoveStraight, Also(HasSlowed, &[Next]), FLAME, Step],
+    &[FLAME, When(TouchesStraight, LAND), When(Marked, &[]), Step],
     RECOVER,
     &[
         When(Over, &[Part(2), Speed([0xB << 16, 0xA << 16, -0x8000, FALLS]), Show(0x18)]),

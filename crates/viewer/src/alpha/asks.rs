@@ -13,6 +13,8 @@ const SOUND: usize = 12;
 const PLACES: usize = 32;
 const PLACE: usize = 8;
 const SIGN: u8 = 6;
+/// What the announcer says in the fight.
+const ANNOUNCER: core::ops::RangeInclusive<u16> = 0x104..=0x117;
 
 #[derive(Clone, Copy)]
 struct Asks<'a>(&'a [u8]);
@@ -49,13 +51,27 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
     let mut same = 0;
     let mut others: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut more = None;
+    // The dump is made when the signs have already done the next step, so what the announcer says is there before.
+    let mut announced: Vec<([u8; SOUND], String)> = Vec::new();
     let mut look = |index: usize, fight: &mut Fight| {
         let [before, seen] = [records[index - 1], records[index]];
         let who = format!("{} | {}", seen.doing(0), seen.doing(1));
+        let mut ours: Vec<_> = fight.sounds.iter().map(|one| one.bytes()).collect();
+        for (theirs, who) in announced.drain(..) {
+            match ours.iter().position(|one| *one == theirs) {
+                Some(at) => {
+                    ours.remove(at);
+                    same += 1;
+                }
+                None => {
+                    let what = format!("missing sound {:02x?}: {who}", &theirs[2..]);
+                    others.entry(what).or_insert((0, index - 1)).0 += 1;
+                }
+            }
+        }
         let mut add = |what: String| {
             others.entry(format!("{what}: {who}")).or_insert((0, index)).0 += 1;
         };
-        let mut ours: Vec<_> = fight.sounds.iter().map(|one| one.bytes()).collect();
         for theirs in seen.sounds() {
             // They may move a bit more in the same step after it has sounded.
             const PAN: usize = 6;
@@ -69,6 +85,9 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                     ours.remove(at);
                     same += 1;
                 }
+                None if ANNOUNCER.contains(&u16::from_be_bytes([theirs[2], theirs[3]])) => {
+                    announced.extend(theirs.try_into().ok().map(|one| (one, who.clone())));
+                }
                 None => add(format!("missing sound {:02x?}", &theirs[2..])),
             }
         }
@@ -76,7 +95,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             add(format!("extra sound {:02x?}", &one[2..]));
         }
         // They may be in other places, so only how many there are is compared.
-        let taken = fight.effects.taken().into_iter().filter(|one| *one).count() as i32;
+        let taken = fight.effects.count() as i32;
         let now = seen.places().flatten().count() as i32 - taken;
         let was = more.replace(now).unwrap_or(now);
         if now > was && now > 0 {

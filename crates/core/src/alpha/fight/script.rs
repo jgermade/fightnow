@@ -423,7 +423,11 @@ impl Player {
     pub(super) fn follow_one(&mut self, scene: &mut Scene<'_>, one: Do) -> Result<bool, DataError> {
         let program = scene.program;
         match one {
-            Do::Step => self.animation.step(program)?,
+            Do::Step => {
+                self.say_frame(program)?;
+                self.animation.step(program)?;
+                self.say_frame(program)?;
+            }
             Do::Show(index) => self.show_from(program, List::Third, index)?,
             Do::ShowUsual(index) => self.show(program, index)?,
             Do::StepOther => scene.other.animation.step(program)?,
