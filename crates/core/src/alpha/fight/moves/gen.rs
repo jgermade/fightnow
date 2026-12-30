@@ -191,7 +191,7 @@ fn forget_way(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 fn choose_wall(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.looks_right ^=
         if player.is_alone() { scene.random.roll() & 2 != 0 } else { stick(player) & FORWARD != 0 };
-    let edge = scene.asked.view.x + if player.looks_right { 0 } else { View::WIDTH };
+    let edge = scene.asked.view.column(if player.looks_right { 0 } else { View::WIDTH });
     let away = (i32::from(edge) << 16).wrapping_sub(player.x);
     player.motion.x = away / [0x18, 0x14, 0x10][level(player)];
     player.motion.more_x = 0;
@@ -600,7 +600,7 @@ fn aim_from_wall(player: &Player, scene: &mut Scene<'_>) -> Result<i16, DataErro
     if !player.dares(scene, DARES_TO_AIM)? {
         return Ok(any_button(scene));
     }
-    Ok(match scene.other.column().wrapping_sub(scene.view.x) as u16 {
+    Ok(match scene.view.place(scene.other.column()) as u16 {
         0x100.. => STRONG,
         0x80..0x100 => MEDIUM,
         _ => WEAK,

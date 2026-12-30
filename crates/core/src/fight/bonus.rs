@@ -158,7 +158,7 @@ impl Fight {
         characters[player] = character;
         let one = Fighter::ready(characters[0], STARTS.0, true);
         let two = Fighter::ready(characters[1], STARTS.1, false);
-        let camera = Camera { x: 0, y: 0, x_range: (0, 0), y_range: (0, 16) };
+        let camera = Camera { x: 0, y: 0, x_range: (0, 0), y_range: (0, 16), wide: None };
         let mut fight = Self::resume([one, two], camera, number, rng);
         fight.leave_alone(player);
         fight

@@ -1,9 +1,10 @@
 //! What is seen of the stage, which follows the players (`0x17DDA`).
 
 use super::{Players, player::Player};
+use crate::edges::Edges;
 
 /// The size of the picture that the original shows.
-const WIDTH: i16 = 0x180;
+const WIDTH: i16 = Edges::WIDTH;
 /// The view moves when somebody is nearer than this to an edge.
 const MARGIN: i16 = 0x60;
 /// Apart like this, it stays in the middle of both.
@@ -26,11 +27,13 @@ pub struct View {
     pub all_pictures: u8,
     /// And how many steps, which the fight counts.
     pub steps: u8,
+    /// The players can go as far as a wide view shows. See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub is_wide: bool,
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { x: 0x1C0, y: 0, pictures: 0, all_pictures: 0, steps: 0 }
+        Self { x: 0x1C0, y: 0, pictures: 0, all_pictures: 0, steps: 0, is_wide: false }
     }
 }
 
@@ -41,6 +44,28 @@ impl View {
     pub const LEFT: i16 = 0x100;
     /// See [`LEFT`](Self::LEFT).
     pub const RIGHT: i16 = 0x280;
+
+    /// Where the players have to stop.
+    pub(super) fn edges(&self) -> Edges {
+        if self.is_wide { self.wide_edges() } else { Edges::original(self.x) }
+    }
+
+    /// What a wide view shows.
+    pub(in crate::alpha) fn wide_edges(&self) -> Edges {
+        // At the ends of the stage there is nothing more to show.
+        let last = Self::RIGHT + WIDTH - Edges::WIDE;
+        Edges::wide((self.x - (Edges::WIDE - WIDTH) / 2).min(last).max(Self::LEFT))
+    }
+
+    /// The place in the picture of the original for a column of the stage. See [`Edges::place`].
+    pub(in crate::alpha) fn place(&self, column: i16) -> i16 {
+        self.edges().place(column)
+    }
+
+    /// The column of the stage for a place in the picture of the original.
+    pub(in crate::alpha) fn column(&self, place: i16) -> i16 {
+        self.edges().column(place)
+    }
 
     /// Follows the players for a step.
     pub(super) fn follow(&mut self, players: &Players) {

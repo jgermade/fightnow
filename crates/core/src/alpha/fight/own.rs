@@ -1319,7 +1319,7 @@ impl Player {
             _ => 0,
         };
         let stick = if self.looks_right { stick } else { -stick };
-        let column = self.column() - asked.view.x;
+        let column = asked.view.place(self.column());
         let is_to_the_right = if column < EDGES[0] {
             true
         } else if column > EDGES[1] || self.motion.x < 0 {

@@ -3,7 +3,7 @@
 use super::{
     AlphaSet,
     character::{self, Character, byte, long, word},
-    fight::{Accessory, Cover, Effect, FLOOR, Fight, Loose, Player, Shot, View, effects},
+    fight::{Accessory, Cover, Effect, FLOOR, Fight, Loose, Player, Shot, effects},
     picture::{Frame, Picture, Seen},
     sprite::{ADDED_TILES, Sprite},
     stage::{Stage, Thing, change_colors},
@@ -587,9 +587,7 @@ pub fn stage_list(
 /// The first column of a wide view, from the one that the original shows. It stops at the ends of the stage, because there is
 /// nothing more there.
 pub(super) fn wide_left(fight: &Fight) -> i32 {
-    let extra = (WIDE_SCREEN.0 - SCREEN.0) as i16;
-    let first = fight.view.x - extra / 2;
-    i32::from(first.min(View::RIGHT - extra).max(View::LEFT) - fight.view.x)
+    i32::from(fight.view.wide_edges().left - fight.view.x)
 }
 
 /// Paints some objects over a stage, or over the color that hides it. `over` are those that hide it while the screen changes.

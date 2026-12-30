@@ -253,6 +253,8 @@ pub struct Game {
     rank: Option<Rank>,
     fight: Fight,
     stage: Stage,
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    has_wide_walls: bool,
     pace: Pace,
     /// Rounds before this one.
     round: u8,
@@ -290,12 +292,18 @@ impl Game {
             rank,
             fight,
             stage,
+            has_wide_walls: false,
             pace,
             round: 0,
             pictures: 0,
             ended: 0,
             sound,
         })
+    }
+
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        self.has_wide_walls = are_wide;
     }
 
     /// Starts another match.
@@ -447,6 +455,7 @@ impl Game {
     /// Goes on for a picture. The inputs are those of [`crate::fight::input`], with the second player over the first one.
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
         let inputs = [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| inputs as u16);
+        self.fight.view.is_wide = self.has_wide_walls;
         if self.step_screen(inputs)? {
             self.sound.frame();
             return Ok(());
@@ -767,6 +776,42 @@ mod tests {
         assert!(loud[1] < loud[0] / 4 * 3, "{loud:?}");
         // There was already some of it.
         assert!(green[1] > green[0] + 100, "{green:?}");
+    }
+
+    /// Everybody plays against the computer, as far as the wide view shows.
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_walls_can_be_where_the_wide_view_ends() {
+        use crate::rng::Rng;
+        extern crate std;
+        let read = |path| std::fs::read(path).unwrap();
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let set = AlphaSet::from_zip_with(&read(env!("FIGHTNOW_ALPHA_ROM_PATH")), &keys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut game = Game::new(set, Match::default(), 1).unwrap();
+        game.widen_walls(true);
+        let mut farthest = 0;
+        let who = (0..32).filter(|one| ![18, 19, 20, 23].contains(one));
+        for (number, one) in who.enumerate() {
+            let styles = [Style::ALL[number % 3], Style::ALL[(number + 1) % 3]];
+            let other = if one == 28 { 10 } else { 28 };
+            let players = [(other, styles[0]), (one, styles[1])];
+            game.set_match(Match { players, computer: Some(7), ..Match::default() }).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..2000 {
+                if frame % 6 == 0 {
+                    pressed = u32::from(u16::from_be_bytes([rng.next(), rng.next()])) & 0x077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{players:?} {frame}: {e}"));
+                let [first, second] = game.fight.players.each_ref().map(|one| one.column());
+                farthest = farthest.max((first - second).abs());
+            }
+        }
+        assert!(farthest > SCREEN.0 as i16, "{farthest}");
     }
 
     /// *Cammy*, *Blanka* and others do things all the time, with the mistakes of the original corrected.

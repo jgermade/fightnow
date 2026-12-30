@@ -241,7 +241,7 @@ impl Prop {
                     return Ok(false);
                 }
                 effect.x += self.speed[0];
-                let seen = column.wrapping_sub(around.view.x).wrapping_add(0x60) as u16;
+                let seen = around.view.place(column).wrapping_add(0x60) as u16;
                 self.part += u8::from(seen > 0x240);
             }
             _ => {
@@ -339,7 +339,7 @@ impl Prop {
             }
             _ => {
                 let column = (effect.x >> 16) as i16;
-                let seen = column.wrapping_sub(around.view.x).wrapping_add(0x40) as u16;
+                let seen = around.view.place(column).wrapping_add(0x40) as u16;
                 if seen > 0x200 {
                     return Ok(false);
                 }

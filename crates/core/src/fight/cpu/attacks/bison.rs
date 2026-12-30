@@ -346,7 +346,7 @@ impl Fighter {
     /// Decides what to do after touching somebody (`0x36C58`).
     fn leave_stomp(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
         // The side with more room, if he is near an edge.
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         let to_right = if place < EDGES.0 {
             Some(true)
         } else if place > EDGES.1 {

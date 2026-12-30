@@ -437,7 +437,6 @@ fn is_led_to_crash(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, D
     player.follow_one(scene, Crouch)
 }
 fn crash_with_her(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    const WIDTH: i16 = 0x180;
     match player.doing.more[WITH] {
         0 => leaves(player, scene)?,
         1 => {
@@ -453,8 +452,9 @@ fn crash_with_her(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
                 put_at(partner, column);
             }
             // If she is out of what is seen, the first one goes to the other side.
-            let left = column - player.half_width - scene.view.x;
-            let right = left + 2 * player.half_width - WIDTH;
+            let edges = scene.view.edges();
+            let left = column - player.half_width - edges.left;
+            let right = column + player.half_width - edges.right;
             if left <= 0 {
                 player.x -= i32::from(left) << 16;
             } else if right > 0 {

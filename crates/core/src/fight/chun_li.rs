@@ -761,7 +761,7 @@ impl Fighter {
             }
             let speed = self.velocity.0;
             (self.velocity, self.deceleration) = REBOUND;
-            let place = self.pixel_x() - world.camera_x;
+            let place = world.camera.place(self.pixel_x());
             if place < EDGES.0 {
                 return Ok(());
             } else if place > EDGES.1 || speed < 0 {

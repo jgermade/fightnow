@@ -1068,7 +1068,7 @@ impl Shot {
         } else {
             self.hits = 3;
             self.wait = WAITS;
-            (view.x + 0x40 + i16::from(luck), 0xD0, 3)
+            (view.column(0x40 + i16::from(luck)), 0xD0, 3)
         };
         self.x = i32::from(column) << 16 | self.x & 0xFFFF;
         self.y = (FLOOR + (row << 16)) | self.y & 0xFFFF;
@@ -1184,7 +1184,7 @@ impl Shot {
         if self.kind[0] != WHOLE_CRUSHER {
             return;
         }
-        let column = view.x.wrapping_add(if self.looks_right { -0x40 } else { 0x1C0 });
+        let column = view.column(if self.looks_right { -0x40 } else { 0x1C0 });
         self.x = i32::from(column) << 16 | self.x & 0xFFFF;
         self.y = ROW << 16 | self.y & 0xFFFF;
     }

@@ -721,11 +721,11 @@ impl Player {
 
     /// Whether they are in the right half of what is seen.
     pub(super) fn is_past_middle(&self, view: View) -> bool {
-        self.column() > view.x.wrapping_add(0xC0)
+        view.place(self.column()) > 0xC0
     }
 
     pub(super) fn is_past_or_in_middle(&self, view: View) -> bool {
-        self.column() >= view.x.wrapping_add(0xC0)
+        view.place(self.column()) >= 0xC0
     }
 
     /// Whom the computer holds goes to where there is more room. Says whether the player has to look to the right, as

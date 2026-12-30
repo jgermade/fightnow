@@ -170,7 +170,7 @@ fn hold_to_spin(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
 /// Only if he looks away from the middle of the view.
 fn go_to_middle(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const MIDDLE: i16 = 0xC0;
-    let is_right = player.column() > scene.view.x + MIDDLE;
+    let is_right = scene.view.place(player.column()) > MIDDLE;
     let motion = &mut player.motion;
     if is_right == player.looks_right {
         [motion.x, motion.more_x] = [-motion.x, -motion.more_x];

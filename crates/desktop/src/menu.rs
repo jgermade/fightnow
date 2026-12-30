@@ -96,6 +96,7 @@ enum Item {
     Volume,
     Fullscreen,
     Wide,
+    Walls,
     Smooth,
     Blend,
     /// One of the mods, by its place.
@@ -220,7 +221,9 @@ impl Menu {
                 first.into_iter().chain(level).chain([Item::Stage]).collect()
             }
             Page::Picture => {
-                vec![Item::Wide, Item::Smooth, Item::Blend, Item::Fullscreen, Item::Volume]
+                let walls = settings.wide.then_some(Item::Walls);
+                let rest = [Item::Smooth, Item::Blend, Item::Fullscreen, Item::Volume];
+                [Item::Wide].into_iter().chain(walls).chain(rest).collect()
             }
             Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
             Page::Controls => Vec::new(),
@@ -348,6 +351,7 @@ impl Menu {
             }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
+            (_, Item::Walls) => settings.wide_walls ^= true,
             (_, Item::Blend) => settings.blends ^= true,
             (_, Item::Smooth) => {
                 let change = if press == Press::Left { Smoothing::ALL.len() - 1 } else { 1 };
@@ -601,6 +605,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
         Item::Wide => ("Widescreen", is(settings.wide).into()),
+        Item::Walls => ("Wide walls", is(settings.wide_walls).into()),
         Item::Blend => ("Transparency", is(settings.blends).into()),
         Item::Smooth => {
             let value = match settings.smoothing {
@@ -649,6 +654,7 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
         Item::AddMod => "A zip file with changes to the game",
         Item::Wide => "16:9, with more of the stage at the sides",
+        Item::Walls => "Fighters can go as far as it shows, not as in the arcade",
         Item::Blend => "Lights and shadows are see-through",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
@@ -745,11 +751,15 @@ mod tests {
         assert!(menu.bar && settings.wide);
         assert_eq!(chosen(&menu, &settings), "Widescreen on < >");
         times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert!(settings.wide_walls);
+        assert_eq!(chosen(&menu, &settings), "Wide walls on < >");
+        times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 2, Press::Right);
         assert_eq!(chosen(&menu, &settings), "Soft edges 2x < >");
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Soft edges 4x < >");
-        times(&mut menu, &mut settings, 2, Press::Up);
+        times(&mut menu, &mut settings, 3, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
         times(&mut menu, &mut settings, 1, Press::Back);

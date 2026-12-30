@@ -406,7 +406,7 @@ impl Fighter {
     /// Decides what to do after touching somebody (`0x4A256`).
     fn leave_new_stomp(&mut self, world: &mut World, opponent: &Fighter) -> Result<(), DataError> {
         // The edge of the screen that he is near.
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         let edge = if place < EDGES.0 {
             Some(false)
         } else if place > EDGES.1 {

@@ -1395,6 +1395,27 @@ mod tests {
     }
 
     #[test]
+    fn the_players_can_go_as_far_as_a_wide_view_shows() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.view.is_wide = true;
+        for _ in 0..200 {
+            fight.step(&program, sticks([LEFT, RIGHT])).unwrap();
+        }
+        let shown = fight.view.wide_edges();
+        assert_eq!(shown.right - shown.left, 512);
+        assert_eq!(columns(&fight), [shown.left + 24, shown.right - 24]);
+        let edges = fight.players.each_ref().map(|one| one.edge);
+        assert_eq!(edges, [Some(Edge::Left), Some(Edge::Right)]);
+        fight.view.is_wide = false;
+        for _ in 0..60 {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+        }
+        let [one, two] = columns(&fight);
+        assert_eq!(two - one, View::WIDTH - 48);
+    }
+
+    #[test]
     fn nobody_leaves_the_view() {
         let program = program();
         let mut fight = start(&program);

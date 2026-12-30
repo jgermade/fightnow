@@ -38,12 +38,12 @@ impl Effect {
         let ends = !dizzy || !matches!(fighter.state, State::Hurt(_) | State::Thrown(_));
         let is_new = self.phase == Phase::New;
         if is_new {
-            sounds.push_from(fighter.speaker(camera.x), orders::STARS + u16::from(number));
+            sounds.push_from(fighter.speaker(camera), orders::STARS + u16::from(number));
         }
         self.phase = if ends { Phase::Ending } else { Phase::Moving };
         let angle = (angle + 1) % POINTS;
         self.kind = Kind::SmallStar { number, angle };
-        let far = place(fighter).0.wrapping_sub(camera.x) as u16;
+        let far = camera.place(place(fighter).0) as u16;
         // In the first step, the original looks for the head with a register that keeps where the player is on
         // the screen, so on the right half the star starts anywhere.
         let high = if is_new { far & 0xFF00 } else { 0 };

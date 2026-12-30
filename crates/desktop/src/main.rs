@@ -684,6 +684,7 @@ fn run() -> Result<(), Failure> {
             pending -= frame;
             let inputs = app.inputs(&events);
             let Some(game) = &mut app.game else { break };
+            game.widen_walls(app.settings.wide && app.settings.wide_walls);
             if let Err(error) = guarded(|| game.step(inputs)) {
                 app.stop(&error);
                 break;

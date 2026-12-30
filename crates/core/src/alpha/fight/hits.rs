@@ -2,7 +2,7 @@
 
 use super::glow::glows;
 use super::{
-    Fight, Player, Random,
+    Fight, Player, Random, View,
     effects::{self, Outcome, Seen},
     hold::Link,
     hurt::Hurt,
@@ -205,7 +205,7 @@ impl Strike {
     }
 
     /// How it throws somebody who was held (`0x2E7F2`).
-    pub(super) fn throw(self, by: &Player, to: &mut Player, view: i16) {
+    pub(super) fn throw(self, by: &Player, to: &mut Player, view: &View) {
         to.harm.throw = self.throw;
         to.harm.push = self.push;
         to.harm.reaction = self.reaction;
@@ -216,11 +216,11 @@ impl Strike {
     }
 
     /// To which side they go (`0x23C8E`).
-    fn goes_right(&self, by: Source, to: &Player, view: i16) -> bool {
+    fn goes_right(&self, by: Source, to: &Player, view: &View) -> bool {
         const NEAR: i16 = 0xC0;
         match self.side {
             side if side & 0x80 != 0 => by.column < to.column(),
-            2 => to.column().wrapping_sub(view) <= NEAR,
+            2 => view.place(to.column()) <= NEAR,
             side => by.looks_right != (side != 0),
         }
     }
@@ -555,7 +555,7 @@ impl Fight {
                     players.swap_hits_for(foe);
                     let [first, second] = players.with(foe);
                     let [by, to] = if team == alone { [first, second] } else { [second, first] };
-                    let is_avoided = contact.apply(program, by, to, random, view.x)?;
+                    let is_avoided = contact.apply(program, by, to, random, view)?;
                     players.swap_hits_for(foe);
                     shot.has_touched(is_avoided);
                     players.share_meter();
@@ -600,12 +600,12 @@ impl Fight {
         for is_first in [!are_friends, are_friends] {
             if is_first {
                 if let Some(contact) = by_first.filter(|_| goes_first) {
-                    contact.apply(program, first, second, random, view.x)?;
+                    contact.apply(program, first, second, random, view)?;
                 }
             } else if let Some(contact) =
                 by_second.filter(|_| goes_second && (is_by_second || is_draw))
             {
-                contact.apply(program, second, first, random, view.x)?;
+                contact.apply(program, second, first, random, view)?;
             }
         }
         Ok(())
@@ -806,7 +806,7 @@ impl Contact {
         by: &mut Player,
         to: &mut Player,
         random: &mut Random,
-        view: i16,
+        view: &View,
     ) -> Result<bool, DataError> {
         const LINK_WAIT: u8 = 0x5A;
         /// The last blow with style V active takes this from the meter (`0x23FA2`).

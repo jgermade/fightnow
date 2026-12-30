@@ -1,7 +1,7 @@
 //! One player: what they are doing and how they move.
 
 use super::{
-    World,
+    Camera, World,
     bosses::Boss,
     chosen::Chosen,
     chun_li::ChunLi,
@@ -23,6 +23,7 @@ use super::{
 use crate::{
     DataError,
     animation::Pose,
+    edges::Edges,
     rng::Rng,
     rom::{Program, Table},
     sound::orders::{self, Speaker},
@@ -778,18 +779,18 @@ impl Fighter {
     }
 
     /// Who makes the sounds of this one.
-    pub(super) fn speaker(&self, camera_x: i16) -> Speaker {
+    pub(super) fn speaker(&self, camera: &Camera) -> Speaker {
         Speaker {
             character: self.character.index,
             is_second: self.player == 1,
             faces_right: self.faces_right,
-            x: self.pixel_x() - camera_x,
+            x: camera.place(self.pixel_x()),
         }
     }
 
     /// Asks for a sound.
     pub(super) fn say(&self, world: &mut World, order: u16) {
-        let speaker = self.speaker(world.camera_x);
+        let speaker = self.speaker(&world.camera);
         world.sounds.push_from(speaker, order);
     }
 
@@ -1091,13 +1092,13 @@ impl Fighter {
 
     /// Stops at the edges of the screen (`0x2D98`), and with them who they hold or who holds
     /// them. Only whole pixels change.
-    pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
+    pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, edges: Edges) {
         self.wall = None;
         if self.revised.loose {
             return;
         }
         let room = self.half_width();
-        let (first, last) = (left + room, left + width - room);
+        let (first, last) = (edges.left + room, edges.right - room);
         let x = self.pixel_x();
         let mut stop = |wall, edge: i16| {
             self.wall = Some(wall);

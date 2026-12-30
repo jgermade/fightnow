@@ -637,7 +637,7 @@ impl Effect {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
         let column = (self.x >> 16) as i16;
-        self.is_seen = column.wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH;
+        self.is_seen = view.place(column).wrapping_add(AROUND) as u16 <= WIDTH;
     }
 }
 

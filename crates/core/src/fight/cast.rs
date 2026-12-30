@@ -423,7 +423,7 @@ impl Act {
             look: Pose::default(),
             look_time: 0,
             effects,
-            camera: Camera { x: 0, y: 0, x_range: (0, 0), y_range: (0, 0) },
+            camera: Camera { x: 0, y: 0, x_range: (0, 0), y_range: (0, 0), wide: None },
         })
     }
 

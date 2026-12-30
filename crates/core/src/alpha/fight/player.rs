@@ -1216,7 +1216,7 @@ impl Player {
             }
             Action::Held { is_ready } => {
                 self.be_held(program, ask(other), random, is_ready)?;
-                self.keep_both_inside(other, view.x);
+                self.keep_both_inside(other, view);
                 return Ok(());
             }
             _ => {}
@@ -2446,8 +2446,9 @@ impl Player {
         if self.harm.leaves_view {
             return;
         }
-        let left = self.column().wrapping_sub(self.half_width).wrapping_sub(view.x);
-        let right = left + 2 * self.half_width - View::WIDTH;
+        let edges = view.edges();
+        let left = self.column().wrapping_sub(self.half_width).wrapping_sub(edges.left);
+        let right = self.column().wrapping_add(self.half_width).wrapping_sub(edges.right);
         let (edge, out) = match (left, right) {
             (..=0, _) => (Edge::Left, left),
             (_, 0..) => (Edge::Right, right),

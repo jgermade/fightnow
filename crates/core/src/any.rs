@@ -110,6 +110,15 @@ impl AnyGame {
         }
     }
 
+    /// Lets the players go as far as a wide view shows, or only as far as in the original. What there is in a wide view changes
+    /// how the game is played, so it is for who asks for it.
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        match self {
+            Self::Street(game) => game.widen_walls(are_wide),
+            Self::Alpha(game) => game.widen_walls(are_wide),
+        }
+    }
+
     /// Goes on for a picture. The inputs are those of [`crate::fight::input`], with the second player over the first one.
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
         match self {

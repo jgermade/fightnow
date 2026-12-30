@@ -79,7 +79,7 @@ impl Friend {
         // So far from the edge of the view.
         let place = |away: i16| {
             let away = if owner.looks_right { away } else { 0x180 - away };
-            i32::from(around.view.x + away) << 16
+            i32::from(around.view.column(away)) << 16
         };
         match self.who {
             KEN => {
@@ -216,7 +216,7 @@ impl Friend {
             (_, LEAVES) => {
                 self.go(effect);
                 let column = (effect.x >> 16) as i16;
-                let seen = column.wrapping_sub(around.view.x).wrapping_add(0x50) as u16;
+                let seen = around.view.place(column).wrapping_add(0x50) as u16;
                 if seen > 0x220 {
                     return Ok(false);
                 }

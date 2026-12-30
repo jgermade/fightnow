@@ -117,6 +117,7 @@ fn start(program: &Program, row: &Row) -> Result<Fight, String> {
         y: row.number("camera_y")?,
         x_range: (row.number("camera_left")?, row.number("camera_right")?),
         y_range: (row.number("camera_bottom")?, row.number("camera_top")?),
+        wide: None,
     };
     let rng = Rng::from_state(row.hex("rng")? as u16);
     // Older dumps do not have it.

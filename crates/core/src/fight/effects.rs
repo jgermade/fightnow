@@ -595,7 +595,7 @@ impl Effect {
         let now = place(fighter);
         match (self.phase, self.kind) {
             (Phase::Ending, Kind::SmallStar { .. }) => {
-                sounds.push_from(fighter.speaker(camera.x), orders::STARS_END);
+                sounds.push_from(fighter.speaker(camera), orders::STARS_END);
                 return Ok(false);
             }
             (Phase::Ending, _) => return Ok(false),
@@ -887,7 +887,7 @@ impl Effect {
             }
             (Phase::New, Kind::Rider { body, .. }) => {
                 let start = if self.faces_right { RIDER_STARTS.0 } else { RIDER_STARTS.1 };
-                self.place_at((camera.x + start, RIDER_HEIGHT));
+                self.place_at((camera.edges().column(start), RIDER_HEIGHT));
                 if body.is_some() {
                     self.pose = Pose::read(program, program.at(BICYCLE))?;
                     self.timer = self.pose.duration;
@@ -903,7 +903,7 @@ impl Effect {
                     self.kind = Kind::Rider { body, seen };
                     return Ok(true);
                 }
-                let far = !(-0x60..=0x1E0).contains(&(self.pixel_x() - camera.x));
+                let far = !(-0x60..=0x1E0).contains(&camera.place(self.pixel_x()));
                 // The original looks every 8 steps, not all of them in the same one.
                 let turn = clock.wrapping_add(STAGE_END + 1 - place_number);
                 if turn.is_multiple_of(8) && far {
@@ -920,7 +920,8 @@ impl Effect {
                     && !around.is_over
                     && BELL >> (rng.next() % 32) & 1 != 0
                 {
-                    let speaker = Speaker { x: self.pixel_x() - camera.x, ..fighter.speaker(0) };
+                    let speaker =
+                        Speaker { x: camera.place(self.pixel_x()), ..fighter.speaker(camera) };
                     sounds.push_from(speaker, orders::OWN | 0x197);
                 }
                 return Ok(true);
@@ -958,7 +959,7 @@ impl Effect {
     }
 
     fn is_near(&self, camera: &Camera) -> bool {
-        (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
+        (-0x40..=0x1C0).contains(&camera.place(self.pixel_x()))
             && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y))
     }
 

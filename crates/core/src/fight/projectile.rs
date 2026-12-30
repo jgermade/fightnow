@@ -392,7 +392,7 @@ impl Projectile {
     }
 
     fn look(&mut self, camera: &Camera) {
-        self.on_screen = (-0x40..=0x1C0).contains(&(self.pixel_x() - camera.x))
+        self.on_screen = (-0x40..=0x1C0).contains(&camera.place(self.pixel_x()))
             && (-0x40..=0x140).contains(&(self.pixel_y() - camera.y));
         self.visible = self.on_screen;
     }
@@ -523,7 +523,7 @@ impl Projectiles {
                     if program.is_super()
                         && let Some(sound) = one.sound(owner)
                     {
-                        let speaker = owner.speaker(camera.x);
+                        let speaker = owner.speaker(camera);
                         let speaker = Speaker { faces_right: true, ..speaker };
                         sounds.push_from(speaker, orders::OWN | orders::ASIDE | sound);
                     }
@@ -544,8 +544,8 @@ impl Projectiles {
                             one.hits(program, &mut fighters[usize::from(opponent)], rng)?
                     {
                         one.stop = Some(Stop::Hit);
-                        let x = one.pixel_x() - camera.x;
-                        let speaker = fighters[usize::from(one.owner)].speaker(camera.x);
+                        let x = camera.place(one.pixel_x());
+                        let speaker = fighters[usize::from(one.owner)].speaker(camera);
                         sounds.push_from(Speaker { x, ..speaker }, hit.sound);
                         effects.push_hit(hit);
                     }

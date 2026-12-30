@@ -22,6 +22,8 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
+    /// With that, the players can go as far as it shows, which is not how the arcade plays.
+    pub wide_walls: bool,
     /// How the edges are drawn.
     pub smoothing: Smoothing,
     /// What the arcade draws with one point of every two is transparent, and so are the shadows.
@@ -56,6 +58,7 @@ impl Default for Settings {
             volume: 100,
             fullscreen: false,
             wide: false,
+            wide_walls: false,
             smoothing: Smoothing::Off,
             blends: false,
             arcade: true,
@@ -81,6 +84,7 @@ impl Settings {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
                 "wide" => settings.wide = value == "1",
+                "wide walls" => settings.wide_walls = value == "1",
                 "smooth" => {
                     let all = Smoothing::ALL;
                     let one = value.parse().ok().and_then(|place: usize| all.get(place));
@@ -228,6 +232,7 @@ impl Settings {
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
+        lines.push(("wide walls".into(), u32::from(self.wide_walls).to_string()));
         lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
         lines.push(("transparent".into(), u32::from(self.blends).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
@@ -278,7 +283,7 @@ mod tests {
         settings.controls.set_key(2, 5, Scancode::Comma);
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
-        settings.wide = true;
+        (settings.wide, settings.wide_walls) = (true, true);
         settings.smoothing = Smoothing::Triple;
         settings.blends = true;
         settings.arcade = false;

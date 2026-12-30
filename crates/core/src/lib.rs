@@ -13,6 +13,7 @@ pub mod animation;
 pub mod any;
 pub mod boxes;
 pub mod checksum;
+mod edges;
 pub mod fight;
 pub mod game;
 pub mod hud;

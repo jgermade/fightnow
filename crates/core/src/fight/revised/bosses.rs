@@ -972,7 +972,7 @@ impl Fighter {
         }
         self.boss.phase = 5;
         // The edge of the screen that he is near.
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         self.faces_right = if world.sideways() {
             left
         } else if place < 0x60 {
@@ -995,7 +995,7 @@ impl Fighter {
         opponent: &Fighter,
     ) -> Result<(), DataError> {
         self.boss.step = 0;
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         let to_right = match place {
             ..0x60 => Some(true),
             0x121.. => Some(false),
@@ -1194,14 +1194,14 @@ impl Fighter {
                     let right = if world.sideways() && !self.cpu.plays {
                         world.buttons.held & input::LEFT == 0
                     } else {
-                        (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2
+                        world.camera.place(self.pixel_x()) as u16 >= SCREEN as u16 / 2
                     };
-                    let edge = world.camera_x + if right { SCREEN } else { 0 };
+                    let edge = world.camera.edges().column(if right { SCREEN } else { 0 });
                     let height = if self.cpu.plays { COMPUTER_EDGE_HEIGHT } else { EDGE_HEIGHT };
                     let speed = |way: i16| ((i32::from(way) << 8) / EDGE_TIME) as i16;
                     self.velocity = (
                         speed(edge - self.pixel_x()),
-                        speed(world.camera_y + height - self.pixel_y()) + 0x80,
+                        speed(world.camera.y + height - self.pixel_y()) + 0x80,
                     );
                     self.deceleration = (0, 0x30);
                     self.faces_right = self.velocity.0 >= 0;

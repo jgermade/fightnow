@@ -336,7 +336,7 @@ impl Shot {
     fn is_near(&self, view: &View) -> bool {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
-        !self.is_unseen && self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
+        !self.is_unseen && view.place(self.column()).wrapping_add(AROUND) as u16 <= WIDTH
     }
 
     /// What it does also when nothing moves because of a super combo.

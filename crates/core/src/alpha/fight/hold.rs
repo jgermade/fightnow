@@ -420,7 +420,7 @@ impl Player {
         let (program, other) = (scene.program, &mut *scene.other);
         let strike = self.character.strike_at(program, index)?;
         other.action = Action::Hurt(Hurt::Start);
-        strike.throw(self, other, scene.asked.view.x);
+        strike.throw(self, other, &scene.asked.view);
         other.harm.was_held = true;
         if !self.ending.is_near() && !other.is_beaten() && !self.is_beaten() {
             let mut damage = strike.damage_before_defense(
@@ -737,14 +737,15 @@ impl Player {
     }
 
     /// Who is held stops the other one at the edges of the view (`0x2AE4C`).
-    pub(super) fn keep_both_inside(&mut self, other: &mut Self, view: i16) {
+    pub(super) fn keep_both_inside(&mut self, other: &mut Self, view: &View) {
         if self.harm.leaves_view {
             return;
         }
         let (left, right) =
             if other.column() >= self.column() { (&*self, &*other) } else { (&*other, &*self) };
-        let before = left.column().wrapping_sub(left.half_width).wrapping_sub(view);
-        let after = right.column().wrapping_add(right.half_width).wrapping_sub(view) - View::WIDTH;
+        let edges = view.edges();
+        let before = left.column().wrapping_sub(left.half_width).wrapping_sub(edges.left);
+        let after = right.column().wrapping_add(right.half_width).wrapping_sub(edges.right);
         let (edge, out) = if before < 0 {
             (Edge::Left, before)
         } else if after >= 0 {

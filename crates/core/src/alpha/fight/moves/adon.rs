@@ -45,9 +45,6 @@ const TURNING_KICK: Script = &[
     &[Also(HighMark, &[Shine, Part(2), Speed([0xA_0000, 8 << 16, -0x8000, -0x6000])]), Step],
 ];
 
-/// How far the edges of the view are.
-const WIDTH: i32 = (View::WIDTH as i32) << 16;
-
 /// Goes to the edge that he does not look at, and from there to the other one.
 const WALL_KICK: Script = &[
     &[Next, Bind, Gain(2), Call(go_to_edge), ShowByLevel(5)],
@@ -81,14 +78,14 @@ fn go_to_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     Ok(false)
 }
 fn edge(player: &Player, scene: &Scene<'_>) -> i32 {
-    (i32::from(scene.view.x) << 16) + if player.looks_right { 0 } else { WIDTH }
+    i32::from(scene.view.column(if player.looks_right { 0 } else { View::WIDTH })) << 16
 }
 fn look_at_view(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.doing.more[0] = scene.view.x;
+    player.doing.more[0] = scene.view.column(0);
     Ok(false)
 }
 fn go_with_view(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let more = scene.view.x - player.doing.more[0];
+    let more = scene.view.column(0) - player.doing.more[0];
     player.x += i32::from(more) << 16;
     look_at_view(player, scene)
 }

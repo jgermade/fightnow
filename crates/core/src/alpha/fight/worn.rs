@@ -198,7 +198,7 @@ impl Piece {
                     .map(|one| i32::from(one as i16) << 16);
                 let x = self.at[0] + if self.looks_right { -ahead } else { ahead };
                 let mut motion = self.kind.speed;
-                if ((x >> 16) as i16).wrapping_sub(view.x) > View::WIDTH / 2 {
+                if view.place((x >> 16) as i16) > View::WIDTH / 2 {
                     motion.x = -motion.x;
                 }
                 let state = State::Falls { motion, bounces: self.kind.bounces };

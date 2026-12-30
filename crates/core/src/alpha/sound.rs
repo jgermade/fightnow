@@ -199,7 +199,7 @@ pub(super) fn ask(
 ) -> Result<(), DataError> {
     for Said { sound, x, side } in said {
         let sound = sound + if side == 0 { 0 } else { SECOND };
-        orders.push(at_column(program, sound, x - view.x)?);
+        orders.push(at_column(program, sound, view.place(x))?);
     }
     Ok(())
 }

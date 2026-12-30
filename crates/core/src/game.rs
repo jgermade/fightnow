@@ -342,6 +342,8 @@ pub struct Game {
     current: Match,
     fight: Fight,
     stage: Stage,
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    has_wide_walls: bool,
     hud: Hud,
     sound: Sound,
     /// How the computer is after the last fight.
@@ -389,6 +391,7 @@ impl Game {
             current,
             fight,
             stage,
+            has_wide_walls: false,
             hud,
             sound,
             rank: None,
@@ -397,6 +400,11 @@ impl Game {
             frames,
             ended,
         })
+    }
+
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        self.has_wide_walls = are_wide;
     }
 
     /// Leaves the fight and starts another one.
@@ -463,6 +471,9 @@ impl Game {
     }
 
     fn play(&mut self, inputs: u32) -> Result<(), DataError> {
+        // There is nothing more to show in a bonus stage, and the shows are only pictures.
+        let can_be_wide = self.has_wide_walls && !self.stage.is_narrow() && !self.fight.is_show();
+        self.fight.camera.wide = can_be_wide.then(|| self.stage.wide_left() as i16);
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
         self.step_seats(inputs)?;
         let Some(inputs) = self.step_demo(inputs)? else { return Ok(()) };
@@ -905,6 +916,31 @@ mod tests {
             picture.as_chunks::<4>().0.iter().filter(|one| **one == [0, 255, 0, 255]).count()
         });
         assert!(pictures[0] == 0 && pictures[1] > 100, "{pictures:?}");
+    }
+
+    /// The computer plays against itself everywhere, as far as the wide view shows.
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn the_walls_can_be_where_the_wide_view_ends() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let mut farthest = 0;
+        for one in 0..12 {
+            let playing = Match::choose(WW, [one % 8, (one + 3) % 12], one, Some(7)).unwrap();
+            let mut game = Game::new(rom.clone(), playing).unwrap();
+            game.widen_walls(true);
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..4000 {
+                if frame % 6 == 0 {
+                    pressed = u32::from(u16::from_be_bytes([rng.next(), rng.next()])) & 0x077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{one} {frame}: {e}"));
+                let [first, second] = game.fight.fighters.each_ref().map(|one| one.pixel_x());
+                farthest = farthest.max((first - second).abs());
+            }
+        }
+        assert!(farthest > SCREEN.0 as i16, "{farthest}");
     }
 
     /// Everybody does things all the time, with the mistakes of the original corrected.
