@@ -629,6 +629,8 @@ pub struct Player {
     pub(super) side: u8,
     /// Whether it is one of those (`$138`).
     pub(super) is_of_three: bool,
+    /// Nobody counts their points, as two persons play together.
+    pub(super) is_unscored: bool,
     /// The one that the original gives them, which is not the same with a friend (`$101`).
     pub(super) number: u8,
     /// How the second player is, if there are three and it is not them.
@@ -747,6 +749,7 @@ impl Default for Player {
             is_alone: false,
             has_last_bison: true,
             is_of_three: false,
+            is_unscored: false,
             level: PERSON_LEVEL,
             team: 0,
             partner: None,

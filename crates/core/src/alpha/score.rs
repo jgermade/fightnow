@@ -148,20 +148,27 @@ pub struct Tally {
 }
 
 impl Tally {
-    pub(super) fn new(program: &Memory, winner: &Player, round: &Round) -> Result<Self, DataError> {
+    pub(super) fn new(
+        program: &Memory,
+        winner: &Player,
+        friend: Option<&Player>,
+        round: &Round,
+    ) -> Result<Self, DataError> {
         const FULL: u16 = 0x90;
         const FOR_FULL: u16 = 300;
         const OF_TIME: u32 = Memory::encrypted(0xB0A2);
         const TIMES: [u16; 12] = [1, 2, 3, 4, 5, 8, 10, 15, 20, 25, 30, 50];
         let kind = byte(program, OF_TIME + u32::from(round.time))?;
+        // With a friend, it is what both have, by half.
+        let left = friend.map_or(winner.health, |one| (winner.health + one.health) >> 1);
         let mut tally = Self {
-            health: match winner.health.max(0) as u16 {
+            health: match left.max(0) as u16 {
                 FULL => FOR_FULL,
                 health => health,
             },
             times: TIMES.get(usize::from(kind / 2)).copied().unwrap_or(1),
             bonus: round.is_clean().then(|| Self::bonus_of(program, round.clean)).transpose()?,
-            combo: winner.longest_combo,
+            combo: friend.map_or(0, |one| one.longest_combo).max(winner.longest_combo),
             total: 0,
             is_last: round.is_last(),
         };

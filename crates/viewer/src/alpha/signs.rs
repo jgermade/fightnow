@@ -63,9 +63,15 @@ fn blows(dump: &Dump, side: u8) -> Option<(u8, u8, u8, i16)> {
 fn news(before: &Dump, after: &Dump) -> (News, [u8; 2]) {
     /// Steps in which a call comes.
     const COMES: u8 = 7;
+    // Who is alone against two friends is the third one, at the side that they leave.
+    let whose = match after.low(0x138) {
+        2 => [0x400, 0xC00],
+        6 if after.byte(0xAC) & 1 != 0 => [0x400, 0xC00],
+        6 => [0xC00, 0x800],
+        _ => [0x400, 0x800],
+    };
     let mut news = News {
-        counts: [0x400, if after.low(0x138) == 2 { 0xC00 } else { 0x800 }]
-            .map(|at| after.byte(at + 0x329)),
+        counts: whose.map(|at| after.byte(at + 0x329)),
         is_safe: after.byte(0x107) != 0,
         is_covered: after.byte(0x124) != 0,
         ..News::default()

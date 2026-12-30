@@ -726,7 +726,7 @@ impl Player {
 
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
     pub(super) fn earn(&mut self, points: u32) {
-        if !self.is_alone() {
+        if !self.is_alone() && !self.is_unscored {
             score::add(&mut self.score, points);
         }
     }

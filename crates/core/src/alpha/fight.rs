@@ -53,7 +53,7 @@ pub(super) use accessories::Accessory;
 
 use super::{
     character::{self, Character, Way},
-    hud::{self, Hud, Shown},
+    hud::{self, Hud, Partner, Shown},
     score::{self, Rest, Tally},
     secret::Secret,
     signs::{Call, Count, Cue, End as Ended, Says, Signs},
@@ -367,6 +367,9 @@ impl Fight {
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
+        let persons = self.players.all().filter(|one| !one.is_alone()).count();
+        let is_duo = self.players.are_friends && persons == 2;
+        self.players.all_mut().for_each(|one| one.is_unscored = is_duo);
         self.signs.news.points = [0; 2];
         self.signs.news.is_safe = self.round.is_safe();
         self.signs.news.is_covered = self.cover().is_some();
@@ -520,7 +523,10 @@ impl Fight {
                 |one: &usize| (side == self.players.alone()) == (*one != self.players.alone());
             for other in (0..self.players.count()).filter(is_foe).collect::<Vec<_>>() {
                 let blows = core::mem::take(&mut self.players[other].ended_combo);
-                self.players[side].earn(score::of_combo(program, blows)?);
+                // Of two friends, the one that they look at has them.
+                let is_foe = self.players.are_friends && other == self.players.alone();
+                let whose = if is_foe { self.players.target } else { side };
+                self.players[whose].earn(score::of_combo(program, blows)?);
             }
         }
         Ok(())
@@ -550,6 +556,12 @@ impl Fight {
         Ok(())
     }
 
+    /// Somebody plays there against the computer. If there are two persons, nobody counts their points.
+    fn is_scored(&self, side: usize) -> bool {
+        let player = &self.players[side];
+        self.players[1 - side].is_alone() && !player.is_alone() && !player.is_unscored
+    }
+
     /// What the bars see of each player now.
     pub fn shown(&self) -> [Shown; 2] {
         let third = self.players.third.as_deref();
@@ -560,11 +572,22 @@ impl Fight {
             let freezing = partner
                 .filter(|one| one.doing.is_freezing && !player.doing.is_freezing)
                 .unwrap_or(player);
-            let is_scored = self.players[1 - side].is_alone() && !player.is_alone();
+            let is_scored = self.is_scored(side);
             Shown {
                 character: player.character,
                 health: player.health,
-                partner: partner.map(|one| one.health),
+                partner: partner.map(|one| {
+                    if self.players.are_friends {
+                        Partner::Friend {
+                            character: one.character,
+                            health: one.health,
+                            is_first: one.number == 0,
+                        }
+                    } else {
+                        Partner::Twin(one.health)
+                    }
+                }),
+                is_outnumbered: self.players.are_friends && side == self.players.alone(),
                 meter: player.meter,
                 is_free: player.shadows.is_some(),
                 has_whole_meter: player.has_whole_meter(),
@@ -694,8 +717,9 @@ impl Fight {
 
     /// What the winner of a round gets if it was against the computer (`0xA1E2`).
     fn tally(&mut self, program: &Memory, side: usize) -> Result<(), DataError> {
-        if self.players[1 - side].is_alone() && !self.players[side].is_alone() {
-            let tally = Tally::new(program, &self.players[side], &self.round)?;
+        if self.is_scored(side) {
+            let friend = self.players.third.as_deref().filter(|_| self.players.are_friends);
+            let tally = Tally::new(program, &self.players[side], friend, &self.round)?;
             self.players[side].earn(tally.points());
             self.tally = Some(tally);
         }

@@ -14,6 +14,10 @@ const LOST: u32 = 0xB_CF3A;
 /// Where the end of each one is for each size.
 const ENDS: [u32; 2] = [0xB_D72C, 0xB_D84E];
 
+/// What there is in their place when there are three players (`0xBBADA`).
+pub(super) const NONE: [Place; 3] =
+    [[0x267D, 0x23B, 0x90, LINE], [0x267D, 0x21C, 0xC0, LINE], [0; 4]];
+
 /// A guard with less than this shines.
 const LITTLE: i8 = 0x11;
 /// The lists of colors of a guard with little left, and of who is lying, for styles X, A and V. The first ones are also
