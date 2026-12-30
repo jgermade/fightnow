@@ -225,6 +225,11 @@ although the file is called `ssf2.zip`.
     what they say and the screens with both are left. (See the `2026-12-27.alpha-3-fight-of-three` record.)
   - [x] What is seen while nobody plays: the logos, the animated intro, the title, a fight of two computers and the best players, who write
     their initials. (See the `2026-12-29.alpha-3-ranking-and-attract` record.)
+- [ ] The secret ways of playing, with the start button. (See the `2026-12-27.alpha-3-fight-of-three` record.)
+  - [x] *Classic*, *Mazi*, *Saikyo* and the strongest computer.
+  - [x] Survival, with its end. (See the `2026-12-30.alpha-3-survival-and-rays` record.)
+  - [ ] Two against one: the engine is nearly the same as MAME, and the rest is not started. (See the
+    `2026-12-30.alpha-3-two-against-one` record.)
 - [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
 - [x] The blows that shake the picture. (See the `2026-12-27.alpha-3-shakes` record.)
 - [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)
@@ -274,5 +279,10 @@ Added on 2026-12-22 from the first research pass
 The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
 in the web, where the game is chosen from those whose ROMs the browser keeps.
 
-Next, in phase 9: the screens of *Street Fighter Alpha 3*, which can already be played against the computer or another player. The end of the
-[record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.
+*Street Fighter Alpha 3* can also be played from the title to the endings, in the arcade, against another player, and in its survival mode.
+What closes phase 9 is, in this order: two against one, the small effects and sounds that are left, and what is known to differ from MAME.
+The `2026-12-30.alpha-3-handoff` record tells how to go on in another session, with all that is left; the `2026-12-30.alpha-3-two-against-one`
+one, where the work is.
+
+After it: the review of the wide view and the *wide logic* of phase 5, and the first release, which the launcher of the user needs. The training
+mode and the netcode are for later.
