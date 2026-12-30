@@ -228,7 +228,7 @@ impl Strike {
         self,
         program: &Memory,
         [by, to]: [&Player; 2],
-        (fixed, is_shot): (u8, bool),
+        (fixed, is_shot, is_shadow): (u8, bool, bool),
         random: &mut Random,
     ) -> Result<u8, DataError> {
         const LARGEST: u8 = 0x7F;
@@ -249,6 +249,10 @@ impl Strike {
         }
         if by.is(Secret::Classic) {
             damage = (damage.wrapping_sub(1) as i8).max(1) as u8;
+        }
+        // The images of style V hit half as much (`0x24238`).
+        if is_shadow {
+            damage >>= 1;
         }
         damage &= LARGEST;
         if damage != 0 {
@@ -293,11 +297,8 @@ impl Strike {
         if to.is_beaten() {
             return Ok(0);
         }
-        let by_what = (source.damage, source.is_shot);
+        let by_what = (source.damage, source.is_shot, source.is_shadow && !source.is_double);
         let mut damage = self.damage_before_defense(program, [by, to], by_what, random)?;
-        if source.is_shadow && !source.is_double {
-            damage /= 2;
-        }
         if self.damage == 0 {
             return Ok(0);
         }
@@ -534,15 +535,12 @@ impl Fight {
         let Self { players, random, view, shots, .. } = self;
         for team in 0..2 {
             for shot in shots.of(team) {
+                // It can touch both of those who are together.
+                let Some((strike, source)) = shot.attack(program, view)? else { continue };
                 for who in 0..players.count() {
-                    if players.side_of(who) == team {
+                    if players.side_of(who) == team || !is_free[who] {
                         continue;
                     }
-                    let Some((strike, source)) =
-                        shot.attack(program, view)?.filter(|_| is_free[who])
-                    else {
-                        continue;
-                    };
                     let center = shot.center(&strike.area);
                     let to = &players[who];
                     let Some(contact) = to.is_touched(program, strike, source, center)? else {
@@ -589,12 +587,19 @@ impl Fight {
             glow.trembles = 0xC;
         }
         let Self { players, random, view, .. } = self;
+        // The blows of friends go first.
+        let are_friends = players.are_friends;
         let [first, second] = players.lone_first();
-        if let Some(contact) = by_first.filter(|_| goes_first) {
-            contact.apply(program, first, second, random, view.x)?;
-        }
-        if let Some(contact) = by_second.filter(|_| goes_second && (is_by_second || is_draw)) {
-            contact.apply(program, second, first, random, view.x)?;
+        for is_first in [!are_friends, are_friends] {
+            if is_first {
+                if let Some(contact) = by_first.filter(|_| goes_first) {
+                    contact.apply(program, first, second, random, view.x)?;
+                }
+            } else if let Some(contact) =
+                by_second.filter(|_| goes_second && (is_by_second || is_draw))
+            {
+                contact.apply(program, second, first, random, view.x)?;
+            }
         }
         Ok(())
     }
@@ -840,6 +845,8 @@ impl Contact {
         let harm = &mut to.harm;
         harm.was_held = false;
         harm.is_by_shot = self.source.is_shot && !self.source.is_shadow;
+        // It is also for who threw it (`0x23E96`).
+        by.harm.is_by_shot |= harm.is_by_shot;
         harm.is_caught |= self.source.is_free;
         harm.bounces = strike.bounces;
         harm.throw = strike.throw;

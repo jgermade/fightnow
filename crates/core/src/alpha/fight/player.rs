@@ -4,7 +4,7 @@ use super::glow::{Glow, Whose, glows};
 use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
-    computer::Computer,
+    computer::{self, Computer, Whole},
     effects::{self, Effect, LOW_DUST},
     end::End,
     hits::{Guard, HEALTH, Stun},
@@ -454,6 +454,10 @@ pub struct Waits {
     pub counts: [u8; 3],
     pub taunts: u8,
     pub stops_for: [u8; 2],
+    /// The edge of the view where they are: 0, or 1 or 2 for the left and the right.
+    pub edge: u8,
+    /// The last hit was of a projectile.
+    pub is_by_shot: bool,
 }
 
 /// A player.
@@ -625,6 +629,16 @@ pub struct Player {
     pub(super) side: u8,
     /// Whether it is one of those (`$138`).
     pub(super) is_of_three: bool,
+    /// The one that the original gives them, which is not the same with a friend (`$101`).
+    pub(super) number: u8,
+    /// How the second player is, if there are three and it is not them.
+    pub(super) second: Option<computer::Threat>,
+    /// Whether the computer has a meter that has to be full with them.
+    pub(super) whole: Whole,
+    /// It is the computer who plays (`$125`), also while it thinks.
+    pub(super) is_alone: bool,
+    /// The *M. Bison* of the computer is the last one of the game (`$15D`).
+    pub has_last_bison: bool,
     /// Whose side they are on, which is their own unless they are the third one (`$59`).
     pub(super) team: u8,
     /// In those, the one that fights at their side (`$276`). They are only here while this one moves.
@@ -643,6 +657,8 @@ pub struct Player {
     pub(super) has_met: bool,
     /// They have done what they do at the end of the round.
     pub(super) is_done: bool,
+    /// They have already been left without health in this round (`$2A4`).
+    pub(super) was_beaten: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
     pub(super) has_come_near: bool,
     /// The other one does not push them (`$DE`).
@@ -715,6 +731,11 @@ impl Default for Player {
             combo: 0,
             longest_combo: 0,
             ended_combo: 0,
+            number: 0,
+            second: None,
+            whole: Whole::Last,
+            is_alone: false,
+            has_last_bison: true,
             is_of_three: false,
             level: PERSON_LEVEL,
             team: 0,
@@ -774,6 +795,7 @@ impl Default for Player {
             side: 0,
             ending: Ending::default(),
             is_done: false,
+            was_beaten: false,
             finish: None,
             has_come_near: false,
             goes_through: false,
@@ -833,6 +855,7 @@ impl Player {
             guard: Guard::new(character.guard_size(program)?),
             taunts: u8::from(character.style != Style::X),
             side: u8::from(!looks_right),
+            number: u8::from(!looks_right),
             team: u8::from(!looks_right),
             ..Self::default()
         })
@@ -877,7 +900,8 @@ impl Player {
 
     /// What *Sakura* raises while she slides: twice in one of every four steps (`0x4D444`).
     pub(super) fn raise_as_slides(&mut self, scene: &mut Scene<'_>) -> Result<(), DataError> {
-        if self.animation.frame.mark == 0 && scene.asked.view.steps.wrapping_add(self.side) & 3 == 0
+        if self.animation.frame.mark == 0
+            && scene.asked.view.steps.wrapping_add(self.number) & 3 == 0
         {
             for _ in 0..2 {
                 self.raise_dust(scene.program, effects::DUST, 0, scene.random)?;
@@ -1016,7 +1040,7 @@ impl Player {
     /// Takes the controls for the next step, as they are in the screen.
     pub(super) fn read(&mut self, controls: Controls) {
         // Nobody else can help the computer.
-        let controls = if self.computer.is_some() { Controls::default() } else { controls };
+        let controls = if self.is_alone { Controls::default() } else { controls };
         let stick = controls.stick;
         self.inputs.rotate_right(1);
         self.raw = u16::from(stick.right)
@@ -1044,6 +1068,12 @@ impl Player {
         self.counts = waits.counts;
         self.taunts = waits.taunts;
         self.stops_for = waits.stops_for;
+        self.edge = match waits.edge {
+            0 => None,
+            1 => Some(Edge::Left),
+            _ => Some(Edge::Right),
+        };
+        self.harm.is_by_shot = waits.is_by_shot;
     }
 
     /// What the last thing that they did has left in the place of the original where a blow of somebody with style V looks at
@@ -1126,7 +1156,7 @@ impl Player {
         self.was_in_air = self.is_in_air;
         [self.has_reset, self.has_landed] = [false; 2];
         self.faces_shadows = other.shadows.is_some();
-        if self.computer.is_some() {
+        if self.is_alone {
             self.defend(program, other, shots, random)?;
         } else if !self.waits_to_come() {
             self.look_for_specials(program, other, random)?;
@@ -1141,7 +1171,7 @@ impl Player {
         }
         // It crouches when what it does is so.
         let down = down
-            || self.computer.is_some()
+            || self.is_alone
                 && matches!(
                     self.action,
                     Action::StartGoDown
@@ -1991,7 +2021,7 @@ impl Player {
         self.is_near_knife
             && blow.is_low
             && !blow.is_kick
-            && (self.computer.is_some() || matches!(self.input().moved() >> 8 & 7, 3 | 5 | 6 | 7))
+            && (self.is_alone || matches!(self.input().moved() >> 8 & 7, 3 | 5 | 6 | 7))
     }
 
     /// Moves to where they look.

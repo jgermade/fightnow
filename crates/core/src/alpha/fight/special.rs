@@ -318,6 +318,13 @@ impl Player {
         self.action = Action::Special { special: Special { id, is_super }, part };
     }
 
+    /// The same for the computer, which does not see whether style V is active (`0x2F770`).
+    pub(super) fn start_special_alone(&mut self, id: u8, is_super: bool) {
+        let is_free = self.doing.is_free;
+        self.start_special(id, 0, is_super);
+        self.doing.is_free = is_free;
+    }
+
     /// Goes on for a step.
     pub(super) fn do_special(
         &mut self,
@@ -325,6 +332,8 @@ impl Player {
         special: Special,
         part: u8,
     ) -> Result<(), DataError> {
+        // Only the step that sets it says it (`0x28AD8`).
+        self.doing.is_chained = false;
         let script = moves::script(self.character.index, special);
         match script.and_then(|script| script.get(usize::from(part / 2))) {
             Some(list) => {

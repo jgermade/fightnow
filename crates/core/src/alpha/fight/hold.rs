@@ -393,7 +393,7 @@ impl Player {
         let damage = strike.damage_before_defense(
             scene.program,
             [self, other],
-            (self.doing.damage, false),
+            (self.doing.damage, false, false),
             scene.random,
         )?;
         other.lose(strike, damage.into());
@@ -418,7 +418,7 @@ impl Player {
             let mut damage = strike.damage_before_defense(
                 program,
                 [self, other],
-                (self.doing.damage, false),
+                (self.doing.damage, false, false),
                 scene.random,
             )?;
             if other.hold.link == Link::IsHeld && !other.harm.has_fallen {

@@ -89,6 +89,8 @@ enum Goal {
     HitAgain,
     /// To have finished what they do, or that something else than an action does.
     Special,
+    /// To have finished a special move, or with style V active that something else can follow it.
+    Move,
 }
 
 /// What it has to start in this step.
@@ -255,7 +257,7 @@ const GOALS: [(u16, Goal); 33] = [
     (0x406, Goal::Act),
     (0x600, Goal::Hit),
     (0x602, Goal::HitAgain),
-    (0x800, Goal::Act),
+    (0x800, Goal::Move),
     (0xA00, Goal::Act),
     (0xA02, Goal::Act),
     (0xC00, Goal::Special),
@@ -493,7 +495,7 @@ impl Computer {
     /// The other one that the computer moves makes it do something (`0x6F040`).
     pub(super) fn be_led(&mut self) {
         [self.is_chosen, self.is_busy] = [true; 2];
-        self.goal = Goal::Act;
+        self.goal = Goal::Move;
     }
 
     /// How long it doubts (`0x3284E`).
@@ -629,26 +631,56 @@ fn size(group: u8, which: u8) -> u32 {
     }
 }
 
-/// See [`Player::has_whole_meter`] (`0xBC76`).
-fn has_whole_meter(who: u8) -> bool {
-    const LAST_ONES: [u8; 4] = [10, 21, 30, 31];
-    LAST_ONES.contains(&who)
+/// Who of the computer has a meter that has to be full, whatever their style is (`$123`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Whole {
+    /// The last ones of a story.
+    #[default]
+    Last,
+    /// Those of a secret way in which there are more of them (`0xBC96`).
+    More,
+    /// Nobody: it is a friend.
+    Nobody,
+}
+
+impl Whole {
+    /// `0xBC76`.
+    fn has(self, who: u8) -> bool {
+        const LAST_ONES: &[u8] = &[10, 21, 30, 31];
+        const MORE: &[u8] = &[10, 11, 21, 28, 30, 31];
+        match self {
+            Self::Last => LAST_ONES,
+            Self::More => MORE,
+            Self::Nobody => &[],
+        }
+        .contains(&who)
+    }
+}
+
+/// Why the computer can fear somebody.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Threat {
+    is_in_air: bool,
+    is_sure: bool,
+    can_be: bool,
 }
 
 impl Player {
     pub(in crate::alpha) fn is_alone(&self) -> bool {
-        self.computer.is_some()
+        self.is_alone
     }
 
-    /// The *M. Bison* of the computer is always the last one of the game, who is stronger (`$15D`).
+    /// The *M. Bison* of the computer is always the last one of the game, who is stronger (`$15D`). But not the one who
+    /// goes with somebody (`0x91CA`).
     pub(super) fn is_last_bison(&self) -> bool {
         const BISON: u8 = 10;
-        self.is_alone() && self.character.index == BISON
+        let is_last = self.has_last_bison && self.whole != Whole::Nobody;
+        self.is_alone() && is_last && self.character.index == BISON
     }
 
     /// The computer has some of the last ones with a meter that has to be full, whatever their style is (`$123`).
     pub(in crate::alpha) fn has_whole_meter(&self) -> bool {
-        self.is_alone() && has_whole_meter(self.character.index)
+        self.is_alone() && self.whole.has(self.character.index)
     }
 
     /// Whether nobody plays with them, for the lists of what a move does.
@@ -706,8 +738,9 @@ impl Player {
             2 * limits.into_iter().filter(|limit| value < *limit).count() as u8
         };
         let health = self.health as u16;
-        // The other two of three never do.
-        if let Some(computer) = self.computer.as_mut().filter(|_| !self.is_of_three) {
+        // The foes of three never do, but a friend does.
+        let never = self.is_of_three && self.whole != Whole::Nobody;
+        if let Some(computer) = self.computer.as_mut().filter(|_| !never) {
             computer.hurry =
                 step(time.into(), [0x50, 0x3C, 0x28]).max(step(health, [0x70, 0x48, 0x20]));
         }
@@ -726,6 +759,7 @@ impl Player {
 
     /// From now on it is the computer who plays, or not.
     pub fn play_alone(&mut self, computer: Option<Computer>) {
+        self.is_alone = computer.is_some();
         self.computer = computer;
     }
 
@@ -854,7 +888,7 @@ impl Player {
                 self.is_attacking = true;
                 self.doing.is_bound = true;
                 self.has_hit = false;
-                computer.goal = Goal::Act;
+                computer.goal = Goal::Move;
                 Ok(Read::Goes)
             }
             0xA => self.read_super(computer, sight, which),
@@ -927,6 +961,7 @@ impl Player {
                 computer.numbers[0] = order;
                 let [kick, low] = order.to_be_bytes();
                 let from = if low != 0 { From::Low } else { From::Floor };
+                [self.is_low, self.has_hit] = [false; 2];
                 self.start_hold(Action::Throw { is_kick: kick != 0, from, part: 0 });
                 computer.goal = Goal::Special;
                 Ok(Read::Goes)
@@ -1192,7 +1227,7 @@ impl Player {
                 }
                 return Ok(Read::Goes);
             }
-            Style::A if has_whole_meter(self.character.index) => {
+            Style::A if self.whole.has(self.character.index) => {
                 if self.meter != WHOLE {
                     return Ok(Read::Next);
                 }
@@ -1260,7 +1295,7 @@ impl Player {
             && self.meter >= PRICE
             && self.row() >= HIGH
         {
-            self.start_special(SUPER, 0, true);
+            self.start_special_alone(SUPER, true);
             self.looks_right = self.wants_right;
             return None;
         }
@@ -1269,7 +1304,7 @@ impl Player {
 
     /// A special move that starts in this step.
     fn start_asked(&mut self, asks: Asks, is_super: bool) {
-        self.start_special(asks.special, 0, is_super);
+        self.start_special_alone(asks.special, is_super);
         self.last_strength = asks.strength;
         self.looks_right = self.wants_right;
         self.doing.to_right = self.looks_right ^ asks.goes_back;
@@ -1365,6 +1400,7 @@ impl Player {
                 }
             }
             Goal::Act | Goal::Special => is_idle,
+            Goal::Move => is_idle || self.can_follow(computer, sight)?,
             Goal::Hit => is_idle || self.has_hit && self.can_follow(computer, sight)?,
             Goal::HitAgain => {
                 if is_idle {
@@ -1435,14 +1471,19 @@ impl Player {
         if feared.are_near(self.column()) {
             return Ok(true);
         }
-        // When there are three, what the original looks at is a player that is not there (`0x308E2`).
-        if self.is_of_three || self.is_in_air && !other.is_in_air {
+        // When there are three, what the original looks at is always the second player, if they are there (`0x308E2`).
+        let second = match self.second {
+            Some(second) => second,
+            None if self.is_of_three => self.threat(program)?,
+            None => other.threat(program)?,
+        };
+        if self.is_in_air && !second.is_in_air {
             return Ok(false);
         }
-        if other.doing.is_threat {
+        if second.is_sure {
             return Ok(true);
         }
-        if other.action_of_frame(program)?[3] & 0x80 != 0 || !other.is_attacking {
+        if !second.can_be {
             return Ok(false);
         }
         let is_within = |far: i16, column: i16| {
@@ -1460,6 +1501,15 @@ impl Player {
             }
             frame = Frame::read(program, frame.address + FRAME_BYTES)?;
         }
+    }
+
+    /// How dangerous they are now.
+    pub(super) fn threat(&self, program: &Memory) -> Result<Threat, DataError> {
+        Ok(Threat {
+            is_in_air: self.is_in_air,
+            is_sure: self.doing.is_threat,
+            can_be: self.is_attacking && self.action_of_frame(program)?[3] & 0x80 == 0,
+        })
     }
 
     fn fears(&self, sight: &Sight<'_>) -> Result<bool, DataError> {
@@ -1592,6 +1642,7 @@ impl Goal {
                 | Self::Hit
                 | Self::HitAgain
                 | Self::Special
+                | Self::Move
         )
     }
 }

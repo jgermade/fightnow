@@ -36,6 +36,7 @@
 #        tools/compare_alpha.sh endings [CHARACTERS...]                       (default: some of them)
 #        tools/compare_alpha.sh talks [CHARACTER:BEATEN...]                   (default: some of them)
 #        tools/compare_alpha.sh scene | signs | intros [SEEDS...]             (default: 1 to 8)
+# With 4-30:1:pair, those two are together against one, and the computer moves the second one. With 4-30:1:friends, there are two players.
 # With `foes`, the one who plays has *Juni* and *Juli* at once, which only happens to the characters 4, 9, 15, 22 and 29. In the other
 # modes with a seed, it is so with 4-30:1:foes. With 4-30:1:weak (or weak:foes), the first player starts with little health, to see how the others win.
 # Something like 3-4 instead of a seed is a fight of those two characters, by number, and 3-4:7 is the same with seed 7.
@@ -96,7 +97,7 @@ viewer=${FN_VIEWER:-$root/target/release/fightnow-viewer}
 mkdir -p "$root/dumps"
 
 compare() {
-  local attract= table= new= out=$root/dumps/$command-$mode-${1//:/-}.bin secret=${FN_SECRET:+-secret$FN_SECRET} work result who= seed level= life= style=${FN_STYLE:-} quiet= two= ending= talk= seconds=85
+  local attract= table= new= out=$root/dumps/$command-$mode-${1//:/-}.bin secret=${FN_SECRET:+-secret$FN_SECRET} work result who= seed level= life= style=${FN_STYLE:-} quiet= two= pair= ending= talk= seconds=85
   if [[ $1 == *:computer ]]; then
     arcade=1
     set -- "${1%:computer}"
@@ -108,6 +109,14 @@ compare() {
   if [[ $1 == *:foes ]]; then
     arcade=1 foes=1
     set -- "${1%:foes}"
+  fi
+  if [[ $1 == *:pair ]]; then
+    arcade=1 pair=1
+    set -- "${1%:pair}"
+  fi
+  if [[ $1 == *:friends ]]; then
+    arcade=1 pair=two
+    set -- "${1%:friends}"
   fi
   out=${out%.bin}$secret.bin
   seed=${1##*:}
@@ -152,7 +161,7 @@ compare() {
   ln -s "$(realpath "$root/roms/dl-1425.bin")" "$work/roms/qsound_hle/dl-1425.bin"
   cd "$work"
   HOME=$work/home XDG_RUNTIME_DIR=$work FN_SEED=${seed%-*} FN_WHO=$who FN_BLOWS=$blows FN_HOLDS=$holds FN_MOVES=$moves FN_ASKS=$asks \
-    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_FOES=$foes FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_ATTRACT=$attract FN_TABLE=$table FN_NEW=$new FN_OUT=$out \
+    FN_STAGE=$1 FN_LIFE=$life FN_WHOLE=$whole FN_ARCADE=$arcade FN_FOES=$foes FN_PAIR=$pair FN_LEVEL=$level FN_MATCH=$match FN_INTROS=$intros FN_STYLE=$style FN_QUIET=$quiet FN_TWO=$two FN_ENDING=$ending FN_TALK=$talk FN_ATTRACT=$attract FN_TABLE=$table FN_NEW=$new FN_OUT=$out \
     "${MAME:-$(command -v mame || echo /usr/games/mame)}" sfa3 -rompath "$work/roms" \
     -video none -sound none -nothrottle -skip_gameinfo -seconds_to_run $seconds \
     -keyboardprovider none -mouseprovider none -joystickprovider none -lightgunprovider none \

@@ -211,6 +211,17 @@ impl Round {
         }
     }
 
+    /// The first time that a blow leaves somebody without health all goes slowly for a while (`0x25058`). It can only be seen
+    /// when there is another one with them, as the end of the round is slower.
+    pub(super) fn follow_beaten(&mut self, players: &mut Players) {
+        const SLOW: [u8; 3] = [0xF, 8, 2];
+        for player in players.all_mut() {
+            if player.is_beaten() && !core::mem::replace(&mut player.was_beaten, true) {
+                self.slow = SLOW;
+            }
+        }
+    }
+
     fn run_clock(&mut self, players: &Players) {
         self.ticks = self.ticks.wrapping_sub(1);
         if self.ticks != 0 {

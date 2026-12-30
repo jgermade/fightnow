@@ -603,7 +603,7 @@ impl Shot {
         const WAYS: u32 = 0x7_9E1C;
         const TURN: i32 = 3;
         let mark = owner.animation.frame.mark;
-        if view.steps.wrapping_add(owner.side) & 3 != 0 || mark == 0 {
+        if view.steps.wrapping_add(owner.number) & 3 != 0 || mark == 0 {
             return Ok(());
         }
         self.aim[0] += if mark & 0x80 == 0 { -TURN } else { TURN };

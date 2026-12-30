@@ -18,6 +18,8 @@ pub struct Players {
     pub keeps_target: u8,
     /// What who is alone keeps of the third one while they are with the other one.
     apart: Apart,
+    /// Who plays goes with the third one, and it is the opponent who is alone (`$138` is 6).
+    pub(super) are_friends: bool,
 }
 
 /// What is not the same with each of the other two.
@@ -30,7 +32,15 @@ struct Apart {
 
 impl From<[Player; 2]> for Players {
     fn from(pair: [Player; 2]) -> Self {
-        Self { pair, third: None, alone: 0, target: 1, keeps_target: 0, apart: Apart::default() }
+        Self {
+            pair,
+            third: None,
+            alone: 0,
+            target: 1,
+            keeps_target: 0,
+            apart: Apart::default(),
+            are_friends: false,
+        }
     }
 }
 
@@ -82,9 +92,25 @@ impl Players {
         self.alone
     }
 
-    /// The numbers of the others.
+    /// The numbers of the others. With a friend, the third one can go before.
     pub fn foes(&self) -> impl Iterator<Item = usize> + Clone + use<> {
-        core::iter::once(1 - self.alone).chain(self.third.as_ref().map(|_| 2))
+        let second = 1 - self.alone;
+        let [first, last] = if self.third.is_none() {
+            [second, second]
+        } else if self.are_friends && second == 1 {
+            [2, second]
+        } else {
+            [second, 2]
+        };
+        core::iter::once(first).chain((last != first).then_some(last))
+    }
+
+    /// Who is the second player of the original, if they are there.
+    pub(super) fn second(&self) -> Option<usize> {
+        match (self.are_friends, self.alone) {
+            (true, 1) => Some(2),
+            (_, alone) => (alone == 1 || self.are_friends).then_some(1),
+        }
     }
 
     /// The side of somebody, who can be the third one.
@@ -205,9 +231,20 @@ impl Players {
         [0, 1].map(|side| self.all().filter(|one| one.team == side).all(&is_so))
     }
 
+    /// Who is alone looks at once at the one who holds them (`0x2E4FE`).
+    pub(super) fn look_at_holder(&mut self, index: usize) {
+        if self.third.is_some()
+            && index != self.alone
+            && self[index].hold.link == Link::Holds
+            && self[self.alone].hold.link == Link::IsHeld
+        {
+            self.target = index;
+        }
+    }
+
     /// Who is alone looks at the nearest of the other two from time to time (`0x279F8`).
     pub(super) fn choose_target(&mut self) {
-        const KEEPS: u8 = 0x1E;
+        let keeps = if self.are_friends { 0x3C } else { 0x1E };
         let Some(third) = &self.third else { return };
         let near = 1 - self.alone;
         let [first, second] = [self.alone, near].map(|place| &self.pair[place]);
@@ -220,7 +257,7 @@ impl Players {
             self.keeps_target -= 1;
             return;
         }
-        self.keeps_target = KEEPS;
+        self.keeps_target = keeps;
         let apart = |one: &Player| one.column().wrapping_sub(first.column()).wrapping_abs();
         let is_second_near = apart(third) >= apart(second);
         match is_beaten {

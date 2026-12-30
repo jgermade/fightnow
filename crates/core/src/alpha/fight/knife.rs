@@ -50,7 +50,7 @@ pub struct Knife {
 impl Knife {
     /// The one that there is at the start, if one of them can use it.
     pub(super) fn new(players: &Players) -> Option<Self> {
-        let is_there = players.iter().any(|one| one.character.index == CODY);
+        let is_there = players.all().any(|one| one.character.index == CODY);
         is_there.then_some(Self {
             state: State::Lies,
             x: MIDDLE,
@@ -61,7 +61,7 @@ impl Knife {
     }
 
     /// Puts it where it was. It is for comparisons.
-    pub fn resume(&mut self, before: Option<Self>, hands: [Hand; 2]) {
+    pub fn resume(&mut self, before: Option<Self>, hands: &[Hand]) {
         if let Some(player) = hands.iter().position(|hand| *hand == Hand::Holds) {
             self.state = State::IsHeld(player);
         } else if let Some(before) = before
@@ -90,9 +90,9 @@ impl Knife {
     ) -> Result<(), DataError> {
         match self.state {
             State::Lies => {
-                for index in 0..2 {
+                for index in 0..players.count() {
                     if self.is_taken(program, &mut players[index])? {
-                        for one in players.iter_mut() {
+                        for one in players.all_mut() {
                             one.is_near_knife = false;
                         }
                         players[index].hand = Hand::Holds;

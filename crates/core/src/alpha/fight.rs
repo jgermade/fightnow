@@ -30,6 +30,7 @@ mod worn;
 
 pub use blows::{Blow, Buttons};
 pub use computer::{Computer, LEVELS};
+use computer::{Threat, Whole};
 pub use effects::{Effect, Effects};
 pub use end::End as RoundEnd;
 pub use hits::{GUARDED, Guard, HEALTH, Strike, Stun};
@@ -110,6 +111,8 @@ pub enum Cover {
 pub struct Fight {
     /// The first one starts at the left.
     pub players: Players,
+    /// What the third one is asked to do, if a person plays with them.
+    pub friend: Controls,
     /// What is seen of the stage.
     pub view: View,
     /// Who goes first is decided at random in each step.
@@ -121,9 +124,9 @@ pub struct Fight {
     /// What *Cody* can take from the floor.
     pub knife: Option<Knife>,
     /// The claw and the mask of each player who is *Vega*.
-    pub worn: [Option<Worn>; 2],
+    pub worn: [Option<Worn>; 3],
     /// What the players wear that is drawn apart from them.
-    pub(super) accessories: [Accessories; 2],
+    pub(super) accessories: [Accessories; 3],
     /// Steps left for which the stage is hidden because a guard has broken (`$170`).
     pub flash: u8,
     /// The clock, and how the round ends.
@@ -194,13 +197,14 @@ impl Fight {
             };
             player.made.extend(made);
         }
-        let worn = [Worn::new(&players[0]), Worn::new(&players[1])];
+        let worn = [Worn::new(&players[0]), Worn::new(&players[1]), None];
         let players = Players::from(players);
         Ok(Self {
             knife: Knife::new(&players),
             accessories: Default::default(),
             worn,
             players,
+            friend: Controls::default(),
             view: View::default(),
             random: Random::default(),
             hides_signs: false,
@@ -236,12 +240,46 @@ impl Fight {
         let with = 1 - alone;
         let [near, far] = if with == 1 { [NEAR, START] } else { [-NEAR, -START] };
         let mut third = Player::new(program, character, MIDDLE + far, with == 0)?;
-        (third.side, third.team) = (2, with as u8);
+        (third.side, third.number, third.team) = (2, 2, with as u8);
         self.players[with].x = MIDDLE + near;
+        self.worn[2] = Worn::new(&third);
         self.players.join(alone, third);
+        self.knife = Knife::new(&self.players);
         self.players.all_mut().for_each(|one| one.is_of_three = true);
         self.players[alone].level = LEVEL;
         Ok(())
+    }
+
+    /// Somebody else goes with who plays, against one. The second one of them starts nearer.
+    pub fn join_friend(
+        &mut self,
+        program: &Memory,
+        alone: usize,
+        character: Character,
+    ) -> Result<(), DataError> {
+        const NEAR: i32 = 0x4A << 16;
+        const LEVEL: u8 = 8;
+        self.join(program, alone, character)?;
+        let with = 1 - alone;
+        let [first, second] = if with == 0 { [0, 2] } else { [2, 1] };
+        let sign = if with == 0 { -1 } else { 1 };
+        self.players[first].x = MIDDLE + sign * START;
+        self.players[second].x = MIDDLE + sign * NEAR;
+        for (number, place) in [first, second, alone].into_iter().enumerate() {
+            self.players[place].number = number as u8;
+            self.players[place].level = LEVEL;
+        }
+        self.players.are_friends = true;
+        self.players[alone].whole = Whole::More;
+        self.players[2].whole = Whole::Nobody;
+        Ok(())
+    }
+
+    /// Everybody comes one after another against who plays alone, with a round for each one.
+    pub fn survive(&mut self, beaten: u8, alone: usize, health: i16) {
+        self.round.survived = Some(beaten);
+        self.players[alone].health = health;
+        self.players[1 - alone].whole = Whole::More;
     }
 
     /// Where they fight. *Vega* climbs the cage of his own one, and *Dhalsim* is not alone in his, but for the last fights of a story.
@@ -372,8 +410,7 @@ impl Fight {
             }
         }
         self.collect_effects();
-        let [first, second] = self.worn.each_ref().map(Option::as_ref);
-        let worn = [first, second, None];
+        let worn = self.worn.each_ref().map(Option::as_ref);
         let around = effects::Around {
             players: &self.players,
             view: &self.view,
@@ -404,7 +441,11 @@ impl Fight {
             }
         }
         for (index, wears) in self.accessories.iter_mut().enumerate() {
-            let [player, other] = [&self.players[index], &self.players[1 - index]];
+            if index == self.players.count() {
+                break;
+            }
+            let [player, other] =
+                [index, self.players.other_of(index)].map(|one| &self.players[one]);
             wears.step(program, player, other.doing.is_freezing)?;
         }
         self.players.all_mut().for_each(Player::swing_in);
@@ -417,6 +458,7 @@ impl Fight {
         }
         if !stops && !self.round.is_safe() && self.round.phase != Phase::Opening {
             self.hit(program)?;
+            self.round.follow_beaten(&mut self.players);
             self.players.share_meter();
             self.collect_effects();
         }
@@ -733,7 +775,7 @@ impl Fight {
     fn move_players(&mut self, program: &Memory, controls: [Controls; 2]) -> Result<(), DataError> {
         self.players.choose_target();
         self.face();
-        let controls = [controls[0], controls[1], Controls::default()];
+        let controls = [controls[0], controls[1], self.friend];
         for (player, controls) in self.players.all_mut().zip(controls) {
             player.read(controls);
             player.is_waiting = self.round.phase == Phase::Opening;
@@ -797,11 +839,19 @@ impl Fight {
         controls: [Controls; 3],
         index: usize,
     ) -> Result<(), DataError> {
+        let second = match self.players.second() {
+            _ if self.players.third.is_none() => None,
+            Some(second) if second == index => None,
+            Some(second) => Some(self.players[second].threat(program)?),
+            None => Some(Threat::default()),
+        };
+        self.players[index].second = second;
         // The other two know each other, who may do something together.
         self.players.meet_partner(index);
         let done = self.step_alone(program, controls, index);
         self.players.leave_partner(index);
         done?;
+        self.players.look_at_holder(index);
         self.players.share_meter();
         Ok(())
     }
@@ -898,14 +948,17 @@ impl Fight {
             let [first, second] = self.players.each_mut();
             return Self::push_two(program, [second, first]);
         }
+        let are_friends = self.players.are_friends;
         for foe in self.players.foes() {
-            Self::push_two(program, self.players.with(foe))?;
+            let [first, second] = self.players.with(foe);
+            // Who goes with a friend is the first one.
+            Self::push_two(program, if are_friends { [second, first] } else { [first, second] })?;
         }
         Ok(())
     }
 
     fn push_two(program: &Memory, [first, second]: [&mut Player; 2]) -> Result<(), DataError> {
-        if first.hold.link != Link::None || first.is_beaten() || second.is_beaten() {
+        if [&*first, &*second].iter().any(|one| one.hold.link != Link::None || one.is_beaten()) {
             return Ok(());
         }
         let (Some(a), Some(b)) = (first.boxes(program)?.push, second.boxes(program)?.push) else {
@@ -1003,7 +1056,13 @@ impl Random {
         const ORDERS: u32 = Memory::encrypted(0x2_7804);
         let address = ORDERS + u32::from(self.roll() & 0x3C);
         let all: [u8; 4] = program.bytes(address).ok_or(DataError { address })?;
-        let players = if players.count() == 2 { OF_TWO } else { OF_THREE[players.alone()] };
+        const OF_FRIENDS: [[Option<usize>; 4]; 2] =
+            [[Some(2), Some(1), Some(0), None], [Some(0), Some(2), Some(1), None]];
+        let players = match players.count() {
+            2 => OF_TWO,
+            _ if players.are_friends => OF_FRIENDS[players.alone()],
+            _ => OF_THREE[players.alone()],
+        };
         Ok(all.map(|one| players.get(usize::from(one)).copied().flatten()))
     }
 }

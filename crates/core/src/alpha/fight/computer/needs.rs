@@ -84,13 +84,11 @@ impl Player {
     ) -> Result<bool, DataError> {
         const A_LEVEL: u8 = 0x30;
         const ALL: u8 = 0x90;
-        /// The *M. Bison* of the computer is always the last one of the game.
-        const LAST_BISON: u8 = 10;
         let who = self.character.index;
         let id = computer.blow.special;
         let needs = NEEDS[usize::from(who % 32)].get(usize::from(id / 2)).copied();
         let Some(needs) = needs else { return Ok(false) };
-        if who == LAST_BISON && matches!(id, 8 | 0xA) {
+        if self.is_last_bison() && matches!(id, 8 | 0xA) {
             return Ok(self.meter >= ALL);
         }
         let has = |bit: u16| needs & bit != 0;
@@ -178,9 +176,7 @@ impl Player {
             0 => distance <= number,
             1 => distance >= number,
             2 => random.roll() & 1 == 0,
-            3 if style == Style::A && !super::has_whole_meter(self.character.index) => {
-                u16::from(self.meter) >= number
-            }
+            3 if style == Style::A && !self.has_whole_meter() => u16::from(self.meter) >= number,
             3 => self.meter == 0x90,
             4 => sight.is_flying(),
             5 => other.is_low,

@@ -284,7 +284,7 @@ impl Player {
             computer.numbers[0] = computer.numbers[0] & !8 | 2;
             return false;
         };
-        self.start_special(id, 0, is_super);
+        self.start_special_alone(id, is_super);
         self.last_strength = blow.strength;
         self.doing.is_other_way = blow.is_kick;
         self.doing.is_kick = blow.is_kick;
@@ -419,7 +419,7 @@ impl Player {
         {
             return Ok(false);
         }
-        self.start_special(MOVE, 0, false);
+        self.start_special_alone(MOVE, false);
         self.is_attacking = who != DHALSIM;
         self.last_strength = 2;
         Ok(true)

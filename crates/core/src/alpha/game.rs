@@ -159,8 +159,7 @@ impl Bout {
             fight.join(program, 1 - side, partner)?;
         }
         if let Some(((beaten, health), side)) = self.survived.zip(self.computer) {
-            fight.round.survived = Some(beaten);
-            fight.players[1 - side].health = health;
+            fight.survive(beaten, 1 - side, health);
         }
         fight.come_to(self.stage, self.is_special);
         fight.random = random;

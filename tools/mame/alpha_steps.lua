@@ -40,6 +40,11 @@ local RANK = 0xFF22EC
 -- With FN_FOES, it is the last fight but one of a story, in which some characters have *Juni* and *Juli* at once.
 local foes = (os.getenv("FN_FOES") or "") ~= ""
 local OPPONENT, ALMOST_LAST = 0xFF8114, 9
+-- With FN_PAIR, the first two are together against one, as with LK+MK+HK. The computer moves the second one, but if it is "two". The seed
+-- says who they fight against.
+local pair = os.getenv("FN_PAIR") or ""
+pair = pair ~= "" and pair
+local PAIR, BEATEN = 0xFF8168, 0x140
 local level = tonumber(os.getenv("FN_LEVEL") or "")
 -- With FN_LIFE, the first player starts the fight with little health, to see how the others win.
 local life = tonumber(os.getenv("FN_LIFE") or "")
@@ -182,8 +187,19 @@ end
 subscription = emu.add_machine_frame_notifier(function()
   frame = frame + 1
   for i = 0, 3 do press("Coin 1", 1100 + 60 * i) end
+  -- They do not come in, so the fight starts sooner.
+  if pair and memory:read_u32(0xFF8008) == 0x00060000 and memory:read_u16(0xFF800C) == 6 then
+    FIGHTING = math.min(FIGHTING, frame)
+  end
   press("1 Player Start", 1400)
-  if not arcade then press("2 Players Start", 1400) end
+  if not arcade or pair == "two" then press("2 Players Start", 1400) end
+  if pair and frame > 1410 and frame < CHOSEN and memory:read_u16(0xFF8004) == 2 then
+    local BEFORE = { 0, 0x20, 0x24, 0x200024, 0x10200024, 0x10200824 }
+    memory:write_u8(PAIR, 1)
+    for _, address in ipairs(PLAYERS) do
+      memory:write_u32(address + BEATEN, BEFORE[tonumber(os.getenv("FN_SEED")) % 6 + 1])
+    end
+  end
   -- The game looks at how the player does, and changes this.
   if level and frame > CHOOSING then memory:write_u16(RANK, 8 * level) end
   if life and frame > FIGHTING - 60 and frame < FIGHTING - 1 then
@@ -211,11 +227,19 @@ subscription = emu.add_machine_frame_notifier(function()
   if moves and frame > FIGHTING then
     -- The other one only moves in some of the fights.
     move(1)
+    local are_special = 0
     for _, address in ipairs(PLAYERS) do
       -- While they do one, which is not compared, as this changes the memory.
-      if memory:read_u32(address + 4) & 0x00FFFF00 == 0x000E00 then memory:write_u16(address + 0x11E, 0x90) end
+      if memory:read_u32(address + 4) & 0x00FFFF00 == 0x000E00 then
+        are_special = are_special + 1
+        if not pair then memory:write_u16(address + 0x11E, 0x90) end
+      end
     end
-    if not arcade and tonumber(os.getenv("FN_SEED")) % 2 == 0 then move(2) end
+    -- Those who are together share it.
+    if pair and are_special == 2 then
+      for _, address in ipairs(PLAYERS) do memory:write_u16(address + 0x11E, 0x90) end
+    end
+    if pair == "two" or not arcade and tonumber(os.getenv("FN_SEED")) % 2 == 0 then move(2) end
     return
   end
   if holds and frame > FIGHTING then
@@ -238,7 +262,7 @@ subscription = emu.add_machine_frame_notifier(function()
       if secret > 0 then memory:write_u8(address + ({ 0x131, 0x15A, 0x15E, 0x14B })[secret], 1) end
       if moves then memory:write_u16(address + 0x11E, 0x90) end
     end
-    if arcade and player == 2 and frame >= CHOOSING then break end
+    if arcade and pair ~= "two" and player == 2 and frame >= CHOOSING then break end
     if frame > CHOOSING and frame <= CHOSEN then
       fields["P" .. player .. " Button 1"]:set_value(frame < CHOSEN and frame // 20 % 2 or 0)
     end
@@ -336,7 +360,10 @@ local function add_asks(bytes)
 end
 
 tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
-  if frame < FIGHTING then return end
+  -- With the computer they never are still at once, so it starts before.
+  if pair and memory:read_u8(0xFF8C00 + CHARACTER) == 10 then memory:write_u8(0xFF8C00 + 0x15D, 1) end
+  local is_opening = pair and memory:read_u32(0xFF8008) == 0x00060000 and memory:read_u16(0xFF800C) // 4 == 1
+  if frame < FIGHTING and not is_opening then return end
   local bytes = { string.pack(">I4", frame) }
   for address = 0xFF8000, 0xFF93FE, 2 do
     bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(address))

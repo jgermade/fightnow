@@ -285,6 +285,7 @@ fn hide(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn come_back(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.is_unseen = false;
+    player.doing.is_threat = false;
     Ok(false)
 }
 const COMES_BACK: Part = &[

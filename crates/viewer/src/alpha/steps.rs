@@ -32,6 +32,8 @@ const ALL_PICTURES: usize = 0x80;
 const STEPS: usize = 0x81;
 const VIEW: usize = 0x290;
 const PLAYERS: [usize; 2] = [0x400, 0x800];
+/// How far the round is: 4 before it starts, 6 while they fight, and 0xE when it is over.
+const PHASE: usize = 0xD;
 /// Of a player: what its controls say.
 const CONTROLS: usize = 0x11B;
 
@@ -134,7 +136,7 @@ impl Seen<'_> {
                 Some("a special move")
             }
             // The next round is being prepared.
-            _ if self.byte(0xD) == 0xE || self.byte(0xD) < 6 => Some(LOST),
+            _ if self.byte(PHASE) == 0xE || self.byte(PHASE) < 6 => Some(LOST),
             _ => None,
         }
     }
@@ -169,6 +171,9 @@ impl Seen<'_> {
         match self.word(0x138) {
             2 => [&[first], &THIRD[..]].concat(),
             4 => [&[second], &THIRD[..]].concat(),
+            // Those who play are the first one and the third one, or the third one and the second one.
+            6 if self.byte(0xAC) & 1 != 0 => vec![first, THIRD[0], second],
+            6 => vec![THIRD[0], second, first],
             _ => PLAYERS.to_vec(),
         }
     }
@@ -176,13 +181,19 @@ impl Seen<'_> {
     /// Which one the first of three looks at.
     fn target(self) -> usize {
         let places = self.places();
-        let at = usize::from(self.word(places[0] + 0x38)).wrapping_sub(0x8000);
-        places.iter().position(|one| *one == at).unwrap_or(1)
+        let alone = usize::from(self.word(0x138) == 6 && self.byte(0xAC) & 1 != 0);
+        let at = usize::from(self.word(places[alone] + 0x38)).wrapping_sub(0x8000);
+        places.iter().position(|one| *one == at).unwrap_or(1 - alone)
     }
 
     fn all_controls(self) -> [Controls; 2] {
         let places = self.places();
         [0, 1].map(|index| self.controls(places[index]))
+    }
+
+    /// Those of the third one, if a person plays with them.
+    fn friend(self) -> Controls {
+        self.places().get(2).map_or(Controls::default(), |at| self.controls(*at))
     }
 
     /// The special move that a player is doing, and whether we have it.
@@ -363,6 +374,11 @@ fn round(round: &Round, seen: Seen) -> [(&'static str, u8, u8); 6] {
     // Those of *Juni* and *Juli* have the numbers 2 and 3.
     let poses = match (seen.word(0x138), seen.byte(0x10B)) {
         (2, both) => both & 1 | u8::from(both & 0xC == 0xC) << 1,
+        (6, all) => {
+            let sides = [u8::from(all & 3 == 3), all >> 2 & 1];
+            let [first, second] = if seen.byte(0xAC) & 1 != 0 { [0, 1] } else { [1, 0] };
+            sides[first] | sides[second] << 1
+        }
         (_, poses) => poses,
     };
     let done = u8::from(round.are_done[0]) | u8::from(round.are_done[1]) << 1;
@@ -506,7 +522,7 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
 }
 
 /// What the comparison cannot read, so it goes on as it was.
-type Things = (Option<Knife>, [Option<Worn>; 2]);
+type Things = (Option<Knife>, [Option<Worn>; 3]);
 
 /// A fight as it is when both players stand still.
 /// The stage, counted by two, and that of *Vega*.
@@ -518,11 +534,14 @@ fn new(program: &Memory, seen: Seen) -> Result<Fight, DataError> {
     let characters: Vec<_> = seen.places().into_iter().map(|at| seen.character(at)).collect();
     let mut fight = Fight::new(program, [characters[0], characters[1]])?;
     if let Some(third) = characters.get(2) {
-        fight.join(program, 0, *third)?;
+        match seen.word(0x138) {
+            6 => fight.join_friend(program, usize::from(seen.byte(0xAC) & 1), *third)?,
+            _ => fight.join(program, 0, *third)?,
+        }
     }
     const SECRETS: [(usize, Secret); 3] =
         [(0xEB, Secret::Classic), (0xEC, Secret::Mazi), (0xF0, Secret::Saikyo)];
-    for (side, at) in PLAYERS.into_iter().enumerate() {
+    for (side, at) in seen.places().into_iter().take(2).enumerate() {
         if let Some((_, secret)) = SECRETS.iter().find(|(flag, _)| seen.byte(at + flag) != 0) {
             fight.play_in(side, *secret);
         }
@@ -535,6 +554,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     for (player, at) in fight.players.all_mut().zip(seen.places()) {
         let frame = Frame::read(program, seen.long(at + 0x1C) as u32)?;
         player.play_alone(seen.computer(at));
+        player.has_last_bison = seen.byte(at + 0x15D) != 0;
         player.has_cage = seen.word(STAGE) == CAGE;
         player.x = seen.long(at + 0x10);
         player.looks_right = seen.byte(at + 0xB) & 1 != 0;
@@ -559,6 +579,8 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
         player.resume(seen.byte(at + 7) != 0, frame, seen.byte(at + 0x32));
         player.resume_waits(Waits {
             guard: seen.byte(at + 0x24B),
+            edge: seen.byte(at + 0xAC),
+            is_by_shot: seen.byte(at + 0x239) != 0,
             longest_guard: seen.byte(at + 0x278),
             stun: seen.byte(at + 0x2CB),
             safe: seen.byte(at + 0x25D),
@@ -579,20 +601,21 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
             stops_for: [0x23E, 0x293].map(|one| seen.byte(at + one)),
         });
     }
-    let hands = PLAYERS.map(|at| seen.hand(at));
-    for (player, hand) in fight.players.iter_mut().zip(hands) {
+    let hands: Vec<_> = seen.places().into_iter().map(|at| seen.hand(at)).collect();
+    for (player, &hand) in fight.players.all_mut().zip(&hands) {
         player.hand = hand;
     }
     let (knife, worn) = before.unwrap_or_default();
     if let Some(now) = &mut fight.knife {
-        now.resume(knife, hands);
+        now.resume(knife, &hands);
     }
     if before.is_some() {
         fight.worn = worn;
     }
     if fight.players.third.is_some() {
         fight.players.target = seen.target();
-        fight.players.keeps_target = seen.byte(seen.places()[0] + 0x25E);
+        let alone = seen.places()[fight.players.alone()];
+        fight.players.keeps_target = seen.byte(alone + 0x25E);
     }
     // The game has already done this part of the next step.
     let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
@@ -624,6 +647,7 @@ pub fn follow_intros(
     let mut fight = Fight::new(program, PLAYERS.map(|at| first.character(at))).map_err(error)?;
     for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
         player.play_alone(first.computer(at));
+        player.has_last_bison = first.byte(at + 0x15D) != 0;
         player.has_kick_colors = first.byte(at + 0x128) != 0;
     }
     fight.open(program, 0).map_err(error)?;
@@ -709,7 +733,7 @@ pub fn follow(
                 ));
             }
             if let Some((_, worn)) = &mut things {
-                for (worn, at) in worn.iter_mut().zip(PLAYERS) {
+                for (worn, at) in worn.iter_mut().zip(after.places()) {
                     if let ([2, 0, 0], Some(worn)) =
                         ([5, 6, 7].map(|one| after.byte(at + one)), worn)
                     {
@@ -717,9 +741,12 @@ pub fn follow(
                     }
                 }
             }
+            // When two go together, they do not come in, and the computer moves as soon as the round starts.
+            let is_starting =
+                after.word(0x138) == 6 && after.byte(PHASE) == 6 && before.byte(PHASE) == 4;
             if after.places().iter().all(|at| after.is_still(*at))
                 && after.are_places_free()
-                && what(after).is_none()
+                && (is_starting || what(after).is_none())
             {
                 fight = Some(resume(program, after, things).map_err(error)?);
                 if has_computer {
@@ -731,6 +758,7 @@ pub fn follow(
         };
         things = Some((now.knife, now.worn));
         now.random = Random(before.word(RANDOM));
+        now.friend = before.friend();
         now.view.pictures = before.byte(PICTURES);
         now.view.all_pictures = before.byte(ALL_PICTURES);
         now.view.steps = before.byte(STEPS);
