@@ -519,7 +519,9 @@ fn run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
         (pressed & 7 != 0).then(|| 0xA + super::super::special::weakest(pressed & 7))
     };
     if let Some(blow) = blow {
+        const SLIDES: u8 = 0xE;
         turn_into(player, blow, 0);
+        player.goes_through |= blow == SLIDES;
         player.is_attacking = true;
         take_time(player, BLOW_TAKES);
         return Ok(false);

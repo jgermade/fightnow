@@ -230,6 +230,8 @@ pub(super) mod animations {
 
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
+/// The stick down, in what is held.
+const DOWN: u16 = 4;
 const HONDA: u8 = 24;
 const GUY: u8 = 7;
 const BIRDIE: u8 = 8;
@@ -1229,8 +1231,7 @@ impl Player {
             return Ok(());
         }
         if self.ends_chain() {
-            const DOWN: u16 = 4;
-            if self.character.style == Style::X && self.input().held_by_look & DOWN != 0 {
+            if self.input().held_by_look & DOWN != 0 {
                 self.action = Action::Special { special: super::moves::CHAIN_HOLD, part: 0 };
             } else {
                 self.kick_after_chain(program)?;
@@ -1321,9 +1322,7 @@ impl Player {
                 }
             }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
-            Action::Dodge { is_low, is_going } => {
-                self.dodge(program, asked, random, is_low, is_going)?;
-            }
+            Action::Dodge { is_going, .. } => self.dodge(program, asked, random, is_going)?,
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
             Action::Special { .. }
@@ -2036,6 +2035,7 @@ impl Player {
     }
 
     /// Whether he can end the chain with a kick, or with a hold in style X (`0x4178E`).
+    /// With the stick down, only style X has something there.
     pub(super) fn ends_chain(&self) -> bool {
         const KICK: u16 = 0x40;
         matches!(self.action, Action::Attack { blow: STRONG_PUNCH, part: 2, .. })
@@ -2045,6 +2045,7 @@ impl Player {
             && self.counts[GUY_CHAIN] == WHOLE_CHAIN
             && self.pressed >> 8 & KICK != 0
             && self.has_hit
+            && (self.character.style == Style::X || self.input().held_by_look & DOWN == 0)
     }
 
     /// The kick that ends it (`0x417D2`).
@@ -2321,13 +2322,13 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
         random: &mut Random,
-        is_low: bool,
         is_going: bool,
     ) -> Result<(), DataError> {
         const WAITS: u32 = Memory::encrypted(0x2_8A2A);
         if !is_going {
             self.harm.timer = byte(program, WAITS + u32::from(self.harm.push))?.into();
-            return self.show_dodge(program, is_low);
+            // Whoever is moved by the computer can be crouched in the frames of who stands.
+            return self.show_dodge(program, self.is_low);
         }
         let is_over = self.animation.is_over();
         if !is_over && self.harm.timer != 0 {
@@ -2364,7 +2365,7 @@ impl Player {
         if asked.up {
             return self.start_jump(program, asked);
         }
-        if asked.down != is_low {
+        if asked.down != self.is_low {
             return self.show_dodge(program, asked.down);
         }
         self.animation.step(program)
@@ -2372,6 +2373,7 @@ impl Player {
 
     fn show_dodge(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
         const DODGES: u32 = 0x2_D0BC;
+        self.is_low = is_low;
         self.action = Action::Dodge { is_low, is_going: true };
         let list = DODGES + if is_low { 8 } else { 0 };
         let index = byte(program, list + u32::from(self.dodges))?;

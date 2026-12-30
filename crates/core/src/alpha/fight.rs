@@ -1249,6 +1249,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dodge_is_that_of_how_they_are_and_not_of_the_guard() {
+        for is_low in [false, true] {
+            let program = program();
+            let mut fight = start(&program);
+            fight.step(&program, sticks([NONE, NONE])).unwrap();
+            fight.players[1].is_low = is_low;
+            fight.players[1].action = Action::Dodge { is_low: !is_low, is_going: false };
+            fight.step(&program, sticks([NONE, NONE])).unwrap();
+            assert_eq!(fight.players[1].action, Action::Dodge { is_low, is_going: true });
+        }
+    }
+
+    #[test]
     fn stars_go_around_who_is_dizzy_until_they_are_not() {
         let program = program();
         let mut fight = start(&program);
