@@ -5,9 +5,14 @@
 //! points of the way. An arm that is out is not in any of the two drawings: it is taken from another one of the same fighter, which
 //! comes from the ROM too. The arm that opens leaves the chest and the coat to be seen, which were under it in both drawings:
 //! somebody has drawn them for here.
+//!
+//! In [some blows](super::turns) the whole body turns too, and goes through other drawings of the fighter.
 
-use super::{Area, Bone, Limb, Part, Point, Side, is_inside, mark, only, turned};
-use crate::between::art::{Art, FINE, NOTHING};
+use super::{Area, Bone, Limb, Part, Point, Side, clean, is_inside, mark, only, turned};
+use crate::between::{
+    art::{Art, FINE, NOTHING},
+    body::{Body, Rig, Source},
+};
 use alloc::vec::Vec;
 
 /// Another drawing of the fighter, which has something that is not in the two that are known.
@@ -16,7 +21,7 @@ pub(in crate::between) struct Borrowed {
     pub(in crate::between) action: u16,
     pub(in crate::between) variant: u8,
     /// Its [mark](super::mark), for *Ryu* and for *Ken*.
-    marks: [u32; 2],
+    pub(super) marks: [u32; 2],
 }
 
 impl Borrowed {
@@ -26,14 +31,14 @@ impl Borrowed {
 }
 
 /// What was under an arm. Each point is a pen, and there is nothing where there is a dot.
-struct Coat {
+pub(super) struct Coat {
     /// The place of the first point.
-    start: Point,
-    rows: &'static [&'static [u8]],
+    pub(super) start: Point,
+    pub(super) rows: &'static [&'static [u8]],
 }
 
 /// How an arm is at a point of the way.
-struct Step {
+pub(super) struct Step {
     /// In hundredths of the way.
     at: i32,
     /// How each part is turned, in degrees. They can be more than a whole turn, to say to which side they go.
@@ -42,40 +47,65 @@ struct Step {
     lengths: [i32; 2],
 }
 
-const AS_DRAWN: [i32; 2] = [0, 0];
+pub(super) const AS_DRAWN: [i32; 2] = [0, 0];
 
-/// Up to which hundredth of the way an arm is taken from somewhere: from which of the [sleeves](Swing::sleeves) each part is.
-struct Look {
-    until: i32,
-    sleeves: [usize; 2],
+/// Up to which hundredth of the way a limb is taken from somewhere: from which of the [sleeves](Swing::sleeves) each part is.
+/// It can be from none, because it is drawn with the body.
+pub(super) struct Look {
+    pub(super) until: i32,
+    pub(super) sleeves: Option<[usize; 2]>,
 }
 
-struct Arm {
+/// An arm, or a leg.
+pub(super) struct Arm {
     /// The sleeves of both drawings, which say where it is held from the body.
-    held: [usize; 2],
-    steps: &'static [Step],
-    looks: &'static [Look],
+    pub(super) held: [usize; 2],
+    pub(super) steps: &'static [Step],
+    pub(super) looks: &'static [Look],
+}
+
+/// A drawing through which a body goes.
+pub(super) struct Turn {
+    /// Up to which hundredth of the way it is this one.
+    pub(super) until: i32,
+    /// Which one: the two of the pair and then the borrowed ones.
+    pub(super) drawing: usize,
+    pub(super) joints: &'static [Point],
+    /// What is not taken from it.
+    pub(super) gone: &'static [Area],
+}
+
+/// How the whole body goes from a drawing to another one.
+pub(super) struct Turns {
+    pub(super) rig: &'static Rig,
+    /// Where the joints are, in hundredths of the way.
+    pub(super) poses: &'static [(i32, &'static [Point])],
+    pub(super) through: &'static [Turn],
 }
 
 /// How the arms go from a drawing to another one, or back.
 pub(super) struct Swing {
     pub(super) pair: [u32; 2],
-    pub(super) borrowed: [Borrowed; 2],
-    /// Which limb of both drawings goes so, in place of the usual way.
-    pub(super) instead: usize,
-    coats: [Coat; 2],
+    /// The same ones of *Ken*.
+    pub(super) ken: [u32; 2],
+    /// Which one of both *Ken* has a row higher.
+    pub(super) higher: Option<usize>,
+    pub(super) borrowed: &'static [Borrowed],
+    /// Which drawing has what under an arm.
+    pub(super) coats: &'static [(usize, Coat)],
     /// Which drawing each one is in, the two of the pair and then the borrowed ones, and where.
-    sleeves: [(usize, Limb); 6],
-    /// The arm that goes over the leg, and the one that opens.
-    arms: [Arm; 2],
+    pub(super) sleeves: &'static [(usize, Limb)],
+    pub(super) arms: &'static [Arm],
+    /// If it is not there, the body goes as is [known](super::known).
+    pub(super) turns: Option<Turns>,
 }
 
 /// Without the clothes, not even their shades.
-const BARE: u16 = !(0x3F << 8);
+pub(super) const BARE: u16 = !(0x3F << 8);
 /// The same, with the shade that the skin has too.
-const SHADED: u16 = BARE | 1 << 12;
+pub(super) const SHADED: u16 = BARE | 1 << 12;
 
-const fn sleeve(
+pub(super) const fn sleeve(
     parts: [Area; 2],
     joints: [Point; 3],
     side: Side,
@@ -84,7 +114,7 @@ const fn sleeve(
     Limb { parts: Some(parts), joints, side, pens, thick, front: 1, foot: None, is_cloth: false }
 }
 
-const fn step(at: i32, angles: [i32; 2], lengths: [i32; 2]) -> Step {
+pub(super) const fn step(at: i32, angles: [i32; 2], lengths: [i32; 2]) -> Step {
     Step { at, angles, lengths }
 }
 
@@ -92,15 +122,16 @@ const fn step(at: i32, angles: [i32; 2], lengths: [i32; 2]) -> Step {
 #[rustfmt::skip]
 pub(super) const KICK: Swing = Swing {
     pair: [0xED2C_1FB6, 0x288B_7130],
-    borrowed: [
+    ken: [0xB8B8_FF15, 0xE845_618D],
+    higher: None,
+    borrowed: &[
         // A punch from far.
         Borrowed { action: 32, variant: 1, marks: [0xE92F_6C2A, 0x20A1_66EA] },
         // The end of a throw, crouching.
         Borrowed { action: 42, variant: 1, marks: [0xAC55_FAA6, 0xAF27_1A93] },
     ],
-    instead: 1,
-    coats: [KNEE_UP, LEG_UP],
-    sleeves: [
+    coats: &[(0, KNEE_UP), (1, LEG_UP)],
+    sleeves: &[
         // The arm that goes over the leg: in both drawings, and out.
         (0, sleeve(
             [
@@ -146,7 +177,7 @@ pub(super) const KICK: Swing = Swing {
             [(34, -47), (37, -31), (44, -9)], Side::Front, (BARE, 4),
         )),
     ],
-    arms: [
+    arms: &[
         Arm {
             held: [0, 1],
             steps: &[
@@ -160,9 +191,9 @@ pub(super) const KICK: Swing = Swing {
                 step(100, [157, 141], [260, 140]),
             ],
             looks: &[
-                Look { until: 28, sleeves: [0, 0] },
-                Look { until: 55, sleeves: [2, 2] },
-                Look { until: 100, sleeves: [1, 1] },
+                Look { until: 28, sleeves: Some([0, 0]) },
+                Look { until: 55, sleeves: Some([2, 2]) },
+                Look { until: 100, sleeves: Some([1, 1]) },
             ],
         },
         Arm {
@@ -177,14 +208,18 @@ pub(super) const KICK: Swing = Swing {
                 step(100, [132, 251], AS_DRAWN),
             ],
             looks: &[
-                Look { until: 20, sleeves: [3, 3] },
-                Look { until: 50, sleeves: [3, 5] },
-                Look { until: 80, sleeves: [4, 5] },
-                Look { until: 100, sleeves: [4, 4] },
+                Look { until: 20, sleeves: Some([3, 3]) },
+                Look { until: 50, sleeves: Some([3, 5]) },
+                Look { until: 80, sleeves: Some([4, 5]) },
+                Look { until: 100, sleeves: Some([4, 4]) },
             ],
         },
     ],
+    turns: None,
 };
+
+/// Which limb of both drawings goes so in [`KICK`], in place of the usual way.
+pub(super) const INSTEAD: usize = 1;
 
 /// The chest and the coat with the knee up.
 #[rustfmt::skip]
@@ -287,8 +322,8 @@ impl Arm {
         })
     }
 
-    fn look(&self, at: i32) -> [usize; 2] {
-        self.looks.iter().find(|look| at <= look.until).map_or(self.held, |look| look.sleeves)
+    fn look(&self, at: i32) -> Option<[usize; 2]> {
+        self.looks.iter().find(|look| at <= look.until)?.sleeves
     }
 }
 
@@ -300,19 +335,62 @@ pub(super) struct Swinging {
     sleeves: Vec<[Part; 2]>,
 }
 
+/// One of the drawings of a swing: the two of the pair, which are in the order in which they are shown, and then the borrowed ones.
+fn drawing<'a>(
+    which: usize,
+    is_back: bool,
+    drawings: &'a [Art; 2],
+    borrowed: &'a [Art],
+) -> &'a Art {
+    match which {
+        0 | 1 => &drawings[which ^ usize::from(is_back)],
+        _ => &borrowed[which - 2],
+    }
+}
+
+impl Swing {
+    /// One of its drawings with what was under the arms.
+    fn bare(&self, which: usize, art: &Art) -> Art {
+        let coats = self.coats.iter().filter(|(one, _)| *one == which);
+        coats.fold(art.clone(), |art, (_, coat)| coat.put(&art))
+    }
+
+    /// The drawings of the pair, in the order in which they are shown, with the chest instead of the arm that opens.
+    pub(super) fn both_bare(&self, is_back: bool, drawings: &[Art; 2]) -> [Art; 2] {
+        [0, 1].map(|i| self.bare(i ^ usize::from(is_back), &drawings[i]))
+    }
+
+    /// The whole body, if it goes through some drawings.
+    pub(super) fn body(
+        &self,
+        is_back: bool,
+        drawings: &[Art; 2],
+        borrowed: &[Art],
+    ) -> Option<Body> {
+        let turns = self.turns.as_ref()?;
+        let source = |turn: &Turn| {
+            let art = self.bare(turn.drawing, drawing(turn.drawing, is_back, drawings, borrowed));
+            let is_gone = |place| turn.gone.iter().any(|around| is_inside(around, place));
+            let mut body = only(&art, |place, _| !is_gone(place));
+            clean(&mut body, &art);
+            Source { until: turn.until, joints: turn.joints.to_vec(), drawing: body }
+        };
+        let poses = turns.poses.iter().map(|(at, joints)| (*at, joints.to_vec())).collect();
+        let sources = turns.through.iter().map(source).collect();
+        Some(Body::through(turns.rig, poses, sources, is_back, &drawings[0]))
+    }
+}
+
 impl Swinging {
     /// The drawings are in the order in which they are shown.
     pub(super) fn new(
         swing: &'static Swing,
         is_back: bool,
         drawings: &[Art; 2],
-        borrowed: &[Art; 2],
+        borrowed: &[Art],
     ) -> Self {
         let cut = |(from, limb): &(usize, Limb)| {
-            let art = match from {
-                0 | 1 => &drawings[from ^ usize::from(is_back)],
-                _ => &borrowed[from - 2],
-            };
+            let art = drawing(*from, is_back, drawings, borrowed);
             [0, 1].map(|i| {
                 Part::new(&only(art, |place, pen| {
                     let is_in = limb.parts.is_some_and(|parts| is_inside(parts[i], place));
@@ -321,11 +399,6 @@ impl Swinging {
             })
         };
         Self { swing, is_back, sleeves: swing.sleeves.iter().map(cut).collect() }
-    }
-
-    /// The drawings of the pair, in the order in which they are shown, with the chest instead of the arm that opens.
-    pub(super) fn bare(swing: &Swing, is_back: bool, drawings: &[Art; 2]) -> [Art; 2] {
-        [0, 1].map(|i| swing.coats[i ^ usize::from(is_back)].put(&drawings[i]))
     }
 
     /// Puts the arms that are on a side of the body. `held` says from where, by the place in each drawing.
@@ -338,8 +411,8 @@ impl Swinging {
     ) {
         let at = 100 * part / all;
         let at = if self.is_back { 100 - at } else { at };
-        for arm in &self.swing.arms {
-            let look = arm.look(at);
+        for arm in self.swing.arms {
+            let Some(look) = arm.look(at) else { continue };
             let limbs = look.map(|sleeve| &self.swing.sleeves[sleeve].1);
             if !is_side(limbs[0].side) {
                 continue;
@@ -360,9 +433,9 @@ impl Swinging {
             let (upper, elbow) = put(0, bones[0], from);
             from = elbow;
             let (lower, _) = put(1, bones[1], from);
-            // The forearm is in front.
             let is_behind = limbs[0].side == Side::Behind;
-            for dots in if is_behind { [lower, upper] } else { [upper, lower] } {
+            let is_lower_first = is_behind == (limbs[0].front == 1);
+            for dots in if is_lower_first { [lower, upper] } else { [upper, lower] } {
                 for (dot, part) in over.dots.iter_mut().zip(dots) {
                     if part != NOTHING && !(is_behind && *dot != NOTHING) {
                         *dot = part;
@@ -379,10 +452,10 @@ mod tests {
 
     #[test]
     fn arms_begin_and_end_as_in_the_drawings() {
-        for arm in &KICK.arms {
+        for arm in KICK.arms {
             for (at, held) in [(0, 0), (100, 1)] {
                 let limb = &KICK.sleeves[arm.held[held]].1;
-                assert_eq!(arm.look(at), [arm.held[held]; 2]);
+                assert_eq!(arm.look(at), Some([arm.held[held]; 2]));
                 for (i, bone) in arm.bones(at).into_iter().enumerate() {
                     let drawn = limb.bone(i);
                     assert!(drawn.turn_to(bone).abs() < 30, "{at} {i}: {}", drawn.turn_to(bone));
@@ -395,13 +468,14 @@ mod tests {
 
     #[test]
     fn everything_in_the_table_can_be_used() {
-        for arm in &KICK.arms {
+        for arm in KICK.arms {
             assert!(arm.steps.is_sorted_by_key(|step| step.at));
             assert!(arm.looks.is_sorted_by_key(|look| look.until));
-            let sleeves = arm.looks.iter().flat_map(|look| look.sleeves).chain(arm.held);
+            let sleeves =
+                arm.looks.iter().filter_map(|look| look.sleeves).flatten().chain(arm.held);
             assert!(sleeves.into_iter().all(|sleeve| sleeve < KICK.sleeves.len()));
         }
-        for coat in &KICK.coats {
+        for (_, coat) in KICK.coats {
             assert!(coat.rows.iter().all(|row| row.len() == coat.rows[0].len()));
         }
     }
@@ -438,7 +512,7 @@ mod tests {
         // Only half of the place is drawn.
         dots.iter_mut().enumerate().filter(|(i, _)| i % 64 < 40).for_each(|(_, dot)| *dot = 0x31);
         let art = Art { left: 10, top: -90, width: 64, height: 64, dots };
-        for coat in &KICK.coats {
+        for (_, coat) in KICK.coats {
             let bare = coat.put(&art);
             assert!(bare.dots().count() == art.dots().count() && bare != art);
             assert!(bare.dots().all(|dot| dot.2 >> 4 == 3));

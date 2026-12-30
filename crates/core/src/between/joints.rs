@@ -17,9 +17,11 @@ use core::ops::Range;
 mod known;
 mod side;
 mod swing;
+mod turns;
 
 pub(super) use swing::Borrowed;
-use swing::{KICK, Swinging};
+use swing::{INSTEAD, KICK, Swinging};
+use turns::TURNS;
 
 pub(super) type Point = (i32, i32);
 
@@ -402,6 +404,26 @@ impl Limbs {
         borrow: impl Fn(&Borrowed) -> Option<Art>,
     ) -> Option<(Self, Rest)> {
         let marks = [0, 1].map(|i| mark(&drawings[i]));
+        let borrow = |all: &[Borrowed]| all.iter().map(&borrow).collect::<Option<Vec<Art>>>();
+        for swing in TURNS {
+            let back = [marks[1], marks[0]];
+            let is_back = swing.pair == back || swing.ken == back;
+            if (is_back || swing.pair == marks || swing.ken == marks)
+                && let Some(others) = borrow(swing.borrowed)
+            {
+                let mut drawings = drawings.clone();
+                if let Some(which) =
+                    swing.higher.filter(|_| swing.pair != marks && swing.pair != back)
+                {
+                    drawings[which ^ usize::from(is_back)].top += 1;
+                }
+                let drawings = &drawings;
+                let body = swing.body(is_back, drawings, &others)?;
+                let arms = Swinging::new(swing, is_back, drawings, &others);
+                let limbs = Self { all: Vec::new(), arms: Some(arms) };
+                return Some((limbs, Rest::Bends(Box::new(body))));
+            }
+        }
         let find =
             |mark: u32| known::ALL.iter().find(|one| one.mark == mark || one.ken == Some(mark));
         let known = [find(marks[0])?, find(marks[1])?];
@@ -414,10 +436,10 @@ impl Limbs {
         let mut arms = None;
         let mut bare = None;
         if (!is_back || [pair[1], pair[0]] == KICK.pair)
-            && let [Some(one), Some(other)] = KICK.borrowed.each_ref().map(borrow)
+            && let Some(others) = borrow(KICK.borrowed)
         {
-            arms = Some(Swinging::new(&KICK, is_back, drawings, &[one, other]));
-            bare = Some(Swinging::bare(&KICK, is_back, drawings));
+            arms = Some(Swinging::new(&KICK, is_back, drawings, &others));
+            bare = Some(KICK.both_bare(is_back, drawings));
         }
         let limbs = [0, 1].map(|i| {
             let limbs = known[i].limbs.iter();
@@ -455,7 +477,7 @@ impl Limbs {
         let bodies = [0, 1].map(|i| known[i].body(&bodies[i], &limbs[i]));
         let pairs = limbs[0].iter().zip(&limbs[1]).enumerate();
         // The arm that goes in another way is not needed twice.
-        let pairs = pairs.filter(|(i, _)| arms.is_none() || *i != KICK.instead);
+        let pairs = pairs.filter(|(i, _)| arms.is_none() || *i != INSTEAD);
         let all = pairs.map(|(_, (one, other))| [held(0, one), held(1, other)]).collect();
         let rest = match (known[0].bones, known[1].bones) {
             (Some(one), Some(other)) => {

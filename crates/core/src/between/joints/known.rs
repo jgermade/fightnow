@@ -20,8 +20,6 @@ pub(super) const PAIRS: &[[u32; 2]] = &[
     [0x94DD_9A52, 0xB2EE_1A63],
     // Light kick, crouching.
     [0x64A5_8C12, 0x6DA4_08E4],
-    // Middle kick, crouching.
-    [0x64A5_8C12, 0xEA79_FE5E],
     // Middle and hard kick, jumping to a side.
     [0x0EFF_557C, 0x297D_0938],
     // Hard kick, jumping up.
@@ -481,29 +479,6 @@ pub(super) const ALL: &[Known] = &[
                     &[(-36, -18), (-36, -3), (-57, -1), (-70, -3), (-74, 4), (-90, 4), (-90, -3), (-70, -11), (-62, -13), (-61, -18)],
                 ]),
                 joints: [(-16, -16), (-37, -10), (-82, -1)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Middle kick, crouching.
-    Known {
-        mark: 0xEA79_FE5E,
-        ken: None,
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-34, -21), (-30, -23), (-25, -12), (-26, -6), (-45, -4), (-45, -20)],
-                    &[(-44, -20), (-44, -4), (-52, -1), (-62, 1), (-68, 6), (-78, 6), (-84, 0), (-84, -4), (-70, -5), (-70, -12), (-62, -17)],
-                ]),
-                joints: [(-29, -14), (-46, -12), (-73, 1)],
                 side: Side::Front,
                 pens: Limb::ALL,
                 thick: 7,
