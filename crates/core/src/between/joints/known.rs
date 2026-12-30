@@ -9,7 +9,7 @@ pub(super) const PAIRS: &[[u32; 2]] = &[
     // Middle kick from near.
     [0xE69B_4699, 0xD4F2_40D9],
     [0xD4F2_40D9, 0x1DAE_4A9D],
-    // Light and hard kick from far.
+    // Light and middle kick from far.
     [0xED2C_1FB6, 0x288B_7130],
     // Light kick from near.
     [0x86F4_C721, 0xE188_1E8B],
@@ -21,7 +21,7 @@ pub(super) const PAIRS: &[[u32; 2]] = &[
     [0x64A5_8C12, 0x6DA4_08E4],
     // Middle kick, crouching.
     [0x64A5_8C12, 0xEA79_FE5E],
-    // Middle kicks in the air.
+    // Middle and hard kick, jumping to a side.
     [0x0EFF_557C, 0x297D_0938],
     // Hard kick, jumping up.
     [0xBCC2_7F81, 0xFFA7_E78D],
@@ -96,7 +96,7 @@ pub(super) const ALL: &[Known] = &[
             Mend { around: &[(-33, -58), (-35, -51), (-35, -43), (-18, -43), (-18, -58)], columns: (-34, -20), rows: (-44, -29) },
         ],
     },
-    // Light and hard kick from far.
+    // Light and middle kick from far.
     Known {
         mark: 0xED2C_1FB6,
         ken: Some(0xB8B8_FF15),
@@ -134,7 +134,7 @@ pub(super) const ALL: &[Known] = &[
             Mend { around: &[(10, -57), (18, -57), (18, -39), (10, -39)], columns: (18, 22), rows: (-70, -38) },
         ],
     },
-    // Light and hard kick from far.
+    // Light and middle kick from far.
     Known {
         mark: 0x288B_7130,
         ken: Some(0xE845_618D),
@@ -339,7 +339,7 @@ pub(super) const ALL: &[Known] = &[
         gone: &[],
         mends: &[],
     },
-    // Middle kicks in the air.
+    // Middle and hard kick, jumping to a side.
     Known {
         mark: 0x0EFF_557C,
         ken: Some(0xBD85_913E),
@@ -363,7 +363,7 @@ pub(super) const ALL: &[Known] = &[
         gone: &[],
         mends: &[],
     },
-    // Middle kicks in the air.
+    // Middle and hard kick, jumping to a side.
     Known {
         mark: 0x297D_0938,
         ken: Some(0xFFDB_9535),
