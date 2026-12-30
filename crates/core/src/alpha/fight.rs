@@ -1107,6 +1107,16 @@ pub enum Edge {
 pub struct Random(pub u16);
 
 impl Random {
+    /// After giving some numbers since a state that takes the longest to come back, which is two of every three of all that
+    /// there are. From a few others it gives the same one for ever, and then the computer may never find what to do. The
+    /// original does not come to them, as it goes on from where it was when it was turned off (`0x2C48`).
+    pub fn after(numbers: u16) -> Self {
+        const LONGEST: Random = Random(0x56);
+        let mut random = LONGEST;
+        (0..numbers).for_each(|_| _ = random.roll());
+        random
+    }
+
     /// The next one.
     pub fn roll(&mut self) -> u8 {
         let [_, low] = self.0.to_be_bytes();
@@ -1799,6 +1809,23 @@ mod tests {
         fight.round.finish = None;
         fight.flash = 3;
         assert!(fight.cover().is_some() && fight.shows_hud());
+    }
+
+    #[test]
+    fn a_game_never_starts_with_the_same_number_for_ever() {
+        let start = Random::after(0);
+        let mut random = start;
+        random.roll();
+        let mut numbers = 1;
+        while random != start {
+            random.roll();
+            numbers += 1;
+        }
+        assert_eq!(numbers, 43_534);
+        assert_eq!(Random::after(numbers as u16), start);
+        // From this one there would be nothing else.
+        let mut stuck = Random(1);
+        assert_eq!((stuck.roll(), stuck), (1, Random(1)));
     }
 
     #[test]

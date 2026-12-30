@@ -265,7 +265,7 @@ pub struct Game {
 impl Game {
     /// Starts with a match. The random numbers depend on the `luck`.
     pub fn new(set: AlphaSet, playing: Match, luck: u16) -> Result<Self, DataError> {
-        let mut random = Random(luck);
+        let mut random = Random::after(luck);
         let ladder = playing.ladder(&set.program, &mut random)?;
         let mut rank = playing.rank(&set.program)?;
         if let Some(rank) = &mut rank {

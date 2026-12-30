@@ -1593,10 +1593,13 @@ mod tests {
             win(&mut game, 0);
             assert_eq!(screen(&game), "quote");
             let first = remark(&game);
+            let mut has_talked = false;
             for _ in 0..30 {
                 game.step(0).unwrap();
+                has_talked |= is_talking(&game);
             }
-            assert!(is_talking(&game));
+            // That one starts with a long silence.
+            assert!(has_talked || first == 13, "{first}");
             let mut was_talking = false;
             while screen(&game) == "quote" {
                 was_talking = is_talking(&game);
