@@ -1,4 +1,4 @@
-//! Those who carry *Karin* when she comes from the sky (`0xA4B90`), with their shadows (`0xA510C`).
+//! Those who carry *Karin* when she comes from the sky, and who come to see her win (`0xA4B90`), with their shadows (`0xA510C`).
 
 use super::{Effect, Extra, Kind, Said, What, World, extra, near};
 use crate::{
@@ -21,14 +21,46 @@ pub(super) enum Karin {
     Passes,
     /// What the one who waits says, over his head.
     Speaks,
+    /// Who comes to her when she has won.
+    Comes(Visit),
     /// The shadow of one of them, by its place.
     Shadow(u8, u8),
 }
 use Karin::*;
 
+/// What they come to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Visit {
+    /// He stops next to her.
+    Stays,
+    /// He stops next to who has lost.
+    Mocks,
+    /// He only goes past, and calls who runs after him.
+    Leads,
+    /// Who runs after him, a while later.
+    Follows,
+}
+
 /// All of it (`0x69D86`).
 pub(in crate::alpha::fight) fn servants(by: &Player) -> [Effect; 2] {
     [Waits, Passes].map(|one| extra(What::Karin(one), by))
+}
+
+/// Who comes in one of her poses, by the button that she holds or by her luck, which are numbers from 7 (`0x69BA8`).
+pub(in crate::alpha::fight) fn visits(by: &Player, chosen: u8) -> Option<Effect> {
+    /// The same as for the buttons, by luck (`0x69B70`).
+    const LUCK: [u8; 16] = [0, 0, 0, 4, 1, 1, 1, 4, 2, 2, 2, 4, 3, 3, 3, 4];
+    let which = match chosen {
+        0..=6 => chosen.wrapping_sub(1),
+        luck => LUCK[usize::from(luck - 7) & 0xF],
+    };
+    let visit = match which {
+        2 => Visit::Stays,
+        3 => Visit::Mocks,
+        4 => Visit::Leads,
+        _ => return None,
+    };
+    Some(extra(What::Karin(Comes(visit)), by))
 }
 
 /// The shadow of the one in a place (`0xA510C`).
@@ -74,6 +106,32 @@ impl Karin {
                 effect.x = world.view() + (0xC0 << 16) - sign * FROM;
                 effect.y = FLOOR + (0x38 << 16);
                 effect.animation = show(0xB)?;
+                return Ok(());
+            }
+            Comes(visit) if is_new => {
+                const FROM: i32 = 0x100 << 16;
+                let (row, speed, shows) = match visit {
+                    Visit::Stays => (4, 4, 0),
+                    Visit::Mocks => (2, 4, 3),
+                    Visit::Leads => (4, 4, 6),
+                    Visit::Follows => (4, 0xA, 7),
+                };
+                let sign = if effect.turns[0] { 1 } else { -1 };
+                effect.row = row;
+                effect.x = world.view() + (0xC0 << 16) - sign * FROM;
+                effect.animation = show(shows)?;
+                extra.speed = [sign * (speed << 16), 0];
+                let by = world.owner(effect);
+                if visit == Visit::Follows {
+                    extra.count = 0x60;
+                    return Ok(());
+                }
+                if visit == Visit::Leads {
+                    let after = super::extra(What::Karin(Comes(Visit::Follows)), by);
+                    world.more.push(after);
+                }
+                let shadow = shadow(effect.place, world.owner(effect));
+                world.more.push(shadow);
                 return Ok(());
             }
             Speaks if is_new => {
@@ -131,6 +189,40 @@ impl Karin {
                         extra.faster = [0, -0x4000];
                     }
                     extra.go(effect);
+                }
+            },
+            Comes(visit) => match (visit, extra.part) {
+                (Visit::Stays | Visit::Mocks, 0) => {
+                    const NEAR: i32 = 0x50;
+                    let (whom, shows) = if visit == Visit::Stays {
+                        (world.owner(effect), 1)
+                    } else {
+                        (world.around.players.against(effect.side), 4)
+                    };
+                    effect.x += extra.speed[0];
+                    let apart = (effect.x >> 16) - i32::from(whom.column());
+                    if (-NEAR..=NEAR).contains(&apart) {
+                        extra.next();
+                        extra.count = 8;
+                        effect.animation = show(shows)?;
+                    }
+                }
+                (Visit::Stays | Visit::Mocks, 1) => {
+                    if extra.has_counted() {
+                        extra.next();
+                        extra.count = 0;
+                        effect.animation = show(if visit == Visit::Stays { 2 } else { 5 })?;
+                    }
+                }
+                (Visit::Stays | Visit::Mocks, _) => {}
+                _ => {
+                    const PAST: core::ops::RangeInclusive<i32> = -0x50..=0x1D0;
+                    if extra.has_counted() {
+                        extra.count = 0;
+                        effect.x += extra.speed[0];
+                        let column = effect.x.wrapping_sub(world.view()) >> 16;
+                        extra.ends = !PAST.contains(&column);
+                    }
                 }
             },
             Speaks => extra.ends = effect.animation.is_over(),

@@ -78,6 +78,8 @@ See `RECORD/2026-12-25.alpha-3-engine`.
 With `scene`, the objects that our fight would leave for the hardware have to be in the list of the game. With `signs`, whole matches are
 compared: the big texts, what the announcer says, and the bars (`RECORD/2026-12-25.alpha-3-engine`). With FN_LAST=1, their second round is
 the one that decides, as after some draws.
+With FN_POSE from 1 to 6, `scene` fights end soon, with the first one as the winner and holding that button for a pose; with 0, the clock ends
+the round, and with FN_LAST=1 too, it is the last one of the match (`RECORD/2026-12-27.alpha-3-fight-effects`).
 With `computer`, the original plays against somebody at random (`RECORD/2026-12-26.alpha-3-computer`). With `intros`, how the characters
 come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one played by the computer (`RECORD/2026-12-26.alpha-3-intros`).
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.

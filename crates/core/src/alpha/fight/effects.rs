@@ -13,14 +13,15 @@ pub(super) use flash::{flash, flash_again};
 pub(super) use trail::{run, shadows, slides, trail};
 pub(super) use {
     extra::{
-        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, blow_of_both, bomb,
-        calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes,
-        falling_bison, falls, falls_off, falls_with, fan, fists, flame_of_ken, flames,
-        floating_bison, friends, gets_health, gets_meter, glint, glow_of_cody, glowing_bison,
-        grenades, held, images, inside_the_ball, knife, landing_bison, leaves, leaves_her,
-        lights_feet, looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises,
-        returned, ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars,
-        streaks, surrounds, thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
+        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, around_company, aura, bag,
+        blow_of_both, bomb, calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, company,
+        count, dropped, dusts, explodes, falling_bison, falls, falls_off, falls_with, fan, fists,
+        flame_of_ken, flames, floating_bison, friends, fruit, gets_health, gets_meter, glint,
+        gloves, glow_of_cody, glowing_bison, grenades, held, helpers, images, inside_the_ball,
+        knife, landing_bison, leaves, leaves_her, lights_feet, looks_at, mask, orb, pebbles, plane,
+        pole, pose_of_rose, puff, raised, raises, returned, ribbon, ring, seat, servants,
+        shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks, strip, surrounds, thrown,
+        thrown_by_sakura, twisters, unmasks, visits, wave, waves, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},

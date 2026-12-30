@@ -26,6 +26,8 @@
 # With FN_SECRET=12, the first player plays as with LP+LK at the start, and the second one as with MP+MK. 3 is for HP+HK, and 4 for
 # the three punches, with which everybody comes one after another. In `screens`, 5 is for the three kicks, with which two fight together against
 # one, and with FN_LOSE=1 they lose, so that it is asked whether they go on.
+# With FN_POSE=3, the first player wins the first round at once and holds the button 3 (from 1 to 6), to see how they celebrate it. With 0, it is
+# the clock that ends the round.
 # With FN_LAST=1, the second round of the matches of `signs` is the one that decides, as after some draws.
 # With `picture`, some pictures of a fight in each stage are drawn from what the hardware had, and compared pixel by pixel.
 #
@@ -119,7 +121,8 @@ compare() {
     arcade=1 pair=two
     set -- "${1%:friends}"
   fi
-  out=${out%.bin}$secret.bin
+  [[ -z ${FN_POSE:-} ]] || seconds=62
+  out=${out%.bin}$secret${FN_POSE:+-pose$FN_POSE}.bin
   seed=${1##*:}
   [[ $mode != scene ]] || seconds=62
   [[ $mode != signs ]] || seconds=120

@@ -1,5 +1,6 @@
 //! What *Rose* waves when she comes in, and what she throws away in front of *M. Bison* (`0x972E4`).
 
+use super::super::FRACTION;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -246,8 +247,8 @@ impl Rose {
                     effect.row = 2;
                     effect.of = Some(effect.side);
                     effect.palette = Some(Paint::of(effect.side));
-                    effect.x = near(by.column()) - by.ahead(0x38 << 16);
-                    effect.y = near(by.row() + 0x49);
+                    effect.x = (near(by.column()) - by.ahead(0x38 << 16)) | (effect.x & FRACTION);
+                    effect.y = near(by.row() + 0x49) | effect.y & FRACTION;
                     extra.speed = [by.ahead(1 << 16), 2 << 16];
                     extra.faster = [0, -0x2000];
                     extra.floor = FLOOR;
@@ -257,9 +258,8 @@ impl Rose {
                     extra.end(effect);
                 } else if extra.part == 0 {
                     extra.go(effect);
-                    if effect.y >> 16 <= FLOOR >> 16 {
+                    if extra.lands(effect) {
                         extra.next();
-                        effect.y = FLOOR;
                         effect.animation = Animation::of(world.program, ANIMATIONS, 0xA)?;
                     } else {
                         effect.animation.step(world.program)?;
@@ -365,8 +365,8 @@ fn turn(
         effect.row = 4;
         effect.of = Some(effect.side);
         effect.palette = Some(Paint::of(effect.side));
-        effect.x = near(by.column()) + by.ahead(0x31 << 16);
-        effect.y = near(by.row() + 0x52);
+        effect.x = (near(by.column()) + by.ahead(0x31 << 16)) | (effect.x & FRACTION);
+        effect.y = near(by.row() + 0x52) | effect.y & FRACTION;
         extra.speed = [by.ahead(5 << 16), 0];
         extra.faster = [by.ahead(-0x8000), -0x4000];
         effect.animation = Animation::of(program, ANIMATIONS, 2)?;

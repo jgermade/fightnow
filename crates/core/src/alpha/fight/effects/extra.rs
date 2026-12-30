@@ -10,8 +10,10 @@ mod dropped;
 mod flames;
 mod friend;
 mod karin;
+mod mika;
 mod others;
 mod partners;
+mod poses;
 mod rolento;
 mod rose;
 mod sodom;
@@ -29,13 +31,15 @@ pub(in crate::alpha::fight) use {
     dropped::dropped,
     flames::{Cause, flames},
     friend::looks_at,
-    karin::servants,
+    karin::{servants, visits},
+    mika::helpers,
     others::{
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
         stars,
     },
     partners::{blow_of_both, falls_with, gets_health, gets_meter, lights_feet},
-    rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
+    poses::{around_company, company, fruit, gloves, thrown_by_sakura},
+    rolento::{Falls, bomb, explodes, grenades, pole, strip, wire, wire_ends},
     rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},
     starts::{calls_shadows, puff, spark_of_dhalsim, streaks, twisters},
@@ -72,8 +76,11 @@ enum What {
     /// *Vega*, while he taunts.
     Unmasks,
     Karin(karin::Karin),
+    Mika(mika::Mika),
     Other(others::Other),
     Partner(partners::Partner),
+    /// Something of a pose.
+    Posing(poses::Posing),
     Rolento(rolento::Rolento),
     Rose(rose::Rose),
     Sodom(sodom::Sodom),
@@ -199,6 +206,13 @@ impl Extra {
         is_new: bool,
     ) -> Result<bool, DataError> {
         if self.ends {
+            // Those of *Karin* are still there for a step.
+            const LINGERS: u8 = 0xFF;
+            if matches!(self.what, What::Karin(_)) && self.part != LINGERS {
+                self.part = LINGERS;
+                effect.kind = Kind::Extra(self);
+                return Ok(true);
+            }
             effect.is_seen = false;
             return Ok(false);
         }
@@ -210,6 +224,8 @@ impl Extra {
             What::Boss(which) => which.step(&mut self, effect, world, is_new)?,
             What::Flame(which) => which.step(&mut self, effect, world, is_new)?,
             What::Karin(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Mika(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Posing(which) => which.step(&mut self, effect, world, is_new)?,
             What::Other(which) => which.step(&mut self, effect, world, is_new)?,
             What::Partner(which) => which.step(&mut self, effect, world, is_new)?,
             What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,

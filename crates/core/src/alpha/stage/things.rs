@@ -98,10 +98,17 @@ impl Animation {
         Ok(Self { frame, left, flags, mark: [a, b] })
     }
 
-    /// The first picture of one of a list.
+    /// The first picture of one of a list, which can be before the list itself.
     pub(in crate::alpha) fn of(program: &Memory, list: u32, index: u8) -> Result<Self, DataError> {
-        let offset = word(program, list + 2 * u32::from(index))?;
-        Self::at(program, list + u32::from(offset))
+        Self::from(program, list, index.into())
+    }
+
+    pub(in crate::alpha) fn from(
+        program: &Memory,
+        list: u32,
+        index: u32,
+    ) -> Result<Self, DataError> {
+        Self::row(program, list, index, 0)
     }
 
     /// One of the pictures of a list, which can be the parts of a strip.
@@ -111,8 +118,8 @@ impl Animation {
         index: u32,
         row: u32,
     ) -> Result<Self, DataError> {
-        let own = u32::from(word(program, list + 2 * index)?);
-        Self::at(program, list + own + Self::FRAME * row)
+        let own = word(program, list + 2 * index)?.cast_signed();
+        Self::at(program, list.wrapping_add_signed(own.into()) + Self::FRAME * row)
     }
 
     pub(in crate::alpha) fn is_over(&self) -> bool {
@@ -1518,5 +1525,20 @@ impl Cycle {
         let offset = word(scene.program, COLORS + 2 * STAGE)?;
         let from = COLORS + u32::from(offset) + u32::from(from);
         repaint(scene.program, &mut scene.stage.colors, 16 * usize::from(FIRST + to / 32), from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_animation_can_be_before_its_list() {
+        const LIST: u32 = 0x100;
+        let mut data = alloc::vec![0; 0x200];
+        data[LIST as usize..][..4].copy_from_slice(&[0, 0x40, 0xFF, 0xC0]);
+        let program = Memory::plain(data);
+        let frame = |index| Animation::of(&program, LIST, index).unwrap().frame;
+        assert_eq!([0, 1].map(frame), [0x140, 0xC0]);
     }
 }

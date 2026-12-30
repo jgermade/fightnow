@@ -23,6 +23,10 @@ pub(super) enum Rolento {
     Pole,
     /// It is only seen once.
     Flash,
+    /// A picture on what is seen, not on the stage, while he wins. Some change when he ends (`0xA4592`).
+    Strip {
+        changes: bool,
+    },
     Bomb(Falls),
     /// One of the three grenades that he leaves on who he throws, so far from them.
     Grenade([i16; 2]),
@@ -98,6 +102,21 @@ pub(in crate::alpha::fight) fn explosion(
     Ok([flash(by, 0x51, [near(x), near(y + 0x10)]), more()?, more()?])
 }
 
+/// There is one for each number that his frames have (`0x4F218`).
+pub(in crate::alpha::fight) fn strip(program: &Memory, by: &Player) -> Result<Effect, DataError> {
+    const PLACES: u32 = Memory::encrypted(0x4_F27C);
+    const UP: i16 = 0xF0;
+    let place = PLACES + 4 * u32::from(by.animation.frame.stride as u8 & 0xF);
+    let changes = byte(program, place + 3)? == 3;
+    Ok(Effect {
+        x: near(word(program, place)? as i16),
+        y: near(UP),
+        show: byte(program, place + 2)?,
+        layer: None,
+        ..rolento(Rolento::Strip { changes }, by)
+    })
+}
+
 impl Rolento {
     pub(super) fn step(
         self,
@@ -117,13 +136,13 @@ impl Rolento {
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
             effect.row = match self {
-                Self::Pole => 0,
+                Self::Pole | Self::Strip { .. } => 0,
                 Self::Flash | Self::Bomb(Falls::OnThem | Falls::OnHim) => 6,
                 Self::Bomb(Falls::Bounces) | Self::Grenade(_) => 2,
             };
             let index = match self {
                 Self::Pole => 0x56,
-                Self::Flash => effect.show,
+                Self::Flash | Self::Strip { .. } => effect.show,
                 Self::Bomb(falls) => {
                     [extra.speed, extra.faster] = match falls {
                         Falls::Bounces => [[away(7), 3 << 16], [0, -0xA000]],
@@ -144,6 +163,19 @@ impl Rolento {
             effect.animation = show(index)?;
             return Ok(());
         }
+        if let Self::Strip { changes } = self {
+            if world.around.is_still {
+                extra.end(effect);
+            } else if world.around.is_frozen {
+            } else if changes && extra.part == 0 && by.animation.is_over() {
+                extra.next();
+                effect.show += 2;
+                effect.animation = show(effect.show)?;
+            } else {
+                effect.animation.step(program)?;
+            }
+            return Ok(());
+        }
         if world.around.is_still {
             return Ok(());
         }
@@ -156,6 +188,7 @@ impl Rolento {
                     effect.animation = show(0x57)?;
                 }
             }
+            (Self::Strip { .. }, _) => {}
             (Self::Pole | Self::Flash, _) => {
                 extra.ends = effect.animation.is_over();
                 effect.animation.step(program)?;
@@ -194,6 +227,7 @@ impl Rolento {
                         }
                         world.more.extend(all);
                         extra.ends = true;
+                        return Ok(());
                     }
                 }
                 effect.animation.step(program)?;

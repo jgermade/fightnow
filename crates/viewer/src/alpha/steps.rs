@@ -646,6 +646,7 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
     [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
     fight.round.ticks += u8::from(!waits);
+    fight.round.number = seen.byte(0x103);
     fight.has_first = seen.byte(0x135) != 0;
     // They give points.
     fight.signs.follow_blows(program)?;
