@@ -107,6 +107,7 @@ enum Item {
     Walls,
     Smooth,
     Blend,
+    Between,
     /// One of the mods, by its place.
     Mod(usize),
     AddMod,
@@ -235,7 +236,8 @@ impl Menu {
             }
             Page::Picture => {
                 let walls = settings.wide.then_some(Item::Walls);
-                let rest = [Item::Smooth, Item::Blend, Item::Fullscreen, Item::Volume];
+                let rest =
+                    [Item::Smooth, Item::Blend, Item::Between, Item::Fullscreen, Item::Volume];
                 [Item::Wide].into_iter().chain(walls).chain(rest).collect()
             }
             Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
@@ -403,6 +405,7 @@ impl Menu {
             (_, Item::Wide) => settings.wide ^= true,
             (_, Item::Walls) => settings.wide_walls ^= true,
             (_, Item::Blend) => settings.blends ^= true,
+            (_, Item::Between) => settings.between ^= true,
             (_, Item::Smooth) => {
                 let change = if press == Press::Left { Smoothing::ALL.len() - 1 } else { 1 };
                 let place = settings.smoothing as usize + change;
@@ -694,6 +697,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Wide => ("Widescreen", is(settings.wide).into()),
         Item::Walls => ("Wide walls", is(settings.wide_walls).into()),
         Item::Blend => ("Transparency", is(settings.blends).into()),
+        Item::Between => ("Interpolation", is(settings.between).into()),
         Item::Smooth => {
             let value = match settings.smoothing {
                 Smoothing::Off => "off",
@@ -756,6 +760,7 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Wide => "16:9, with more of the stage at the sides",
         Item::Walls => "Fighters can go as far as it shows, not as in the arcade",
         Item::Blend => "Lights and shadows are see-through",
+        Item::Between => "Fighters move at 60 fps, not in Alpha 3",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
     }
@@ -943,7 +948,7 @@ mod tests {
     fn what_is_not_usual_is_bright() {
         let (menu, mut settings) = (open(Page::Picture), Settings::default());
         let volume = |settings: &Settings| {
-            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 15 && text.at.0 > 8)
+            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 17 && text.at.0 > 8)
         };
         assert_eq!(volume(&settings).unwrap().style, Style::Normal);
         settings.volume = 50;

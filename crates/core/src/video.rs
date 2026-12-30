@@ -1,7 +1,8 @@
 //! Drawing of CPS1 sprites and scroll layers: tile decoding and the hardware object list.
 
-use crate::mesh;
+use crate::{between::Art, mesh};
 use alloc::{vec, vec::Vec};
+use core::ops::Range;
 
 /// Visible size of the arcade screen.
 pub const SCREEN: (usize, usize) = (384, 224);
@@ -90,6 +91,39 @@ impl Object {
     }
 }
 
+/// Gives the tiles of an object with their places, which have more bits than those of the hardware.
+pub(crate) fn each_tile(
+    graphics: &[u8],
+    object: Object,
+    mut give: impl FnMut([u8; TILE * TILE], u16, u16),
+) {
+    let graphics = part(graphics, object.y);
+    let (columns, rows) = (object.columns(), object.rows());
+    let (flip_x, flip_y) = (object.attributes & FLIP_X != 0, object.attributes & FLIP_Y != 0);
+    for row in 0..rows {
+        for column in 0..columns {
+            let source_column = if flip_x { columns - 1 - column } else { column };
+            let source_row = if flip_y { rows - 1 - row } else { row };
+            // Tiles are arranged in the ROM as pages 16 tiles wide; columns wrap around.
+            let code = (object.code & !0xF | (object.code + source_column) & 0xF)
+                .wrapping_add(source_row << 4);
+            if let Some(pens) = sprite_tile(graphics, code) {
+                give(pens, object.x.wrapping_add(column * 16), object.y.wrapping_add(row * 16));
+            }
+        }
+    }
+}
+
+/// Something that is drawn in the place of some objects.
+pub(crate) struct Stamp<'a> {
+    /// Their places in the list.
+    pub objects: Range<usize>,
+    pub art: &'a Art,
+    /// Where the point that the drawing is placed from is, in object coordinates.
+    pub at: (u16, u16),
+    pub is_mirrored: bool,
+}
+
 /// The 512x512 area that objects are drawn on.
 pub struct ObjectLayer {
     pixels: Vec<u16>,
@@ -125,19 +159,43 @@ impl ObjectLayer {
         Self::with_left(graphics, objects, None)
     }
 
-    /// The same for a view of any kind, where the [meshes](crate::mesh) and the pixels of the shadows are transparent, and
-    /// are said by [`veils`](Self::veils).
-    pub(crate) fn blended(
+    /// Draws a list with other drawings in the place of some objects. If there is a `left`, the view is a [wide](Self::wide)
+    /// one. If there is a shadow, its palette and pen, it and the [meshes](crate::mesh) are transparent, and are said by
+    /// [`veils`](Self::veils).
+    pub(crate) fn with_stamps(
         graphics: &[u8],
         objects: &[Object],
         left: Option<i16>,
-        shadow: (u8, u8),
+        shadow: Option<(u8, u8)>,
+        stamps: &[Stamp],
     ) -> Self {
-        let mut layer = Self::empty(left, true);
-        layer.shadow = Some(shadow);
-        objects.iter().rev().for_each(|object| layer.draw(graphics, *object));
+        let mut layer = Self::empty(left, shadow.is_some());
+        layer.shadow = shadow;
+        for (place, &object) in objects.iter().enumerate().rev() {
+            match stamps.iter().find(|stamp| stamp.objects.contains(&place)) {
+                Some(stamp) if place + 1 == stamp.objects.end => layer.stamp(graphics, stamp),
+                Some(_) => {}
+                None => layer.draw(graphics, object),
+            }
+        }
         layer.solve_doubts();
         layer
+    }
+
+    fn stamp(&mut self, graphics: &[u8], stamp: &Stamp) {
+        let mask = if graphics.len() > FIRST_BOARD { 0x3FF } else { 0x1FF };
+        let left = i32::from(stamp.at.0 as i16) - self.left.map_or(0, i32::from);
+        for (x, y, dot) in stamp.art.dots() {
+            let x = left + if stamp.is_mirrored { -1 - x } else { x };
+            let y = usize::from(stamp.at.1.wrapping_add_signed(y as i16) & mask);
+            if (0..Self::SIZE as i32).contains(&x) && y < Self::SIZE {
+                let place = y * Self::SIZE + x as usize;
+                self.pixels[place] = dot;
+                if let Some(veils) = self.veils.get_mut(place) {
+                    *veils = [Self::EMPTY; VEILS];
+                }
+            }
+        }
     }
 
     fn empty(left: Option<i16>, blends: bool) -> Self {
@@ -233,35 +291,19 @@ impl ObjectLayer {
 
     /// `mark` is added to each pixel.
     fn draw_with(&mut self, graphics: &[u8], object: Object, mark: u16) {
-        let graphics = part(graphics, object.y);
-        let (columns, rows) = (object.columns(), object.rows());
         // The second board has twice the room, and only half of it can be seen.
-        let mask = if graphics.len() > FIRST_BOARD { 0x3FF } else { 0x1FF };
-        for row in 0..rows {
-            for column in 0..columns {
-                let (flip_x, flip_y) =
-                    (object.attributes & FLIP_X != 0, object.attributes & FLIP_Y != 0);
-                let source_column = if flip_x { columns - 1 - column } else { column };
-                let source_row = if flip_y { rows - 1 - row } else { row };
-                // Tiles are arranged in the ROM as pages 16 tiles wide; columns wrap around.
-                let code = (object.code & !0xF | (object.code + source_column) & 0xF)
-                    .wrapping_add(source_row << 4);
-                if let Some(pens) = sprite_tile(graphics, code) {
-                    let x = object.x.wrapping_add(column * 16);
-                    let x = match self.left {
-                        // Its columns come back, and half of a tile can be before the first one.
-                        Some(left) if mask > 0x1FF => {
-                            i32::from(x.wrapping_add_signed(TILE as i16 - left) & mask)
-                                - TILE as i32
-                        }
-                        Some(left) => i32::from(x as i16) - i32::from(left),
-                        None => i32::from(x & mask),
-                    };
-                    let y = usize::from(object.y.wrapping_add(row * 16) & mask);
-                    self.draw_tile(&pens, (x, y), object.attributes, mark);
+        let mask = if part(graphics, object.y).len() > FIRST_BOARD { 0x3FF } else { 0x1FF };
+        each_tile(graphics, object, |pens, x, y| {
+            let x = match self.left {
+                // Its columns come back, and half of a tile can be before the first one.
+                Some(left) if mask > 0x1FF => {
+                    i32::from(x.wrapping_add_signed(TILE as i16 - left) & mask) - TILE as i32
                 }
-            }
-        }
+                Some(left) => i32::from(x as i16) - i32::from(left),
+                None => i32::from(x & mask),
+            };
+            self.draw_tile(&pens, (x, usize::from(y & mask)), object.attributes, mark);
+        });
     }
 
     fn draw_tile(
@@ -575,9 +617,12 @@ mod tests {
         const NOTHING: u16 = 2;
         const SHADOW: (u8, u8) = (5, 0);
         let graphics = striped_tiles(&[[0x55, 0xAA], [0, 0], [0xFF, 0xFF]]);
+        let blended = |objects: &[Object]| {
+            ObjectLayer::with_stamps(&graphics, objects, None, Some(SHADOW), &[])
+        };
         let front = [object(0, 0, MESH, 2), object(32, 0, FULL, 5), object(48, 0, NOTHING, 2)];
         let back = [object(0, 0, FULL, 3), object(32, 0, FULL, 4)];
-        let layer = ObjectLayer::blended(&graphics, &[&front[..], &back].concat(), None, SHADOW);
+        let layer = blended(&[&front[..], &back].concat());
         let veils = |x, y| layer.veils(x, y).map(|one| (one.0, one.1)).collect::<Vec<_>>();
         for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (7, 8), (15, 15)] {
             assert_eq!((layer.get(x, y), veils(x, y)), (Some((3, 0)), vec![(2, 0)]), "{x} {y}");
@@ -586,7 +631,7 @@ mod tests {
         assert_eq!((layer.get(50, 3), veils(50, 3)), (None, vec![]));
         // What goes in front hides them too.
         let hidden = [object(0, 0, FULL, 3), object(0, 0, MESH, 2)];
-        let layer = ObjectLayer::blended(&graphics, &hidden, None, SHADOW);
+        let layer = blended(&hidden);
         assert_eq!((layer.get(0, 0), layer.veils(0, 0).count()), (Some((3, 0)), 0));
         // Without it, all is as in the hardware.
         let layer = ObjectLayer::new(&graphics, &front);

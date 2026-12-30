@@ -29,6 +29,8 @@ pub struct Settings {
     pub smoothing: Smoothing,
     /// What the arcade draws with one point of every two is transparent, and so are the shadows.
     pub blends: bool,
+    /// The fighters move between their drawings.
+    pub between: bool,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
     /// Which one the last game was, of those that came from *Street Fighter II*.
@@ -66,6 +68,7 @@ impl Default for Settings {
             wide_walls: false,
             smoothing: Smoothing::Off,
             blends: false,
+            between: false,
             arcade: true,
             variant: Variant::default(),
             is_alpha: false,
@@ -103,6 +106,7 @@ impl Settings {
                     settings.smoothing = one.copied().unwrap_or_default();
                 }
                 "transparent" => settings.blends = value == "1",
+                "interpolation" => settings.between = value == "1",
                 "arcade" => settings.arcade = value != "0",
                 "variant" => {
                     let one = value.parse().ok().and_then(|place: usize| Variant::ALL.get(place));
@@ -296,6 +300,7 @@ impl Settings {
         lines.push(("wide walls".into(), u32::from(self.wide_walls).to_string()));
         lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
         lines.push(("transparent".into(), u32::from(self.blends).to_string()));
+        lines.push(("interpolation".into(), u32::from(self.between).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
         lines.push(("variant".into(), (self.variant as usize).to_string()));
         lines.push(("trains".into(), u32::from(self.trains).to_string()));
@@ -369,6 +374,7 @@ mod tests {
         (settings.wide, settings.wide_walls) = (true, true);
         settings.smoothing = Smoothing::Triple;
         settings.blends = true;
+        settings.between = true;
         settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], 1);

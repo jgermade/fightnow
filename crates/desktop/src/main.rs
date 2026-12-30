@@ -484,8 +484,8 @@ impl App {
 
     fn view(&self) -> (View, Look) {
         let view = if self.settings.wide { View::Wide } else { View::Original };
-        let Settings { smoothing, blends, .. } = self.settings;
-        (view, Look { smoothing, blends })
+        let Settings { smoothing, blends, between, .. } = self.settings;
+        (view, Look { smoothing, blends, between })
     }
 
     fn draw(

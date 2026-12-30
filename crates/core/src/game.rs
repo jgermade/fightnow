@@ -4,6 +4,7 @@
 
 use crate::{
     DataError,
+    between::Art,
     checksum::crc32,
     fight::{
         self, BALROG, BISON, BLANKA, CAMMY, CHUN_LI, Character, DEE_JAY, DHALSIM, FEI_LONG, Fight,
@@ -15,15 +16,15 @@ use crate::{
     palette::{self, FULL_LIGHT, Rgb, SHADOW_PALETTE, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, RomSet, Variant},
-    scene::Scene,
+    scene::{Place, Scene},
     screens::Ending,
     smooth::{Canvas, Look, Plain, Smoother, Smoothing},
     sound::{Format, Sound, orders},
     stage::{self, Stage},
-    video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
+    video::{ObjectLayer, SCREEN_ORIGIN, Stamp, WIDE_SCREEN},
 };
 
-use alloc::{vec, vec::Vec};
+use alloc::{rc::Rc, vec, vec::Vec};
 
 pub use crate::video::SCREEN;
 
@@ -649,7 +650,7 @@ impl Game {
 
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
-        self.paint(view, &mut Plain::new(picture, false))
+        self.paint(view, &[None, None], &mut Plain::new(picture, false))
     }
 
     /// The same with its edges smoothed. The picture has the size of the view, as many times as
@@ -661,18 +662,29 @@ impl Game {
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
-        let Look { smoothing, blends } = look.into();
+        let Look { smoothing, blends, between } = look.into();
+        let arts = if between {
+            smoother.between.find(&self.rom, &self.palettes, &self.fight)?
+        } else {
+            [None, None]
+        };
         if smoothing == Smoothing::Off {
-            self.paint(view, &mut Plain::new(picture, blends))?;
+            self.paint(view, &arts, &mut Plain::new(picture, blends))?;
         } else {
             smoother.clear(view.size(), blends);
-            self.paint(view, smoother)?;
+            self.paint(view, &arts, smoother)?;
             smoother.finish(smoothing, picture);
         }
         self.draw_training(view, smoothing.scale(), picture)
     }
 
-    fn paint(&self, view: View, canvas: &mut impl Canvas) -> Result<(), DataError> {
+    /// `arts` is what the fighters look like, if it is not one of their drawings.
+    fn paint(
+        &self,
+        view: View,
+        arts: &[Option<Rc<Art>>; 2],
+        canvas: &mut impl Canvas,
+    ) -> Result<(), DataError> {
         let (width, height) = view.size();
         let Some(light) = self.light() else {
             for i in 0..width * height {
@@ -703,20 +715,25 @@ impl Game {
             Scene::last(&rom.program, fight, stage, visitors, left)
         };
         let blends = canvas.blends();
-        const SHADOW: (u8, u8) = (SHADOW_PALETTE as u8, 0);
+        let shadow = blends.then_some((SHADOW_PALETTE as u8, 0));
+        let sprites = |scene: Scene, left: Option<i16>| {
+            let places = scene.fighters.clone().into_iter().zip(arts);
+            let stamps: Vec<_> = places
+                .filter_map(|(place, art)| {
+                    let Place { objects, at, is_mirrored } = place?;
+                    Some(Stamp { objects, art: art.as_deref()?, at, is_mirrored })
+                })
+                .collect();
+            let objects = scene.objects();
+            ObjectLayer::with_stamps(&rom.graphics, &objects, left, shadow, &stamps)
+        };
         let (left, layer, origin) = match view {
             View::Original => {
                 let scene = match ending {
                     Some(ending) => last(ending, None),
                     None => Scene::new(&rom.program, fight, stage, hud),
                 }?;
-                let objects = scene.objects();
-                let layer = if blends {
-                    ObjectLayer::blended(&rom.graphics, &objects, None, SHADOW)
-                } else {
-                    ObjectLayer::new(&rom.graphics, &objects)
-                };
-                (0, layer, SCREEN_ORIGIN.0)
+                (0, sprites(scene, None), SCREEN_ORIGIN.0)
             }
             View::Wide => {
                 let left = stage.wide_left();
@@ -725,13 +742,7 @@ impl Game {
                     None => Scene::wide(&rom.program, fight, stage, hud, left),
                 }?;
                 let first = left as i16 + SCREEN_ORIGIN.0 as i16;
-                let objects = scene.objects();
-                let layer = if blends {
-                    ObjectLayer::blended(&rom.graphics, &objects, Some(first), SHADOW)
-                } else {
-                    ObjectLayer::wide(&rom.graphics, &objects, first)
-                };
-                (left, layer, 0)
+                (left, sprites(scene, Some(first)), 0)
             }
         };
         let art =

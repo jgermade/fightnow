@@ -342,9 +342,9 @@ pub extern "C" fn waits_for_start() -> u32 {
 }
 
 /// Chooses the original view with a 0, the wide one with a 1, or with a 2 also that the players can go as far as it shows, and how its edges are smoothed, by the
-/// place in [`Smoothing::ALL`], and whether there are transparent things. Returns how many columns the picture has.
+/// place in [`Smoothing::ALL`], whether there are transparent things, and whether the fighters move between their drawings. Returns how many columns the picture has.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32) -> usize {
+pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32, between: u32) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
         state.wide_walls = wide == 2;
@@ -352,7 +352,7 @@ pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32) -> usize {
             game.widen_walls(state.wide_walls);
         }
         let smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
-        state.look = Look { smoothing, blends: blends != 0 };
+        state.look = Look { smoothing, blends: blends != 0, between: between != 0 };
         if let Err(error) = state.draw() {
             state.error = error;
         }
@@ -434,12 +434,12 @@ mod tests {
     #[test]
     fn smooth_pictures_can_be_larger() {
         let size = || STATE.with_borrow(|s| s.picture.len());
-        assert_eq!((set_view(0, 0, 0), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(0, 1, 1), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(1, 3, 0), size()), (1536, 1536 * 672 * 4));
-        assert_eq!((set_view(1, 9, 0), STATE.with_borrow(|s| s.wide_walls)), (512, false));
-        assert_eq!((set_view(2, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (512, true));
-        assert_eq!((set_view(0, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (384, false));
+        assert_eq!((set_view(0, 0, 0, 0), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(0, 1, 1, 1), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(1, 3, 0, 0), size()), (1536, 1536 * 672 * 4));
+        assert_eq!((set_view(1, 9, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (512, false));
+        assert_eq!((set_view(2, 0, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (512, true));
+        assert_eq!((set_view(0, 0, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (384, false));
     }
 
     #[test]

@@ -140,6 +140,8 @@ with Ryu against Ken.)*
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [x] Smooth edges, as an option. (See the [record](../../RECORD/2026-12-24.smooth-edges.completed.md).)
 - [x] Transparency, as an option, in place of the meshes of the arcade. (See the `2026-12-27.transparency` record.)
+- [x] Drawings between those of the fighters, as an option that is off by default. More limbs that turn can be added one
+      by one, and *Street Fighter Alpha 3* does not have it. (See the `2026-12-30.drawings-in-between` record.)
 - [x] A mod that comes with the game and corrects the known mistakes of the original, off by default. (See the
       `2026-12-30.bug-fixes-mod` record.)
 - [x] **Wide logic:** walls and distances change, as an option that is off by default. (See the

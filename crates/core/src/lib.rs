@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod alpha;
 pub mod animation;
 pub mod any;
+mod between;
 pub mod boxes;
 pub mod checksum;
 mod edges;

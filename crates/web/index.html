@@ -295,6 +295,7 @@
     <label class="row option" id="walls-row" data-note="Fighters can go as far as the widescreen shows. It is not how the arcade plays."><span>Wide walls</span> <select id="walls"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" data-note="Each fighter is smoothed apart from the stage. More points need a faster device."><span>Soft edges</span> <select id="smooth"><option value="0" selected>Off</option><option value="1">Soft</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
     <label class="row option" data-note="Lights, shadows and big letters are see-through."><span>Transparency</span> <select id="blend"><option value="" selected>Off</option><option value="on">On</option></select></label>
+    <label class="row option" data-note="Fighters move at 60 frames a second, with drawings made between those of the game. Not in Alpha 3."><span>Interpolation</span> <select id="between"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" id="fullscreen-row" data-note=""><span>Full screen</span> <select id="fullscreen-option"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" data-note=""><span>Volume</span> <select id="volume"><option>0</option><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option selected>100</option></select></label>
   </div>
@@ -849,7 +850,9 @@ const smooth = document.getElementById("smooth");
 smooth.value = kept("smooth", value => [0, 1, 2, 3, 4].includes(value), 0);
 const blend = document.getElementById("blend");
 blend.value = kept("blend", value => typeof value === "boolean", false) ? "on" : "";
-const setView = () => core.set_view(wide.value ? (walls.value ? 2 : 1) : 0, Number(smooth.value), blend.value ? 1 : 0);
+const between = document.getElementById("between");
+between.value = kept("between", value => typeof value === "boolean", false) ? "on" : "";
+const setView = () => core.set_view(wide.value ? (walls.value ? 2 : 1) : 0, Number(smooth.value), blend.value ? 1 : 0, between.value ? 1 : 0);
 function drawPicture() {
   context.putImageData(new ImageData(
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
@@ -874,6 +877,10 @@ walls.addEventListener("change", () => {
 });
 blend.addEventListener("change", () => {
   keep("blend", !!blend.value);
+  useView();
+});
+between.addEventListener("change", () => {
+  keep("between", !!between.value);
   useView();
 });
 smooth.addEventListener("change", () => {

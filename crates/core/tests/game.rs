@@ -4,6 +4,7 @@ use fightnow_core::{
     fight::{BLANKA, GUILE, input},
     game::{Game, HARDEST, Match, SCREEN, SECOND_PLAYER, STAGES, View},
     rom::{RomSet, Variant},
+    smooth::{Look, Smoother},
 };
 
 #[test]
@@ -293,4 +294,42 @@ fn all_the_sixteen_play_in_their_stages() {
         assert!(loud(0) > 5_000 && loud(1) > 5_000, "{one:?} {} {}", loud(0), loud(1));
         assert!(ears.iter().any(|both| both[0] != both[1]));
     }
+}
+
+#[test]
+#[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+fn the_fighters_move_between_their_drawings() {
+    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    let mut game =
+        Game::new(RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}")), Match::default())
+            .unwrap();
+    let mut smoother = Smoother::default();
+    let mut last = Vec::new();
+    // While both wait, how many pictures have something else than the one before, in the part of the first fighter.
+    let mut changes = [0; 2];
+    for frame in 0..500 {
+        game.step(0).unwrap();
+        for (between, changes) in [false, true].into_iter().zip(&mut changes) {
+            let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
+            let look = Look { between, ..Look::default() };
+            game.draw_smooth(View::Original, look, &mut smoother, &mut picture).unwrap();
+            if !between {
+                let mut arcade = vec![0; picture.len()];
+                game.draw(View::Original, &mut arcade).unwrap();
+                assert!(arcade == picture);
+            }
+            // The belt, where nothing of the stage moves.
+            let belt: Vec<u8> = (150..180)
+                .flat_map(|y| picture[(y * SCREEN.0 + 60) * 4..][..80 * 4].to_vec())
+                .collect();
+            if frame >= 400 {
+                *changes += u32::from(last.get(usize::from(between)) != Some(&belt));
+            }
+            last.resize(2, Vec::new());
+            last[usize::from(between)] = belt;
+        }
+    }
+    let [known, seen] = smoother.known();
+    assert!(known > 8 && seen >= known, "{known} of {seen}");
+    assert!(changes[1] > 2 * changes[0], "{changes:?}");
 }

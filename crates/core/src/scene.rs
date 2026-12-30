@@ -32,6 +32,18 @@ pub struct Scene {
     pub front: Vec<Object>,
     /// The players, and the rest.
     pub back: Vec<Object>,
+    /// Where each player is, if they are there.
+    pub(crate) fighters: [Option<Place>; 2],
+}
+
+/// Where a fighter is drawn.
+#[derive(Debug, Clone)]
+pub(crate) struct Place {
+    /// Their objects among [all](Scene::objects).
+    pub objects: Range<usize>,
+    /// The point between the feet, in object coordinates.
+    pub at: (u16, u16),
+    pub is_mirrored: bool,
 }
 
 impl Scene {
@@ -175,6 +187,7 @@ impl Scene {
         };
         let colors = fight.other_palettes(program);
         let mut back = others_in_front;
+        let mut fighters = [None; 2];
         for projectile in fight.projectiles().filter(|projectile| projectile.is_visible()) {
             let sprite = Sprite::read(program, projectile.pose.sprite)?;
             let at = (projectile.pixel_x(), projectile.pixel_y());
@@ -201,7 +214,11 @@ impl Scene {
             let palette = colors[player];
             let claw = (from(fighter.has_claw_in_air()), wide);
             draw_claw(program, (fighter, palette), claw, &mut back)?;
-            draw_fighter(program, (fighter, palette), (from(fighter.airborne), wide), &mut back)?;
+            let view = (from(fighter.airborne), wide);
+            let place = placement(fighter, view);
+            let y = if program.is_super() { place.super_y() } else { place.y };
+            fighters[player] = Some((back.len(), (place.x, y), fighter.faces_right));
+            draw_fighter(program, (fighter, palette), view, &mut back)?;
         }
         for player in order {
             effects(&mut back, Layer::Behind(player), 0..u8::MAX)?;
@@ -245,7 +262,8 @@ impl Scene {
         effects(&mut back, Layer::Stage, 0..STAGE_END)?;
         let board = hud.map(Hud::board).unwrap_or_default();
         let places = board.len();
-        let board = board.iter().filter(|object| object.code != 0).copied().map(fixed).collect();
+        let board: Vec<_> =
+            board.iter().filter(|object| object.code != 0).copied().map(fixed).collect();
         // The list of the original has little room, and there the last ones can be left out.
         let mut room = match wide {
             true => usize::MAX,
@@ -254,21 +272,32 @@ impl Scene {
         };
         let mut fit = |list: Vec<Drawn>| {
             let mut objects = Vec::new();
+            let mut places = Vec::new();
             for sprite in list {
+                let start = objects.len();
                 if let Some(left) = room.checked_sub(sprite.needs) {
                     room = left + sprite.leaves;
                     objects.extend(sprite.objects);
                 }
+                places.push(start..objects.len());
             }
-            objects
+            (objects, places)
         };
-        let front = fit(front);
-        Ok(Self { board, front, back: fit(back) })
+        let (front, _) = fit(front);
+        let (back, places) = fit(back);
+        let before = Vec::len(&board) + front.len();
+        let fighters = fighters.map(|one| {
+            let (place, at, is_mirrored) = one?;
+            let objects = places.get(place).filter(|objects| !objects.is_empty())?;
+            let objects = before + objects.start..before + objects.end;
+            Some(Place { objects, at, is_mirrored })
+        });
+        Ok(Self { board, front, back, fighters })
     }
 
     /// All of it, in order.
     pub fn objects(self) -> Vec<Object> {
-        let Self { mut board, front, back } = self;
+        let Self { mut board, front, back, .. } = self;
         board.extend(front);
         board.extend(back);
         board
@@ -292,7 +321,18 @@ pub(crate) fn draw_fighter(
     if fighter.pose.sprite == 0 {
         return Ok(());
     }
-    let mut sprite = Sprite::read(program, fighter.pose.sprite)?;
+    let sprite = fighter_sprite(program, (fighter, palette), fighter.pose.sprite)?;
+    list.push(sprite.draw(&fighter.pose, &placement(fighter, view)));
+    Ok(())
+}
+
+/// Reads a sprite of a fighter, with their colors.
+pub(crate) fn fighter_sprite(
+    program: &Program,
+    (fighter, palette): (&Fighter, Option<u16>),
+    address: u32,
+) -> Result<Sprite, DataError> {
+    let mut sprite = Sprite::read(program, address)?;
     if let Some(palette) = palette {
         if program.is_super() {
             sprite.recolor_super(palette, fighter.character);
@@ -300,8 +340,7 @@ pub(crate) fn draw_fighter(
             sprite.recolor(palette, fighter.is_bison());
         }
     }
-    list.push(sprite.draw(&fighter.pose, &placement(fighter, view)));
-    Ok(())
+    Ok(sprite)
 }
 
 pub(crate) fn draw_claw(

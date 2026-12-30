@@ -68,6 +68,13 @@ impl Placement {
         let y = (y & 0xFF00 | !y & 0x00FF).wrapping_add(1);
         Self { x, y, ..Self::default() }
     }
+
+    /// The height in *Super Street Fighter II*, which turns it around by all of its bits.
+    pub(crate) fn super_y(&self) -> u16 {
+        let turned = self.y.wrapping_sub(1);
+        let height = turned & 0xFF00 | !turned & 0x00FF;
+        0x100_u16.wrapping_sub(height)
+    }
 }
 
 /// A sprite as stored in the ROM.
@@ -381,9 +388,7 @@ impl Sprite {
         if !self.is_super {
             return *placement;
         }
-        let turned = placement.y.wrapping_sub(1);
-        let height = turned & 0xFF00 | !turned & 0x00FF;
-        Placement { y: 0x100_u16.wrapping_sub(height), ..*placement }
+        Placement { y: placement.super_y(), ..*placement }
     }
 
     /// Objects out of the 512 pixels of the hardware are dropped, not wrapped, unless they are `all` kept. The

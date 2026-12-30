@@ -604,7 +604,7 @@ impl Game {
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
-        let Look { smoothing, blends } = look.into();
+        let Look { smoothing, blends, .. } = look.into();
         if smoothing == Smoothing::Off {
             self.paint(view, &mut Plain::new(picture, blends))?;
         } else {
