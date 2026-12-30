@@ -14,6 +14,7 @@ mod roll;
 mod select;
 mod shimmer;
 mod staff;
+mod story;
 mod title;
 mod versus;
 
@@ -21,6 +22,7 @@ pub(crate) use ending::Ending;
 pub(crate) use map::{Beaten, Map};
 pub(crate) use over::{Continue, Decision, Quote};
 pub(crate) use select::{Event, Select};
+pub(crate) use story::{Best, Story};
 pub(crate) use title::Title;
 pub(crate) use versus::Versus;
 
@@ -349,6 +351,8 @@ pub(crate) struct Canvas<'a> {
     flash: Option<Rgb>,
     /// How much everything goes down, while it shakes.
     drop: usize,
+    /// Out of the screen, the layers are seen as in a mirror.
+    is_mirrored: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -368,6 +372,7 @@ impl<'a> Canvas<'a> {
             front: None,
             flash: None,
             drop: 0,
+            is_mirrored: false,
         }
     }
 
@@ -453,11 +458,13 @@ impl<'a> Canvas<'a> {
     pub fn draw(&self, graphics: &[u8], width: usize, mut put: impl FnMut(usize, Rgb)) {
         let layer = ObjectLayer::new(graphics, &self.list());
         let left = (width - SCREEN.0) / 2;
+        let last = SCREEN.0 as i32 - 1;
         for i in 0..width * SCREEN.1 {
             let (x, y) = ((i % width) as i32 - left as i32, i / width);
             // There is room over the screen for this.
             let y = y + SCREEN_ORIGIN.1 - self.drop;
             let line = y as i32;
+            let mirrored = if x < 0 { -1 - x } else { x.min(2 * last + 1 - x) };
             let seen = usize::try_from(x).ok().filter(|x| *x < SCREEN.0);
             let sprite = seen.and_then(|x| layer.get(x + SCREEN_ORIGIN.0, y));
             let color = sprite
@@ -470,9 +477,10 @@ impl<'a> Canvas<'a> {
                 .or_else(|| {
                     let portraits =
                         self.portraits.as_ref().map(|layer| (layer, (0, PORTRAITS_TOP)));
-                    let shown = portraits.or(self.middle).filter(|_| seen.is_some());
+                    let shown =
+                        portraits.or(self.middle).filter(|_| seen.is_some() || self.is_mirrored);
                     let (layer, (left, top)) = shown?;
-                    let (palette, pen) = layer.get(graphics, left + x, top + line)?;
+                    let (palette, pen) = layer.get(graphics, left + mirrored, top + line)?;
                     Some(self.colors.portraits[usize::from(palette)][usize::from(pen)])
                 })
                 .or_else(|| {
@@ -484,7 +492,8 @@ impl<'a> Canvas<'a> {
                 .or_else(|| {
                     let (back, (left, top)) = self.back?;
                     // The sea goes on at both sides, and the layer does not.
-                    let column = left + x.clamp(0, SCREEN.0 as i32 - 1);
+                    let inside = x.clamp(0, last);
+                    let column = left + if self.is_mirrored { mirrored } else { inside };
                     let (palette, pen) = back.get(graphics, column, top + line)?;
                     Some(self.colors.back[usize::from(palette)][usize::from(pen)])
                 });

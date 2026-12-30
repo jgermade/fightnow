@@ -139,10 +139,12 @@ with Ryu against Ken.)*
 - [x] **Visual:** wider field of view, original game limits. (See the
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [x] Smooth edges, as an option. (See the [record](../../RECORD/2026-12-24.smooth-edges.completed.md).)
+- [x] Transparency, as an option, in place of the meshes of the arcade. (See the `2026-12-27.transparency` record.)
 - [ ] **Wide logic:** walls and distances change; flagged as a different mode.
 - [ ] Review stage edges, HUD and transitions.
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and
-      the [record](../../RECORD/2026-12-23.mods.completed.md).)
+      the [record](../../RECORD/2026-12-23.mods.completed.md). Those of the other two games have
+      [another one](../../RECORD/2026-12-26.mods-other-games.completed.md).)
 
 ### 6. Content and extras
 
@@ -156,8 +158,9 @@ with Ryu against Ken.)*
 - [x] Title, character select, map, what the winner says, continue and game over. (See the
       [record](../../RECORD/2026-12-23.screens.completed.md).)
 - [x] Endings. (In the same record.)
-- [ ] The ranking and the demonstration, if they are wanted.
-- [ ] Training mode and rollback netcode.
+- [x] The ranking and the demonstration of *The World Warrior*, with the story before the title. (See the
+      `2026-12-29.world-warrior-ranking-and-attract` record.)
+- [ ] Training mode and rollback netcode. (For later: nice to have.)
 
 **Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the
 title to the endings. (Training mode and netcode are not in the arcade; whether they are needed
@@ -188,7 +191,7 @@ to close it is open decision 5.)
 - [x] The same for the bosses and the bonus stages.
 - [x] The same for the endings.
 - [x] In the arcade of the three games, another player can come at any time and fight for the place.
-- [x] Play it in the desktop and the web, for now without mods that change its colors, data or music.
+- [x] Play it in the desktop and the web, also with mods that change its colors, data or music.
 
 **Needs:** the set and the key that the user has. It is the revision that MAME calls `ssf2r1`,
 although the file is called `ssf2.zip`.
@@ -196,19 +199,47 @@ although the file is called `ssf2.zip`.
 ### 9. *Street Fighter Alpha 3*
 
 - [x] Read its two sets, and the animations, sprites, boxes and colors of its characters, compared with MAME.
-- [ ] Its engine, which is another one: meters, air blocking, the three styles, and more.
+- [x] Its engine, which is another one: meters, air blocking, the three styles, and more.
   - [x] Moving, the view, and the usual punches and kicks, compared step by step.
   - [x] Hits, damage, guarding and falls.
   - [x] The blows that only some characters have.
   - [x] Throws.
   - [x] The motions of the special moves, and when each one can start.
-  - [ ] What the special moves do. (17 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
-        Balrog and Cammy. Left: E. Honda, Blanka, R. Mika, Cody, Vega, Karin, Juni, Juli, Gen, Rolento and M. Bison.)
-  - [ ] What everybody has with style V: starting it, the shadows, and how the meter goes down.
-- [ ] Its stages.
-- [ ] Its screens, from the title to the endings, and the computer as a player.
-- [ ] Its sound: which commands the fights and screens ask for.
-- [ ] Play it in the desktop and the web.
+  - [x] What the special moves do. (28 of 28 characters, each one compared: Ryu, Ken, Akuma, Charlie, Chun-Li, Adon, Sodom, Guy, Birdie, Rose, Sagat, Dan, Sakura, Dhalsim, Zangief,
+        Balrog, Cammy, E. Honda, Blanka, R. Mika, Cody, Vega, Karin, Juni, Juli, Rolento, Gen and M. Bison.)
+  - [x] What everybody has with style V: starting it, the shadows, and how the meter goes down.
+- [x] Its stages, its bars and signs, and the accessories of the characters.
+- [x] The computer as a player, one fight or the ten opponents one after another. (See the
+  [record](../../RECORD/2026-12-26.alpha-3-computer.WIP.md).)
+- [x] The points against the computer, in the bars and at the end of each round.
+- [ ] Its screens, from the title to the endings: choosing, versus, what the winner says and going on. (See the
+  [record](../../RECORD/2026-12-26.alpha-3-screens.WIP.md).)
+  - [x] What the winner says, the versus, and what covers a screen before the next one, still out of the game.
+  - [x] The prologue, the map, going on, and the end when nobody does, still out of the game too.
+  - [x] Choosing the character, the style and the speed, still out of the game too.
+  - [x] The backdrop of those that are not over a stage.
+  - [x] The title, and all of them in the game, with a challenger and two speeds.
+  - [x] The endings. (See the `2026-12-27.alpha-3-endings` record.)
+  - [x] The dialogues before and after some fights, and *Balrog* before the last one. (See the `2026-12-27.alpha-3-dialogues` record.)
+  - [ ] *Juni* and *Juli* together before the last fight of some characters: a fight of three. It can be played; their intro,
+    what they say and the screens with both are left. (See the `2026-12-27.alpha-3-fight-of-three` record.)
+  - [x] What is seen while nobody plays: the logos, the animated intro, the title, a fight of two computers and the best players, who write
+    their initials. (See the `2026-12-29.alpha-3-ranking-and-attract` record.)
+- [ ] The secret ways of playing, with the start button. (See the `2026-12-27.alpha-3-fight-of-three` record.)
+  - [x] *Classic*, *Mazi*, *Saikyo* and the strongest computer.
+  - [x] Survival, with its end. (See the `2026-12-30.alpha-3-survival-and-rays` record.)
+  - [ ] Two against one: the engine is nearly the same as MAME, and the rest is not started. (See the
+    `2026-12-30.alpha-3-two-against-one` record.)
+- [x] The intros of the characters. (See the [record](../../RECORD/2026-12-26.alpha-3-intros.WIP.md).)
+- [x] The blows that shake the picture. (See the `2026-12-27.alpha-3-shakes` record.)
+- [x] The effects that are still missing in the intros. (See the `2026-12-27.alpha-3-intro-effects` record.)
+- [ ] The effects and voices that are still missing in the fights. (Most of the effects are done: see the
+  `2026-12-27.alpha-3-fight-effects` record.)
+- [x] Its sound: which commands the screens ask for. (See the `2026-12-27.alpha-3-screen-sounds` record.)
+- [x] *Vega* climbs the cage of his stage. (See the `2026-12-27.alpha-3-vega-cage` record.)
+- [x] Play it in the desktop and the web, also with mods.
+- [x] The list of moves in the web page, with what each style has.
+- [x] The wide view, and smooth edges by elements. (See the [record](../../RECORD/2026-12-27.wide-and-soft-alpha-3.completed.md).)
 
 **Needs:** the sets and keys that the user has, which MAME recognizes. To compare with MAME, the
 two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
@@ -238,15 +269,20 @@ Added on 2026-12-22 from the first research pass
    timing. See the [record](../../RECORD/2026-12-22.step-comparison.completed.md).
 3. **SDL3 only on the desktop?** Closed on 2026-12-22 by the user: yes, with a thin page over
    browser APIs on the web.
-4. **Project license.** Needed before accepting any GPL-2.0 code.
+4. **Project license.** Closed on 2026-12-29 by the user, who left the choice to the agent: MIT, as it goes with what is
+   already inside (BSD and zlib) and with the launcher where the games will be. So no GPL-2.0 code is accepted.
 5. **What closes the first variant?** Whether it needs the training mode and the netcode, or they
-   can wait until the three games are done.
+   can wait until the three games are done. Closed on 2026-12-29 by the user: the training mode is for the future.
 
 ## Next step
 
 The first two games are closed but for what phases 5, 6 and 8 still have open: they can be played from the title to the endings, in the desktop and
 in the web, where the game is chosen from those whose ROMs the browser keeps.
 
-Next, in phase 9: the special moves of the characters of *Street Fighter Alpha 3* that are left, starting with E. Honda, and then what everybody has with style V.
-After that come its stages, its screens and its sound, and then it can be played. The end of the
-[record of the engine](../../RECORD/2026-12-25.alpha-3-engine.WIP.md) tells where the work is, how a character is done, and which differences are not explained.
+*Street Fighter Alpha 3* can also be played from the title to the endings, in the arcade, against another player, and in its survival mode.
+What closes phase 9 is, in this order: two against one, the small effects and sounds that are left, and what is known to differ from MAME.
+The `2026-12-30.alpha-3-handoff` record tells how to go on in another session, with all that is left; the `2026-12-30.alpha-3-two-against-one`
+one, where the work is.
+
+After it: the review of the wide view and the *wide logic* of phase 5, and the first release, which the launcher of the user needs. The training
+mode and the netcode are for later.

@@ -1,7 +1,7 @@
 //! Writes some of the graphics of the ROM as a PNG that a mod can bring back, with changes.
 
 use fightnow_core::{
-    checksum::crc32, mods, palette::Rgb, png::Picture, rom::RomSet, video::TRANSPARENT_PEN,
+    any::AnySet, checksum::crc32, mods, palette::Rgb, png::Picture, video::TRANSPARENT_PEN,
 };
 
 /// The most that a block of deflate without compression can have.
@@ -56,7 +56,7 @@ pub fn png(picture: &Picture, colors: &[Rgb; 16]) -> Vec<u8> {
 /// Some tiles, as the lines of a mod name them: `sprites`, `0x120` and `4x6`, for example. The
 /// colors are those of a character or of an address, or grays.
 pub fn tiles(
-    rom: &RomSet,
+    set: &AnySet,
     [kind, code, size]: [&str; 3],
     colors: Option<&str>,
 ) -> Result<Vec<u8>, String> {
@@ -68,11 +68,11 @@ pub fn tiles(
     let picture = number(code)
         .zip(size)
         .filter(|(_, (columns, rows))| *columns <= 16 && *rows <= 256)
-        .and_then(|(code, size)| mods::picture(&rom.graphics, kind, code, size))
+        .and_then(|(code, size)| mods::picture(set, kind, code, size))
         .ok_or("there are no such tiles")?;
     let colors = match colors {
         Some(place) => {
-            mods::palette(&rom.program, place).ok_or_else(|| format!("{place}: no colors there"))?
+            mods::palette(set, place).ok_or_else(|| format!("{place}: no colors there"))?
         }
         None => std::array::from_fn(|i| [17 * i as u8; 3]),
     };

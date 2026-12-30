@@ -3,8 +3,13 @@
 use super::{
     super::{
         Edge, FLOOR, Player,
+        effects::DUST,
         hold::Reach,
-        script::{Do::*, If::*, Part, Place, Scene, Script},
+        script::{
+            Do::{self, *},
+            If::*,
+            Part, Place, Scene, Script,
+        },
         shot::{Cast, Class},
     },
     CROUCH, END, FALLS, RECOVER, SLIDE, ryu,
@@ -41,7 +46,7 @@ const RISING_PUNCH: Script = &[
     RECOVER,
     &[
         When(Over, &[Part(2), Speed([8 << 16, 9 << 16, -0x8000, FALLS]), Show(0x45)]),
-        Also(Marked, &[ClearMark]),
+        Also(Marked, &[ClearMark, Shine]),
         Step,
     ],
 ];
@@ -89,8 +94,15 @@ const TURNING_KICK_IN_AIR: Script = &[
     END,
 ];
 
-const LAND_FROM_WAVE: Part =
-    &[Part(8), Lower, NotInAir, StopAttack, When(JumpedForward, &[Show(0x1D)]), Show(0x1E)];
+const LAND_FROM_WAVE: Part = &[
+    Part(8),
+    Lower,
+    NotInAir,
+    SayLand,
+    StopAttack,
+    When(JumpedForward, &[Show(0x1D)]),
+    Show(0x1E),
+];
 const THROW_WAVE_IN_AIR: Script = &[
     &[Next, Bind, Gain(3), Weaken(2), Show(0x1C)],
     &[
@@ -115,7 +127,7 @@ const SUPER_WAVES: Script = &[
 ];
 
 /// After guarding.
-const ANSWER: Script = &[&[When(Over, &[Stand]), ClearMark, Step]];
+const ANSWER: Script = &[&[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shine]), Step]];
 
 const SUPER_PUNCH: Script = &[
     &[Next, SafeFromHolds(2), Speed([8 << 16, 0, -0x8000, 0]), Spend, Threaten, ShowBy(0x26)],
@@ -156,10 +168,21 @@ fn has_arrived(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.stays |= player.edge == Some(edge);
     player.edge == Some(edge) || player.motion.x <= slowest
 }
+/// He is hardly seen, unless style V is active (`0x38F90`).
+fn fade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !player.doing.is_free {
+        player.glow.kind = 0x22;
+    }
+    Ok(false)
+}
 fn start_sliding(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.motion.x = if player.doing.is_other_way { 8 << 16 } else { 0xB_8000 };
     player.motion.more_x = -0x3000;
     Ok(false)
+}
+/// The computer does not attack since then, and blows hurt it as always.
+fn slide_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.is_alone() { player.follow(scene, &[Weaken(0), StopAttack]) } else { Ok(false) }
 }
 fn go_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x += i32::from(player.animation.frame.mark as i8) << 16;
@@ -168,7 +191,7 @@ fn go_by_mark(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 const SLIDES: Part =
     &[Call(slide), When(Is(has_arrived), &[Part(6), Wait(0xA), Unbind, ShowUsual(0)]), Step];
 const DISAPPEAR: Script = &[
-    &[Next, Bind, Weaken(2), Call(start_sliding), Show(0x14)],
+    &[Next, Bind, Weaken(2), Call(start_sliding), Call(slide_alone), Show(0x14), Call(fade)],
     &[When(Playing, &[Call(go_by_mark), Step]), Next, All(SLIDES)],
     SLIDES,
     &[When(HasWaited, &[Face, SaveOther, Stand]), AllowBlows, Step],
@@ -220,6 +243,7 @@ fn hurt_sometimes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Da
     }
     Ok(false)
 }
+const WHITE: u16 = 0xFFFF;
 /// Holds the other one, and nothing is seen until they fall.
 const DEMON: Script = &[
     &[Next, Wait(0x32), StopAttack, Spend, Threaten, Show(0x29)],
@@ -233,15 +257,15 @@ const DEMON: Script = &[
         Grab(0x5D, &[Next, Times(0x10), Wait(4), Show(0x2A)]),
         Step,
     ],
-    &[When(IsLeft, &[]), Next, Times(0x3C), Step],
-    &[When(IsLeft, &[Call(hurt_sometimes)]), Next, Hurt(0x66), Step, Drop(0x5D)],
+    &[When(IsLeft, &[]), Next, Times(0x3C), CoverAll(WHITE), Step],
+    &[When(IsLeft, &[Call(hurt_sometimes)]), Next, Hurt(0x66), Uncover, Step, Drop(0x5D)],
     &[When(Playing, &[Step]), Stand],
     &[When(HasWaited, &[Stand]), Step],
 ];
 
 const PROVOKE: Script = &[
     &[Next, Bind, Taunt, Attack, NotLow, Show(2)],
-    &[When(Over, &[Stand]), Also(Marked, &[ClearMark]), Step],
+    &[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shake(0x18)]), Step],
 ];
 
 const ROLL: Script = &[
@@ -252,7 +276,12 @@ const ROLL: Script = &[
 /// It is seen every four pictures.
 fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if scene.asked.view.steps & 3 == 0 {
-        player.follow(scene, &[Dust, Dust, Also(Marked, &[Dust])])?;
+        let list: &[Do] = if player.animation.frame.mark != 0 {
+            &[Dust(DUST, -0x18), Dust(DUST, 0x21), Dust(DUST, 0x50)]
+        } else {
+            &[Dust(DUST, 8), Dust(DUST, 0x40)]
+        };
+        player.follow(scene, list)?;
     }
     Ok(false)
 }
@@ -262,6 +291,9 @@ fn chooses(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError
     const KICKS: u16 = 0x70;
     if player.motion.y >= 0 {
         return Ok(false);
+    }
+    if player.is_alone() {
+        return choose_alone(player, scene);
     }
     let is_held = player.inputs[0] & 3 != 0 && scene.other.edge.is_none();
     let pressed = player.input().moved() >> 8;
@@ -274,6 +306,35 @@ fn chooses(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError
         && !(is_held && player.follow_one(scene, GrabAs(Reach::NotLow, 0x5F, HOLD_HEAD))?)
     {
         player.follow(scene, &[Part(0x12), Attack, ShowBy(0x37)])?;
+    }
+    Ok(false)
+}
+/// The computer holds them when it falls on them, and hits after some steps (`0x39838`).
+fn choose_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const NEAR: i16 = 0x18;
+    let is_kick = player.doing.is_other_way;
+    if scene.other.edge.is_none() {
+        let away = player.column().wrapping_sub(scene.other.column()).wrapping_abs();
+        if away > NEAR {
+            return Ok(false);
+        }
+        let grab = if is_kick {
+            GrabAs(Reach::NotLow, 0x5F, HOLD_HEAD)
+        } else {
+            GrabAs(Reach::NotLow, 0x5E, HOLD_NECK)
+        };
+        if player.follow_one(scene, grab)? {
+            return Ok(false);
+        }
+    }
+    player.hold.count = player.hold.count.wrapping_sub(1);
+    if player.hold.count == 0 {
+        let blow: &[Do] = if is_kick {
+            &[Part(0x12), Attack, ShowBy(0x37)]
+        } else {
+            &[Part(0x22), Attack, ShowBy(0x3F)]
+        };
+        player.follow(scene, blow)?;
     }
     Ok(false)
 }
@@ -290,7 +351,7 @@ const LEAP: Script = &[
         Step,
         When(Stays, &[Call(chooses)]),
         Next,
-        LandAsIs,
+        LandQuietlyAsIs,
         Low,
         SlowBy(0x3_97B6),
         Attack,
@@ -299,8 +360,12 @@ const LEAP: Script = &[
     &[When(HasSlowed, &[Next, Unbind, Show(0x35)]), Also(NoMark, &[Step]), Call(raise_dust)],
     &[When(Over, &[Crouch]), AllowBlows, Step],
     // The neck.
-    &[Step, Also(NoMark, &[Also(Touches, &[Next, LandAsIs, Show(0x30)])])],
-    &[Step, Also(Over, &[Next, Unbind, Throw(0x5E), Show(0x36)]), Also(Marked, &[ClearMark])],
+    &[Step, Also(NoMark, &[Also(Touches, &[Next, LandQuietlyAsIs, Show(0x30)])])],
+    &[
+        Step,
+        Also(Over, &[Next, Unbind, Throw(0x5E), Show(0x36)]),
+        Also(Marked, &[ClearMark, ShakeByLevel(0x14)]),
+    ],
     &[When(Over, &[Crouch]), AllowBlows, Step],
     // The kick.
     &[
@@ -318,11 +383,18 @@ const LEAP: Script = &[
     // The head.
     &[Step, Also(Marked, &[Next, ClearMark, Turn, Raise(-0x27), Dash(-0x11)])],
     &[Move, When(Falling, &[Next, StopAcross, StopUp, Pull(-0x9000), Show(0x3D)]), Step],
-    &[Move, When(Is(is_on_floor), &[Next, LandAsIs, Hurt(0x62), Show(0x3E)]), Step],
+    &[
+        Move,
+        When(
+            Is(is_on_floor),
+            &[Next, LandQuietlyAsIs, Slam, ShakeByLevel(0x14), Hurt(0x62), Show(0x3E)],
+        ),
+        Step,
+    ],
     &[Step, Also(Marked, &[Next, Throw(0x5F), Speed([0x2_8000, 7 << 16, 0, -0x5400])])],
     &[When(Marked, &[Step]), When(Stays, &[Step]), LandAsIs, Stand],
     // The punch.
-    &[Step, ClearMark, When(Stays, &[]), Next, Unbind, LandAsIs, Show(0x42)],
+    &[Step, ClearMark, When(Stays, &[]), Next, Unbind, LandQuietlyAsIs, Show(0x42)],
     &[When(Over, &[Crouch]), AllowBlows, Step],
 ];
 fn is_on_floor(player: &mut Player, _: &mut Scene<'_>) -> bool {

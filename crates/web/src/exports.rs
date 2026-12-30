@@ -3,10 +3,12 @@
 #![allow(unsafe_code)]
 
 use fightnow_core::{
-    game::{Game, HARDEST, Match, View},
+    alpha::{self, character::Style},
+    any::{AnyGame, AnyMatch, AnySet},
+    game::{ARCADE, EVERYONE, HARDEST, Match, View},
     mods::Mod,
-    rom::{RomSet, Variant},
-    smooth::{Smoother, Smoothing},
+    rom::{Kind, Variant, is_key},
+    smooth::{Look, Smoother, Smoothing},
 };
 use std::cell::RefCell;
 
@@ -16,12 +18,16 @@ struct State {
     /// The mods that are on, in their order.
     mods: Vec<Mod>,
     about: String,
-    game: Option<Game>,
+    /// Those that came apart from the ROM sets.
+    keys: Vec<Vec<u8>>,
+    game: Option<AnyGame>,
+    /// In the games that came from *Street Fighter II*, and in *Street Fighter Alpha 3*.
     playing: Match,
+    alpha: alpha::game::Match,
     /// What was asked for, which can wait for a game that has it.
     choice: Option<Choice>,
     view: View,
-    smoothing: Smoothing,
+    look: Look,
     smoother: Smoother,
     picture: Vec<u8>,
     sound: Vec<i16>,
@@ -45,10 +51,19 @@ impl Choice {
 impl State {
     fn draw(&mut self) -> Result<(), String> {
         let (width, height) = self.view.size();
-        self.picture.resize(width * height * 4 * self.smoothing.scale().pow(2), 0);
+        self.picture.resize(width * height * 4 * self.look.smoothing.scale().pow(2), 0);
         let Some(game) = &self.game else { return Ok(()) };
-        game.draw_smooth(self.view, self.smoothing, &mut self.smoother, &mut self.picture)
+        game.draw_smooth(self.view, self.look, &mut self.smoother, &mut self.picture)
             .map_err(|e| e.to_string())
+    }
+}
+
+impl State {
+    /// What was chosen for a game.
+    fn chosen(&mut self, kind: Kind) -> AnyMatch {
+        let Kind::Street(variant) = kind else { return AnyMatch::Alpha(self.alpha) };
+        self.playing = self.choice.and_then(|choice| choice.playing(variant)).unwrap_or_default();
+        AnyMatch::Street(self.playing)
     }
 }
 
@@ -77,6 +92,20 @@ pub extern "C" fn is_mod() -> u32 {
     STATE.with_borrow(|state| Mod::is_one(&state.upload).into())
 }
 
+/// Keeps the uploaded file if it is the key of a ROM set, for the next [`load_rom`]. If it is not, the file stays there.
+#[unsafe(no_mangle)]
+pub extern "C" fn add_key() -> u32 {
+    STATE.with_borrow_mut(|state| {
+        if !is_key(&state.upload) {
+            return 0;
+        }
+        let key = std::mem::take(&mut state.upload);
+        state.keys.retain(|one| *one != key);
+        state.keys.push(key);
+        1
+    })
+}
+
 /// Reads the uploaded zip as a mod, and turns it on after the others. It counts from the next
 /// [`load_rom`] on.
 #[unsafe(no_mangle)]
@@ -84,7 +113,7 @@ pub extern "C" fn add_mod() -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
         let result = Mod::from_zip(&data).map_err(|e| e.to_string()).map(|new| {
-            state.about = [new.name.as_str(), &new.author, &new.about].join("\n");
+            state.about = [new.name.as_str(), &new.author, &new.about, new.game()].join("\n");
             state.mods.push(new);
         });
         finish(state, result)
@@ -97,8 +126,8 @@ pub extern "C" fn clear_mods() {
     STATE.with_borrow_mut(|state| state.mods.clear());
 }
 
-/// Where the text of the last mod is, in UTF-8: its name, its author and what it does, in three
-/// lines.
+/// Where the text of the last mod is, in UTF-8: its name, its author, what it does and the name of its
+/// game, in four lines.
 #[unsafe(no_mangle)]
 pub extern "C" fn mod_text() -> *const u8 {
     STATE.with_borrow(|state| state.about.as_ptr())
@@ -116,13 +145,11 @@ pub extern "C" fn mod_length() -> usize {
 pub extern "C" fn load_rom(luck: u32) -> u32 {
     STATE.with_borrow_mut(|state| {
         let data = std::mem::take(&mut state.upload);
-        let rom = RomSet::from_zip(&data);
-        let game = rom.map_err(|e| e.to_string()).and_then(|mut rom| {
-            state.mods.iter().for_each(|one| one.apply(&mut rom));
-            let playing = state.choice.and_then(|choice| choice.playing(rom.program.variant()));
-            let playing = playing.unwrap_or_default();
-            state.playing = playing;
-            Game::with_luck(rom, playing, luck as u16).map_err(|e| e.to_string())
+        let set = AnySet::from_zip(&data, &state.keys);
+        let game = set.map_err(|e| e.to_string()).and_then(|mut set| {
+            state.mods.iter().for_each(|one| one.apply(&mut set));
+            let playing = state.chosen(set.kind());
+            AnyGame::new(set, playing, luck as u16).map_err(|e| e.to_string())
         });
         let result = game.map(|game| state.game = Some(game));
         finish(state, result)
@@ -143,12 +170,14 @@ pub extern "C" fn frame(inputs: u32) -> u32 {
     })
 }
 
-/// Which game it is: *The World Warrior* (0), *Champion Edition* (1) or *Super Street Fighter II* (2).
+/// Which game it is: *The World Warrior* (0), *Champion Edition* (1), *Super Street Fighter II* (2) or *Street Fighter
+/// Alpha 3* (3).
 #[unsafe(no_mangle)]
 pub extern "C" fn variant() -> u32 {
-    STATE.with_borrow(|state| {
-        let variant = state.game.as_ref().map(Game::variant);
-        Variant::ALL.iter().position(|one| Some(*one) == variant).unwrap_or(0) as u32
+    STATE.with_borrow(|state| match state.game.as_ref().map(AnyGame::kind) {
+        Some(Kind::Alpha(_)) => Variant::ALL.len() as u32,
+        Some(Kind::Street(variant)) => variant as u32,
+        None => 0,
     })
 }
 
@@ -162,8 +191,8 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
         let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
         let choice = Choice { players: [one, two], stage, computer };
         let variants = match &state.game {
-            Some(game) => vec![game.variant()],
-            None => Variant::ALL.to_vec(),
+            Some(AnyGame::Street(game)) => vec![game.variant()],
+            _ => Variant::ALL.to_vec(),
         };
         let Some(playing) = variants.into_iter().find_map(|variant| choice.playing(variant)) else {
             return finish(state, Err("no such fight".into()));
@@ -171,7 +200,45 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
         state.choice = Some(choice);
         state.playing = playing;
         let result = match &mut state.game {
-            Some(game) if game.playing() != playing => game.set_match(playing),
+            Some(AnyGame::Street(game)) if game.playing() != playing => game.set_match(playing),
+            _ => Ok(()),
+        };
+        finish(state, result.map_err(|e| e.to_string()))
+    })
+}
+
+/// The same in *Street Fighter Alpha 3*: the numbers of both characters, the places of their styles in
+/// [`Style::ALL`](fightnow_core::alpha::character::Style::ALL), that of the stage, and the level of the computer, as in
+/// [`set_match`]. The second one can also be [`EVERYONE`](fightnow_core::game::EVERYONE), and the first one
+/// [`ARCADE`](fightnow_core::game::ARCADE).
+#[unsafe(no_mangle)]
+pub extern "C" fn set_alpha_match(
+    one: u32,
+    first: usize,
+    two: u32,
+    second: usize,
+    stage: u32,
+    level: u32,
+) -> u32 {
+    STATE.with_borrow_mut(|state| {
+        let small = |number: u32| u8::try_from(number).unwrap_or(u8::MAX);
+        let fighter = |one, style| Some((small(one), *Style::ALL.get(style)?));
+        let computer = level.try_into().ok().filter(|level| *level <= HARDEST);
+        let everyone = two == EVERYONE;
+        let two = if everyone { 0 } else { two };
+        let playing = fighter(one, first).zip(fighter(two, second)).map(|(first, second)| {
+            let stage = if everyone { 0 } else { small(stage) };
+            let players = [first, second];
+            alpha::game::Match { players, stage, computer, everyone, arcade: false }
+        });
+        let playing =
+            if one == ARCADE { computer.map(alpha::game::Match::arcade) } else { playing };
+        let Some(playing) = playing.filter(alpha::game::Match::is_possible) else {
+            return finish(state, Err("no such fight".into()));
+        };
+        state.alpha = playing;
+        let result = match &mut state.game {
+            Some(AnyGame::Alpha(game)) if game.playing() != playing => game.set_match(playing),
             _ => Ok(()),
         };
         finish(state, result.map_err(|e| e.to_string()))
@@ -182,7 +249,8 @@ pub extern "C" fn set_match(one: u32, two: u32, stage: u32, level: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn restart() -> u32 {
     STATE.with_borrow_mut(|state| {
-        let playing = state.playing;
+        let kind = state.game.as_ref().map(AnyGame::kind);
+        let playing = state.chosen(kind.unwrap_or_default());
         let result = state.game.as_mut().map_or(Ok(()), |game| game.set_match(playing));
         finish(state, result.map_err(|e| e.to_string()))
     })
@@ -192,8 +260,8 @@ pub extern "C" fn restart() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn opponents() -> usize {
     STATE.with_borrow(|state| {
-        let ladder = state.game.as_ref().and_then(Game::ladder);
-        ladder.map_or(0, |ladder| ladder.length())
+        let opponents = state.game.as_ref().and_then(AnyGame::opponents);
+        opponents.map_or(0, |(_, length)| length)
     })
 }
 
@@ -201,8 +269,8 @@ pub extern "C" fn opponents() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn opponent() -> usize {
     STATE.with_borrow(|state| {
-        let ladder = state.game.as_ref().and_then(Game::ladder);
-        ladder.map_or(0, |ladder| ladder.beaten() + 1)
+        let opponents = state.game.as_ref().and_then(AnyGame::opponents);
+        opponents.map_or(0, |(beaten, _)| beaten + 1)
     })
 }
 
@@ -217,20 +285,21 @@ pub extern "C" fn is_invited(player: usize) -> u32 {
 /// Whether the game waits for somebody to press the button to play.
 #[unsafe(no_mangle)]
 pub extern "C" fn waits_for_start() -> u32 {
-    STATE.with_borrow(|state| state.game.as_ref().is_some_and(Game::waits_for_start).into())
+    STATE.with_borrow(|state| state.game.as_ref().is_some_and(AnyGame::waits_for_start).into())
 }
 
 /// Chooses the wide view, or the original one with a zero, and how its edges are smoothed, by the
-/// place in [`Smoothing::ALL`]. Returns how many columns the picture has.
+/// place in [`Smoothing::ALL`], and whether there are transparent things. Returns how many columns the picture has.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_view(wide: u32, smoothing: usize) -> usize {
+pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
-        state.smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
+        let smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
+        state.look = Look { smoothing, blends: blends != 0 };
         if let Err(error) = state.draw() {
             state.error = error;
         }
-        state.view.size().0 * state.smoothing.scale()
+        state.view.size().0 * smoothing.scale()
     })
 }
 
@@ -288,7 +357,6 @@ pub extern "C" fn self_check() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fightnow_core::game::{ARCADE, EVERYONE};
 
     #[test]
     fn the_bosses_need_the_computer_or_champion_edition() {
@@ -309,10 +377,10 @@ mod tests {
     #[test]
     fn smooth_pictures_can_be_larger() {
         let size = || STATE.with_borrow(|s| s.picture.len());
-        assert_eq!((set_view(0, 0), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(0, 1), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(1, 3), size()), (1536, 1536 * 672 * 4));
-        assert_eq!(set_view(1, 9), 512);
+        assert_eq!((set_view(0, 0, 0), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(0, 1, 1), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(1, 3, 0), size()), (1536, 1536 * 672 * 4));
+        assert_eq!(set_view(1, 9, 0), 512);
     }
 
     #[test]

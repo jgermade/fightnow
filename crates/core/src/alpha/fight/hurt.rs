@@ -1,7 +1,9 @@
 //! What happens to somebody who has been hit: they stop, slide, fall, and get up.
 
+use super::glow::glows;
 use super::{
     FLOOR, Player, Random,
+    effects::{self, DUST, LOW_DUST},
     hits::{GUARDED, Stun},
     motion::{Eye, P632},
     player::{Action, Asked, Doing, Jump, SAFE_FROM_HOLDS},
@@ -9,7 +11,12 @@ use super::{
 };
 use crate::{
     DataError,
-    alpha::character::{List, Motion, Style, Way, byte, word},
+    alpha::{
+        character::{List, Motion, Style, Way, byte, word},
+        secret::Secret,
+        signs::Call,
+        sound::{common, voices},
+    },
     rom::Memory,
 };
 
@@ -134,6 +141,8 @@ pub struct Harm {
     pub is_counter: bool,
     /// The same, until they do what they want again (`$273`).
     was_counter: bool,
+    /// They push the other one away while they guard (`$2C3`).
+    pushes_away: bool,
     /// What they do when they stop being still.
     pub(super) end: End,
     /// Steps left of something (`$3A`), and on the floor (`$DF`).
@@ -141,6 +150,8 @@ pub struct Harm {
     /// The other one, while they roll (`$3A`, which is then not the same as the timer).
     pub(super) more_roll: u8,
     pub(super) bounces: u8,
+    /// There are flames around them, or sparks (`$250` to `$252`).
+    pub(super) is_burning: bool,
     /// They fly without control: `$31` is `0xFF`.
     pub is_thrown: bool,
     /// They will come to the floor lying, or have done it (`$2CA`).
@@ -165,11 +176,19 @@ pub struct Harm {
     /// They slide in this step (`$23D`), or after an edge (`$AD`).
     pub(super) is_sliding: bool,
     pub(super) is_after_wall: bool,
+    /// Somebody with style V active hit them (`$28D`).
+    pub(super) is_caught: bool,
     /// It was a projectile (`$239`).
     pub(super) is_by_shot: bool,
     /// Nothing can hit them (`$D6`), or for some steps (`$25D`).
     pub(super) is_out: bool,
+    /// Nothing else can hit them once the other one can do things again (`$32A`).
+    pub(super) falls_once: bool,
     pub(super) safe: u8,
+    /// The edges of the view do not stop them (`$2AF`).
+    pub(super) leaves_view: bool,
+    /// The view stays where it is (`$26F`).
+    pub(super) holds_view: bool,
 }
 
 impl Harm {
@@ -180,7 +199,49 @@ impl Harm {
     }
 }
 
+/// The part of the guard in which they end to push the other one away.
+const PUSHES: u8 = 8;
+
+/// Who has guarded.
+fn guard_animation(is_low: bool) -> u8 {
+    if is_low { animations::GUARD_LOW } else { animations::GUARD }
+}
+
 impl Player {
+    /// Nobody holds them any more, and they do what they want again, or are dizzy for a while (`0x2E7A4` and `0x2E7CC`).
+    pub(super) fn free_from_hold(&mut self, is_dizzy: bool) {
+        const DIZZY: u16 = 0x64;
+        self.hold = super::hold::Hold::default();
+        self.action = if is_dizzy {
+            self.harm.end = End::Dizzy;
+            self.harm.timer = DIZZY;
+            Action::Hurt(Hurt::End(End::Dizzy, 0))
+        } else if self.is_low {
+            Action::Crouch
+        } else {
+            Action::Start
+        };
+    }
+
+    /// The stars that go around their head (`0x83628`).
+    pub(super) fn see_stars(&mut self, random: &mut Random) {
+        const RARE: u8 = 0x25;
+        const SOUND: u16 = 0x240;
+        if self.is_beaten() {
+            return;
+        }
+        let number = random.roll();
+        let which = if number == RARE { 2 } else { number & 1 };
+        self.made.extend(effects::stars(self, false, which));
+        self.say(SOUND);
+    }
+
+    /// Whether they go on there.
+    pub(super) fn is_seeing_stars(&self) -> bool {
+        let is_dizzy = matches!(self.action, Action::Hurt(_)) && self.harm.end == End::Dizzy;
+        !self.is_beaten() && (self.is_coming() || self.stun.is_dizzy || is_dizzy)
+    }
+
     /// Whether they have lost.
     pub fn is_beaten(&self) -> bool {
         self.health < 0
@@ -200,13 +261,20 @@ impl Player {
 
     /// Nothing of what happened to them counts any more (`0x2BB5A`).
     pub(super) fn reset(&mut self) {
+        self.stop_burning();
+        self.trembles = 0;
         self.has_teleported = false;
         self.has_reset = true;
+        self.goes_through = false;
         self.jabs = 0;
         self.stops_for[0] = 0;
-        self.doing = Doing::default();
+        let is_threat = self.doing.is_threat && self.faces_shadows;
+        self.doing = Doing { is_threat, ..Doing::default() };
         self.dodges = 0;
-        self.combo = 0;
+        self.end_combo();
+        if let Some(computer) = &mut self.computer {
+            computer.has_recovered = false;
+        }
         self.guard.blows = 0;
         self.guard.recent = 0;
         self.harm = Harm {
@@ -232,6 +300,9 @@ impl Player {
     /// edge.
     pub(super) fn escape(&mut self) {
         let harm = &mut self.harm;
+        if core::mem::take(&mut harm.falls_once) {
+            (harm.is_out, harm.wall) = (true, 0);
+        }
         if harm.wall == 0 {
             return;
         }
@@ -246,7 +317,7 @@ impl Player {
         }
     }
 
-    fn show_own(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
+    pub(super) fn show_own(&mut self, program: &Memory, index: u8) -> Result<(), DataError> {
         self.show_from(program, List::Own, index)
     }
 
@@ -266,7 +337,27 @@ impl Player {
             Hurt::Start => self.start_hurt(program, asked, random),
             Hurt::Stop | Hurt::StopGuarding => {
                 self.stop = self.stop.wrapping_sub(1);
-                if (self.stop as i8) >= 0 {
+                let is_left = (self.stop as i8) >= 0;
+                if hurt == Hurt::StopGuarding && (is_left || self.harm.pushes_away) {
+                    if !is_left {
+                        self.stop = 0;
+                        self.harm.pushes_away = false;
+                        self.end(PUSHES);
+                        return Ok(());
+                    }
+                    self.push_away(program, asked)?;
+                    if self.harm.pushes_away {
+                        if self.faces_shadows {
+                            self.shake(program, asked, random)?;
+                        }
+                        return self.animation.step(program);
+                    }
+                }
+                if is_left {
+                    if self.faces_shadows {
+                        self.shake(program, asked, random)?;
+                    }
+                    self.tremble();
                     return self.move_while_still(program);
                 }
                 self.stop = 0;
@@ -281,9 +372,87 @@ impl Player {
                 self.move_while_still(program)
             }
             Hurt::End(..) => self.finish_hurt(program, asked, random),
-            Hurt::Recover => self.recover(program, asked),
-            Hurt::Dead => self.animation.step(program),
+            Hurt::Recover => self.recover(program, asked, random),
+            Hurt::Dead => {
+                self.is_done = true;
+                self.animation.step(program)
+            }
             Hurt::Roll(part) => self.roll(program, asked, part),
+        }
+    }
+
+    /// *Juli*, and *Dan* with style V, can push the other one away while they guard, with the stick forward and the three punches
+    /// (`0x2920C`).
+    fn push_away(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        const JULI: u8 = 31;
+        const DAN: u8 = 12;
+        const FORWARD: u16 = 2;
+        const PUNCHES: u16 = 0x700;
+        const PUFF: u8 = 0x4F;
+        let is_able = match self.character.index {
+            JULI => true,
+            DAN => self.character.style == Style::V,
+            _ => false,
+        };
+        let input = self.input();
+        if !is_able
+            || self.guard.broken != 0
+            || asked.threat.other.pushed != 0
+            || self.computer().is_some()
+            || input.held_by_look & FORWARD == 0
+            || input.pressed & PUNCHES != PUNCHES
+        {
+            return Ok(());
+        }
+        self.harm.pushes_away = true;
+        self.pushes = true;
+        let (index, up) = match (self.is_in_air, self.is_low) {
+            (true, _) => (0x32, 0x43),
+            (_, true) => (0x31, 0x2F),
+            _ => (0x30, 0x2F),
+        };
+        self.show(program, index)?;
+        self.made.push(effects::puff_at(self, PUFF, [0x3A, up]));
+        Ok(())
+    }
+
+    /// They are seen at one side of where they are, in one of each two steps.
+    fn tremble(&mut self) {
+        /// The last steps, in which it is less.
+        const LESS: u8 = 8;
+        if !self.stop.is_multiple_of(2) {
+            let far = if self.stop < LESS { 1 } else { 2 };
+            self.trembles = if self.harm.to_right { far } else { -far };
+        }
+    }
+
+    /// They go to both sides while the blow of somebody with style V active stops them (`0x2B626`).
+    fn shake(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        // They can already change how they guard (`0x2B684`).
+        if self.harm.end == End::Guarding && self.stop != 0 && self.animation.frame.guard != 0 {
+            self.go_on_guarding(program, asked)?;
+        }
+        if self.harm.timer & 1 != 0 && self.edge.is_none() && !self.is_in_air {
+            self.raise_dust(program, DUST, 0, random)?;
+        }
+        let away = if self.is_beaten() { 2 } else { 1 } << 16;
+        let side = self.ahead(3 << 16);
+        self.harm.is_sliding = true;
+        self.x += if self.harm.to_right { away } else { -away };
+        self.x += if self.stop & 1 != 0 { -side } else { side };
+        Ok(())
+    }
+
+    /// Style V is not active any more, because of the other one. It takes from the meter.
+    pub(super) fn lose_shadows(&mut self) {
+        const PRICE: u8 = 0x48;
+        if self.shadows.take().is_some() {
+            self.meter = self.meter.saturating_sub(PRICE);
         }
     }
 
@@ -307,14 +476,34 @@ impl Player {
         asked: Asked<'_>,
         random: &mut Random,
     ) -> Result<(), DataError> {
+        self.is_struck = true;
+        self.motion = Default::default();
+        self.lose_shadows();
         self.is_attacking = false;
-        self.doing = Doing { is_threat: false, weakness: 0, damage: 0, ..self.doing };
+        self.doing = Doing {
+            is_threat: false,
+            weakness: 0,
+            damage: 0,
+            hits_all: false,
+            is_bouncing: false,
+            rope: None,
+            ..self.doing
+        };
         self.harm.is_sliding = false;
         self.harm.slid = 0;
+        self.harm.leaves_view = false;
+        self.harm.holds_view = false;
+        self.goes_through = false;
         self.harm.is_out = false;
         self.harm.safe = 0;
         self.guard.broken = 0;
+        self.harm.pushes_away = false;
+        if self.harm.is_counter && !self.harm.was_counter {
+            self.calls[1] = Some(Call::Counter);
+        }
         self.harm.was_counter |= self.harm.is_counter;
+        self.can_be_first |= self.harm.reaction != GUARDED;
+        self.glow.start_hurt();
         let is_still = match self.harm.reaction {
             GUARDED => return self.start_guarded(program, asked, random),
             0xC => {
@@ -381,22 +570,54 @@ impl Player {
             }
             0x13 | 0x14 | 0x16 | 0x17 => {
                 self.harm.end = End::Slide;
-                self.cry(random);
+                self.cry(program, random)?;
                 self.show_reaction(program, 0)?;
                 true
             }
             _ => {
                 self.harm.end = End::Slide;
                 self.looks_right = self.wants_right;
-                self.cry(random);
+                self.cry(program, random)?;
                 self.show_reaction(program, self.harm.is_counter.into())?;
                 if self.harm.reaction == 5 {
-                    // Which one of two things jumps from them, and from where.
-                    random.skip(3);
+                    // One of two things jumps from them.
+                    const DROPS: [u8; 2] = [0x10, 0x11];
+                    let show = DROPS[usize::from(random.roll() & 1)];
+                    /// How far behind and up their head is.
+                    const HEADS: u32 = Memory::encrypted(0x2_C186);
+                    let place = HEADS + 4 * u32::from(self.character.index);
+                    let [behind, up] = [word(program, place)?, word(program, place + 2)?];
+                    let mut drop =
+                        effects::loose(program, self, show, 0, -(behind as i16), random)?;
+                    drop.y += i32::from(up) << 16;
+                    self.made.push(drop);
                 }
                 true
             }
         };
+        if let 0x13..=0x18 = self.harm.reaction {
+            self.say(common::BURN);
+        }
+        let cause = match self.harm.reaction {
+            0x13..=0x15 => Some(effects::Cause::Fire),
+            0x16..=0x18 => Some(effects::Cause::Shock),
+            0x1A => Some(effects::Cause::Launch),
+            _ => None,
+        };
+        if let Some(cause) = cause {
+            // The same fire goes on, except when they are thrown up again.
+            if !self.harm.is_burning || cause == effects::Cause::Launch {
+                let flames = effects::flames(self, cause);
+                self.made.extend(flames);
+            }
+            self.harm.is_burning = true;
+        }
+        match self.harm.reaction {
+            0x13..=0x15 => self.glow.kind = glows::BURNS,
+            0x16..=0x18 => self.glow.kind = glows::SHOCKED,
+            0x1B => self.glow.kind = glows::THROWN_FAR,
+            _ => {}
+        }
         self.action = Action::Hurt(Hurt::Stop);
         if is_still && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::Stop);
@@ -405,10 +626,28 @@ impl Player {
     }
 
     /// The voice is one of two.
-    fn cry(&self, random: &mut Random) {
-        if !self.is_beaten() {
-            random.roll();
+    fn cry(&mut self, program: &Memory, random: &mut Random) -> Result<(), DataError> {
+        if self.is_beaten() {
+            return self.cry_beaten(program);
         }
+        self.say_own(program, voices::HURT + u16::from(random.roll() & 1))
+    }
+
+    fn cry_thrown(&mut self, program: &Memory) -> Result<(), DataError> {
+        if self.is_beaten() {
+            self.cry_beaten(program)
+        } else {
+            self.say_own(program, voices::THROWN)
+        }
+    }
+
+    /// Only once in a round (`$32E`).
+    fn cry_beaten(&mut self, program: &Memory) -> Result<(), DataError> {
+        if core::mem::replace(&mut self.has_cried, true) {
+            return Ok(());
+        }
+        let is_decided = self.ending.is_decided;
+        self.say_own(program, if is_decided { voices::BEATEN } else { voices::BEATEN_BEFORE })
     }
 
     fn start_flight(&mut self) {
@@ -439,17 +678,29 @@ impl Player {
         } else {
             self.harm.end = End::Guarding;
             self.harm.timer = 0;
-            if self.is_low { animations::GUARD_LOW } else { animations::GUARD }
+            guard_animation(self.is_low)
         };
         if is_broken {
             self.break_guard(program, asked.threat.other, random)?;
             return self.show_own(program, index);
         }
+        // `0x28ED8`.
+        const FEW: u8 = 0x10;
+        if self.guard.size - self.guard.used <= FEW {
+            self.glow.kind = glows::WEAK_GUARD;
+            self.made.push(effects::weak_guard(self));
+        }
         if !self.is_in_air {
             self.change_guard_speed(program, random)?;
         }
+        let index = if self.computer().is_some() && !self.is_in_air {
+            self.is_low = asked.threat.other.is_met_low();
+            guard_animation(self.is_low)
+        } else {
+            index
+        };
         self.show_own(program, index)?;
-        if self.is_in_air && self.stop == 0 {
+        if (self.is_in_air || self.is_alone()) && self.stop == 0 {
             return self.suffer(program, asked, random, Hurt::StopGuarding);
         }
         Ok(())
@@ -487,6 +738,7 @@ impl Player {
     ) -> Result<(), DataError> {
         const STRONG: u8 = 0x10;
         const SMALLEST: u8 = 0x10;
+        self.guard_before = self.guard.size;
         let guard = &mut self.guard;
         guard.used = 0;
         guard.wait = 0;
@@ -530,12 +782,12 @@ impl Player {
             End::Slide => self.slide_back(program, random, part),
             End::Guarding => self.slide_guarding(program, asked, random, part),
             End::GuardingInAir => self.come_down_guarding(program, random, part),
-            End::Thrown => self.fly(program, asked, part),
+            End::Thrown => self.fly(program, asked, random, part),
             End::Down => self.go_to_floor(program, asked, random, part),
             End::Wall if part != 0 => self.leave_wall(program, part),
             End::Wall => self.go_to_floor(program, asked, random, part),
-            End::Dizzy => self.be_dizzy(program, asked),
-            End::OnFloor => self.lie(program, part),
+            End::Dizzy => self.be_dizzy(program, asked, random),
+            End::OnFloor => self.lie(program, part, random),
         }
     }
 
@@ -546,16 +798,16 @@ impl Player {
         random: &mut Random,
         is_guard: bool,
     ) -> Result<bool, DataError> {
-        let harm = &mut self.harm;
-        harm.is_sliding = false;
-        if harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
-            // The place of the dust.
-            random.skip(2);
-            self.effects += 1;
+        self.harm.is_sliding = false;
+        if self.harm.slid & 1 != 0 && self.edge_before.is_none() && !self.is_in_air {
+            self.raise_dust(program, DUST, 0, random)?;
         }
+        let harm = &mut self.harm;
         let place = byte(program, SLIDES + 2 * u32::from(harm.push) + u32::from(is_guard))?;
         let lists = SLIDE_LISTS[usize::from(harm.is_counter)];
-        let list = lists + u32::from(word(program, lists + 2 * u32::from(place))?);
+        // Some of the second ones are among the first ones, which are before them.
+        let from = word(program, lists + 2 * u32::from(place))? as i16;
+        let list = lists.wrapping_add_signed(from.into());
         let columns = byte(program, list + u32::from(harm.slid))? as i8;
         if columns < 0 {
             return Ok(true);
@@ -567,8 +819,15 @@ impl Player {
         Ok(false)
     }
 
+    /// Neither the fire nor its colors go on.
+    pub(super) fn stop_burning(&mut self) {
+        self.glow.kind = glows::NONE;
+        self.harm.is_burning = false;
+    }
+
     fn start_recover(&mut self) {
         self.action = Action::Hurt(Hurt::Recover);
+        self.stop_burning();
         self.harm.has_fallen = false;
         self.harm.is_sliding = false;
     }
@@ -576,6 +835,13 @@ impl Player {
     fn die(&mut self, program: &Memory) -> Result<(), DataError> {
         self.action = Action::Hurt(Hurt::Dead);
         self.harm.is_lying = true;
+        // The other two go on without them.
+        if self.is_of_three && !self.ending.is_near() {
+            self.end_combo();
+            self.hold.is_left_out = true;
+            self.harm.leaves_view = true;
+            self.harm.holds_view = false;
+        }
         self.show_own(program, animations::DEAD)
     }
 
@@ -621,6 +887,7 @@ impl Player {
             0 if self.guard.broken != 0 => {
                 let index = if self.is_low { animations::BROKEN_LOW } else { animations::BROKEN };
                 self.end(6);
+                self.say_own(program, voices::GUARD_BREAKS)?;
                 self.show_own(program, index)?;
                 self.animation.step(program)
             }
@@ -631,26 +898,33 @@ impl Player {
                     self.looks_right = !self.harm.to_right;
                     return self.slide_guarding(program, asked, random, 4);
                 }
-                if self.is_beaten() || self.guard.broken != 0 || !asked.back {
-                    return self.animation.step(program);
-                }
-                self.is_low = asked.down;
-                self.show_own(
-                    program,
-                    if asked.down { animations::GUARD_LOW } else { animations::GUARD },
-                )
+                self.go_on_guarding(program, asked)
             }
             4 if self.is_beaten() => self.die(program),
             4 => {
+                // What is seen of a weak guard stays until the next step.
+                let glow = self.glow.kind;
                 self.start_recover();
+                self.glow.kind = glow;
                 Ok(())
             }
+            PUSHES if self.animation.is_over() => self.slide_guarding(program, asked, random, 4),
+            PUSHES => self.animation.step(program),
             _ if self.guard.broken != 0 => self.animation.step(program),
             _ => {
                 self.end(4);
                 Ok(())
             }
         }
+    }
+
+    fn go_on_guarding(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+        let is_alone = self.computer().is_some();
+        if self.is_beaten() || self.guard.broken != 0 || !asked.back && !is_alone {
+            return self.animation.step(program);
+        }
+        self.is_low = if is_alone { asked.threat.other.is_met_low() } else { asked.down };
+        self.show_own(program, guard_animation(self.is_low))
     }
 
     fn come_down_guarding(
@@ -665,6 +939,8 @@ impl Player {
         const FALL_BROKEN: i32 = -0x5800;
         const SAFE: u8 = 1;
         match part {
+            PUSHES if self.animation.is_over() => self.come_down_guarding(program, random, 0),
+            PUSHES => self.animation.step(program),
             0 => {
                 let is_broken = self.guard.broken != 0;
                 self.motion = Motion {
@@ -678,6 +954,7 @@ impl Player {
                 if is_broken {
                     self.end(6);
                     self.harm.timer = 0x10;
+                    self.say_own(program, voices::GUARD_BREAKS)?;
                     return self.show_own(program, animations::BROKEN_IN_AIR);
                 }
                 self.way = Way::Back;
@@ -691,6 +968,7 @@ impl Player {
                 }
                 if self.fall() {
                     self.land();
+                    self.say_on_floor(common::LAND);
                     self.harm.safe = SAFE;
                     return self.start_landing(program);
                 }
@@ -704,6 +982,7 @@ impl Player {
                 if self.go_through_air() {
                     self.harm.end = End::Guarding;
                     self.land();
+                    self.say_on_floor(common::LAND);
                     self.end(6);
                     return self.show_own(program, animations::BROKEN_LOW);
                 }
@@ -745,13 +1024,20 @@ impl Player {
         Ok(())
     }
 
-    fn fly(&mut self, program: &Memory, asked: Asked<'_>, part: u8) -> Result<(), DataError> {
+    fn fly(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+        part: u8,
+    ) -> Result<(), DataError> {
         if part == 0 {
             self.start_fall(program)?;
+            self.cry_thrown(program)?;
             self.animation.steps = 1;
         }
-        if self.motion.y >= 0 && self.recovers_in_air(asked) {
-            return self.start_recovery(program, asked);
+        if self.motion.y >= 0 && self.recovers_in_air(program, asked, random)? {
+            return self.start_recovery(program, asked, random);
         }
         let is_on_floor = self.go_through_air();
         if self.motion.y >= 0 {
@@ -760,6 +1046,7 @@ impl Player {
         if is_on_floor {
             self.start_recover();
             self.land();
+            self.say_on_floor(common::LAND);
             return Ok(());
         }
         self.harm.is_out = true;
@@ -779,21 +1066,22 @@ impl Player {
         const MORE_LYING: u8 = 8;
         const GUARD_WAIT: u8 = 0x18;
         const LESS_STUN_WAIT: u8 = 0x32;
-        const EFFECTS: u8 = 8;
-        /// And these when they start to be seen.
-        const MORE_EFFECTS: u8 = 4;
         match part {
             0 | 2 => {
                 if part == 0 {
                     self.start_fall(program)?;
-                    if self.stun.is_dizzy && !self.is_beaten() {
-                        random.roll();
+                    self.cry_thrown(program)?;
+                    if self.stun.is_dizzy {
+                        self.see_stars(random);
                     }
                 }
-                if self.recovers_in_air(asked) {
-                    return self.start_recovery(program, asked);
+                if self.recovers_in_air(program, asked, random)? {
+                    return self.start_recovery(program, asked, random);
                 }
                 if !self.go_through_air() {
+                    if self.faces_shadows && self.motion.y >= 0 {
+                        return Ok(());
+                    }
                     return self.animation.step(program);
                 }
                 if self.motion.y >= 0 {
@@ -801,6 +1089,7 @@ impl Player {
                 }
                 self.end(4);
                 self.land();
+                self.stop_burning();
                 self.harm.timer = ON_FLOOR;
                 self.harm.cannot_recover = false;
                 if !self.is_beaten() {
@@ -808,8 +1097,13 @@ impl Player {
                     self.guard.longest_wait = GUARD_WAIT;
                     self.stun.wait = self.stun.wait.saturating_sub(LESS_STUN_WAIT);
                 }
-                random.skip(EFFECTS);
-                self.effects += MORE_EFFECTS;
+                self.say_on_floor(common::FALL);
+                for ahead in [-0x20, -0x10, 0, 0x10] {
+                    self.raise_dust(program, LOW_DUST, ahead, random)?;
+                }
+                if self.gets_up_with_move(program, random)? {
+                    return Ok(());
+                }
                 self.show_own(program, animations::LAND)
             }
             4 => {
@@ -828,8 +1122,10 @@ impl Player {
                     return self.animation.step(program);
                 }
                 self.end(8);
-                random.skip(EFFECTS);
-                self.effects += MORE_EFFECTS;
+                self.say_on_floor(common::LIE);
+                for ahead in [-0x18, -0xC, 0, 0xC] {
+                    self.raise_dust(program, DUST, ahead, random)?;
+                }
                 self.land();
                 self.harm.bounces = self.harm.bounces.wrapping_add(MORE_LYING);
                 self.show_own(program, animations::LIE)
@@ -859,9 +1155,10 @@ impl Player {
                 self.end(0);
                 self.harm.is_counter = false;
                 self.harm.was_counter = false;
+                let more = Stun::MORE + if self.is(Secret::Classic) { 0x10 } else { 0 };
                 self.stun = Stun {
                     amount: 0,
-                    limit: self.stun.limit.wrapping_add(Stun::MORE),
+                    limit: self.stun.limit.wrapping_add(more),
                     is_dizzy: false,
                     wait: 0,
                 };
@@ -881,6 +1178,7 @@ impl Player {
             }
             self.end(4);
             self.land();
+            self.stop_burning();
             self.harm.timer = 4;
             self.harm.is_after_wall = true;
             self.harm.is_out = true;
@@ -912,13 +1210,22 @@ impl Player {
     }
 
     /// `0x299E0`. It takes less with the stick and the buttons.
-    fn be_dizzy(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
-        let mashed = self.mashes();
+    fn be_dizzy(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        let mashed = self.mashes(program, random)?;
+        if mashed != 0 {
+            self.glow.flash(glows::MASHES, 1);
+        }
         let left = self.harm.timer.wrapping_sub(mashed.into());
         self.harm.timer = left;
         if asked.threat.other.is_beaten() || (left as i16) < 0 {
             self.harm.timer = 0;
             self.start_recover();
+            self.say(common::DIZZY);
             return Ok(());
         }
         for _ in 0..mashed {
@@ -927,18 +1234,22 @@ impl Player {
         self.harm.timer = left.wrapping_sub(1);
         if self.harm.timer == 0 {
             self.start_recover();
+            self.say(common::DIZZY);
             return Ok(());
         }
         self.animation.step(program)
     }
 
     /// `0x29A52`.
-    fn lie(&mut self, program: &Memory, part: u8) -> Result<(), DataError> {
+    fn lie(&mut self, program: &Memory, part: u8, random: &mut Random) -> Result<(), DataError> {
         const LYING: u16 = 0x1E;
         const MORE_LYING: u8 = 8;
         if part == 0 {
             self.end(2);
             self.harm.timer = LYING;
+            if self.stun.is_dizzy {
+                self.see_stars(random);
+            }
             return Ok(());
         }
         self.harm.timer = self.harm.timer.wrapping_sub(1);
@@ -960,31 +1271,52 @@ impl Player {
     }
 
     /// Whether they press two punches to stop falling (`0x2B330`).
-    fn recovers_in_air(&mut self, asked: Asked<'_>) -> bool {
+    fn recovers_in_air(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<bool, DataError> {
         /// How high they have to be, and with the stick at a side.
         const HIGH: [i16; 2] = [0x30, 0x10];
-        if self.is_beaten() {
-            return false;
+        if self.is_beaten() || self.ending.is_near() || self.is(Secret::Saikyo) {
+            return Ok(false);
+        }
+        if self.computer().is_some() {
+            let harm = &self.harm;
+            return Ok(!self.stun.is_dizzy
+                && !harm.cannot_recover
+                && !harm.is_from_wall
+                && harm.wall == 0
+                && self.gets_free(program, random)?
+                && (self.row() - (FLOOR >> 16) as i16) as u16 >= HIGH[0] as u16);
         }
         if !self.harm.asks_recovery {
             if self.changed_buttons(0) < 2 {
-                return false;
+                return Ok(false);
             }
             self.harm.asks_recovery = true;
         }
         let harm = &self.harm;
         if self.stun.is_dizzy || harm.cannot_recover || harm.wall != 0 && harm.is_from_wall {
-            return false;
+            return Ok(false);
         }
-        let high = HIGH[usize::from(asked.forward != asked.back)];
-        (self.row() - (FLOOR >> 16) as i16) as u16 > high as u16
+        let high = HIGH[usize::from(asked.forward || asked.back)];
+        Ok((self.row() - (FLOOR >> 16) as i16) as u16 > high as u16)
     }
 
     /// `0x2B412`.
-    fn start_recovery(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
+    fn start_recovery(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.stop_burning();
+        self.glow.flash(glows::RECOVERS, 4);
         self.looks_right = self.wants_right;
         self.way = Way::Back;
-        self.combo = 0;
+        self.end_combo();
         self.motion.more_x = 0;
         self.harm.is_thrown = false;
         self.harm.wall = 0;
@@ -993,9 +1325,24 @@ impl Player {
         self.harm.cannot_recover = false;
         self.harm.is_counter = false;
         let mut time = 0xC;
-        if asked.forward != asked.back {
-            let (x, y);
-            (x, y, time) = if asked.threat.is_away { (3, 6, 0xE) } else { (1, 4, 0xA) };
+        let is_to_the_other = if self.wants_right { asked.stick.right } else { asked.stick.left };
+        let is_away = asked.threat.is_away && !is_to_the_other;
+        let mut side = (asked.forward || asked.back).then_some(if is_away {
+            (3, 6, 0xE)
+        } else {
+            (1, 4, 0xA)
+        });
+        if self.computer().is_some() {
+            self.plan_after_recovery(program, random)?;
+            time = 8;
+            side = match random.roll() & 3 {
+                1 => Some((1, 4, 6)),
+                3 => Some((3, 6, 6)),
+                _ => None,
+            };
+        }
+        if let Some((x, y, steps)) = side {
+            time = steps;
             self.motion = Motion {
                 x: if self.motion.x >> 16 < 0 { -x } else { x } << 16,
                 y: y << 16,
@@ -1008,6 +1355,7 @@ impl Player {
         self.harm.was_held = false;
         self.harm.timer = time.into();
         self.action = Action::Jump(Jump::Recover);
+        self.say_own(program, voices::RECOVERS)?;
         self.show_own(program, animations::RECOVER_IN_AIR)
     }
 
@@ -1036,7 +1384,8 @@ impl Player {
         let falls = matches!(self.action, Action::Hurt(Hurt::End(_, 2)))
             && self.is_in_air
             && !self.stun.is_dizzy
-            && !self.is_beaten();
+            && !self.is_beaten()
+            && !self.ending.is_near();
         if self.character.style != Style::X
             && !self.harm.cannot_roll
             && (0..HIGH).contains(&height)
@@ -1050,7 +1399,8 @@ impl Player {
         }
         // Another one, backwards.
         let input = self.input();
-        let mut eye = Eye { program, random, input, style: self.character.style };
+        let mut eye =
+            Eye { program, random, input, style: self.character.style, has_shadows: false };
         if !self.roll_motion.look(P632, &mut eye)? || !falls {
             return Ok(false);
         }
@@ -1078,9 +1428,11 @@ impl Player {
                 self.reset();
                 self.stop = 0;
                 self.land();
+                self.say_on_floor(common::LAND);
                 self.looks_right = self.wants_right;
                 self.harm.timer = WAIT;
                 self.harm.more_roll = MORE;
+                self.stop_burning();
                 let speed = match self.character.index {
                     SODOM => 5,
                     BIRDIE | ZANGIEF => 4,
@@ -1119,8 +1471,13 @@ impl Player {
     }
 
     /// They can do things again (`0x29AC4`).
-    fn recover(&mut self, program: &Memory, asked: Asked<'_>) -> Result<(), DataError> {
-        self.combo = 0;
+    fn recover(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        random: &mut Random,
+    ) -> Result<(), DataError> {
+        self.end_combo();
         self.stop = 0;
         self.harm.case = 0;
         self.harm.wall = 0;
@@ -1130,8 +1487,11 @@ impl Player {
         self.harm.safe_from_holds = if self.harm.was_counter { 2 } else { SAFE_FROM_HOLDS };
         self.harm.was_counter = false;
         self.harm.just_up = 2;
+        self.stop_burning();
         self.looks_right = self.wants_right;
-        if let Some(blow) = asked.blow() {
+        if self.computer().is_some() {
+            self.recover_alone(program, asked, random)
+        } else if let Some(blow) = asked.blow() {
             self.start_attack(program, asked, blow)
         } else if self.has_to_guard(program, asked)? {
             self.start_guard(program, asked)
@@ -1143,15 +1503,21 @@ impl Player {
     }
 
     /// How many of the stick and the buttons have changed in this step (`0x2B56A`).
-    pub(super) fn mashes(&self) -> u8 {
+    pub(super) fn mashes(&self, program: &Memory, random: &mut Random) -> Result<u8, DataError> {
         const STICK: u16 = 0xFF;
+        /// How often the computer does each of the two things.
+        const OFTEN: u32 = 0xC_96DA;
+        if self.computer().is_some() {
+            let first = self.has_luck(program, random, OFTEN)?;
+            return Ok(u8::from(first) + u8::from(self.has_luck(program, random, OFTEN)?));
+        }
         let [now, before, ..] = self.inputs;
-        u8::from((now ^ before) & STICK != 0) + u8::from((now & !before) >> 8 != 0)
+        Ok(u8::from((now ^ before) & STICK != 0) + u8::from((now & !before) >> 8 != 0))
     }
 
     /// Whether an edge that stops them sends the other one back instead (`0x2ADF4`).
     pub(super) fn sends_other_back(&self) -> bool {
-        matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_)))
+        matches!(self.action, Action::Hurt(hurt) if !matches!(hurt, Hurt::Roll(_) | Hurt::Dead))
             && (!self.is_in_air || self.harm.is_sliding)
             && !self.harm.is_after_wall
             && !self.harm.is_by_shot

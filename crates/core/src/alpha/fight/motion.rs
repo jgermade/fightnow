@@ -161,6 +161,8 @@ pub(super) struct Eye<'a> {
     pub random: &'a mut Random,
     pub input: Input,
     pub style: Style,
+    /// Style V is active.
+    pub has_shadows: bool,
 }
 
 impl Eye<'_> {
@@ -453,6 +455,8 @@ impl Progress {
     fn charge(&mut self, list: u32, eye: &mut Eye<'_>) -> Result<bool, DataError> {
         /// Any direction that has it.
         const ANY: u16 = 0x80;
+        /// For how long they keep it with style V active.
+        const SOON: u8 = 6;
         let stick = eye.input.stick();
         let is_there = |wanted: u16| {
             let way = wanted & STICK;
@@ -460,7 +464,7 @@ impl Progress {
         };
         if self.0[PART] == 0 {
             self.next_part();
-            self.0[TIME] = eye.word(list)? as u8;
+            self.0[TIME] = if eye.has_shadows { SOON } else { eye.word(list)? as u8 };
         }
         if self.0[PART] == 6 && self.is_late() {
             return Ok(self.give_up());
@@ -672,7 +676,8 @@ mod tests {
                 released: before & !held,
                 raw: held & STICK,
             };
-            let mut eye = Eye { program, random: &mut random, input, style: Style::A };
+            let mut eye =
+                Eye { program, random: &mut random, input, style: Style::A, has_shadows: false };
             is_done = progress.look(motion, &mut eye).unwrap();
             before = held;
         }

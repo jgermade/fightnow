@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Edge, Player,
+        Edge, Player, effects,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -40,34 +40,60 @@ fn strength(player: &Player) -> usize {
 
 /// Runs with his fist or his head ahead, until the other one is near or there is nowhere to go.
 const RUN: Script = &[
-    &[Next, Bind, Gain(9), Call(aim), GoBy(0x4_3B04), Slow(-0xC000), ShowBy(5)],
+    &[Next, Bind, Gain(9), Call(aim), GoBy(0x4_3B04), Slow(-0xC000), ShowBy(5), GlowByStride],
     WAIT_TO_RUN,
-    &[GoAcross, When(Is(has_arrived), &[Next, Wait(8), Call(keep_speed), ShowBy(8)]), Step],
+    &[
+        Call(leave_puff),
+        GoAcross,
+        When(Is(has_arrived), &[Next, Wait(8), Call(keep_speed), ShowBy(8), GlowByStride]),
+        Step,
+        GlowByStride,
+    ],
     SLOW_DOWN,
     LAST_STEPS,
 ];
 const KEPT_RUN: Script = &[
     &[Next, Bind, Gain(2), Call(aim_kept), SpeedAcross([8 << 16, -0xC000]), ShowBy(0xB)],
-    &[Also(Marked, &[Next, Call(forget_steps), Dust]), Step],
+    &[Also(Marked, &[Next, Call(forget_steps), Smoke(-0x20)]), Step],
     &[Call(raise_dust), GoAcross, When(Is(has_arrived), &[Next, Wait(8), ShowBy(0x11)]), Step],
     SLOW_DOWN,
     LAST_STEPS,
 ];
-const WAIT_TO_RUN: Part = &[Also(Marked, &[Next, Call(forget_steps)]), Step];
-const SLOW_DOWN: Part = &[Also(HasWaited, &[Unbind]), Also(HasSlowed, &[Next]), Step];
-const LAST_STEPS: Part = &[Also(HasWaited, &[Unbind]), When(Over, &[Stand]), AllowBlows, Step];
+const WAIT_TO_RUN: Part =
+    &[Also(Marked, &[Next, Call(forget_steps), Call(streak)]), Step, GlowByStride];
+const SLOW_DOWN: Part = &[Also(HasWaited, &[Unbind]), Also(HasSlowed, &[Next]), Step, GlowByStride];
+const LAST_STEPS: Part =
+    &[Also(HasWaited, &[Unbind]), When(Over, &[Stand]), AllowBlows, Step, GlowByStride];
 fn aim(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     set_goal(player, [0x18, 0x80, 0x110][strength(player)]);
     Ok(false)
 }
 /// It depends on the buttons that were kept.
 fn aim_kept(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    let which = player.doing.more[KEPT] as usize;
+    let which = if player.is_alone() {
+        usize::from(player.asked_stick() / 2 % 4)
+    } else {
+        player.doing.more[KEPT] as usize
+    };
     set_goal(player, [0x18, 0x60, 0x90, 0x110][which]);
     Ok(false)
 }
 fn forget_steps(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[STEPS] = 0;
+    Ok(false)
+}
+fn streak(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    let streaks = effects::streaks(player);
+    player.made.extend(streaks);
+    Ok(false)
+}
+fn leave_puff(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    const EACH: i16 = 8;
+    let more = &mut player.doing.more[STEPS];
+    *more += 1;
+    if *more % EACH == 0 {
+        player.made.push(effects::puff(player));
+    }
     Ok(false)
 }
 /// It is only seen, but it takes random numbers.
@@ -78,7 +104,7 @@ fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     if *more % EACH != 0 {
         return Ok(false);
     }
-    player.follow_one(scene, Dust)
+    player.follow_one(scene, Smoke(-0x20))
 }
 /// He goes on as fast as he can.
 fn keep_speed(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -102,9 +128,9 @@ const HOLD: Script = &[
         GrabWith(Reach::Floor, 0x44, &[Next, Gain(0x14), Show(0x1A)]),
         Step,
     ],
-    &[Also(Marked, &[Next, ClearMark, HurtWith(0x47)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shake(0x18), HurtWith(0x47)]), Step],
     &[When(Playing, &[Step]), Next, Turn, Show(0x1F)],
-    &[Also(Marked, &[Next, ClearMark, HurtWith(0x5C), Wait(0x19)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shake(0x18), HurtWith(0x5C), Wait(0x19)]), Step],
     &[When(HasWaited, JUMP_BACK)],
     COME_DOWN,
     FINISH,
@@ -135,10 +161,10 @@ const SUPER_HOLD: Script = &[
         ),
         Step,
     ],
-    &[Also(Marked, &[Next, ClearMark, Call(hurt_again), Wait(0x11)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shake(0x18), Call(hurt_again), Wait(0x11)]), Step],
     &[When(HasWaited, &[Call(next_blow)])],
     &[Next, Turn, When(IsStrength(0), &[Show(0x28)]), Show(0x2A)],
-    &[Also(Marked, &[Next, ClearMark, Call(hurt_last), Wait(0x11)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shake(0x18), Call(hurt_last), Wait(0x11)]), Step],
     &[When(
         HasWaited,
         &[Next, Turn, Throw(0x4A), Fly, Speed([-0x1_8000, 5 << 16, 0, -0x5000]), ShowUsual(0x30)],
@@ -223,7 +249,7 @@ const SUPER_RUN: Script = &[
         When(Playing, &[Step]),
         Stand,
     ],
-    &[Also(Over, &[Call(forget_hit), All(RUN_FAR), Dust]), Step],
+    &[Also(Over, &[Call(forget_hit), All(RUN_FAR), Smoke(-0x20)]), Step],
     &[GoAcross, When(Is(reaches_last), &[Next, Show(0x3F)]), Step],
     FINISH,
 ];
@@ -236,7 +262,7 @@ const START_TO_RUN: Part = &[
             SpeedAcross([9 << 16, -0x4000]),
             Call(aim_at_first),
             Call(forget_steps),
-            Dust,
+            Smoke(-0x20),
         ],
     ),
     Step,
@@ -304,7 +330,7 @@ const HEAD: Script = &[
     ],
     &[
         When(Over, &[When(IsLastTime, &[Next, Show(0x22)]), Show(0x21)]),
-        Also(Marked, &[ClearMark, HurtWith(0x57)]),
+        Also(Marked, &[ClearMark, Shake(0x18), HurtWith(0x57)]),
         Step,
     ],
     &[When(Over, &[Unbind, Stand]), Also(Marked, &[ClearMark, ThrowWith(0x54)]), Step],
@@ -327,7 +353,7 @@ fn choose_taunt(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Data
     }
     player.follow_one(scene, Show(show))
 }
-const AFTER_GUARD: Script = &[&[Next, Dust], FINISH];
+const AFTER_GUARD: Script = &[&[Next, Shine, Smoke(-0x20)], FINISH];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

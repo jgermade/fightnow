@@ -404,7 +404,8 @@ const GEN: &[Look] = &[
     over(5, P23623, 0xA).punch().not(V).of(17),
     over(4, P21421, 0x8).only(A).punch().of(17),
     look(3, K28, 0x6).kick().of(19),
-    look(2, P46, 0x4).not(X).punch().of(19),
+    look(2, P46, 0x4).not(X).skipped().punch().of(19),
+    look(2, P46, 0x4).only(X).skipped().punch(),
     look(1, K623, 0x2).kick().of(17),
     look(0, P_FAST, 0x0).punch().of(17),
     look(0, ALL_KICKS, 0x10).not(X).skipped().when(When::OtherStance(17)),
@@ -453,7 +454,7 @@ const BLANKA: &[Look] = &[
     look(0, P46, 0x8).punch(),
     look(2, K46, 0xC).kick(),
     look(3, K28, 0xE).kick(),
-    look(6, ALL_KICKS, 0x0).when(When::NotBack),
+    look(6, ALL_KICKS, 0x0).when(When::OrBack(2)),
 ];
 
 const MIKA: &[Look] = &[
@@ -468,7 +469,7 @@ const MIKA: &[Look] = &[
 ];
 
 const CODY: &[Look] = &[
-    over(4, P236236, 0x18).not(X).or(V, 0x1E).when(When::WholeIfV).punch(),
+    over(4, P236236, 0x18).not(V).or(X, 0x1E).when(When::LaterIfX).punch(),
     over(5, K23623, 0x1A).only(A).kick(),
     look(1, P412, 0xA).not(X).when(When::Falling),
     look(3, P236, 0xE).few_shots().punch(),
@@ -478,10 +479,10 @@ const CODY: &[Look] = &[
 ];
 
 const VEGA: &[Look] = &[
-    over(3, K1319, 0x12).not(V).kick(),
+    over(3, K1319, 0x12).not(V).kick().when(When::OrInCage(0x1E)),
     over(5, K4646, 0x1A).only(A).kick(),
-    over(6, P4646, 0x1C).only(A).whole().when(When::Never),
-    look(1, K28, 0x6).kick(),
+    over(6, P4646, 0x1C).only(A).whole().when(When::HasClaw),
+    look(1, K28, 0x6).kick().when(When::OrInCage(0x1E)),
     look(4, K16, 0x18).kick().only(V),
     look(0, P46, 0x4).punch(),
     look(2, P28, 0xA).punch(),
@@ -578,6 +579,16 @@ pub(super) fn taunt(who: u8) -> u8 {
     ALL[usize::from(who)]
 }
 
+/// How many moves are looked for before the blow right after guarding. For most of them it is after all.
+pub(super) fn answer_place(who: u8) -> usize {
+    match who {
+        3 | 24 => 4,
+        12 | 16 | 25 | 27 => 6,
+        11 => 8,
+        _ => usize::MAX,
+    }
+}
+
 /// A blow right after guarding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Answer {
@@ -606,7 +617,7 @@ pub(super) fn answer(who: u8, style: Style) -> Answer {
         7 => [(0xC, 0, 0x12, 5, NO), (8, 0, 0x11, 6, NO)],
         8 => [(0xA, 0, 0x15, 3, NO), (0xE, 0, 0x16, 4, NO)],
         9 => [(6, 0, 8, NO, 0), (0x10, 0, 0x11, NO, 0)],
-        10 => [(0xE, 0, 0x16, 0x19, NO), (0x12, 0, 0x1C, 0x19, NO)],
+        10 => [(0x12, 0, 0x1C, 0x19, NO), (0xE, 0, 0x16, 0x19, NO)],
         11 => [(0x10, 0, 0xD, 0x1A, 4), (0xE, 0, 0x13, 0x13, 4)],
         12 => [(0xA, 0, 0x14, 1, NO), (4, 0, 0x17, 2, NO)],
         13 => [(4, 0, 0x18, 0x19, NO), (6, 0, 0x1C, 0x19, NO)],
@@ -651,7 +662,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         (0, false) => id == 0xC,
         (1, false) => matches!(id, 0xC | 0xE | 0x14),
         (2, false) => matches!(id, 6 | 0x10 | 0x18 | 0x1A | 0x1C),
-        (2 | 27, true) => matches!(id, 0x16 | 0x1E),
+        (2, true) => matches!(id, 0x16 | 0x1E),
         (3, false) => id == 0xC,
         (8, false) => matches!(id, 4 | 0xC | 0x12),
         (21 | 29, false) => matches!(id, 0xC | 0x12),
@@ -660,18 +671,18 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         (6, true) => id == 6,
         (7, false) => matches!(id, 0 | 0xE),
         (7, true) => id == 0x14,
-        (10, false) => matches!(id, 0xE | 0x10 | 0x12),
+        (10, false) => matches!(id, 6 | 0xE | 0x10 | 0x12),
         (12, false) => matches!(id, 0xE | 0x12 | 0x14),
         (12, true) => matches!(id, 0x18 | 0x1C),
-        (15, false) => matches!(id, 0x14 | 0x16) || id == 0 && !is_in_air,
+        (15, false) => matches!(id, 0x14 | 0x16),
         (15, true) => id == 0x10,
         (17 | 19, false) => matches!(id, 0x10 | 0x12),
         (22, false) => id == 0x18,
         (25, false) => matches!(id, 0 | 2 | 0x12),
         (26, _) => !matches!(id, 6),
         (27, false) => matches!(id, 2 | 0x10),
-        (28, false) => matches!(id, 0xA | 0x16 | 0x1E),
-        (28, true) => matches!(id, 0x1A | 0x1C | 0x1E),
+        (28, false) => matches!(id, 6 | 0xA | 0x16 | 0x1E),
+        (28, true) => matches!(id, 0x12 | 0x1A | 0x1C | 0x1E),
         (30 | 31, true) => id == 0x1C,
         _ => false,
     };
@@ -686,7 +697,7 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
             30 | 31 => matches!(id, 0 | 0xE | 0x10 | 0x14 | 0x16 | 0x2A),
             _ => false,
         }
-        || is_super && matches!((who, id), (9, 0xC) | (11, 0x16));
+        || is_super && matches!((who, id), (9, 0xC) | (11, 0x16) | (27, 0x1E));
     let stays = match who {
         0 | 1 => id == 6,
         2 => {
@@ -698,7 +709,8 @@ pub(super) fn start(who: u8, id: u8, is_super: bool, is_in_air: bool) -> Start {
         }
         4 => id == 4 && is_in_air,
         6 => matches!(id, 0xC | 0x18) && !is_super,
-        10 | 17 | 19 => id == 0xE && is_in_air,
+        10 => id == 6 || id == 0xE && is_in_air,
+        17 | 19 => id == 0xE && is_in_air,
         12 => matches!(id, 0x12 | 0x1A) && !is_super,
         13 => id == 0x16,
         15 => id == 0xC,
@@ -722,8 +734,65 @@ pub(super) fn forgets(who: u8, id: u8, is_super: bool) -> &'static [u8] {
         (3, true) if id == 6 => &[1, 2, 4],
         (4, false) if id == 0xA => &[6],
         (4, true) if id == 0xE => &[6],
-        (10, _) => &[0, 1, 2, 5, 6, 7, 8],
+        (10, _) if !(is_super && id == shadows(who)) => &[0, 1, 2, 5, 6, 7, 8],
         (29, _) if matches!(id, 2 | 0x14) => &[0, 1, 3, 4, 5, 7],
         _ => &[],
+    }
+}
+
+/// The motions that they start again when their style V does, one bit each.
+pub(super) fn forgets_with_shadows(who: u8) -> u16 {
+    match who {
+        1 | 6 => 0b1011_1111,
+        2 | 8 => 0xFFF,
+        4 => 0b1_1111_1011,
+        5 | 9 | 11 => 0x7F,
+        10 | 12 | 14 | 21 | 22 => 0x1FF,
+        13 => 7,
+        15 | 17 | 19 => 0xFF,
+        24 => 1,
+        25 => 0b101_1111,
+        26 | 29 => 0,
+        27 => 0x3F,
+        28 => 3,
+        30 | 31 => 0x7FFF,
+        _ => 0x1F,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_is_in_the_middle_for_some() {
+        let is_inside = |who: &u8| answer_place(*who) < looks(*who).len();
+        assert!((0..32).filter(is_inside).eq([3, 11, 12, 16, 24, 25, 27]));
+    }
+
+    /// Nobody can ask for a move that is not there.
+    #[test]
+    fn all_the_moves_are_there() {
+        use crate::alpha::fight::{Special, moves::script};
+        let mut missing = alloc::vec::Vec::new();
+        // Nobody has these places.
+        const NOBODY: [u8; 3] = [18, 20, 23];
+        for who in (0..32).filter(|who| !NOBODY.contains(who)) {
+            for look in looks(who).iter().filter(|look| !matches!(look.when, When::Never)) {
+                let in_air = if let Place::Both(id) = look.place { Some(id) } else { None };
+                let or_kick = match look.when {
+                    When::OrKick(id) | When::OrInCage(id) => Some(id),
+                    _ => None,
+                };
+                let other = look.other.map(|(_, id)| id);
+                for id in [Some(look.id), in_air, or_kick, other].into_iter().flatten() {
+                    let who = look.who.unwrap_or(who);
+                    if script(who, Special { id, is_super: look.is_super }).is_none() {
+                        missing.push((who, id, look.is_super));
+                    }
+                }
+            }
+        }
+        assert_eq!(missing, []);
     }
 }

@@ -3,6 +3,7 @@
 use super::{
     super::{
         Player,
+        glow::glows,
         script::{
             Do::{self, *},
             If::*,
@@ -22,8 +23,12 @@ use crate::{
 const IS_READY: usize = 0;
 const MOVES: usize = 1;
 const HAS_BEEN: usize = 2;
-/// Each so many moves, his next punch that goes up cannot be hit.
 fn count(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    count_move(player);
+    Ok(false)
+}
+/// Each so many moves and blows, his next punch that goes up cannot be hit (`0x4B760`).
+pub(super) fn count_move(player: &mut Player) {
     const FIRST: u8 = 0x17;
     const OTHERS: u8 = 0xF;
     let counts = &mut player.counts;
@@ -32,7 +37,6 @@ fn count(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if counts[MOVES] == if counts[HAS_BEEN] == 0 { FIRST } else { OTHERS } {
         *counts = [1, 0, 1];
     }
-    Ok(false)
 }
 const START: &[Do] = &[Next, Call(count), Bind];
 const START_SUPER: &[Do] = &[Next, Call(count), Spend, Threaten];
@@ -40,7 +44,7 @@ const FREEZE: Part = &[Also(Marked, &[Next, Freeze]), Step];
 
 const RISING_PUNCH: Script = &[
     &[All(START), Gain(9), Call(be_safe), LaunchAllBy(0x4_B682), ShowBy(4)],
-    &[Also(NoMark, &[Next, Fly, Safe([0; 3])]), Step],
+    &[Also(NoMark, &[Next, Fly, Safe([0; 3]), Glow(glows::NONE)]), Step],
     &[MoveStraight, Also(HasSlowed, &[Next]), Step],
     &[When(TouchesStraight, LANDS), When(Marked, &[]), Step],
     &[When(Over, &[Stand]), SafeFromHolds(5), AllowBlows, Step],
@@ -49,6 +53,7 @@ const LANDS: Part = &[Next, LandAsIs, StopAttack, Unbind, Step];
 fn be_safe(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if core::mem::take(&mut player.counts[IS_READY]) != 0 {
         player.harm.safe = 0xFF;
+        player.glow.kind = glows::RECOVERS;
     }
     Ok(false)
 }
@@ -72,7 +77,8 @@ const SUPER_WAVE: Cast = Cast {
     ..Cast::new(SMALL_WAVE, 6, 0)
 };
 
-const COUNTED: Script = &[&[When(Over, &[Stand]), Also(Marked, &[ClearMark, Call(count)]), Step]];
+const COUNTED: Script =
+    &[&[When(Over, &[Stand]), Also(Marked, &[ClearMark, Shine, Call(count)]), Step]];
 
 /// The kick that jumps.
 const JUMPING_KICK: Script = &[
@@ -118,7 +124,7 @@ const SUPER_THROW: Script = &[
 ];
 
 const LONG_WAIT: Script = &[
-    &[Also(Marked, &[Next, ClearMark, Call(count), Wait(0x40)]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shine, Call(count), Wait(0x40)]), Step],
     &[When(HasWaited, &[Stand]), Step],
 ];
 
@@ -147,7 +153,7 @@ fn is_x(player: &Player) -> bool {
 fn show_provoke(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_x = is_x(player);
     player.is_attacking = is_x;
-    player.is_low = scene.asked.down;
+    player.is_low = if player.is_alone() { player.doing.is_other_way } else { scene.asked.down };
     player.gain(if player.is_low { 3 } else { 4 });
     let first = if is_x { 0x23 } else { 0x1B };
     player.follow_one(scene, Show(first + u8::from(player.is_low)))
@@ -251,10 +257,14 @@ fn start_provoking(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataE
     player.hold.count = 1;
     Ok(false)
 }
-fn wait_again(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    const LAST: i16 = 4;
-    player.hold.count = if player.doing.more[TIMES] == LAST { 0x60 } else { 0x30 };
+fn wait_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    /// How long he waits, and what he says (`0x4C2AE`).
+    const TAUNTS: [(u8, u8); 5] =
+        [(0x30, 0x11), (0x30, 0xF), (0x30, 0x14), (0x30, 0x12), (0x60, 0xB)];
+    let (steps, voice) = TAUNTS[player.doing.more[TIMES] as usize];
+    player.hold.count = steps;
     player.doing.more[TIMES] += 1;
+    player.follow_one(scene, Voice(voice))?;
     Ok(false)
 }
 fn has_ended(player: &mut Player, scene: &mut Scene<'_>) -> bool {
@@ -276,6 +286,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0x16 => SUPER_KICKS,
         0x18 => PROVOKE_A_LOT,
         0x1A => KICK_IN_AIR,
+        0x1C => super::dan_alone::PROVOKE_WITH_ALL,
         _ => return None,
     })
 }

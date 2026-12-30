@@ -8,7 +8,8 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
-*Street Fighter Alpha 3* is being started: for now, its characters can only be seen in the viewer.
+*Street Fighter Alpha 3* can be played by two players or against the computer, with its own engine in `crates/core/src/alpha/`. It does not have
+yet the fight against *Juni* and *Juli* together, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
 
 ## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
 
@@ -74,6 +75,28 @@ With `steps` first, the players only move, and our own fight has to be the same 
 punch and kick too, until something that we do not have yet happens. With `holds`, one of them tries to hold the
 other one again and again. With `moves`, they do the motions of the special moves, with the meter full (`FN_MOTIONS` chooses some of them).
 See `RECORD/2026-12-25.alpha-3-engine`.
+With `scene`, the objects that our fight would leave for the hardware have to be in the list of the game. With `signs`, whole matches are
+compared: the big texts, what the announcer says, and the bars (`RECORD/2026-12-25.alpha-3-engine`). With FN_LAST=1, their second round is
+the one that decides, as after some draws.
+With `computer`, the original plays against somebody at random (`RECORD/2026-12-26.alpha-3-computer`). With `intros`, how the characters
+come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one played by the computer (`RECORD/2026-12-26.alpha-3-intros`).
+`fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
+`alpha-arcade ROM PLAYERS PICTURES EVERY LUCK OUT.ppm` does it with the game of the arcade, and writes small pictures of all of it.
+`arcade`, with the same arguments, does it with the other three games. With 3 players, nobody plays.
+`alpha-wide ROM FIRST LAST OUT.ppm [SMOOTH]` writes the wide view of some stages, at both ends and in the middle. From 5 to 9, SMOOTH is
+as from 0 to 4 with what is transparent (`RECORD/2026-12-27.transparency`).
+`alpha-epilogue ROM WHO EVERY OUT.ppm [SMOOTH]` writes that of how the story of a character ends
+(WHO 100 is the end of the survival mode, and 101 that of two against one), and
+`tools/compare_alpha.sh endings` compares it with MAME.
+`alpha-dialogue ROM WHO BEATEN COUNT EVERY OUT.ppm` writes that of the start of the fight that comes after having beaten so many, and
+`tools/compare_alpha.sh screens` compares the screens around the fights, and the sounds that they ask for
+(`RECORD/2026-12-26.alpha-3-screens`, `RECORD/2026-12-27.alpha-3-screen-sounds`).
+`tools/compare_alpha.sh talks` compares with MAME what is said before some fights and after them (`RECORD/2026-12-27.alpha-3-dialogues`).
+`tools/compare_alpha.sh foes 4-30:2` compares a fight against *Juni* and *Juli* at once, and `scene 4-30:2:foes` also what is seen of it
+(`RECORD/2026-12-27.alpha-3-fight-of-three`).
+`tools/compare_alpha.sh asks A-B:SEED…` compares each step of a fight in which the players do things all the time: the sounds
+that are asked for and how many effects there are (`RECORD/2026-12-27.alpha-3-fight-effects`). `alpha-asks` of the viewer
+compares those dumps again.
 `24-24:5` instead of a seed is a fight of number 24 against itself, with seed 5.
 
 `tools/alpha/` has what helps to read the program of *Street Fighter Alpha 3*, and is not one of the checks. `listing.py` lists the code
@@ -126,7 +149,7 @@ mods. The examples in `examples/mods/` must not have anything from the ROM.
 ### Web
 
 ```bash
-tools/check_web.sh    # needs Node.js and the user's set
+tools/check_web.sh    # needs Node.js and the user's set. With another one: roms/sfa3.zip roms/sfa3.key
 make up               # to try it, at http://localhost:8000
 ```
 
@@ -148,7 +171,7 @@ make up               # to try it, at http://localhost:8000
 - **No Capcom assets in the repository**: no ROMs, no extracted data, no captures, no
   memory dumps, and no such data embedded in tests or documentation. Local copies go in
   the git-ignored `roms/` and `dumps/`.
-- **No GPL code without a license decision.** SF2Recomp is GPL-2.0: do not copy or
+- **The project is MIT (`LICENSE`), so no GPL code.** SF2Recomp is GPL-2.0: do not copy or
   translate its code. Facts learned from its documentation must be cited and then checked
   against the ROM or MAME before the code relies on them.
 - **The core has no platform dependencies**: `crates/core` is `no_std` and does no I/O.

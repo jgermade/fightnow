@@ -1,6 +1,6 @@
 //! The mods of this computer: zip files in a folder of the game.
 
-use fightnow_core::{mods::Mod, rom::RomSet};
+use fightnow_core::{any::AnySet, mods::Mod};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,9 +21,12 @@ pub struct Listed {
 
 fn listed(file: String, data: &[u8]) -> Listed {
     match Mod::from_zip(data) {
-        Ok(Mod { name, author, about, .. }) => {
+        Ok(one) => {
+            let game = format!("For {}", one.game());
+            let Mod { name, author, about, .. } = one;
             let by = if author.is_empty() { author } else { format!("By {author}") };
-            let texts: Vec<_> = [about, by].into_iter().filter(|text| !text.is_empty()).collect();
+            let texts: Vec<_> =
+                [about, game, by].into_iter().filter(|text| !text.is_empty()).collect();
             Listed { file, name, note: texts.join(". "), works: true }
         }
         Err(error) => Listed { name: file.clone(), file, note: error.to_string(), works: false },
@@ -65,11 +68,11 @@ pub fn install(folder: &Path, path: &Path, data: &[u8]) -> Result<String, String
     Ok(file.into())
 }
 
-/// Changes a ROM set with these files of the folder.
-pub fn apply(folder: &Path, files: &[String], rom: &mut RomSet) -> Result<(), String> {
+/// Changes a ROM set with these files of the folder. Those for other games do nothing.
+pub fn apply(folder: &Path, files: &[String], set: &mut AnySet) -> Result<(), String> {
     for file in files {
         let data = fs::read(folder.join(file)).map_err(|e| format!("{file}: {e}"))?;
-        Mod::from_zip(&data).map_err(|e| format!("{file}: {e}"))?.apply(rom);
+        Mod::from_zip(&data).map_err(|e| format!("{file}: {e}"))?.apply(set);
     }
     Ok(())
 }
@@ -110,6 +113,12 @@ mod tests {
         let all = list(&folder);
         fs::remove_dir_all(&folder).unwrap();
         let texts: Vec<_> = all.iter().map(|one| (&*one.name, &*one.note, one.works)).collect();
-        assert_eq!(texts, [("a.ZIP", "not a zip file", false), ("One", "Nothing. By Me", true)]);
+        assert_eq!(
+            texts,
+            [
+                ("a.ZIP", "not a zip file", false),
+                ("One", "Nothing. For Street Fighter II. By Me", true)
+            ]
+        );
     }
 }

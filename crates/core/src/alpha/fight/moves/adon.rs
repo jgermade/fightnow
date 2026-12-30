@@ -42,7 +42,7 @@ const TURNING_KICK: Script = &[
     &[Also(TouchesStraight, &[Next, Land, Unbind]), When(Marked, &[]), Step],
     RECOVER,
     // After one of his super combos.
-    &[Also(HighMark, &[Part(2), Speed([0xA_0000, 8 << 16, -0x8000, -0x6000])]), Step],
+    &[Also(HighMark, &[Shine, Part(2), Speed([0xA_0000, 8 << 16, -0x8000, -0x6000])]), Step],
 ];
 
 /// How far the edges of the view are.
@@ -63,7 +63,7 @@ const WALL_KICK: Script = &[
     &[ACROSS, When(TouchesStraight, WALL_KICK_LANDS), Step],
     &[When(HasFlags, &[SaveOther, Crouch]), AllowBlows, Step],
 ];
-const WALL_KICK_LANDS: &[Do] = &[Part(0xA), Lower, WholeRow, NotInAir, Unbind, Show(0xB)];
+const WALL_KICK_LANDS: &[Do] = &[Part(0xA), Lower, WholeRow, NotInAir, Unbind, SayLand, Show(0xB)];
 
 fn go_to_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let far = edge(player, scene).wrapping_sub(player.x);
@@ -157,7 +157,8 @@ fn presses_fist(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 fn end_with_button(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const KICK: Special = Special { id: 2, is_super: true };
-    let is_kick = player.input().pressed & 0x7000 != 0;
+    let is_kick =
+        player.input().pressed & 0x7000 != 0 || player.is_alone() && player.doing.is_other_way;
     if presses_fist(player, scene) {
         player.follow(scene, &[Part(0xC), Show(0x18)])?;
     } else if is_kick {
@@ -170,7 +171,7 @@ fn end_with_button(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, D
 }
 
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x1B)], END];
-const AFTER_GUARD: Script = &[&[When(NoMark, &[Step]), Next, ClearMark, Step], END];
+const AFTER_GUARD: Script = &[&[When(NoMark, &[Step]), Next, ClearMark, Shine, Step], END];
 
 pub(super) fn script(id: u8) -> Option<Script> {
     Some(match id {

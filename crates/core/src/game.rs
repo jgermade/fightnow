@@ -11,12 +11,13 @@ use crate::{
     },
     hud::{Hud, Record},
     ladder::Ladder,
-    palette::{self, Rgb, SPRITE_PALETTES},
+    mesh::blend,
+    palette::{self, FULL_LIGHT, Rgb, SHADOW_PALETTE, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, RomSet, Variant},
     scene::Scene,
     screens::Ending,
-    smooth::{Canvas, Plain, Smoother, Smoothing},
+    smooth::{Canvas, Look, Plain, Smoother, Smoothing},
     sound::{Format, Sound, orders},
     stage::{self, Stage},
     video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
@@ -27,6 +28,7 @@ use alloc::{vec, vec::Vec};
 pub use crate::video::SCREEN;
 
 mod arcade;
+mod attract;
 mod seats;
 use arcade::Arcade;
 
@@ -43,13 +45,8 @@ const PAUSE: u32 = 55;
 const FADE_DELAY: u32 = 2;
 /// Frames from the end of a round until its music stops.
 const SILENCE_DELAY: u32 = 44;
-/// Levels of the light of the screen. The lowest one is not black (see
-/// [`palette::decode_color`]).
-const FULL_LIGHT: u32 = 15;
 /// Frames that each level lasts while the screen fades.
 const FADE_STEP: u32 = 2;
-/// Frames from the end of a screen that is not a fight to the next one.
-const SCREEN_PAUSE: u32 = FADE_DELAY + FADE_STEP * FULL_LIGHT + 4;
 
 /// The characters that can be chosen, by their numbers in the original.
 pub const CHARACTERS: [Character; 8] = [RYU, HONDA, BLANKA, GUILE, KEN, CHUN_LI, ZANGIEF, DHALSIM];
@@ -121,6 +118,27 @@ impl Variant {
         STAGES.iter().chain(new).copied()
     }
 }
+
+/// What is played to compare builds: frames, and what each player holds in them.
+pub(crate) const CHECKED: [(u32, [u16; 2]); 17] = [
+    (170, [0, 0]),
+    (4, [input::DOWN, input::DOWN]),
+    (4, [input::DOWN | input::RIGHT, input::DOWN | input::RIGHT]),
+    (4, [input::RIGHT, input::RIGHT]),
+    (4, [input::HIGH_PUNCH, input::LOW_KICK]),
+    (120, [0, 0]),
+    (60, [input::RIGHT, 0]),
+    (60, [input::DOWN, 0]),
+    (60, [input::UP, 0]),
+    (60, [input::HIGH_KICK, 0]),
+    (60, [input::RIGHT, input::LEFT]),
+    (60, [input::RIGHT | input::MIDDLE_PUNCH, 0]),
+    (60, [0, input::LEFT]),
+    (60, [input::DOWN | input::HIGH_KICK, input::RIGHT]),
+    (60, [input::UP | input::RIGHT, input::UP]),
+    (60, [input::LOW_KICK, input::LOW_PUNCH]),
+    (60, [0, 0]),
+];
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,7 +464,8 @@ impl Game {
 
     fn play(&mut self, inputs: u32) -> Result<(), DataError> {
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
-        self.step_seats(inputs);
+        self.step_seats(inputs)?;
+        let Some(inputs) = self.step_demo(inputs)? else { return Ok(()) };
         if self.step_screen(inputs)? {
             return Ok(());
         }
@@ -474,7 +493,7 @@ impl Game {
         self.advance(inputs)?;
         // The original does not wait for the screen, and it does about two steps per frame.
         let pressed = (inputs[0] | inputs[1]) & !input::DIRECTIONS != 0;
-        if pressed && self.hud.can_hurry() {
+        if pressed && self.hud.can_hurry() && !self.is_demo() {
             self.advance(inputs)?;
         }
         self.start_challenge();
@@ -598,9 +617,9 @@ impl Game {
         if let Some(ending) = self.arcade.as_ref().and_then(Arcade::ending) {
             ending.light()
         } else if self.ended >= FADE_DELAY {
-            (FULL_LIGHT - 1).checked_sub((self.ended - FADE_DELAY) / FADE_STEP)
+            (FULL_LIGHT - 1).checked_sub((self.ended - FADE_DELAY) / self.fade_step())
         } else {
-            Some(self.frames.div_ceil(FADE_STEP).min(FULL_LIGHT))
+            Some(self.frames.div_ceil(self.fade_step()).min(FULL_LIGHT))
         }
     }
 
@@ -611,7 +630,7 @@ impl Game {
 
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
-        self.paint(view, &mut Plain(picture))
+        self.paint(view, &mut Plain::new(picture, false))
     }
 
     /// The same with its edges smoothed. The picture has the size of the view, as many times as
@@ -619,14 +638,15 @@ impl Game {
     pub fn draw_smooth(
         &self,
         view: View,
-        smoothing: Smoothing,
+        look: impl Into<Look>,
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
+        let Look { smoothing, blends } = look.into();
         if smoothing == Smoothing::Off {
-            return self.draw(view, picture);
+            return self.paint(view, &mut Plain::new(picture, blends));
         }
-        smoother.clear(view.size());
+        smoother.clear(view.size(), blends);
         self.paint(view, smoother)?;
         smoother.finish(smoothing, picture);
         Ok(())
@@ -640,11 +660,11 @@ impl Game {
             }
             return Ok(());
         };
-        let faded = |channel: u8| (u32::from(channel) * (15 + 2 * light) / 45) as u8;
+        let faded = |color: Rgb| palette::faded(color, light);
         if let Some(arcade) = &self.arcade
             && let Some(screen) = arcade.canvas(&self.rom.program)?
         {
-            screen.draw(&self.rom.graphics, width, |i, color| canvas.put(i, color.map(faded)));
+            screen.draw(&self.rom.graphics, width, |i, color| canvas.put(i, faded(color)));
             return Ok(());
         }
         if let Some(ending) = self.arcade.as_ref().and_then(Arcade::ending)
@@ -652,7 +672,7 @@ impl Game {
         {
             let program = &self.rom.program;
             return ending.draw(program, &self.rom.graphics, width, |i, color| {
-                canvas.put(i, color.map(faded));
+                canvas.put(i, faded(color));
             });
         }
         let Self { rom, fight, stage, hud, .. } = self;
@@ -662,13 +682,21 @@ impl Game {
             let visitors = ending.visitors(&rom.program, camera, left.is_some())?;
             Scene::last(&rom.program, fight, stage, visitors, left)
         };
+        let blends = canvas.blends();
+        const SHADOW: (u8, u8) = (SHADOW_PALETTE as u8, 0);
         let (left, layer, origin) = match view {
             View::Original => {
                 let scene = match ending {
                     Some(ending) => last(ending, None),
                     None => Scene::new(&rom.program, fight, stage, hud),
                 }?;
-                (0, ObjectLayer::new(&rom.graphics, &scene.objects()), SCREEN_ORIGIN.0)
+                let objects = scene.objects();
+                let layer = if blends {
+                    ObjectLayer::blended(&rom.graphics, &objects, None, SHADOW)
+                } else {
+                    ObjectLayer::new(&rom.graphics, &objects)
+                };
+                (0, layer, SCREEN_ORIGIN.0)
             }
             View::Wide => {
                 let left = stage.wide_left();
@@ -677,7 +705,13 @@ impl Game {
                     None => Scene::wide(&rom.program, fight, stage, hud, left),
                 }?;
                 let first = left as i16 + SCREEN_ORIGIN.0 as i16;
-                (left, ObjectLayer::wide(&rom.graphics, &scene.objects(), first), 0)
+                let objects = scene.objects();
+                let layer = if blends {
+                    ObjectLayer::blended(&rom.graphics, &objects, Some(first), SHADOW)
+                } else {
+                    ObjectLayer::wide(&rom.graphics, &objects, first)
+                };
+                (left, layer, 0)
             }
         };
         let margin = (width - SCREEN.0) / 2;
@@ -696,7 +730,7 @@ impl Game {
                 continue;
             }
             let color = |(palette, pen): (u8, u8)| {
-                self.palettes[usize::from(palette)][usize::from(pen)].map(faded)
+                faded(self.palettes[usize::from(palette)][usize::from(pen)])
             };
             let word = || {
                 let x = x.checked_sub(margin).filter(|x| *x < SCREEN.0)?;
@@ -706,14 +740,18 @@ impl Game {
                 canvas.put(i, word().unwrap_or_default());
                 continue;
             }
-            let front = || Some(stage.pixel_in_front(&rom.graphics, column, y)?.map(faded));
+            let veiled = |behind: Rgb| {
+                let veils = layer.veils(x + origin, y + SCREEN_ORIGIN.1);
+                veils.fold(behind, |behind, (palette, pen, _)| blend(behind, color((palette, pen))))
+            };
+            let front = || Some(faded(stage.pixel_in_front(&rom.graphics, column, y)?));
             let sprite = || {
                 let dot = layer.get(x + origin, y + SCREEN_ORIGIN.1)?;
-                Some((color(dot), dot.0))
+                Some((veiled(color(dot)), dot.0))
             };
             let back = || {
-                let color = stage.pixel(&rom.graphics, column, y).map(|color| color.map(faded));
-                color.or_else(word).unwrap_or_default()
+                let color = stage.pixel(&rom.graphics, column, y).map(faded);
+                veiled(color.or_else(word).unwrap_or_default())
             };
             canvas.put_layers(i, front, sprite, back);
         }
@@ -741,29 +779,9 @@ impl Game {
     /// Checksum of the pictures and the sound of a fixed sequence of inputs, to compare the web build with
     /// the native one.
     pub fn self_check(&mut self) -> Result<u32, DataError> {
-        // Frames, and what each player holds in them.
-        const SCRIPT: [(u32, [u16; 2]); 17] = [
-            (170, [0, 0]),
-            (4, [input::DOWN, input::DOWN]),
-            (4, [input::DOWN | input::RIGHT, input::DOWN | input::RIGHT]),
-            (4, [input::RIGHT, input::RIGHT]),
-            (4, [input::HIGH_PUNCH, input::LOW_KICK]),
-            (120, [0, 0]),
-            (60, [input::RIGHT, 0]),
-            (60, [input::DOWN, 0]),
-            (60, [input::UP, 0]),
-            (60, [input::HIGH_KICK, 0]),
-            (60, [input::RIGHT, input::LEFT]),
-            (60, [input::RIGHT | input::MIDDLE_PUNCH, 0]),
-            (60, [0, input::LEFT]),
-            (60, [input::DOWN | input::HIGH_KICK, input::RIGHT]),
-            (60, [input::UP | input::RIGHT, input::UP]),
-            (60, [input::LOW_KICK, input::LOW_PUNCH]),
-            (60, [0, 0]),
-        ];
         let mut picture = vec![0; SCREEN.0 * SCREEN.1 * 4];
         let mut checksums = Vec::new();
-        for (frames, [one, two]) in SCRIPT {
+        for (frames, [one, two]) in CHECKED {
             let inputs = u32::from(one) | u32::from(two) << SECOND_PLAYER;
             for _ in 0..frames {
                 self.step(inputs)?;
@@ -781,6 +799,7 @@ mod tests {
     extern crate std;
     use super::arcade::Screen;
     use super::*;
+    use crate::any::AnySet;
     use crate::fight::Fighter;
     use crate::fight::Outcome;
 
@@ -863,9 +882,10 @@ mod tests {
         let sound = crate::sound::track::tests::wav(1, 16, 8000, &[0; 8000]);
         let files = [("mod.txt", list.as_bytes()), ("a.wav", &sound)];
         let one = crate::mods::Mod::from_zip(&crate::zip::tests::stored_zip(&files)).unwrap();
-        let mut changed = rom.clone();
+        let mut changed = AnySet::Street(rom.clone().into());
         one.apply(&mut changed);
-        let mut games = [rom, changed].map(|rom| Game::new(rom, playing).unwrap());
+        let AnySet::Street(changed) = changed else { panic!("it is still the same game") };
+        let mut games = [rom, *changed].map(|rom| Game::new(rom, playing).unwrap());
         let mut loud = [0; 2];
         for frame in 0..600 {
             let states = games.each_mut().map(|game| {
@@ -1002,11 +1022,11 @@ mod tests {
             assert!(game.waits_for_start() && game.ladder.is_none());
             frames
         };
-        // As in the original, but without the names of the ranking and the pauses before the title.
+        // As in the original, with the 720 frames that it waits for the name of who does not write it.
         std::thread::scope(|scope| {
             let games = [0, 1, 2, 3, 4, 5, 6, 7].map(|one| scope.spawn(move || play(one)));
             let frames = games.map(|game| game.join().unwrap());
-            assert_eq!(frames, [5573, 6927, 6015, 9455, 4139, 4687, 6449, 4293]);
+            assert_eq!(frames, [6293, 7647, 6735, 10175, 4859, 5407, 7169, 5013]);
         });
     }
 
@@ -1103,6 +1123,99 @@ mod tests {
         game
     }
 
+    /// Loses with these points, and returns the game when the time to go on is over.
+    fn lose_with(score: u32) -> Game {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let mut game = Game::new(rom, Match::arcade(0)).unwrap();
+        for frame in 0..40_000_u32 {
+            let button = if frame < 80 { input::START } else { input::LOW_PUNCH };
+            let input = if frame % 40 < 3 && frame < 400 { button } else { 0 };
+            game.step(input.into()).unwrap();
+            let arcade = game.arcade.as_ref().unwrap();
+            if arcade.screen.is_none() && !game.is_demo() {
+                game.fight.fighters[0].score = score;
+                let has_time = game.fight.time_left() > 1 && game.fight.outcome().is_none();
+                if has_time && !game.hud.is_waiting() && game.frames > 200 {
+                    game.fight.end_soon(1);
+                }
+            }
+            let arcade = game.arcade.as_ref().unwrap();
+            if matches!(&arcade.screen, Some(Screen::Continue(one)) if one.is_flashing()) {
+                return game;
+            }
+        }
+        panic!("the time to go on does not end");
+    }
+
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn the_best_ones_write_their_names() {
+        let is_continue =
+            |game: &Game| matches!(game.arcade.as_ref().unwrap().screen, Some(Screen::Continue(_)));
+        let best = |game: &Game| {
+            let tour = game.arcade.as_ref().unwrap().tour.as_ref().unwrap();
+            tour.ranking.entries().map(|entry| (entry.score, entry.name))
+        };
+        // The same that was done in the original.
+        let held = |frame: u32| match frame {
+            60..64 | 170..174 | 220..224 | 300..304 => input::LOW_PUNCH,
+            90..150 => input::RIGHT,
+            200..204 => input::LEFT,
+            _ => 0,
+        };
+        let mut game = lose_with(42_000);
+        let before = best(&game);
+        let mut frames = 0;
+        while is_continue(&game) {
+            game.step(held(frames).into()).unwrap();
+            frames += 1;
+        }
+        let after = best(&game);
+        assert_eq!((after[0], after[1], after[3]), (before[0], before[1], before[2]));
+        assert_eq!(after[2], (42_000, *b"AIH"));
+        // They are the 454 of the original, and the time that the light takes to go away.
+        assert_eq!(frames, 487);
+        assert!(game.waits_for_start());
+        // Without so many points it takes only a moment.
+        let mut game = lose_with(5_000);
+        let mut frames = 0;
+        while is_continue(&game) {
+            game.step(0).unwrap();
+            frames += 1;
+        }
+        assert!(frames < 200);
+        assert_eq!(best(&game), before);
+    }
+
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn a_fight_is_seen_while_nobody_plays() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let mut game = Game::new(rom, Match::arcade(0)).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..19_000 {
+            game.step(0).unwrap();
+            let arcade = game.arcade.as_ref().unwrap();
+            if arcade.screen.is_none() {
+                let who = game.fight.fighters.each_ref().map(|one| one.character.index);
+                if seen.last() != Some(&(who, game.fight.stage)) {
+                    seen.push((who, game.fight.stage));
+                }
+            }
+        }
+        // They are always the same four.
+        assert_eq!(seen, [([2, 3], 3), ([7, 6], 7), ([5, 1], 1), ([4, 0], 0), ([2, 3], 3)]);
+        // Anybody can start in the middle of it.
+        while !(game.is_demo() && game.arcade.as_ref().unwrap().screen.is_none()) {
+            game.step(0).unwrap();
+        }
+        game.step(input::START.into()).unwrap();
+        assert!(!game.is_demo());
+        assert!(matches!(game.arcade.as_ref().unwrap().screen, Some(Screen::Select(_))));
+    }
+
     const START: [[u16; 2]; 2] = [[input::START, 0], [0, input::START]];
 
     #[test]
@@ -1164,7 +1277,7 @@ mod tests {
         assert_eq!((computers(&game), game.ladder), ([false, true], ladder));
         // Nobody sits there, and the machine asks for somebody again.
         win(&mut game, 1);
-        until(&mut game, "the title", |game| matches!(screen(game), Some(Screen::Title(_))));
+        until(&mut game, "the end of the game", Game::waits_for_start);
     }
 
     #[test]

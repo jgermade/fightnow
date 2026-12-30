@@ -97,7 +97,7 @@ const SUPER_KICKS: Script = &[
     &[Step, When(HasStride, &[]), Next, Unfreeze, StopOther([0, 2, 5]), Safe([4, 6, 0x10])],
     &[Step, When(NotMark(3), &[GoAcross]), Next, Fly, Speed([0xA << 16, 0, 0, 0])],
     &[GoAcross, Also(Mark(4), &[ClearMark]), When(NotMark(0x16), &[Step]), Part(0xA), Step],
-    &[When(Playing, &[Step]), Next, NotInAir, ShowBy(0x36)],
+    &[When(Playing, &[Step]), Next, NotInAir, SayLand, ShowBy(0x36)],
     CROUCH_AND_SAVE,
 ];
 

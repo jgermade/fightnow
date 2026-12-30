@@ -4,6 +4,7 @@ description = "Shows a character's animations and boxes, and compares them with 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 fightnow-core = { path = "../core" }

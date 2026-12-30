@@ -1,5 +1,6 @@
 //! Drawing of CPS1 sprites and scroll layers: tile decoding and the hardware object list.
 
+use crate::mesh;
 use alloc::{vec, vec::Vec};
 
 /// Visible size of the arcade screen.
@@ -95,7 +96,24 @@ pub struct ObjectLayer {
     /// Object coordinate of the first column, if it is not that of the hardware. Then nothing
     /// comes back at the opposite side.
     left: Option<i16>,
+    /// What is transparent over each pixel, the nearest one last, if it has to be.
+    veils: Vec<[u16; VEILS]>,
+    /// The palette and the pen of the shadows, which are transparent too: tiles with nothing else.
+    shadow: Option<(u8, u8)>,
+    /// What can be a point of the mesh of the tile beside it, and what was there before.
+    doubts: Vec<Doubt>,
 }
+
+/// A pixel alone in the edge of a tile.
+struct Doubt {
+    place: usize,
+    value: u16,
+    before: u16,
+    veils: [u16; VEILS],
+}
+
+/// How many transparent things can be seen one over another.
+pub(crate) const VEILS: usize = 2;
 
 impl ObjectLayer {
     /// Side in pixels.
@@ -107,6 +125,33 @@ impl ObjectLayer {
         Self::with_left(graphics, objects, None)
     }
 
+    /// The same for a view of any kind, where the [meshes](crate::mesh) and the pixels of the shadows are transparent, and
+    /// are said by [`veils`](Self::veils).
+    pub(crate) fn blended(
+        graphics: &[u8],
+        objects: &[Object],
+        left: Option<i16>,
+        shadow: (u8, u8),
+    ) -> Self {
+        let mut layer = Self::empty(left, true);
+        layer.shadow = Some(shadow);
+        objects.iter().rev().for_each(|object| layer.draw(graphics, *object));
+        layer.solve_doubts();
+        layer
+    }
+
+    fn empty(left: Option<i16>, blends: bool) -> Self {
+        let veils =
+            if blends { vec![[Self::EMPTY; VEILS]; Self::SIZE * Self::SIZE] } else { Vec::new() };
+        Self {
+            pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE],
+            left,
+            veils,
+            shadow: None,
+            doubts: Vec::new(),
+        }
+    }
+
     /// The same for a wider view, which starts in any object coordinate. Those that do not fit
     /// in the 9 bits of the hardware are negative or go on to the right.
     pub fn wide(graphics: &[u8], objects: &[Object], left: i16) -> Self {
@@ -114,20 +159,80 @@ impl ObjectLayer {
     }
 
     fn with_left(graphics: &[u8], objects: &[Object], left: Option<i16>) -> Self {
-        let mut layer = Self { pixels: vec![Self::EMPTY; Self::SIZE * Self::SIZE], left };
+        let mut layer = Self::empty(left, false);
         for &object in objects.iter().rev() {
             layer.draw(graphics, object);
         }
         layer
     }
 
+    /// Draws a list where the last ones end up in front, and the three highest bits of the column are a priority, as in the
+    /// second board. `left` is how far from the usual place the first column is. With the palette and
+    /// the pen of the shadows, they and the [meshes](crate::mesh) are transparent.
+    pub(crate) fn with_priorities(
+        graphics: &[u8],
+        objects: &[Object],
+        left: i16,
+        shadow: Option<(u8, u8)>,
+    ) -> Self {
+        let left = Some(left).filter(|left| *left != 0);
+        let mut layer = Self::empty(left, shadow.is_some());
+        layer.shadow = shadow;
+        for &object in objects {
+            layer.draw_with(graphics, object, (object.x >> 13) << 9);
+        }
+        layer.solve_doubts();
+        layer
+    }
+
     /// Palette and pen of a pixel, or `None` where nothing was drawn.
     pub fn get(&self, x: usize, y: usize) -> Option<(u8, u8)> {
-        let value = self.pixels[y * Self::SIZE + x];
-        (value != Self::EMPTY).then_some(((value >> 4) as u8, (value & 0xF) as u8))
+        self.get_with_priority(x, y).map(|(palette, pen, _)| (palette, pen))
+    }
+
+    /// The same with the priority.
+    pub fn get_with_priority(&self, x: usize, y: usize) -> Option<(u8, u8, u8)> {
+        Self::read(self.pixels[y * Self::SIZE + x])
+    }
+
+    fn read(value: u16) -> Option<(u8, u8, u8)> {
+        let get = |bit: u16, mask: u16| (value >> bit & mask) as u8;
+        (value != Self::EMPTY).then(|| (get(4, 0x1F), get(0, 0xF), get(9, 7)))
+    }
+
+    /// The same for what is transparent over it, from back to front.
+    pub(crate) fn veils(&self, x: usize, y: usize) -> impl Iterator<Item = (u8, u8, u8)> {
+        let all = self.veils.get(y * Self::SIZE + x).copied().unwrap_or([Self::EMPTY; VEILS]);
+        all.into_iter().filter_map(Self::read)
+    }
+
+    /// A pixel alone is of a mesh if there is one of the same colors around it.
+    fn solve_doubts(&mut self) {
+        const COLORS: u16 = !0xF;
+        for Doubt { place, value, before, veils } in core::mem::take(&mut self.doubts) {
+            let sides = [
+                place.wrapping_sub(1),
+                place + 1,
+                place.wrapping_sub(Self::SIZE),
+                place + Self::SIZE,
+            ];
+            let is_same = |side: &&usize| {
+                let veil = self.veils.get(**side).map(|veils| veils[VEILS - 1]);
+                veil.is_some_and(|veil| veil != Self::EMPTY && (veil ^ value) & COLORS == 0)
+            };
+            if self.pixels[place] == value && sides.iter().any(|side| is_same(&side)) {
+                self.pixels[place] = before;
+                self.veils[place] = [veils[VEILS - 1], value];
+            }
+        }
     }
 
     fn draw(&mut self, graphics: &[u8], object: Object) {
+        self.draw_with(graphics, object, 0);
+    }
+
+    /// `mark` is added to each pixel.
+    fn draw_with(&mut self, graphics: &[u8], object: Object, mark: u16) {
         let graphics = part(graphics, object.y);
         let (columns, rows) = (object.columns(), object.rows());
         // The second board has twice the room, and only half of it can be seen.
@@ -144,18 +249,40 @@ impl ObjectLayer {
                 if let Some(pens) = sprite_tile(graphics, code) {
                     let x = object.x.wrapping_add(column * 16);
                     let x = match self.left {
+                        // Its columns come back, and half of a tile can be before the first one.
+                        Some(left) if mask > 0x1FF => {
+                            i32::from(x.wrapping_add_signed(TILE as i16 - left) & mask)
+                                - TILE as i32
+                        }
                         Some(left) => i32::from(x as i16) - i32::from(left),
                         None => i32::from(x & mask),
                     };
                     let y = usize::from(object.y.wrapping_add(row * 16) & mask);
-                    self.draw_tile(&pens, (x, y), object.attributes);
+                    self.draw_tile(&pens, (x, y), object.attributes, mark);
                 }
             }
         }
     }
 
-    fn draw_tile(&mut self, pens: &[u8; TILE * TILE], (left, top): (i32, usize), attributes: u16) {
-        for (i, &pen) in pens.iter().enumerate().filter(|&(_, &pen)| pen != TRANSPARENT_PEN) {
+    fn draw_tile(
+        &mut self,
+        pens: &[u8; TILE * TILE],
+        (left, top): (i32, usize),
+        attributes: u16,
+        mark: u16,
+    ) {
+        let palette = (attributes & 0x1F) as u8;
+        let mesh = if self.veils.is_empty() { None } else { mesh_of(pens) };
+        let is_shadow = self.shadow.is_some_and(|(of_all, shadow)| {
+            palette == of_all && pens.iter().all(|pen| [shadow, TRANSPARENT_PEN].contains(pen))
+        });
+        for (i, &pen) in pens.iter().enumerate() {
+            let veil = mesh.as_ref().map_or(TRANSPARENT_PEN, |mesh| mesh[i]);
+            let is_veil = veil != TRANSPARENT_PEN;
+            let pen = if is_veil { veil } else { pen };
+            if pen == TRANSPARENT_PEN {
+                continue;
+            }
             let (mut x, mut y) = (i % TILE, i / TILE);
             if attributes & FLIP_X != 0 {
                 x = TILE - 1 - x;
@@ -166,16 +293,62 @@ impl ObjectLayer {
             let Ok(x) = usize::try_from(left + x as i32) else { continue };
             let y = top + y;
             if x < Self::SIZE && y < Self::SIZE {
-                self.pixels[y * Self::SIZE + x] = (attributes & 0x1F) << 4 | u16::from(pen);
+                let place = y * Self::SIZE + x;
+                let value = mark | u16::from(palette) << 4 | u16::from(pen);
+                if is_veil || is_shadow {
+                    let [_, last] = self.veils[place];
+                    // The same thing twice is only one, as its points are in the same places.
+                    if last != value {
+                        self.veils[place] = [last, value];
+                    }
+                    continue;
+                }
+                let before = core::mem::replace(&mut self.pixels[place], value);
+                if let Some(veils) = self.veils.get_mut(place) {
+                    if is_alone(pens, i) {
+                        self.doubts.push(Doubt { place, value, before, veils: *veils });
+                    }
+                    *veils = [Self::EMPTY; VEILS];
+                }
             }
         }
     }
 }
 
+/// Whether a pixel of a tile is in its edge, with nothing at its sides.
+fn is_alone(pens: &[u8; TILE * TILE], place: usize) -> bool {
+    const LAST: usize = TILE - 1;
+    let (x, y) = (place % TILE, place / TILE);
+    let has = |x: usize, y: usize| pens[y * TILE + x] != TRANSPARENT_PEN;
+    (x == 0 || y == 0 || x == LAST || y == LAST)
+        && !(x > 0 && has(x - 1, y) || x < LAST && has(x + 1, y))
+        && !(y > 0 && has(x, y - 1) || y < LAST && has(x, y + 1))
+}
+
+/// The pen that each pixel of a tile has in a [mesh], and the transparent one where there is none.
+fn mesh_of(pens: &[u8; TILE * TILE]) -> Option<[u8; TILE * TILE]> {
+    let row = |y: usize| {
+        let bit = |x: usize| u64::from(pens[y * TILE + x] != TRANSPARENT_PEN) << x;
+        (0..TILE).map(bit).sum()
+    };
+    if !(0..TILE).any(|y| mesh::may_have(row(y))) {
+        return None;
+    }
+    let place = |x: i32, y: i32| {
+        let is_in = |one: i32| (0..TILE as i32).contains(&one);
+        (is_in(x) && is_in(y)).then(|| y as usize * TILE + x as usize)
+    };
+    let at = |x: i32, y: i32| place(x, y).map(|place| pens[place] != TRANSPARENT_PEN);
+    Some(core::array::from_fn(|i| {
+        let point = mesh::find(at, ((i % TILE) as i32, (i / TILE) as i32));
+        point.and_then(|(x, y)| place(x, y)).map_or(TRANSPARENT_PEN, |place| pens[place])
+    }))
+}
+
 /// Graphics of the scroll layers on the `sf2` board.
 pub(crate) const LAYER_GRAPHICS: usize = 0x40_0000;
 /// The same for the tiles of 8, 16 and 32 pixels of *Super Street Fighter II*, which adds it to the codes.
-const SECOND_LAYER_GRAPHICS: [usize; 3] = [0x80_0000, 0x90_0000, 0xAC_0000];
+pub(crate) const SECOND_LAYER_GRAPHICS: [usize; 3] = [0x80_0000, 0x90_0000, 0xAC_0000];
 
 /// One tile of a [`TileLayer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -187,7 +360,7 @@ pub struct Tile {
 }
 
 /// A scroll layer: tiles of 8, 16 or 32 pixels that repeat sideways.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TileLayer {
     side: usize,
     columns: usize,
@@ -195,6 +368,8 @@ pub struct TileLayer {
     top: i32,
     /// Column by column.
     tiles: Vec<Tile>,
+    /// Where the graphics start, if it is not where the rest of the layers have them.
+    graphics: Option<usize>,
 }
 
 impl TileLayer {
@@ -208,7 +383,17 @@ impl TileLayer {
     ) -> Result<Self, E> {
         let places = (0..columns).flat_map(|column| (0..rows).map(move |row| (column, row)));
         let tiles = places.map(|(column, row)| tile(column, row)).collect::<Result<_, E>>()?;
-        Ok(Self { side, columns, rows, top, tiles })
+        Ok(Self { side, columns, rows, top, tiles, graphics: None })
+    }
+
+    /// The same with the graphics from another place.
+    pub fn with_graphics(self, start: usize) -> Self {
+        Self { graphics: Some(start), ..self }
+    }
+
+    /// Width in pixels, after which it repeats.
+    pub fn width(&self) -> usize {
+        self.columns * self.side
     }
 
     /// Side of a tile in pixels.
@@ -227,9 +412,51 @@ impl TileLayer {
         if row < self.rows { self.tiles.get_mut(place) } else { None }
     }
 
+    /// The tile of a place, counted from the first row.
+    pub fn tile(&self, column: usize, row: usize) -> Option<Tile> {
+        let place = column % self.columns * self.rows + row;
+        if row < self.rows { self.tiles.get(place).copied() } else { None }
+    }
+
     /// Palette and pen of a pixel, or `None` where nothing is drawn.
     pub fn get(&self, graphics: &[u8], x: i32, y: i32) -> Option<(u8, u8)> {
         let x = x.rem_euclid((self.columns * self.side) as i32) as usize;
+        let (palette, planes) = self.eight(graphics, x, y)?;
+        let pen = pen(planes, x);
+        (pen != TRANSPARENT_PEN).then_some((palette, pen))
+    }
+
+    /// Says the place, the palette and the pen of every pixel with something in a line that starts there.
+    pub fn read_line(
+        &self,
+        graphics: &[u8],
+        (x, y): (i32, i32),
+        count: usize,
+        mut put: impl FnMut(usize, u8, u8),
+    ) {
+        const NOTHING: [u8; 4] = [0xFF; 4];
+        let width = self.columns * self.side;
+        let mut x = x.rem_euclid(width as i32) as usize;
+        let mut place = 0;
+        while place < count {
+            let together = (8 - x % 8).min(count - place);
+            if let Some((palette, planes)) = self.eight(graphics, x, y)
+                && planes != NOTHING
+            {
+                for at in 0..together {
+                    let pen = pen(planes, x + at);
+                    if pen != TRANSPARENT_PEN {
+                        put(place + at, palette, pen);
+                    }
+                }
+            }
+            place += together;
+            x = (x + together) % width;
+        }
+    }
+
+    /// The palette and the four planes of the eight pixels around one of the columns that there are, from left to right.
+    fn eight(&self, graphics: &[u8], x: usize, y: i32) -> Option<(u8, [u8; 4])> {
         let y = usize::try_from(y - self.top).ok()?;
         let (column, row) = (x / self.side, y / self.side);
         if row >= self.rows {
@@ -242,7 +469,9 @@ impl TileLayer {
         // and one for the odd ones.
         let (width, half) = if self.side == 8 { (16, column % 2) } else { (self.side, 0) };
         let tile_bytes = width * self.side / 2;
-        let start = if graphics.len() <= FIRST_BOARD {
+        let start = if let Some(start) = self.graphics {
+            start
+        } else if graphics.len() <= FIRST_BOARD {
             LAYER_GRAPHICS
         } else {
             SECOND_LAYER_GRAPHICS[self.side / 16]
@@ -250,9 +479,16 @@ impl TileLayer {
         let at = start + usize::from(code) * tile_bytes;
         let at = at + y * width / 2 + 4 * (half + x / 8);
         let planes: [u8; 4] = *graphics.get(at..)?.first_chunk()?;
-        let pen = (0..4).fold(0, |pen, plane| pen | (planes[plane] >> (7 - x % 8) & 1) << plane);
-        (pen != TRANSPARENT_PEN).then_some(((attributes & 0x1F) as u8, pen))
+        let is_flipped = attributes & FLIP_X != 0;
+        let planes = if is_flipped { planes.map(u8::reverse_bits) } else { planes };
+        Some(((attributes & 0x1F) as u8, planes))
     }
+}
+
+/// The pen of one of the eight pixels.
+fn pen(planes: [u8; 4], x: usize) -> u8 {
+    let bit = 7 - x % 8;
+    (0..4).fold(0, |pen, plane| pen | (planes[plane] >> bit & 1) << plane)
 }
 
 #[cfg(test)]
@@ -324,6 +560,38 @@ mod tests {
         assert_eq!(layer.get(23, 15), Some((3, 2)));
         assert_eq!(layer.get(24, 0), None);
         assert_eq!(layer.get(0, 16), None);
+    }
+
+    /// Graphics where the rows of tile `n` are `rows[n]`, one after another: the bits that are set are transparent, and
+    /// the rest has pen 0.
+    fn striped_tiles(rows: &[[u8; 2]]) -> Vec<u8> {
+        rows.iter().flat_map(|two| (0..TILE_BYTES).map(move |i| two[i / 8 % 2])).collect()
+    }
+
+    #[test]
+    fn meshes_and_shadows_let_see_what_is_behind() {
+        const MESH: u16 = 0;
+        const FULL: u16 = 1;
+        const NOTHING: u16 = 2;
+        const SHADOW: (u8, u8) = (5, 0);
+        let graphics = striped_tiles(&[[0x55, 0xAA], [0, 0], [0xFF, 0xFF]]);
+        let front = [object(0, 0, MESH, 2), object(32, 0, FULL, 5), object(48, 0, NOTHING, 2)];
+        let back = [object(0, 0, FULL, 3), object(32, 0, FULL, 4)];
+        let layer = ObjectLayer::blended(&graphics, &[&front[..], &back].concat(), None, SHADOW);
+        let veils = |x, y| layer.veils(x, y).map(|one| (one.0, one.1)).collect::<Vec<_>>();
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (7, 8), (15, 15)] {
+            assert_eq!((layer.get(x, y), veils(x, y)), (Some((3, 0)), vec![(2, 0)]), "{x} {y}");
+        }
+        assert_eq!((layer.get(40, 3), veils(40, 3)), (Some((4, 0)), vec![SHADOW]));
+        assert_eq!((layer.get(50, 3), veils(50, 3)), (None, vec![]));
+        // What goes in front hides them too.
+        let hidden = [object(0, 0, FULL, 3), object(0, 0, MESH, 2)];
+        let layer = ObjectLayer::blended(&graphics, &hidden, None, SHADOW);
+        assert_eq!((layer.get(0, 0), layer.veils(0, 0).count()), (Some((3, 0)), 0));
+        // Without it, all is as in the hardware.
+        let layer = ObjectLayer::new(&graphics, &front);
+        assert_eq!((layer.get(0, 0), layer.get(1, 0)), (Some((2, 0)), None));
+        assert_eq!((layer.get(40, 3), layer.veils(40, 3).count()), (Some(SHADOW), 0));
     }
 
     #[test]

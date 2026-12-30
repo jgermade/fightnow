@@ -11,11 +11,12 @@ mod sound;
 use controls::PadButton;
 use fightnow_core::{
     DataError,
+    any::{AnyGame, AnyMatch, AnySet},
     fight::input,
-    game::{Game, Match, View},
+    game::View,
     mods::Mod,
-    rom::RomSet,
-    smooth::{Smoother, Smoothing},
+    rom::{Kind, is_key},
+    smooth::{Look, Smoother},
 };
 use menu::{Menu, Press, Request, Style};
 use sdl3::{
@@ -80,20 +81,29 @@ fn main() -> ExitCode {
 /// `mods` changes the ROM set before the game starts.
 fn load_game(
     (path, data): (&Path, &[u8]),
-    playing: impl Fn(&RomSet) -> Match,
-    mods: impl Fn(&mut RomSet) -> Result<(), String>,
-) -> Result<Game, String> {
+    playing: impl Fn(Kind) -> AnyMatch,
+    mods: impl Fn(&mut AnySet) -> Result<(), String>,
+) -> Result<AnyGame, String> {
     let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let mut rom = RomSet::from_zip(data).map_err(|e| context(&e))?;
-    mods(&mut rom)?;
+    let mut set = AnySet::from_zip(data, &keys(path)).map_err(|e| context(&e))?;
+    mods(&mut set)?;
     // Not the same order of the opponents each time.
     let luck =
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u16);
     guarded(|| {
-        let playing = playing(&rom);
-        Game::with_luck(rom, playing, luck)
+        let playing = playing(set.kind());
+        AnyGame::new(set, playing, luck)
     })
     .map_err(|e| context(&e))
+}
+
+/// The keys that are next to a ROM set.
+fn keys(path: &Path) -> Vec<Vec<u8>> {
+    let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty());
+    let files = fs::read_dir(folder.unwrap_or(Path::new("."))).into_iter().flatten().flatten();
+    let is_named = |path: &PathBuf| path.extension().is_some_and(|one| one == "key");
+    let read = |path: PathBuf| fs::read(path).ok().filter(|data| is_key(data));
+    files.map(|file| file.path()).filter(is_named).filter_map(read).collect()
 }
 
 /// Does something of the game. The data of a mod can break its rules in ways that nobody expects.
@@ -105,9 +115,10 @@ fn guarded<T>(what: impl FnOnce() -> Result<T, DataError>) -> Result<T, String> 
 /// Where the ROM set can be when nobody says it.
 fn usual_places(last: Option<PathBuf>) -> Vec<PathBuf> {
     let folders = [get_base_path().ok().map(Path::to_path_buf), Some(PathBuf::new())];
-    let names =
-        ["sf2.zip", "roms/sf2.zip", "sf2ce.zip", "roms/sf2ce.zip", "ssf2.zip", "roms/ssf2.zip"];
-    let usual = folders.iter().flatten().flat_map(|folder| names.map(|name| folder.join(name)));
+    let names = ["sf2.zip", "sf2ce.zip", "ssf2.zip", "sfa3.zip", "sfa3u.zip"];
+    let places = names.into_iter().flat_map(|name| [name.to_owned(), format!("roms/{name}")]);
+    let usual =
+        folders.iter().flatten().flat_map(|folder| places.clone().map(|name| folder.join(name)));
     last.into_iter().chain(usual).filter(|path| path.is_file()).collect()
 }
 
@@ -135,7 +146,7 @@ fn blurred(picture: &[u8], columns: usize) -> Vec<u8> {
 }
 
 /// The fight, whether there are two players, and the mods.
-type Choice = (Match, bool, Vec<String>);
+type Choice = (AnyMatch, bool, Vec<String>);
 
 struct App {
     settings: Settings,
@@ -146,7 +157,7 @@ struct App {
     menu: Menu,
     /// The menu is open, and the game waits.
     paused: bool,
-    game: Option<Game>,
+    game: Option<AnyGame>,
     /// What the game was started with.
     started: Choice,
     gamepads: Vec<Gamepad>,
@@ -246,14 +257,14 @@ impl App {
         self.pause();
     }
 
-    fn load(&self, path: &Path, data: &[u8]) -> Result<Game, String> {
-        let change = |rom: &mut RomSet| match &self.mods {
-            Some(folder) => mods::apply(folder, &self.settings.mods, rom),
+    fn load(&self, path: &Path, data: &[u8]) -> Result<AnyGame, String> {
+        let change = |set: &mut AnySet| match &self.mods {
+            Some(folder) => mods::apply(folder, &self.settings.mods, set),
             None => Ok(()),
         };
-        let playing = |rom: &RomSet| {
+        let playing = |kind: Kind| {
             let mut settings = self.settings.clone();
-            settings.play_variant(rom.program.variant());
+            settings.play_kind(kind);
             settings.playing()
         };
         load_game((path, data), playing, change)
@@ -277,7 +288,7 @@ impl App {
         }
         match game {
             Ok(game) => {
-                self.settings.play_variant(game.variant());
+                self.settings.play_kind(game.kind());
                 self.game = Some(game);
                 self.started = self.chosen();
                 self.paused = false;
@@ -325,8 +336,8 @@ impl App {
         self.menu.opponent = self
             .game
             .as_ref()
-            .and_then(Game::ladder)
-            .map(|ladder| (ladder.beaten() + 1, ladder.length()));
+            .and_then(AnyGame::opponents)
+            .map(|(beaten, length)| (beaten + 1, length));
     }
 
     /// Whether the game waits for the start button of this gamepad.
@@ -438,9 +449,10 @@ impl App {
         self.menu.press(press, &mut self.settings, self.gamepads.len())
     }
 
-    fn view(&self) -> (View, Smoothing) {
+    fn view(&self) -> (View, Look) {
         let view = if self.settings.wide { View::Wide } else { View::Original };
-        (view, self.settings.smoothing)
+        let Settings { smoothing, blends, .. } = self.settings;
+        (view, Look { smoothing, blends })
     }
 
     fn draw(
@@ -455,7 +467,7 @@ impl App {
         let (width, height) = canvas.output_size()?;
         let (width, height) = (width as f32, height as f32);
         if self.game.is_some() {
-            let (view, smoothing) = self.view();
+            let (view, Look { smoothing, .. }) = self.view();
             let columns = view.size().0;
             let points = columns * smoothing.scale();
             texture.update(None, picture, points * 4)?;
@@ -524,7 +536,7 @@ fn run() -> Result<(), Failure> {
         .build()?;
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
-    let screen = |(view, smoothing): (View, Smoothing)| -> Result<_, Failure> {
+    let screen = |(view, Look { smoothing, .. }): (View, Look)| -> Result<_, Failure> {
         let (width, height) = view.size();
         let [width, height] = [width, height].map(|side| side * smoothing.scale());
         let (columns, rows) = (width as u32, height as u32);

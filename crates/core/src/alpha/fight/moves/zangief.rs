@@ -18,14 +18,16 @@ use crate::DataError;
 const PROVOKE: Script = &[&[Next, Bind, Taunt, StopAttack, NotLow, Show(0x2D)], FINISH];
 
 const ANSWER: Script = &[
-    &[Also(Marked, &[Next, ClearMark]), Step],
+    &[Also(Marked, &[Next, ClearMark, Shine]), Step],
     &[Step, When(Over, &[SaveOther, Stand]), Also(Mark(3), &[ClearMark, Dash(0x30)])],
 ];
-const ANSWER_WITH_KICK: Script = &[&[Also(Marked, &[Next, ClearMark]), Step], END];
+const ANSWER_WITH_KICK: Script = &[&[Also(Marked, &[Next, ClearMark, Shine]), Step], END];
 
 /// He turns with his arms open, and goes to where the stick is.
-const TURN_FAST: Script = &[&[Next, Bind, Gain(6), Show(0x2F)], WAIT, TURNS_FAST, STOPS];
-const TURN_SLOWLY: Script = &[&[Next, Bind, Gain(6), Show(0x30)], WAIT, TURNS_SLOWLY, STOPS];
+const TURN_FAST: Script =
+    &[&[Next, Bind, Gain(6), Show(0x2F), Call(plan::<0x68>)], WAIT, TURNS_FAST, STOPS];
+const TURN_SLOWLY: Script =
+    &[&[Next, Bind, Gain(6), Show(0x30), Call(plan::<0x98>)], WAIT, TURNS_SLOWLY, STOPS];
 const WAIT: Part = &[When(NoMark, &[Step]), Next, ClearMark, Call(go_on_turning)];
 const TURNS_FAST: Part = &[When(Marked, STOP), Call(go_fast), Step];
 const TURNS_SLOWLY: Part = &[When(Marked, STOP), Call(go_slowly), Step];
@@ -36,6 +38,36 @@ fn go_on_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     let is_fast = matches!(player.action, super::super::Action::Special { special, .. } if special.id == FAST);
     player.follow(scene, if is_fast { TURNS_FAST } else { TURNS_SLOWLY })
 }
+/// To where the computer goes. After it, in how many steps, and for how many.
+const WAY: usize = 0;
+/// It goes to the other one if they are near or have thrown something, and if not, to anywhere.
+fn plan<const NEAR: u16>(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !player.is_alone() {
+        return Ok(false);
+    }
+    let mut any = || usize::from(scene.random.roll() & 3);
+    let plan = if any() == 0 {
+        [0; 3]
+    } else if scene.other.shots != 0 || player.distance as u16 <= NEAR {
+        [1, 0, 0x46]
+    } else {
+        [[1, 1, 0, -1][any()], [0, 4, 8, 0x10][any()], [8, 0xC, 0x10, 0x20][any()]]
+    };
+    player.doing.more[..3].copy_from_slice(&plan);
+    Ok(false)
+}
+fn go_alone(player: &mut Player, speed: i32) {
+    let [way, after, steps, ..] = &mut player.doing.more;
+    if *way == 0 {
+        return;
+    }
+    if *after != 0 {
+        *after -= 1;
+    } else if *steps != 0 {
+        *steps -= 1;
+        player.x += player.ahead(i32::from(player.doing.more[WAY]) * speed);
+    }
+}
 fn go_fast(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     go_to_stick(player, scene, 0x1_8000)
 }
@@ -45,6 +77,10 @@ fn go_slowly(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 fn go_to_stick(player: &mut Player, scene: &mut Scene<'_>, speed: i32) -> Result<bool, DataError> {
     if core::mem::take(&mut scene.other.harm.wall) != 0 {
         scene.other.harm.is_out = true;
+    }
+    if player.is_alone() {
+        go_alone(player, speed);
+        return Ok(false);
     }
     let stick = scene.asked.stick;
     if stick.left {
@@ -108,14 +144,14 @@ fn free_other_well(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, D
 const RECOVERS: &[Do] = &[Unbind, SaveOther];
 
 const SPIN: Script = &[
-    &[Next, Bind, Gain(5), ShowBy(0x28), Call(hold_to_spin)],
+    &[Next, Bind, Gain(5), ShowBy(0x28), Also(IsFreely, &[Threaten]), Call(hold_to_spin)],
     &[Call(hold_to_spin)],
     &[When(NotMark(1), &[Step]), Next, Fly, ClearMark, LaunchAllBy(0x5_4F26), Call(go_to_middle)],
     &[Move, Also(Falling, &[Next, Call(fall_from_spin), Steady]), Step],
-    &[When(Floats, &[Step]), Next, Land, Show(6)],
+    &[When(Floats, &[Step]), Next, LandQuietly, Show(6)],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, Step, HurtWith(0x4A)]),
+        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtWith(0x4A)]),
         Next,
         Fly,
         ClearMark,
@@ -153,12 +189,12 @@ fn jump_after_spin(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataE
 }
 
 const BACK_THROW: Script = &[
-    &[Next, Bind, ShowBy(0x21), Gain(5), Call(hold_by_back)],
+    &[Next, Bind, ShowBy(0x21), Gain(5), Also(IsFreely, &[Threaten]), Call(hold_by_back)],
     &[Call(hold_by_back)],
     &[
         Step,
         When(NoMark, &[]),
-        When(Mark(1), &[HurtWith(0x52), ClearMark]),
+        When(Mark(1), &[HurtWith(0x52), ClearMark, Shake(0x3C), Slam]),
         When(NotMark(2), &[]),
         Next,
         ClearMark,
@@ -166,7 +202,15 @@ const BACK_THROW: Script = &[
     ],
     &[Step, When(NotMark(3), &[]), Next, Fly, ClearMark, Call(jump_with_other)],
     &[Move, When(Falling, &[Next, Call(fall_with_other), Show(0xB)])],
-    &[When(Floats, &[Step]), Next, Land, Show(0xC), HurtWith(0x55)],
+    &[
+        When(Floats, &[Step]),
+        Next,
+        LandQuietly,
+        ShakeByStrength(0x3C),
+        Slam,
+        Show(0xC),
+        HurtWith(0x55),
+    ],
     &[
         Step,
         When(NotMark(1), &[]),
@@ -228,7 +272,16 @@ const RUN_AND_HOLD: Script = &[
     ],
     &[When(NotMark(1), &[Step]), Next, Fly, ClearMark, LaunchAllBy(0x5_54D2)],
     &[Move, Also(Falling, &[Next, Call(fall_after_run)]), Step],
-    &[When(Floats, &[Step]), Next, Land, Show(0xF), HurtWith(0x59)],
+    &[
+        When(Floats, &[Step]),
+        Next,
+        LandQuietly,
+        ShakeByStrength(0x3C),
+        Slam,
+        Voice(0xD),
+        Show(0xF),
+        HurtWith(0x59),
+    ],
     &[
         When(NoMark, &[Step]),
         Next,
@@ -253,7 +306,8 @@ fn is_slow(player: &mut Player, _: &mut Scene<'_>) -> bool {
 }
 /// While he holds them the time is not looked at.
 fn hold_after_run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.follow_one(scene, GrabAs(Reach::Floor, 0x58, &[Part(6), Gain(0xC), Show(0xE)]))
+    player
+        .follow_one(scene, GrabAs(Reach::Floor, 0x58, &[Part(6), Gain(0xC), Voice(0xB), Show(0xE)]))
 }
 fn fall_after_run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     pull(player, [-0x1_2000, -0x1_8000, -0x1_8000])
@@ -276,9 +330,9 @@ const SUPER_IN_AIR: Script = &[
         Fly,
         All(FLIES),
         When(Falling, &[Next, StopAcross, Show(0x1A)]),
-        When(IsStrength(0), &[GrabInAir(0x5C, &[Part(0xC), Show(0x19)])]),
-        When(IsStrength(2), &[GrabInAir(0x5C, &[Part(0x12), Show(0x1C)])]),
-        GrabInAir(0x5C, &[Part(0x1C), Show(0x1F)]),
+        When(IsStrength(0), &[GrabInAir(0x5C, &[Part(0xC), Voice(0xA), Show(0x19)])]),
+        When(IsStrength(2), &[GrabInAir(0x5C, &[Part(0x12), Voice(0xA), Show(0x1C)])]),
+        GrabInAir(0x5C, &[Part(0x1C), Voice(0xA), Show(0x1F)]),
     ],
     MISSES,
     END,
@@ -298,7 +352,10 @@ const SUPER_IN_AIR: Script = &[
     &[When(Floats, &[Step]), Next, Land, Show(0x1D)],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, Step, HurtMore(0x5C), Hurt(0x5E)]),
+        When(
+            Mark(0xF),
+            &[ClearMark, ShakeByStrength(0x3C), Slam, Step, HurtMore(0x5C), Hurt(0x5E)],
+        ),
         Next,
         Fly,
         ClearMark,
@@ -309,7 +366,16 @@ const SUPER_IN_AIR: Script = &[
     &[When(Floats, &[Step]), Next, Land, Show(0x1E)],
     &[When(Playing, &[Step]), SaveOther, Turn, Crouch],
     &[All(FLIES), When(Is(super::rises), &[Step]), Next, Pull(-0x8000), StopAcross, Step],
-    &[When(Floats, &[Step]), Next, Land, Show(0x20), HurtMore(0x5C), Hurt(0x60)],
+    &[
+        When(Floats, &[Step]),
+        Next,
+        LandQuietly,
+        ShakeByStrength(0x3C),
+        Slam,
+        Show(0x20),
+        HurtMore(0x5C),
+        Hurt(0x60),
+    ],
     &[
         When(NoMark, &[Step]),
         Next,
@@ -319,7 +385,7 @@ const SUPER_IN_AIR: Script = &[
         Call(free_other_well),
         Throw(0x61),
     ],
-    &[When(Floats, &[Step]), Part(0x10), Land, Show(0x1B)],
+    &[When(Floats, &[Step]), Part(0x10), LandQuietly, Show(0x1B)],
 ];
 fn jump_to_hold(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let [x, y] = [[8 << 16, 0x7_8000], [0xC << 16, 0x7_4000], [0xE << 16, 0x7_8000]][level(player)];
@@ -349,6 +415,7 @@ const SUPER_SPIN: Script = &[
                 Call(jump_up),
             ],
         ),
+        Call(say_turning),
         When(NoMark, &[]),
         When(Mark(1), &[Call(hurt_before_jump), ClearMark]),
         When(Mark(2), &[ClearMark, Dash(0x58)]),
@@ -357,14 +424,14 @@ const SUPER_SPIN: Script = &[
     &[Move, Also(Falling, &[Next, Call(fall_down)]), Step],
     &[
         When(Floats, &[Step]),
-        When(Is(jumps_again), &[Part(0x16), Land, Show(0x15)]),
+        When(Is(jumps_again), &[Part(0x16), LandQuietly, Show(0x15)]),
         Next,
-        Land,
+        LandQuietly,
         Show(0x16),
     ],
     &[
         When(NoMark, &[Step]),
-        When(Mark(0xF), &[ClearMark, Step, HurtWith(0x68)]),
+        When(Mark(0xF), &[ClearMark, ShakeByStrength(0x3C), Slam, Step, Voice(9), HurtWith(0x68)]),
         Next,
         Fly,
         ClearMark,
@@ -377,14 +444,37 @@ const SUPER_SPIN: Script = &[
     FINISH,
     &[
         When(Over, &[Part(0xA), Fly, Times(2), Call(launch_up), Show(0x14)]),
-        Also(Mark(0xF), &[Hurt(0x6B), ClearMark]),
+        Also(Mark(0xF), &[Hurt(0x6B), ClearMark, ShakeByStrength(0x3C), Slam]),
         Step,
     ],
 ];
 fn hold_for_all(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_x = player.character.style == crate::alpha::character::Style::X;
-    let hold = GrabAs(Reach::Floor, if is_x { 0x44 } else { 0x62 }, &[Next, Show(0x12)]);
+    let hold =
+        GrabAs(Reach::Floor, if is_x { 0x44 } else { 0x62 }, &[Next, Call(say_hold), Show(0x12)]);
     Ok(player.follow_one(scene, hold)? || player.follow(scene, &[Part(0x14), Step])?)
+}
+/// What he says when he holds them, and while he turns, which is not the same for each strength.
+fn say_hold(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = if player.last_strength == 0 { 7 } else { 0xB };
+    player.follow(scene, &[Voice(voice), Shine])
+}
+fn say_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = match (core::mem::take(&mut player.animation.frame.stride), player.last_strength) {
+        (1, 0) => 8,
+        (2.., 2) => 7,
+        _ => return Ok(false),
+    };
+    player.follow_one(scene, Voice(voice))
+}
+fn say_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let voice = match (player.last_strength, player.doing.times) {
+        (0, _) => return Ok(false),
+        (4, 0) => 7,
+        (_, 0) => return Ok(false),
+        _ => 8,
+    };
+    player.follow_one(scene, Voice(voice))
 }
 fn is_first_time(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.last_strength != 0 && player.doing.times == 0
@@ -392,7 +482,7 @@ fn is_first_time(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn hurt_before_jump(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const BLOWS: [[u8; 2]; 3] = [[0x63, 0], [0x64, 0x66], [0x65, 0x67]];
     let which = BLOWS[level(player)][usize::from(player.doing.times.min(1))];
-    player.follow_one(scene, Hurt(which))
+    player.follow(scene, &[Shake(0x3C), Slam, Hurt(which), Call(say_blow)])
 }
 fn jump_up(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.times = (player.last_strength == 4).into();

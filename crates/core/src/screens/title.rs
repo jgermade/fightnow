@@ -10,11 +10,11 @@ use crate::{
 };
 
 /// Number of its palettes.
-const COLORS: u32 = 0x10;
+pub(super) const COLORS: u32 = 0x10;
 /// The three sprites, and where they are: the large letters, the small ones and who made it.
-const LETTERS: (Table, (i16, i16)) = (Table(0x1_16D6), (0xC0, 0x98));
-const SUBTITLE: (Table, (i16, i16)) = (Table(0x2_1098), (0xC0, 0x50));
-const AUTHOR: (Table, (i16, i16)) = (Table(0x2_10FA), (0xC0, 0x20));
+pub(super) const LETTERS: (Table, (i16, i16)) = (Table(0x1_16D6), (0xC0, 0x98));
+pub(super) const SUBTITLE: (Table, (i16, i16)) = (Table(0x2_1098), (0xC0, 0x50));
+pub(super) const AUTHOR: (Table, (i16, i16)) = (Table(0x2_10FA), (0xC0, 0x20));
 /// Which one of the texts asks to start.
 const PUSH_START: u32 = 0xC;
 

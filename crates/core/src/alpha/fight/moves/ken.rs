@@ -3,12 +3,16 @@
 use super::{
     super::{
         FLOOR, Player,
+        effects::DUST,
         script::{Do::*, If::*, Part, Scene, Script},
         shot::Cast,
     },
     END, FALLS, FINISH, RECOVER, SLIDE, ryu,
 };
-use crate::{DataError, alpha::character::Style};
+use crate::{
+    DataError,
+    alpha::{character::Style, sound::common},
+};
 
 const WAVE: Cast = Cast { fades: [2, 8], ..Cast::new(1, 0, 0xB) };
 
@@ -32,7 +36,7 @@ const RISING_PUNCH: Script = &[
     RECOVER,
     &[
         When(Over, &[Part(2), Speed([0xB << 16, 0xA << 16, -0x8000, FALLS]), Show(0x18)]),
-        Also(Marked, &[ClearMark]),
+        Also(Marked, &[ClearMark, Shine]),
         Step,
     ],
 ];
@@ -53,7 +57,7 @@ const TURNING_KICK: Script = &[
 ];
 const LAND_FROM_KICK: Part = &[Next, Land, StopAttack, ShowUsual(0x11)];
 const TURNING_KICK_IN_AIR: Script = &[
-    &[Next, Bind, Gain(6), SpinInAir(0x3_68D8), Times(3), Show(0xE)],
+    &[Next, Bind, Gain(6), SpinInAir(0x3_68D8), Voice(9), Times(3), Show(0xE)],
     &[
         GoAcross,
         When(TouchesStraight, LAND_FROM_KICK),
@@ -81,20 +85,27 @@ fn turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     if frame.stride == 2 {
         player.follow(scene, &[Unfreeze, StopOther([0, 2, 5]), Safe([4, 0xC, 0x10])])?;
     }
+    if frame.stride == 1 {
+        player.follow_one(scene, Flash)?;
+    }
     if matches!(frame.stride, 1 | 2) {
         player.follow(scene, &[ClearStride])?;
     }
     Ok(false)
 }
+fn turn_faster_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.dares(scene, 0x3_7570)? { player.follow_one(scene, Hurry) } else { Ok(false) }
+}
 const SUPER_KICK: Script = &[
     &[Next, Spend, Threaten, Pull(FALLS), RiseBy(0x3_6A00), ShowBy(0x1F)],
-    &[Step, When(NoMark, &[]), Next, Freeze, Call(turn)],
+    &[Step, When(NoMark, &[]), Next, FreezeQuietly, Call(turn)],
     &[Step, Also(Over, &[Next, Fly, ShowBy(0x22)]), Call(turn)],
     &[
         MoveStraight,
         When(Falling, &[Next, ShowBy(0x34)]),
         // It turns faster if they press things.
         Also(Is(|player, _| player.pressed & 0x770F != 0), &[Hurry]),
+        Call(turn_faster_alone),
         Step,
     ],
     &[When(TouchesStraight, &[Next, LandAsIs, StopAttack, Step]), When(Marked, &[]), Step],
@@ -149,12 +160,24 @@ const PROVOKE: Script = &[
 ];
 
 /// After guarding.
-const ANSWER: Script = &[&[When(Over, &[Next, Show(8)]), Also(Marked, &[ClearMark]), Step], FINISH];
+const ANSWER: Script =
+    &[&[When(Over, &[Next, Show(8)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// Goes over the other one.
 const LEAP: Script = &[
     &[Next, Bind, Weaken(2), WholeRow, Fly, SpeedAcross([4 << 16, 0]), Show(0x2D)],
-    &[Step, When(Marked, &[GoAcross]), Next, Dash(0x14), GoAcross],
+    &[
+        Step,
+        When(Marked, &[GoAcross]),
+        Next,
+        Dash(0x14),
+        Dust(DUST, -0x18),
+        Dust(DUST, -0xC),
+        Dust(DUST, 0),
+        Dust(DUST, 0xC),
+        Say(common::FALL),
+        GoAcross,
+    ],
     &[Step, When(NoMark, &[]), Next, SpeedAcross([-0x3_8000, 0]), Rise(3 << 16), Pull(FALLS)],
     &[GoAcross, PullFirst, When(IsUp, &[Step]), Next, Land, ShowUsual(0x11)],
     FINISH,

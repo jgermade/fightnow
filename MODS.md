@@ -22,7 +22,8 @@ turned off.
 ## Making one
 
 A mod is a zip file with a text file called `mod.txt`, and the files that it names. They can be
-inside a folder. [`examples/mods/green-ryu`](examples/mods/green-ryu/mod.txt) is a whole one:
+inside a folder. [`examples/mods/green-ryu`](examples/mods/green-ryu/mod.txt) is a whole one, and
+[`green-ryu-alpha`](examples/mods/green-ryu-alpha/mod.txt) is another one for *Alpha 3*:
 
 ```sh
 cd examples/mods && zip -r green-ryu.zip green-ryu
@@ -43,10 +44,14 @@ music ryu theme.wav loop=12.5
 data 0x6378 00 02
 ```
 
-The first line has the version of this format. `game` is the ROM set that the mod is for, by its
-name in MAME; now it can only be `sf2`. `name` is needed too, and `author` and `about` are not. In *Champion Edition*
-these mods only change the graphics and the music, since its colors and data are in other places, and in *Super Street
-Fighter II* they do nothing.
+The first line has the version of this format. `name` is needed too, and `author` and `about` are
+not. `game` is the game that the mod is for, by its name in MAME. In the other games it does nothing:
+
+| `game` | What it is                                                                                 |
+| ------ | ------------------------------------------------------------------------------------------ |
+| `sf2`  | *Street Fighter II*. In *Champion Edition* only its graphics and its music change, since the colors and the data are in other places there |
+| `ssf2` | *Super Street Fighter II*                                                                  |
+| `sfa3` | *Street Fighter Alpha 3*                                                                   |
 
 The numbers can be decimal, or hexadecimal after `0x`. The names of files have no spaces, and
 folders are separated with `/`.
@@ -59,11 +64,22 @@ share.**
 Up to 16 colors, one after another. Each one is red, green and blue, from `0` to `f`, as in `f80`:
 the machine has no more shades. `-` leaves a color as it was. The place is one of these:
 
-- A character, in the fights: `ryu`, `honda`, `blanka`, `guile`, `ken`, `chun-li`, `zangief`,
-  `dhalsim`, `balrog`, `vega`, `sagat` or `bison`. The names are those outside of Japan.
-- The address of 16 colors in the program. Those of the sprites that all the stages share start at
-  `0x8acba`, with 32 bytes for each 16 colors. Those of the stages start at `0xc0000`, `0xc5000` and
-  `0xca000`, one for each layer, with 32 lists for each stage.
+- A character, in the fights. The names are those outside of Japan:
+  - `ryu`, `honda`, `blanka`, `guile`, `ken`, `chun-li`, `zangief`, `dhalsim`, `balrog`, `vega`,
+    `sagat` or `bison`.
+  - `ssf2` also has `cammy`, `hawk`, `fei-long` and `dee-jay`.
+  - `sfa3` has `ryu`, `ken`, `akuma`, `charlie`, `chun-li`, `adon`, `sodom`, `guy`, `birdie`, `rose`,
+    `bison`, `sagat`, `dan`, `sakura`, `rolento`, `dhalsim`, `zangief`, `gen`, `balrog`, `cammy`,
+    `honda`, `blanka`, `mika`, `cody`, `vega`, `karin`, `juni` and `juli`.
+- `NAME/SET`, as in `ryu/2`, in the games where each character has several sets of colors. `ryu` is
+  the first one. `ssf2` has 8, and `sfa3` has 6: style A chosen with a punch and with a kick, then
+  the same for X, and for V.
+- `NAME/SET/LIST`, as in `ryu/2/3`: some sets have more than one list of 16 colors. Those of `sfa3`
+  have 5. The first one is that of the character, and the others are those of the lights and of what
+  they throw.
+- The address of 16 colors in the program. In `sf2`, those of the sprites that all the stages share
+  start at `0x8acba`, with 32 bytes for each 16 colors. Those of the stages start at `0xc0000`,
+  `0xc5000` and `0xca000`, one for each layer, with 32 lists for each stage.
 
 The last of the 16 colors is not drawn: it is where the picture lets see what is behind.
 
@@ -76,12 +92,12 @@ it uses the first 16. Only the places in that list count, and not its colors: th
 The graphics are pages of 16 tiles across, and `CODE` is the number of the first tile that changes.
 The next one down is 16 more. The sides of the picture are whole tiles:
 
-| Line      | What it changes                         | Size of a tile | Codes            |
-| --------- | --------------------------------------- | -------------- | ---------------- |
-| `sprites` | Characters, projectiles, most letters   | 16x16          | up to `0x8fff`   |
-| `tiles8`  | The front layer. The tiles go in pairs  | 16x8           | up to `0x7fff`   |
-| `tiles16` | The stages                              | 16x16          | up to `0x3fff`   |
-| `tiles32` | The background of the stages            | 32x32          | up to `0xfff`    |
+| Line      | What it changes                        | Size  | Last in `sf2` | In `ssf2` | In `sfa3` |
+| --------- | -------------------------------------- | ----- | ------------- | --------- | --------- |
+| `sprites` | Characters, projectiles, most letters  | 16x16 | `0x8fff`      | `0xffff`  | `0x3ffff` |
+| `tiles8`  | The front layer. The tiles go in pairs | 16x8  | `0x7fff`      | `0xffff`  | `0xffff`  |
+| `tiles16` | The stages                             | 16x16 | `0x3fff`      | `0x5fff`  | `0xffff`  |
+| `tiles32` | The background of the stages           | 32x32 | `0xfff`       | `0x9ff`   | `0xbfff`  |
 
 `fightnow-viewer`, in this repository, takes the graphics out to draw over them. This writes the
 first 256 tiles of the sprites, with the colors of Ryu:
@@ -93,21 +109,23 @@ cargo run --release -p fightnow-viewer -- tiles roms/sf2.zip sprites 0x0 16x16 d
 ### `music PLACE FILE [loop=SECONDS] [once] [volume=PERCENT]`
 
 A WAV file of 16 bits, with one channel or two, that plays instead of some music. The two channels
-are played together: the machine has only one. The sounds of the fight go over it, and it stops and
+are played together, as in the first machine, which has only one. The sounds of the fight go over it, and it stops and
 fades when the original would.
 
 - `loop=SECONDS`: where it goes on after its end. If it is not said, from the start.
 - `once`: it does not start again.
-- `volume=PERCENT`: 50 if it is not said, which is about as loud as the original.
+- `volume=PERCENT`: 50 if it is not said, or 20 in `ssf2` and `sfa3`, which is about as loud as the
+  original.
 
-The place is the stage of a character, with the names of above, or `bonus`, `select` (choosing the
-character), `versus`, `winner` (after a fight), `continue`, `over`, or the number of any other music
-of the game, from `0x01` to `0x1f`.
+The place is the stage of a character, with the names of above, or the number of some music of the
+game: up to `0x1f` in `sf2`, `0x43` in `ssf2` and `0x2f` in `sfa3`. Besides, `sf2` and `ssf2` have
+`select` (choosing the character), `versus`, `winner` (after a fight), `continue` and `over`, and
+`sf2` has `bonus`. Some characters share their music, and then it changes for all of them.
 
 ### `data ADDRESS BYTES...`
 
 Hexadecimal bytes that change those of the program from that address on, as the main processor sees
-them. This game does not run the program of the ROM: only the tables of data that it reads make a
+them. In `ssf2` and `sfa3` that is without its encryption. This game does not run the program of the ROM: only the tables of data that it reads make a
 difference, such as animations, boxes, damage and texts. The documentation of the source code says
 where many of them are.
 

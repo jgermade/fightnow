@@ -48,6 +48,11 @@ impl Default for Kind {
     }
 }
 
+/// Whether a file is as large as the keys of the encrypted games, which can come apart from the rest.
+pub fn is_key(data: &[u8]) -> bool {
+    data.len() == ALPHA_WORLD_KEY.size as usize
+}
+
 impl Kind {
     fn all() -> impl DoubleEndedIterator<Item = Self> {
         let alpha = Version::ALL.into_iter().map(Self::Alpha);
@@ -333,7 +338,7 @@ impl fmt::Display for RomError {
             Self::Zip(error) => write!(f, "{error}"),
             Self::File(name, error) => write!(f, "{name}: {error}"),
             Self::Another(kind @ Kind::Alpha(_)) => {
-                write!(f, "this is the {kind}, which cannot be played yet")
+                write!(f, "this is the {kind}, which has another engine")
             }
             Self::Another(kind) => write!(f, "this is the {kind}, which is another game"),
             Self::Missing(kind, chips) => {
@@ -398,14 +403,25 @@ pub(crate) struct Contents {
 }
 
 impl Contents {
-    pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
+    /// The keys are those that are not in the file, if it needs one of them.
+    pub fn from_zip(data: &[u8], keys: &[Vec<u8>]) -> Result<Self, RomError> {
         let zip = Zip::new(data).map_err(RomError::Zip)?;
-        let candidates: Vec<_> = zip
+        let mut candidates: Vec<_> = zip
             .entries()
             .iter()
             .map(|e| Candidate { name: e.name.clone(), size: e.size, crc: e.crc })
             .collect();
-        Self::assemble(Kind::find(&candidates), &candidates, |i| {
+        let kind = Kind::find(&candidates);
+        let inside = candidates.len();
+        candidates.extend(keys.iter().map(|key| Candidate {
+            name: String::new(),
+            size: key.len() as u32,
+            crc: crc32(key),
+        }));
+        Self::assemble(kind, &candidates, |i| {
+            if let Some(i) = i.checked_sub(inside) {
+                return Ok(keys[i].clone());
+            }
             let entry = &zip.entries()[i];
             zip.read(entry).map_err(|error| RomError::File(entry.name.clone(), error))
         })
@@ -504,7 +520,12 @@ impl Contents {
 impl RomSet {
     /// Reads a set from the bytes of a zip file.
     pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
-        Self::new(Contents::from_zip(data))
+        Self::from_zip_with(data, &[])
+    }
+
+    /// The same, with the keys that could be missing in the file.
+    pub fn from_zip_with(data: &[u8], keys: &[Vec<u8>]) -> Result<Self, RomError> {
+        Self::new(Contents::from_zip(data, keys))
     }
 
     /// Reads a set from loose files, given as name and contents.
@@ -599,9 +620,9 @@ impl Program {
         Self { memory: Memory { code: data.clone(), data }, variant: Variant::Super }
     }
 
-    /// All of it, to change it.
-    pub(crate) fn all_mut(&mut self) -> &mut [u8] {
-        &mut self.memory.data
+    /// See [`Memory::change`].
+    pub(crate) fn change(&mut self, at: usize, bytes: &[u8]) {
+        self.memory.change(at, bytes);
     }
 
     /// The variant of the game that it is.
@@ -652,6 +673,15 @@ impl Memory {
     #[cfg(test)]
     pub(crate) fn plain(data: Vec<u8>) -> Self {
         Self { code: data.clone(), data }
+    }
+
+    /// Puts something in place of what there is, however the program reads it.
+    pub(crate) fn change(&mut self, at: usize, bytes: &[u8]) {
+        for all in [&mut self.data, &mut self.code] {
+            if let Some(place) = at.checked_add(bytes.len()).and_then(|end| all.get_mut(at..end)) {
+                place.copy_from_slice(bytes);
+            }
+        }
     }
 
     /// The address of something that is read as a part of the program, and so is encrypted.

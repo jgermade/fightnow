@@ -4,10 +4,28 @@
 
 pub mod character;
 pub mod fight;
-pub mod sprite;
+pub mod game;
+pub mod hud;
+pub mod ladder;
+pub mod picture;
+pub mod rank;
+pub mod records;
 
-use crate::rom::{Contents, Kind, Memory, RomError};
-use alloc::{string::String, vec::Vec};
+pub mod scene;
+pub mod score;
+pub mod screens;
+pub mod secret;
+pub mod signs;
+mod sound;
+pub mod sprite;
+pub mod stage;
+
+use crate::{
+    DataError,
+    rom::{Contents, Kind, Memory, RomError},
+    sound::track::Track,
+};
+use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 
 /// The versions of the game that can be read. Both of them have the same characters.
@@ -33,6 +51,12 @@ impl fmt::Display for Version {
     }
 }
 
+/// The number of the music of the stage of a character.
+pub(crate) fn music(program: &Memory, index: u8) -> Result<u16, DataError> {
+    let owner = character::Character { index, style: character::Style::A, is_bare: false };
+    Ok(sound::orders::music(program, owner)?.sounds[1])
+}
+
 /// A complete ROM set.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AlphaSet {
@@ -46,12 +70,19 @@ pub struct AlphaSet {
     pub sound_program: Vec<u8>,
     /// Samples of the QSound chip, 8 MiB.
     pub samples: Vec<u8>,
+    /// Music that a [mod](crate::mods) brings, and the orders whose place it takes.
+    pub tracks: Vec<(u8, Arc<Track>)>,
 }
 
 impl AlphaSet {
     /// Reads a set from the bytes of a zip file.
     pub fn from_zip(data: &[u8]) -> Result<Self, RomError> {
-        Self::new(Contents::from_zip(data)?)
+        Self::from_zip_with(data, &[])
+    }
+
+    /// The same, with the keys that could be missing in the file.
+    pub fn from_zip_with(data: &[u8], keys: &[Vec<u8>]) -> Result<Self, RomError> {
+        Self::new(Contents::from_zip(data, keys)?)
     }
 
     /// Reads a set from loose files, given as name and contents.
@@ -62,6 +93,6 @@ impl AlphaSet {
     fn new(contents: Contents) -> Result<Self, RomError> {
         let Contents { kind, memory: program, graphics, sound_program, samples } = contents;
         let Kind::Alpha(version) = kind else { return Err(RomError::Another(kind)) };
-        Ok(Self { version, program, graphics, sound_program, samples })
+        Ok(Self { version, program, graphics, sound_program, samples, tracks: Vec::new() })
     }
 }

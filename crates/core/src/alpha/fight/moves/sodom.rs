@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Action, Player,
+        Action, Player, effects,
         hold::Reach,
         script::{
             Do::{self, *},
@@ -25,7 +25,7 @@ fn strength(player: &Player) -> usize {
 const HOP: &[Do] = &[Speed([4 << 16, 0x2_8000, 0, -0xA000]), Fly];
 const GO_AT_THEM: &[Do] = &[When(NoMark, &[Step]), Next, Wait(0xA)];
 const HOPS: &[Do] = &[ACROSS, MoveStraight, When(WaitEnds, HOP_ENDS), When(Is(is_down), HOP_ENDS)];
-const HOP_ENDS: &[Do] = &[Next, NotInAir, SafeFromHolds(5), Step];
+const HOP_ENDS: &[Do] = &[Next, NotInAir, SafeFromHolds(5), SayLand, Step];
 const TAKE: &[Do] = &[Part(0xC), Call(remember_wait), Lower, Attack, Show(6)];
 const LEAVE_FLOOR: &[Do] = &[Also(Marked, &[Next, Fly, Call(will_fall)]), Step];
 
@@ -63,23 +63,35 @@ const TAKE_UP: Script = &[
     &[
         MoveStraight,
         When(Is(changes_before_falling), &[Show(0xF)]),
-        When(Falling, &[Next, Jump([0x1_8000, -8 << 16]), Show(7)]),
+        When(Falling, &[Next, Jump([0x1_8000, -8 << 16]), Voice(0xA), Show(7)]),
         ACROSS,
         Step,
     ],
     &[
         MoveStraight,
-        When(Is(is_down), &[Next, HurtWith(0x4E), NotInAir, Lower, Wait(0x11), Show(8)]),
+        When(
+            Is(is_down),
+            &[
+                Next,
+                Shakes([0x10, 0x15, 0x1A]),
+                HurtWith(0x4E),
+                NotInAir,
+                Lower,
+                Wait(0x11),
+                Show(8),
+            ],
+        ),
         ACROSS,
         Step,
     ],
     &[Also(HasWaited, &[Next]), Step],
     &[When(Playing, &[Step]), ThrowWith(0x41), All(JUMP_BACK)],
-    &[MoveStraight, When(Is(is_down), &[NotInAir, Unbind, Lower, Stand]), ACROSS],
+    &[MoveStraight, When(Is(is_down), &[NotInAir, Unbind, SayLand, Lower, Stand]), ACROSS],
 ];
 
 /// How he comes down after his super combos.
-const COME_BACK: &[Do] = &[MoveStraight, When(Is(is_down), &[NotInAir, Lower, Stand]), ACROSS];
+const COME_BACK: &[Do] =
+    &[MoveStraight, When(Is(is_down), &[NotInAir, SayLand, Lower, Stand]), ACROSS];
 
 const SUPER_TAKE_UP: Script = &[
     &[Next, Freeze, Wait(0x32), Spend, Threaten, Show(9)],
@@ -96,11 +108,15 @@ const SUPER_TAKE_UP: Script = &[
     &[
         MoveStraight,
         When(Is(changes_before_falling), &[Show(0xF)]),
-        When(Falling, &[Next, Rise(-8 << 16), Show(7)]),
+        When(Falling, &[Next, Rise(-8 << 16), Voice(0xE), Show(7)]),
         ACROSS,
         Step,
     ],
-    &[MoveStraight, When(Is(is_down), &[Next, NotInAir, Lower, Wait(0xB), Show(8)]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Next, NotInAir, Lower, Wait(0xB), Shake(0xA), Show(8)]),
+        ACROSS,
+    ],
     &[When(Waits, &[Step]), Next, Speed([0x1_8000, 0x8_A000, 0, -0x6000]), Hurt(0x45), Show(0xA)],
     LEAVE_FLOOR,
     &[
@@ -123,12 +139,12 @@ const SUPER_TAKE_UP: Script = &[
     &[Also(HasWaited, &[Next]), Step],
     &[
         When(Playing, &[Step]),
-        When(IsStrength(4), &[Part(0x26), SpeedAcross([8 << 16, 0]), Show(0x2E)]),
+        When(IsStrength(4), &[Part(0x26), SpeedAcross([8 << 16, 0]), Say(0x20C), Show(0x2E)]),
         Throw(0x44),
         All(JUMP_BACK),
     ],
     COME_BACK,
-    &[When(Playing, &[ACROSS, Step]), Next, Show(0x14)],
+    &[When(Playing, &[ACROSS, Step]), Next, Say(0x20C), Show(0x14)],
     &[When(Playing, &[Step]), Throw(0x49), All(JUMP_BACK)],
     COME_BACK,
 ];
@@ -144,6 +160,8 @@ fn float_up(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 fn wait_on_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let is_strongest = player.last_strength == 4;
+    // It is stronger when the other one can go on.
+    player.shakes = if is_strongest || scene.other.is_beaten() { 0x1C } else { 0x20 };
     player.hold.count = match scene.other.is_beaten() {
         _ if is_strongest => 0xD,
         true => 0x31,
@@ -247,21 +265,28 @@ const RUN_WITH_THEM: Script = &[
     &[Next, Bind, Gain(8), All(HOP), Attack, Show(0x11)],
     GO_AT_THEM,
     &[ACROSS, MoveStraight, When(WaitEnds, RUN_STARTS), When(Is(is_down), RUN_STARTS)],
-    &[Next, Call(forget_hit), SlideBy(0x4_051C), Show(0x12)],
+    &[Next, Call(forget_hit), Puff(0xF, [-0x1B, 0]), SlideBy(0x4_051C), Show(0x12)],
     &[When(GoesBack, SLOW_DOWN), ACROSS, Call(look_at_hit), Step],
     &[When(GoesBack, MISS), ACROSS, Step],
     END,
     &[GrabAs(Reach::Unguarded, 0x4B, &[Next, DRAG, TimesBy(4), Show(0x13)]), All(MISS)],
     &[
-        When(Mark(2), &[Call(turn_to_middle), Step]),
+        When(Mark(2), &[Shake(0x18), Call(turn_to_middle), Step]),
         When(NoMark, &[Step]),
-        When(GoesBack, &[When(IsLastTime, &[Next, Show(0x14)]), Hurt(0x4A), Call(drag_again)]),
+        When(
+            GoesBack,
+            &[When(IsLastTime, &[Next, Show(0x14)]), Hurt(0x4A), Shake(8), Call(drag_again)],
+        ),
         ACROSS,
         Call(raise_dust),
         Step,
     ],
     &[When(Playing, &[Step]), Throw(0x4C), All(JUMP_BACK)],
-    &[MoveStraight, When(Is(is_down), &[Lower, WholeRow, NotInAir, Unbind, Stand]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Lower, WholeRow, NotInAir, Unbind, SayLand, Stand]),
+        ACROSS,
+    ],
 ];
 const RUN_STARTS: &[Do] = &[Next, NotInAir, Lower, Step];
 const MISS: &[Do] = &[Part(0xC), ShowBy(0x17)];
@@ -297,32 +322,47 @@ fn drag_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     player.follow(scene, &[DRAG, Show(0x15 + is_odd)])?;
     Ok(true)
 }
-/// It is only seen, but it takes random numbers.
 fn raise_dust(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let times = player.doing.times;
     if scene.view.all_pictures & 1 == 0 && player.last_strength / 2 + 3 > times {
-        scene.random.skip(2);
+        let luck = [scene.random.roll(), scene.random.roll()];
+        player.made.push(effects::chip(player, luck));
     }
     if scene.view.all_pictures & 3 == 0 {
-        scene.random.skip(if times == 1 { 2 } else { 3 });
+        let [ahead, up] = [(); 2].map(|()| i16::from(scene.random.roll() & 0xF));
+        let show = match times {
+            1 => 0x30,
+            _ if scene.random.roll() & 0xF == 0 => effects::DUST,
+            _ => effects::LOW_DUST,
+        };
+        player.made.push(effects::puff_at(player, show, [0x68 + ahead, up]));
     }
     Ok(false)
 }
 
 /// From the air, he goes on running.
 const LAND_AND_RUN: Script = &[
-    &[MoveStraight, When(Is(is_down), &[Next, Lower, NotInAir]), ACROSS],
+    &[
+        MoveStraight,
+        When(Is(is_down), &[Next, Lower, NotInAir, Shake(0xA), Voice(0x10), Call(start_again)]),
+        ACROSS,
+    ],
     &[Next, Gain(7), Face, Show(0x22)],
     &[When(Playing, &[Step]), Next, Times(0x1F), Attack, Show(0x23)],
     &[When(IsLastTime, &[Next, Show(0x24)]), Call(run), Step],
     END,
 ];
 const RUN_AGAIN: Script = &[
-    &[Next, Lower, WholeRow, Gain(7), Face, Show(0x25)],
+    &[Next, Lower, WholeRow, Shake(0xA), Gain(7), Face, Show(0x25)],
     &[When(Playing, &[Step]), Next, TimesBy(2), Attack, ShowBy(0x26)],
     &[Also(Marked, &[ClearMark, When(IsLastTime, &[Next, Show(0x24)])]), Call(run), Step],
     END,
 ];
+/// What others did to him before does not count for their combo any more.
+fn start_again(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.combo = 0;
+    Ok(false)
+}
 fn run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x += player.ahead(8 << 16);
     Ok(false)

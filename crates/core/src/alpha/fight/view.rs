@@ -1,6 +1,6 @@
 //! What is seen of the stage, which follows the players (`0x17DDA`).
 
-use super::player::Player;
+use super::{Players, player::Player};
 
 /// The size of the picture that the original shows.
 const WIDTH: i16 = 0x180;
@@ -10,9 +10,6 @@ const MARGIN: i16 = 0x60;
 const APART: u16 = 0xC0;
 /// How much it moves in a step at most.
 const FASTEST: [i16; 2] = [5, 1];
-/// Where it can be, which is the same in every stage (`0x18E20`).
-const LEFT: i16 = 0x100;
-const RIGHT: i16 = 0x280;
 const TOP: i16 = 0x10;
 
 /// What is seen of the stage.
@@ -40,18 +37,23 @@ impl Default for View {
 impl View {
     /// How wide it is.
     pub const WIDTH: i16 = WIDTH;
+    /// Where it can be, which is the same in every stage (`0x18E20`).
+    pub const LEFT: i16 = 0x100;
+    /// See [`LEFT`](Self::LEFT).
+    pub const RIGHT: i16 = 0x280;
 
     /// Follows the players for a step.
-    pub(super) fn follow(&mut self, players: &[Player; 2]) {
+    pub(super) fn follow(&mut self, players: &Players) {
+        if players.all().any(|one| one.harm.holds_view) {
+            return;
+        }
         // Who is held does not count.
         let is_held = |player: &Player| player.hold.is_left_out;
-        let [a, b] = match players {
-            [held, other] if is_held(held) => [other, other],
-            [other, held] if is_held(held) => [other, other],
-            [a, b] => [a, b],
-        };
-        let left = (a.column() - a.half_width).min(b.column() - b.half_width);
-        let right = (a.column() + a.half_width).max(b.column() + b.half_width);
+        let seen = || players.all().filter(|one| !is_held(one));
+        let left = seen().map(|one| one.column() - one.half_width).min();
+        let right = seen().map(|one| one.column() + one.half_width).max();
+        let highest = seen().map(Player::row).max();
+        let (Some(left), Some(right), Some(highest)) = (left, right, highest) else { return };
         let [fastest, fastest_up] = FASTEST;
         let wanted = if (right - left) as u16 >= APART {
             (left + right) / 2 - WIDTH / 2 - self.x
@@ -59,9 +61,8 @@ impl View {
             let after = right - self.x - (WIDTH - MARGIN);
             if after >= 0 { after } else { (left - self.x - MARGIN).min(0) }
         };
-        self.x = (self.x + wanted.clamp(-fastest, fastest)).clamp(LEFT, RIGHT);
+        self.x = (self.x + wanted.clamp(-fastest, fastest)).clamp(Self::LEFT, Self::RIGHT);
 
-        let highest = a.row().max(b.row());
         let wanted = highest - self.y - MARGIN;
         self.y = (self.y + wanted.clamp(-fastest_up, fastest_up)).clamp(0, TOP);
     }
@@ -78,18 +79,18 @@ mod tests {
     #[test]
     fn the_view_follows_who_is_near_an_edge() {
         let mut view = View::default();
-        view.follow(&at([0x1E0, 0x320]));
+        view.follow(&at([0x1E0, 0x320]).into());
         assert_eq!(view.x, 0x1C0, "in the middle of both");
         // Both are together at the right.
-        view.follow(&at([0x320, 0x340]));
+        view.follow(&at([0x320, 0x340]).into());
         assert_eq!(view.x, 0x1C5);
         for _ in 0..100 {
-            view.follow(&at([0x3E0, 0x3E8]));
+            view.follow(&at([0x3E0, 0x3E8]).into());
         }
-        assert_eq!(view.x, RIGHT);
+        assert_eq!(view.x, View::RIGHT);
         for _ in 0..100 {
-            view.follow(&at([0x120, 0x130]));
+            view.follow(&at([0x120, 0x130]).into());
         }
-        assert_eq!(view.x, LEFT);
+        assert_eq!(view.x, View::LEFT);
     }
 }

@@ -134,14 +134,14 @@ impl Board {
             ahead: 0,
             oki_time: 0,
             oki_samples: [0; 2],
-            player: Player::default(),
+            player: Player::new(Vec::new(), SAMPLE_RATE),
             samples: Vec::new(),
         }
     }
 
     /// Plays these tracks instead of the music of their orders.
     pub fn set_tracks(&mut self, tracks: Vec<(u8, Arc<Track>)>) {
-        self.player = Player::new(tracks);
+        self.player = Player::new(tracks, SAMPLE_RATE);
     }
 
     /// Keeps the writes to the chips from now on, for [`take_writes`](Self::take_writes).
@@ -224,7 +224,9 @@ impl Sound {
     pub fn new(rom: &RomSet) -> Self {
         if rom.program.is_super() {
             let tables = qsound::Tables::new();
-            return Self::Second(SecondBoard::new(&rom.sound_program, &rom.samples, tables).into());
+            let mut board = SecondBoard::new(&rom.sound_program, &rom.samples, tables);
+            board.set_tracks(rom.tracks.clone());
+            return Self::Second(board.into());
         }
         let mut board = Board::new(&rom.sound_program, &rom.samples);
         board.set_tracks(rom.tracks.clone());

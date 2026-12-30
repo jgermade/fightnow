@@ -1,23 +1,29 @@
 //! What players throw: projectiles.
 
 mod kinds;
+mod shadow;
 
 pub(super) use kinds::{
-    FIRE, FIRE_X, FLAME, GLOVE, GROWING, INFERNO, PALM, REFLECT, SMALL_WAVE, SPARK, SUPER_FLAME,
-    TIGER,
+    BALL, DOUBLE, FIRE, FIRE_X, FLAME, FRUIT, GLOVE, GRENADE, GROWING, HEAD, INFERNO, PALM, PSYCHO,
+    REFLECT, SHADOW, SMALL_WAVE, SPARK, STAFF, STONE, SUPER_FLAME, TIGER, TORNADO, WHISTLE,
+    WHOLE_CRUSHER,
 };
 
 use super::{
-    Player, View,
+    Action, Player, Players, Random, View, effects,
     hits::{Source, Strike},
     player::Animation,
 };
 use crate::{
     DataError,
-    alpha::character::{Area, Frame, Motion, byte, long, word},
+    alpha::{
+        character::{Area, Frame, Motion, byte, long, word},
+        secret::Secret,
+    },
     rom::Memory,
 };
 use alloc::vec::Vec;
+pub(super) use shadow::Trail;
 
 /// Where the animations of each kind are.
 const ANIMATIONS: u32 = 0x3_327A;
@@ -116,6 +122,8 @@ pub struct Shot {
     pub place: [u8; 2],
     /// Whose it is.
     pub owner: u8,
+    /// Whose side it is on.
+    team: u8,
     /// Which one it is (`$2` and `$3`).
     pub kind: [u8; 2],
     /// The strength, and more (`$72`).
@@ -150,8 +158,23 @@ pub struct Shot {
     /// How strong it is, for those that can be more or less, and how many times it has been sent back.
     charge: u8,
     turns: u8,
+    /// It is not seen yet, so it does not touch anything: the fruit of *Blanka* and the ball of
+    /// *M. Bison* in the step in which they start, and the bomb of *Rolento* until it has fallen.
+    pub(in crate::alpha) is_unseen: bool,
+    /// Where it goes to, or what goes with it.
+    aim: [i32; 2],
+    /// It has hit a player, or they have guarded it.
+    has_touched: bool,
+    /// It was thrown with style V active, and the second one waits these steps to start (`$DC`).
+    is_free: bool,
+    is_classic: bool,
+    delay: u8,
+    /// The shadow of a player does each blow once: the number of the last one (`$54`).
+    last_blow: u8,
     /// The address of its boxes.
     boxes: u32,
+    /// Where the one that it sends back is.
+    met: [i32; 2],
 }
 
 impl Shot {
@@ -159,13 +182,62 @@ impl Shot {
     pub fn numbers(&self) -> [u8; 3] {
         match self.flight {
             Flight::Start => [0, 0, 0],
+            Flight::Fly if self.kind[0] == WHISTLE => [2, 0, 0],
             Flight::Fly => [2, 0, 2 * self.part],
             Flight::Hit(part) => [2, 2, 2 * u8::from(part)],
             Flight::Returned(how, part) => [2, how, 2 * u8::from(part)],
             Flight::End(part) if kinds::ends_as_acts(self.kind[0]) => [4, 0, 2 * u8::from(part)],
-            Flight::End(part) => [4, 2 * u8::from(part), 0],
+            Flight::End(_) if self.kind[0] == PSYCHO => [4, 0, 0],
+            Flight::End(part) if matches!(self.kind[0], STONE | STAFF) => {
+                [4, 2 * (u8::from(part) + self.part), 0]
+            }
+            Flight::End(part) => {
+                let is_left = self.kind[0] == FRUIT && self.part == kinds::LEFT_ALONE;
+                [4, 2 * u8::from(part) + 4 * u8::from(is_left), 0]
+            }
             Flight::Gone => [6, 0, 0],
         }
+    }
+
+    /// The shadow that goes after them with style V, or a double of *Rose*, and which one of their palettes it has.
+    pub(in crate::alpha) fn image(&self) -> Option<u8> {
+        const FIRST: u8 = 3;
+        match self.kind {
+            [SHADOW, _] => Some(4),
+            [DOUBLE, second] if matches!(self.flight, Flight::End(_)) => Some(FIRST + second),
+            // They have two, one in each step.
+            [DOUBLE, _] => Some(if self.turns & 1 != 0 { 0 } else { 4 }),
+            _ => None,
+        }
+    }
+
+    /// It is of fire, or one of a super combo of *Akuma* in half of the steps, so it has other colors (`0x72C0E` and `0x73860`).
+    pub(in crate::alpha) fn is_burning(&self) -> bool {
+        const FIRE: u8 = 0x16;
+        match self.kind[0] {
+            kinds::WAVE => self.number >= FIRE,
+            kinds::AKUMA => self.flickers() && self.turns & 1 != 0,
+            _ => false,
+        }
+    }
+
+    fn flickers(&self) -> bool {
+        const SUPER: u8 = 6;
+        self.kind[0] == kinds::AKUMA && self.kind[1] >= SUPER
+    }
+
+    /// The column where its attack ends, before it (`0x31A04`).
+    pub(super) fn front(&self, program: &Memory) -> Result<i16, DataError> {
+        let start = self.list(program, 8)?;
+        let area = Area::read(program, start + 32 * u32::from(self.animation.frame.attack))?;
+        let ahead = area.x.wrapping_sub(area.width as i16);
+        let ahead = if self.looks_right { ahead.wrapping_neg() } else { ahead };
+        Ok(self.column().wrapping_add(ahead))
+    }
+
+    /// Whether it is seen at all (`0x1B4D0`).
+    pub(in crate::alpha) fn is_seen(&self, view: &View) -> bool {
+        self.flight != Flight::Gone && self.is_near(view)
     }
 
     /// The column where it is.
@@ -191,13 +263,16 @@ impl Shot {
     }
 
     /// One of its lists of boxes. Some share those that are before them.
-    fn list(&self, program: &Memory, kind: u32) -> Result<u32, DataError> {
+    pub(super) fn list(&self, program: &Memory, kind: u32) -> Result<u32, DataError> {
         let start = word(program, self.boxes + kind)? as i16;
         Ok(self.boxes.wrapping_add_signed(start.into()))
     }
 
     /// One of its boxes, for others to touch it.
     fn weak(&self, program: &Memory) -> Result<Option<Area>, DataError> {
+        if self.image().is_some() {
+            return Ok(None);
+        }
         let index = byte(program, kinds::frames(self.kind[0]) + 4 * u32::from(self.boxes_index()))?;
         if index == 0 {
             return Ok(None);
@@ -208,10 +283,9 @@ impl Shot {
 
     /// Those that are still carried push the other player (`0x25078`), or who carries them if the other one is at an
     /// edge.
-    fn push(&mut self, program: &Memory, players: &mut [Player; 2]) -> Result<(), DataError> {
+    fn push(&mut self, program: &Memory, players: &mut Players) -> Result<(), DataError> {
         const ROWS: u32 = 6;
-        let [first, second] = players;
-        let (owner, other) = if self.owner == 0 { (first, second) } else { (second, first) };
+        let [owner, other] = players.couple(self.owner.into());
         if !self.is_carried() || !self.is_ready || other.is_in_air {
             return Ok(());
         }
@@ -260,11 +334,11 @@ impl Shot {
     fn is_near(&self, view: &View) -> bool {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
-        self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
+        !self.is_unseen && self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
     }
 
     /// What it does also when nothing moves because of a super combo.
-    fn prepare(&mut self, program: &Memory, owner: &Player) -> Result<(), DataError> {
+    fn prepare(&mut self, program: &Memory, owner: &mut Player) -> Result<(), DataError> {
         if self.is_ready && self.damage != 0 {
             self.fade();
         }
@@ -280,10 +354,20 @@ impl Shot {
         /// For how many steps it waits after it hits.
         const HIT: u8 = 2;
         const RETURNED: u8 = 0x18;
-        if self.stays_around(program, owner)?
-            || self.sends_back(owner)
+        /// In which of the steps left it is seen, when it goes into who sends it back.
+        const SEEN: u32 = 0x249_2492;
+        if matches!(self.flight, Flight::Returned(6 | 8, false)) && self.kind[0] != REFLECT {
+            owner.made.push(effects::returned(owner, [self.x, self.y], false));
+        }
+        if self.stays_around(program, view, owner)?
+            || self.sends_back(program, owner)?
             || self.go_as_spark(program, owner)?
             || self.go_as_fire(program, owner)?
+            || self.go_as_stone(program, owner)?
+            || self.go_as_tornado(program, owner)?
+            || self.go_as_ball(program, view, owner)?
+            || self.go_as_crusher(program, view)?
+            || self.go_as_staff(program, view, owner)?
         {
             return Ok(());
         }
@@ -320,6 +404,7 @@ impl Shot {
             Flight::Returned(4, false) => {
                 self.flight = Flight::Returned(4, true);
                 self.wait = RETURNED;
+                self.is_unseen = true;
                 self.animation.step_as_shot(program)?;
             }
             Flight::Returned(4, true) => {
@@ -327,6 +412,7 @@ impl Shot {
                 if self.wait as i8 <= 0 && self.wait != 0 {
                     self.flight = Flight::Gone;
                 }
+                self.is_unseen = SEEN >> self.wait.min(0x1F) & 1 == 0;
                 self.animation.step_as_shot(program)?;
             }
             Flight::Returned(how, false) => {
@@ -393,6 +479,9 @@ impl Shot {
     fn spend(&mut self, ends: bool) {
         self.is_ready = false;
         self.flight = Flight::Hit(false);
+        if self.image().is_some() {
+            return;
+        }
         if !ends {
             self.hits -= 1;
         }
@@ -408,6 +497,11 @@ impl Shot {
             column: self.column(),
             is_shot: true,
             damage: self.damage,
+            hits_all: false,
+            is_free: self.is_free,
+            is_shadow: self.image().is_some(),
+            is_double: self.kind[0] == DOUBLE,
+            is_classic: self.is_classic,
         }
     }
 }
@@ -433,6 +527,10 @@ pub struct Shots {
     places: [Vec<u8>; 2],
     /// The fractions of where the last one of each place was. The next one starts with them.
     rests: [[[u16; 2]; PLACES as usize]; 2],
+    /// Where the players have been, for their shadows.
+    trails: [Trail; 3],
+    /// The place of the last one of each player (`$A4`).
+    last: [Option<u8>; 2],
 }
 
 impl Default for Shots {
@@ -442,6 +540,8 @@ impl Default for Shots {
             all: Vec::new(),
             places: [places(), places()],
             rests: [[[0; 2]; PLACES as usize]; 2],
+            trails: Default::default(),
+            last: [None; 2],
         }
     }
 }
@@ -449,18 +549,30 @@ impl Default for Shots {
 impl Shots {
     /// With these places left, for comparisons.
     pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[u16; 2]; PLACES as usize]; 2]) {
-        *self = Self { all: Vec::new(), places, rests };
+        *self = Self { places, rests, ..Self::default() };
     }
 
     /// Those that there are, from the first place of the first player.
+    /// How the players were in the last steps.
+    pub(super) fn trails(&self) -> &[Trail; 3] {
+        &self.trails
+    }
+
+    /// All of them.
     pub fn iter(&self) -> impl Iterator<Item = &Shot> {
         self.all.iter()
     }
 
+    /// The last one that a player has thrown, if it is still there.
+    pub(super) fn last_of(&self, team: u8) -> Option<&Shot> {
+        let place = self.last[usize::from(team)]?;
+        self.all.iter().find(|shot| shot.place == [team, place])
+    }
+
     /// Those of the other player.
-    pub(super) fn feared(&self, side: u8) -> Feared {
+    pub(super) fn feared(&self, team: u8) -> Feared {
         let mut feared = Feared::default();
-        let theirs = self.all.iter().filter(|shot| shot.is_ready && shot.owner != side);
+        let theirs = self.all.iter().filter(|shot| shot.is_ready && shot.team != team);
         for (place, shot) in feared.0.iter_mut().zip(theirs) {
             *place = Some(shot.column());
         }
@@ -469,15 +581,35 @@ impl Shots {
 
     /// A player throws one. There is a limit.
     pub(super) fn add(&mut self, by: &mut Player, cast: &Cast) {
-        let side = usize::from(by.side);
-        let Some(place) = self.places[side].pop() else { return };
+        self.add_numbered(by, cast, 0);
+    }
+
+    /// The same, one of many. Says whether there was a place for it.
+    ///
+    /// With style V active there is another one after some steps, if it is still active then.
+    pub(super) fn add_numbered(&mut self, by: &mut Player, cast: &Cast, number: u8) -> bool {
+        let is_there = self.add_later(by, cast, number, 0);
+        let wait = by.shadow_wait;
+        if is_there
+            && kinds::comes_twice([cast.kind, cast.variant])
+            && by.shadows.is_some_and(|shadows| shadows.steps >= wait.into())
+        {
+            self.add_later(by, cast, number, wait);
+        }
+        is_there
+    }
+
+    fn add_later(&mut self, by: &mut Player, cast: &Cast, number: u8, delay: u8) -> bool {
+        let side = usize::from(by.team);
+        let Some(place) = self.places[side].pop() else { return false };
         let strength = usize::from(by.last_strength / 2).min(2);
         let rest = self.rests[side][usize::from(place)];
         let shot = Shot {
-            place: [by.side, place],
+            place: [side as u8, place],
             owner: by.side,
+            team: by.team,
             kind: [cast.kind, cast.variant],
-            number: cast.number + by.last_strength,
+            number: cast.number.wrapping_add(by.last_strength),
             x: by.x & !0xFFFF | i32::from(rest[0]),
             y: by.y & !0xFFFF | i32::from(rest[1]),
             motion: Motion::default(),
@@ -490,25 +622,55 @@ impl Shots {
             fades: cast.fades,
             class: cast.class,
             wait: 0,
-            goes: 0,
+            goes: number,
             part: 0,
             charge: by.charge,
             turns: 0,
+            is_unseen: delay != 0,
+            aim: [0; 2],
+            has_touched: false,
+            is_free: by.doing.is_free,
+            is_classic: by.is(Secret::Classic),
+            delay,
+            last_blow: 0,
             boxes: 0,
+            met: [0; 2],
         };
-        by.shots += 1;
+        if kinds::is_counted(cast.kind) {
+            by.shots += 1;
+            self.last[side] = Some(place);
+        }
         let at = self.all.partition_point(|one| one.place < shot.place);
         self.all.insert(at, shot);
+        true
+    }
+
+    /// The second half of a step, once the players have pushed each other.
+    pub(super) fn bounce(&mut self, players: &Players, is_frozen: bool) {
+        for shot in &mut self.all {
+            shot.bounce(players, is_frozen);
+        }
     }
 
     /// Goes on for a step (`0x32E9C`).
     pub(super) fn step(
         &mut self,
         program: &Memory,
-        players: &mut [Player; 2],
+        players: &mut Players,
         view: &View,
+        random: &mut Random,
         is_frozen: bool,
     ) -> Result<(), DataError> {
+        for (player, trail) in players.all().zip(&mut self.trails) {
+            trail.add(player);
+        }
+        for shot in &mut self.all {
+            let owner = &players[usize::from(shot.owner)];
+            if shot.delay != 0 && matches!(owner.action, Action::Hurt(_) | Action::Held { .. }) {
+                shot.delay = 0;
+                shot.flight = Flight::Gone;
+            }
+        }
         self.all.retain(|shot| {
             let is_gone = shot.is_gone();
             if is_gone {
@@ -516,17 +678,69 @@ impl Shots {
                 self.places[usize::from(side)].push(place);
                 self.rests[usize::from(side)][usize::from(place)] = [shot.x as u16, shot.y as u16];
                 let owner = &mut players[usize::from(shot.owner)];
-                owner.shots = owner.shots.wrapping_sub(1);
+                if kinds::is_counted(shot.kind[0]) {
+                    owner.shots = owner.shots.wrapping_sub(1);
+                }
+                if shot.kind[0] == DOUBLE {
+                    owner.doubles -= 1;
+                }
                 shot.tell(owner);
             }
             !is_gone
         });
         for shot in &mut self.all {
+            if shot.delay != 0 {
+                shot.delay -= 1;
+                continue;
+            }
+            if shot.image().is_some() {
+                let owner = usize::from(shot.owner);
+                shot.go_as_shadow(program, &players[owner], &self.trails[owner])?;
+                continue;
+            }
+            if shot.flight == Flight::Start {
+                shot.is_unseen = false;
+            }
+            if shot.kind[0] == FRUIT {
+                shot.go_as_fruit(program, players, view, random, is_frozen)?;
+                continue;
+            }
+            if shot.flickers() && !matches!(shot.flight, Flight::End(_)) {
+                shot.turns ^= 1;
+            }
+            let theirs = players[players.other_of(shot.owner.into())].x;
+            let owner = &mut players[usize::from(shot.owner)];
+            if shot.go_as_grenade(program, view, random, owner, is_frozen)?
+                || shot.go_as_whistle(program, is_frozen)?
+            {
+                continue;
+            }
             let owner = &mut players[usize::from(shot.owner)];
             let waits = shot.waits_to_go();
+            if shot.kind[0] == PSYCHO {
+                shot.is_unseen = waits;
+            }
+            if shot.flight == Flight::Start {
+                shot.take_aim(program, theirs)?;
+                shot.come_from_behind(view);
+            }
             shot.prepare(program, owner)?;
             shot.tell(owner);
-            if !is_frozen && !waits {
+            if !is_frozen
+                && shot.is_struck(program, &players[players.other_of(shot.owner.into())])?
+            {
+                shot.flight = Flight::End(false);
+                if shot.kind[0] == STAFF {
+                    shot.go_as_blade();
+                }
+                shot.animation.step_as_shot(program)?;
+                if !shot.is_near(view) {
+                    shot.flight = Flight::Gone;
+                }
+                continue;
+            }
+            let owner = &mut players[usize::from(shot.owner)];
+            if (!is_frozen || shot.always_goes_on(owner)) && !waits {
                 shot.step(program, view, owner)?;
                 shot.push(program, players)?;
             }
@@ -536,8 +750,8 @@ impl Shots {
 
     /// Those of a player touch those of the other one (`0x24D6C`).
     pub(super) fn meet(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
-        let of = |owner: u8, all: &[Shot]| {
-            let is_there = |shot: &Shot| shot.owner == owner && shot.is_near(view);
+        let of = |owner: usize, all: &[Shot]| {
+            let is_there = |shot: &Shot| usize::from(shot.team) == owner && shot.is_near(view);
             (0..all.len()).filter(|one| is_there(&all[*one])).collect::<Vec<_>>()
         };
         let others = of(1, &self.all);
@@ -560,12 +774,13 @@ impl Shots {
                     let (from, to) =
                         if a_class.returns(b_class) { (one, other) } else { (other, one) };
                     let how = Flight::Returned(4 + self.all[from].number, false);
-                    let owner = self.all[from].owner;
+                    let (owner, team) = (self.all[from].owner, self.all[from].team);
                     for shot in [from, to] {
                         self.all[shot].is_ready = false;
                         self.all[shot].flight = how;
                     }
-                    self.all[to].owner = owner;
+                    (self.all[to].owner, self.all[to].team) = (owner, team);
+                    self.all[from].met = [self.all[to].x, self.all[to].y];
                 } else {
                     self.all[one].spend(a_class.always_ends());
                     self.all[other].spend(b_class.always_ends());
@@ -577,8 +792,8 @@ impl Shots {
     }
 
     /// Takes them out one by one, so as to see whom they touch.
-    pub(super) fn of(&mut self, owner: u8) -> impl Iterator<Item = &mut Shot> {
-        self.all.iter_mut().filter(move |shot| shot.owner == owner)
+    pub(super) fn of(&mut self, team: usize) -> impl Iterator<Item = &mut Shot> {
+        self.all.iter_mut().filter(move |shot| usize::from(shot.team) == team)
     }
 }
 
@@ -604,8 +819,14 @@ impl Shot {
 
     /// It has hit a player, who may have avoided it.
     pub(super) fn has_touched(&mut self, is_avoided: bool) {
+        if self.kind[0] == DOUBLE {
+            // It looks at whether it has touched them in its next step.
+            self.has_touched |= !is_avoided;
+            return;
+        }
         self.is_ready = false;
         if !is_avoided {
+            self.has_touched = true;
             self.spend(false);
         }
     }
@@ -678,7 +899,7 @@ mod tests {
     fn each_player_has_some_places() {
         let program = program();
         let mut fight = start(&program);
-        let [first, second] = &mut fight.players;
+        let [first, second] = &mut *fight.players;
         for _ in 0..PLACES + 3 {
             fight.shots.add(first, &cast(0));
         }
@@ -688,7 +909,10 @@ mod tests {
         // A place can be used again after what was there has gone.
         fight.shots.all[3].flight = Flight::Gone;
         let place = fight.shots.all[3].place[1];
-        fight.shots.step(&program, &mut fight.players, &fight.view, true).unwrap();
+        fight
+            .shots
+            .step(&program, &mut fight.players, &fight.view, &mut fight.random, true)
+            .unwrap();
         assert_eq!(fight.players[0].shots, PLACES - 1);
         assert_eq!(fight.shots.places[0], [place]);
     }
@@ -701,5 +925,34 @@ mod tests {
         assert!(fight.shots.feared(1).are_near(column + 0x40));
         assert!(!fight.shots.feared(1).are_near(column + 0x60));
         assert!(!fight.shots.feared(0).are_near(column));
+    }
+
+    #[test]
+    fn fruit_stays_on_the_floor_until_it_disappears() {
+        let program = program();
+        let mut fight = start(&program);
+        let cast = Cast { variant: 2, ..Cast::new(FRUIT, 0, 0) };
+        fight.shots.add(&mut fight.players[0], &cast);
+        assert_eq!(fight.players[0].shots, 0);
+        let step = |fight: &mut super::super::Fight, is_frozen| {
+            let super::super::Fight { shots, players, view, random, .. } = fight;
+            shots.step(&program, players, view, random, is_frozen).unwrap();
+        };
+        step(&mut fight, false);
+        let high = fight.shots.all[0].y;
+        step(&mut fight, true);
+        assert_eq!((fight.shots.all[0].part, fight.shots.all[0].y), (0, high));
+        for _ in 0..150 {
+            step(&mut fight, false);
+        }
+        // Nobody has hit it, and it cannot hit anybody.
+        let fruit = &fight.shots.all[0];
+        assert_eq!((fruit.part, fruit.is_ready), (2, false));
+        assert!(fruit.y < high);
+        for _ in 0..250 {
+            step(&mut fight, false);
+        }
+        assert!(fight.shots.all.is_empty());
+        assert_eq!(fight.shots.places[0].len(), usize::from(PLACES));
     }
 }

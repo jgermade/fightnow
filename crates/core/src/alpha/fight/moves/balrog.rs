@@ -2,7 +2,7 @@
 
 use super::{
     super::{
-        Edge, Player,
+        Edge, Player, effects,
         hurt::{End, Hurt as Suffers},
         player::Action,
         script::{
@@ -20,6 +20,10 @@ use crate::DataError;
 fn run(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     if player.hold.count != 0 {
         player.hold.count -= 1;
+        if player.hold.count & 3 == 0 {
+            let raised = effects::raised(player);
+            player.made.extend(raised);
+        }
     }
     Ok(false)
 }
@@ -69,7 +73,7 @@ const HEAD: Script = &[
     CROUCH,
     &[When(Playing, &[Step]), Part(2), Speed([0xA_8000, 0xC << 16, 0, -0x1_2000]), Show(6)],
 ];
-const ANSWER: Script = &[&[Next, When(Over, &[Stand]), Step], &[When(Over, &[Stand]), Step]];
+const ANSWER: Script = &[&[Next, Shine, When(Over, &[Stand]), Step], &[When(Over, &[Stand]), Step]];
 
 /// He turns, and hits more strongly the longer the buttons were kept.
 const TURN: Script = &[
@@ -84,11 +88,11 @@ const TURN: Script = &[
     ],
     FINISH,
 ];
-fn start_to_turn(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn start_to_turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     const DAMAGE: [u8; 10] = [0xF, 0x12, 0x15, 0x1B, 0x22, 0x2A, 0x34, 0x40, 0x4E, 0x60];
     player.has_hit = false;
     player.doing.damage = DAMAGE[usize::from(player.last_strength / 2).min(DAMAGE.len() - 1)];
-    Ok(false)
+    player.follow_one(scene, Voice(7 + player.last_strength / 2))
 }
 /// Who has been hit stays with the same frame for longer (`0x2FCF8`).
 fn stagger(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -191,7 +195,10 @@ fn is_running(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.x >> 16 != 0
 }
 /// Only with a kick kept and no punch.
-fn wants_kick(player: &Player) -> bool {
+fn wants_kick(player: &Player, scene: &Scene<'_>) -> bool {
+    if player.is_alone() {
+        return scene.other.is_in_air;
+    }
     let buttons = player.held >> 8;
     buttons & 7 == 0 && buttons & 0x70 != 0
 }
@@ -203,7 +210,7 @@ fn start_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     let is_kick = if player.character.style == crate::alpha::character::Style::X {
         matches!(player.action, Action::Special { special, .. } if special.id == SUPER_KICKS)
     } else {
-        wants_kick(player)
+        wants_kick(player, scene)
     };
     hit(player, scene, is_kick)
 }
@@ -211,7 +218,7 @@ fn next_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
     let blows = &mut player.doing.more[BLOWS];
     *blows -= 1;
     if *blows >= 0 {
-        let is_kick = wants_kick(player);
+        let is_kick = wants_kick(player, scene);
         return hit(player, scene, is_kick);
     }
     player.hold.count = 0xC;
@@ -220,14 +227,23 @@ fn next_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
 
 /// Only one blow, which also stops projectiles.
 const SUPER_PUNCH: Script = &[
-    &[Next, NotLow, SafeFromHolds(2), Call(pay), Threaten, Show(0x31)],
+    &[Next, NotLow, SafeFromHolds(2), Call(pay), Threaten, Call(show_fists), Show(0x31)],
     FREEZE,
     &[SafeFromHolds(2), Step, When(HighMark, &[]), Next, Unfreeze, Safe([0, 0, 9])],
-    &[When(Marked, &[Step]), Next, Cast(&FIST), SlideBy(0x5_A9F8), Step],
+    &[When(Marked, &[Step]), Next, Call(show_wave), Cast(&FIST), SlideBy(0x5_A9F8), Step],
     &[Also(HasSlowed, &[Next]), When(Marked, &[]), Step],
     FINISH,
 ];
 const FIST: Cast = Cast { class: Class::Heavy, ..Cast::new(GLOVE, 0, 0) };
+fn show_fists(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    let fists = effects::fists(player);
+    player.made.extend(fists);
+    Ok(false)
+}
+fn show_wave(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.made.push(effects::wave(player));
+    Ok(false)
+}
 fn pay(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     const PRICE: u16 = 0x90;
     player.hold.count = 0xFF;

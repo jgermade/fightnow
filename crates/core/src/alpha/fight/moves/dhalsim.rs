@@ -3,6 +3,7 @@
 use super::{
     super::{
         FLOOR, Player,
+        glow::glows,
         script::{
             Do::{self, *},
             If::*,
@@ -25,11 +26,12 @@ const LANDING: u8 = 0x11;
 
 /// He disappears, and appears at one side of the other one.
 const TELEPORT: Script = &[
-    &[Next, Call(remember_other), Bind, Show(7), Step],
-    &[Step, When(Playing, &[]), Next, Wait(0x10), Call(go_beside)],
+    &[Next, Call(remember_other), Call(forget_fade), Bind, Show(7), Step, Call(fade)],
+    &[Step, Call(fade), When(Playing, &[]), Next, Wait(0x10), Call(go_beside)],
     &[When(HasWaited, &[Next, Face, Show(8)]), GoAcross],
     &[
         Step,
+        Call(fade),
         When(Playing, &[]),
         Next,
         Wait(1),
@@ -46,6 +48,22 @@ const TELEPORT: Script = &[
         ),
     ],
 ];
+/// Which of his faded colors he had (`$1FB`).
+const FADED: usize = 5;
+fn forget_fade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.doing.more[FADED] = 0xFF;
+    Ok(false)
+}
+/// The mark of the frame says how much of him is seen (`0x52D7A`).
+fn fade(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    const FIRST: u8 = 0x30;
+    let mark = player.animation.frame.mark;
+    if player.doing.more[FADED] != mark.into() {
+        player.doing.more[FADED] = mark.into();
+        player.glow.kind = if mark < 0x80 { FIRST + 2 * mark } else { glows::NONE };
+    }
+    Ok(false)
+}
 fn is_in_air(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.is_in_air
 }
@@ -74,10 +92,16 @@ fn jump(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 
 /// Thrown up by a blow, he disappears and appears where he was going to fall.
 const FALL_ELSEWHERE: Script = &[
-    &[When(Is(rises), &[]), Next, Show(2)],
-    &[Step, When(HasStride, &[Next, Call(find_fall)]), When(Is(is_down), &[]), Also(Falls, &[])],
-    &[Step, When(HasStride, &[]), Next, Call(appear), Face],
-    &[Step, When(Playing, &[]), NotInAir, Call(recover)],
+    &[When(Is(rises), &[]), Next, Glow(0), Show(2)],
+    &[
+        Step,
+        Call(fade),
+        When(HasStride, &[Next, Call(find_fall)]),
+        When(Is(is_down), &[]),
+        Also(Falls, &[Glow(0)]),
+    ],
+    &[Step, Call(fade), When(HasStride, &[]), Next, Call(appear), Face],
+    &[Step, Call(fade), When(Playing, &[]), NotInAir, Call(recover)],
 ];
 /// He is still in the air, and going up. If so, he goes on.
 fn rises(player: &mut Player, scene: &mut Scene<'_>) -> bool {
@@ -92,7 +116,8 @@ fn rises(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     player.motion.x += player.motion.more_x;
     true
 }
-/// Goes on with the fall without him.
+/// Goes on with the fall without him. The original looks at the fraction of his row and not at the row, so it hardly ever
+/// gets to the floor (`0x532D6`).
 fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let [mut x, mut y] = [player.x, player.y];
     let mut speed = player.motion;
@@ -101,7 +126,7 @@ fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> 
         speed.x += speed.more_x;
         y += speed.y;
         speed.y += speed.more_y;
-        if y >> 16 < FLOOR >> 16 {
+        if i32::from(y as i16) < FLOOR >> 16 {
             break;
         }
     }
@@ -111,6 +136,7 @@ fn find_fall(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> 
 fn appear(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.x = player.goes_to;
     player.y = FLOOR | player.y & 0xFFFF;
+    player.combo = 0;
     Ok(false)
 }
 fn recover(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -163,9 +189,9 @@ const BREATHE_UP: Script = &[
 ];
 
 const ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(0x17)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(0x17)], FINISH];
 const ANSWER_SLIDING: Script = &[
-    &[Also(Marked, &[Next]), Step],
+    &[Also(Marked, &[Next, Shine]), Step],
     &[When(Playing, &[Step]), Next, Speed([0xC_0000, 0, -0x1_0000, 0]), Show(0x18)],
     &[Also(Marked, &[Next]), Step],
     &[Also(HasSlowed, &[]), When(Is(has_stopped), &[Next, ShowUsual(0x36)]), Step],
@@ -267,7 +293,7 @@ const SUPER_AHEAD: Cast =
     Cast { hits: [2, 3, 4], class: Class::Heavy, ..Cast::new(SUPER_FLAME, 0, 0) };
 const SUPER_LOW: Cast = Cast { variant: 1, ..SUPER_AHEAD };
 const SUPER_BREATHE_LOW: Script = &[
-    &[All(START), Show(0x25)],
+    &[All(START), ThreatenLow, Show(0x25)],
     FREEZE,
     &[Also(HasWaited, &[Next, Unfreeze, Safe([3, 5, 7])]), Step],
     &[Step, When(NotMark(2), &[]), Next, Cast(&SUPER_LOW)],

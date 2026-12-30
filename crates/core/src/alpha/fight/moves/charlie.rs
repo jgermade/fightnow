@@ -3,6 +3,7 @@
 use super::{
     super::{
         Player,
+        effects::LOW_DUST,
         script::{
             Do::{self, *},
             If::*,
@@ -89,7 +90,14 @@ const SUPER_SOMERSAULTS: Script = &[
 const THROW_SUPER_BOOM: Part = &[Step, When(NoMark, &[]), Next, Cast(&SUPER_BOOM)];
 /// It goes on if they press a punch meanwhile.
 fn has_pressed(player: &mut Player, _: &mut Scene<'_>) -> bool {
-    player.pressed >> 8 & 7 != 0
+    match &mut player.computer {
+        Some(computer) => computer.asks_again(),
+        None => player.pressed >> 8 & 7 != 0,
+    }
+}
+/// The computer knows from the start how many it is going to throw.
+fn has_thrown_all(player: &mut Player, _: &mut Scene<'_>) -> bool {
+    player.is_alone() && player.asked_stick() == 0
 }
 const SUPER_BOOMS: Script = &[
     &[Next, Wait(6), Spend, Threaten, ShowBy(0x12)],
@@ -99,6 +107,7 @@ const SUPER_BOOMS: Script = &[
     &[
         When(Over, &[Part(0x16), Show(0x18)]),
         When(HasSomething, &[Step]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x18)]),
         When(Is(has_pressed), &[Next, Show(0x15)]),
         Step,
     ],
@@ -107,6 +116,7 @@ const SUPER_BOOMS: Script = &[
         When(Over, &[Part(0x16), Show(0x19)]),
         When(HasSomething, &[Step]),
         When(IsStrength(0), &[Part(0x16), Show(0x19)]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x19)]),
         When(Is(has_pressed), &[Next, Show(0x16)]),
         Step,
     ],
@@ -116,6 +126,7 @@ const SUPER_BOOMS: Script = &[
         When(HasSomething, &[Step]),
         When(IsStrength(0), &[Part(0x16), Show(0x1A)]),
         When(IsStrength(2), &[Part(0x16), Show(0x1A)]),
+        When(Is(has_thrown_all), &[Part(0x16), Show(0x1A)]),
         When(Is(has_pressed), &[Next, Show(0x17)]),
         Step,
     ],
@@ -126,9 +137,9 @@ const SUPER_BOOMS: Script = &[
 
 /// After guarding.
 const ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(6)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(6)], FINISH];
 const OTHER_ANSWER: Script =
-    &[&[Also(Marked, &[Next]), Step], &[When(Playing, &[Step]), Next, Show(7)], FINISH];
+    &[&[Also(Marked, &[Next, Shine]), Step], &[When(Playing, &[Step]), Next, Show(7)], FINISH];
 
 const PROVOKE: Script = &[
     &[Next, Bind, Taunt, StopAttack, NotLow, When(GoesForward, &[Show(0x26)]), Show(0x25)],
@@ -152,7 +163,12 @@ fn leap(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
 }
 const RUN: Script = &[
     &[Next, Bind, SpeedAcross([0x8_8000, -0x4000]), Show(0x2F)],
-    &[When(Marked, &[Part(0xE), Dust, Step]), Also(HasSlowed, &[]), Call(looks_for_kick), Step],
+    &[
+        When(Marked, &[Part(0xE), Dust(LOW_DUST, 0), Say(0x22E), Step]),
+        Also(HasSlowed, &[]),
+        Call(looks_for_kick),
+        Step,
+    ],
     &[Next, Bind, Gain(6), Call(leap), Show(0x2B)],
     &[Step, When(NoMark, &[]), Next, Fly],
     &[
@@ -165,7 +181,7 @@ const RUN: Script = &[
     &[When(Playing, &[Step]), SaveOther, Crouch],
     &[
         When(Over, &[SaveOther, Stand]),
-        Also(Marked, &[ClearMark, Dust]),
+        Also(Marked, &[ClearMark, Dust(LOW_DUST, 0)]),
         Also(HasSlowed, &[]),
         AllowBlows,
         Step,

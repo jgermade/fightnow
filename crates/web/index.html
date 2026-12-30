@@ -143,7 +143,7 @@
   .value b { font-weight: inherit; white-space: nowrap; }
   #mods .option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     max-width: 100%; box-sizing: border-box; }
-  .arcade .fight { display: none; }
+  .arcade .fight, .arcade .alpha-only, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only { display: none; }
   /* Only the chosen option, at the bottom, to see what it does to the picture. */
   .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
     background: #0b1445d8; z-index: -1; }
@@ -178,7 +178,7 @@
 
 <section id="welcome">
   <h1 class="name">fightnow</h1>
-  <p id="intro">Play <em>Street Fighter II</em> in your browser. Each game needs your own copy of its
+  <p id="intro">Play <em>Street Fighter II</em> and <em>Street Fighter Alpha 3</em> in your browser. Each game needs your own copy of its
     arcade ROM set, with the name that MAME gives it.</p>
   <div id="games"></div>
   <p id="message" role="alert"></p>
@@ -190,7 +190,7 @@
     menu. A gamepad works too.</p>
   <p class="small">The files are never sent anywhere. They are kept in this browser for the next time, and you
     can remove them from the menu.</p>
-  <input type="file" id="file" accept=".zip" multiple hidden>
+  <input type="file" id="file" accept=".zip,.key" multiple hidden>
   <input type="file" id="mod-file" accept=".zip" hidden>
 </section>
 
@@ -272,10 +272,16 @@
   <option value="19">Dee Jay's</option>
   <option value="64" hidden>Of each one</option>
 </select></label>
+    <label class="row option alpha-only" data-note=""><span>Player 1</span> <select id="alpha-1"><option value="0" selected>Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Their style</span> <select id="style-1"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
+    <label class="row option alpha-only" data-note=""><span id="alpha-opponent">Computer</span> <select id="alpha-2"><option value="64" selected>Everyone</option><option value="0">Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
+    <label class="row option alpha-only" id="style-2-row" data-note=""><span>Their style</span> <select id="style-2"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
+    <label class="row option alpha-only" data-note=""><span>Stage</span> <select id="alpha-place"><option value="64" hidden>Of each one</option><option value="0" selected>Ryu's</option><option value="1">Ken's</option><option value="2">Akuma's</option><option value="3">Charlie's</option><option value="4">Chun-Li's</option><option value="5">Adon's</option><option value="6">Sodom's</option><option value="7">Guy's</option><option value="8">Birdie's</option><option value="9">Rose's</option><option value="10">M. Bison's</option><option value="11">Sagat's</option><option value="12">Dan's</option><option value="13">Sakura's</option><option value="14">Rolento's</option><option value="15">Dhalsim's</option><option value="16">Zangief's</option><option value="17">Gen's</option><option value="21">Balrog's</option><option value="22">Cammy's</option><option value="24">E. Honda's</option><option value="25">Blanka's</option><option value="26">R. Mika's</option><option value="27">Cody's</option><option value="28">Vega's</option><option value="29">Karin's</option><option value="30">Juni's</option><option value="31">Juli's</option></select></label>
   </div>
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
-    <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Wide view</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
-    <label class="row option" data-note="Each fighter is smoothed apart from the stage. More points need a faster device."><span>Smooth edges</span> <select id="smooth"><option value="0" selected>Off</option><option value="1">Soft</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+    <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Widescreen</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
+    <label class="row option" data-note="Each fighter is smoothed apart from the stage. More points need a faster device."><span>Soft edges</span> <select id="smooth"><option value="0" selected>Off</option><option value="1">Soft</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+    <label class="row option" data-note="Lights, shadows and big letters are see-through."><span>Transparency</span> <select id="blend"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" id="fullscreen-row" data-note=""><span>Full screen</span> <select id="fullscreen-option"><option value="" selected>Off</option><option value="on">On</option></select></label>
     <label class="row option" data-note=""><span>Volume</span> <select id="volume"><option>0</option><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option selected>100</option></select></label>
   </div>
@@ -294,6 +300,8 @@
   </div>
   <div class="page" id="games-page" data-title="Games" hidden></div>
   <div class="page" id="licenses-page" data-title="Licenses" hidden>
+    <a class="row small" href="LICENSE" type="text/plain"
+      data-note="That of this program. The games belong to their owners.">License of fightnow</a>
     <a class="row small" href="LICENSE-ymfm.txt"
       data-note="The music chip is emulated with a translation of ymfm, by Aaron Giles.">License of ymfm</a>
     <a class="row small" href="LICENSE-cps2crypt.txt"
@@ -371,14 +379,27 @@ for (const choice of choices) {
     value => [...choice.options].some(option => option.value === value), choice.value);
 }
 const alone = () => players.value === "1";
-// The World Warrior (0), Champion Edition (1) or Super Street Fighter II (2). In the first one only the computer has the
+// The World Warrior (0), Champion Edition (1), Super Street Fighter II (2) or Street Fighter Alpha 3 (3). In the first one only the computer has the
 // bosses, and both players cannot be the same one. In any game only the computer is everyone, one after another.
-let variant = kept("variant", value => [0, 1, 2].includes(value), 0);
+let variant = kept("variant", value => [0, 1, 2, 3].includes(value), 0);
 const GAMES = [
   { name: "The World Warrior", set: "sf2" },
   { name: "Champion Edition", set: "sf2ce" },
   { name: "Super Street Fighter II", set: "ssf2" },
+  { name: "Street Fighter Alpha 3", set: "sfa3" },
 ];
+const isAlpha = () => variant === 3;
+const alphaChoices = ["alpha-1", "style-1", "alpha-2", "style-2", "alpha-place"].map(byId);
+for (const choice of alphaChoices) {
+  choice.value = kept(choice.id,
+    value => [...choice.options].some(option => option.value === value), choice.value);
+  choice.addEventListener("change", () => {
+    keep(choice.id, choice.value);
+    showAlpha();
+    showControls();
+    showChanges();
+  });
+}
 const EVERYONE = "64", BOSSES = ["8", "9", "10", "11"], CHALLENGERS = ["12", "13", "14", "15"];
 const hasMirrors = () => variant > 0;
 const isUsual = value => ![EVERYONE, ...BOSSES, ...CHALLENGERS].includes(value);
@@ -390,6 +411,18 @@ function canBe(player, value) {
 }
 const freeFor = player => [...fighters[0].options].find(
   option => isUsual(option.value) && option.value !== fighters[1 - player].value).value;
+// With one player the computer can be everyone, each one with their style and in their stage.
+function showAlpha() {
+  const [, , who, style, stage] = alphaChoices, all = who.options[0];
+  all.hidden = all.disabled = !alone();
+  if (!alone() && who.value === EVERYONE) who.value = "1";
+  const isAll = who.value === EVERYONE;
+  byId("alpha-opponent").textContent = alone() ? "Computer" : "Player 2";
+  byId("style-2-row").hidden = style.disabled = isAll;
+  stage.disabled = isAll;
+  if (isAll) stage.value = EVERYONE;
+  else if (stage.value === EVERYONE) stage.value = kept(stage.id, value => value && value !== EVERYONE, "0");
+}
 function choosePlayers() {
   fighters.forEach((choice, player) => {
     for (const option of choice.options) option.hidden = option.disabled = !canBe(player, option.value);
@@ -400,6 +433,8 @@ function choosePlayers() {
   document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
   document.getElementById("level-label").hidden = !alone() && !isArcade();
   document.body.classList.toggle("arcade", isArcade());
+  document.body.classList.toggle("alpha", isAlpha());
+  showAlpha();
 }
 // The stage of the opponent has their number. In The World Warrior a boss does not leave his.
 const place = choices[2];
@@ -435,6 +470,8 @@ for (const choice of choices) {
 const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
+  if (isAlpha() && isArcade()) return core.set_alpha_match(ARCADE, 0, 0, 0, 0, level);
+  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)), alone() ? level : NOBODY);
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
   return core.set_match(one, two, place, alone() ? level : NOBODY);
 };
@@ -442,8 +479,8 @@ const setMatch = () => {
 let mods = [], modsOn = kept("mods", Array.isArray, []);
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
-const chosenMatch = () => [game.value, players.value, ...(isArcade() ? choices.slice(3) : choices)
-  .map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
+const chosenMatch = () => [variant, game.value, players.value,
+  ...(isArcade() ? choices.slice(3) : isAlpha() ? [...alphaChoices, choices[3]] : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
 const chosenMods = () => mods.filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
 function showChanges() {
@@ -478,7 +515,8 @@ function showControls() {
     ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
   byId("controls").replaceChildren(...SETUPS[setup].flatMap(([player, kind, set]) => {
     const title = document.createElement("h3"), all = document.createElement("div");
-    title.textContent = (isArcade() ? `Player ${player + 1}` : fighters[player].selectedOptions[0].text) +
+    const who = isArcade() ? undefined : isAlpha() ? alphaChoices[2 * player] : fighters[player];
+    title.textContent = (who?.selectedOptions[0].text ?? `Player ${player + 1}`) +
       (kind === "pads" ? ", gamepad" : "");
     all.className = "keys";
     all.append(...COLUMNS.map((actions, i) => {
@@ -754,7 +792,9 @@ const wide = document.getElementById("wide");
 wide.value = kept("wide", value => typeof value === "boolean", false) ? "on" : "";
 const smooth = document.getElementById("smooth");
 smooth.value = kept("smooth", value => [0, 1, 2, 3, 4].includes(value), 0);
-const setView = () => core.set_view(wide.value ? 1 : 0, Number(smooth.value));
+const blend = document.getElementById("blend");
+blend.value = kept("blend", value => typeof value === "boolean", false) ? "on" : "";
+const setView = () => core.set_view(wide.value ? 1 : 0, Number(smooth.value), blend.value ? 1 : 0);
 function drawPicture() {
   context.putImageData(new ImageData(
     bytes(core.picture(), canvas.width * canvas.height * 4), canvas.width), 0, 0);
@@ -770,6 +810,10 @@ function useView() {
 useView();
 wide.addEventListener("change", () => {
   keep("wide", !!wide.value);
+  useView();
+});
+blend.addEventListener("change", () => {
+  keep("blend", !!blend.value);
   useView();
 });
 smooth.addEventListener("change", () => {
@@ -800,8 +844,8 @@ const NOTES = {
   game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
   players: () => alone() ? "Against the computer."
     : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
+  "alpha-2": () => alphaChoices[2].value === EVERYONE ? "One after another, as in the arcade." : "",
   "player-2": () => fighters[1].value === EVERYONE ? "One after another, as in the arcade." : "",
-  "add-mod": () => variant === 2 ? "Mods do not change this game yet." : "A zip file with changes to the game.",
 };
 function showNote() {
   const now = document.activeElement;
@@ -1052,8 +1096,117 @@ const SUPER_MOVES = {
     "Balrog, headbutt": "hold ↓, then ↑ punch", "Vega, dive ahead": "hold ↓, then ↑ punch",
     "M. Bison, reverse": "hold ↓, then ↑ punch" },
 };
-const showMoves = () => byId("moves-page").replaceChildren(...Object.entries({ ...MOVES,
-  ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) }).map(([who, list]) => {
+// Those of Alpha 3. The digits are directions, as in a keypad, and those between brackets are held for a while. After the line,
+// the styles that have it, if not all of them do, and "!" if it takes the whole meter.
+const ALPHA_MOVES = {
+  Everyone: { Block: "hold away from the opponent, also in the air",
+    Throw: "close, ← or → and two punches or two kicks", "Roll when thrown down": "two kicks|AV",
+    "Blow after a block": "→ punch and kick of the same strength|AV",
+    "Shadows of style V": "punch and kick of the same strength|V" },
+  Ryu: { Hadoken: "236P", "Red hadoken": "41236P", Shoryuken: "623P", "Tatsumaki, also in the air": "214K",
+    "Fake hadoken": "236 start|AV", "Shinku hadoken": "236236P|AX", "Shinku tatsumaki": "21421K|A",
+    "Metsu shoryuken": "23623K|A!" },
+  Ken: { Hadoken: "236P", Shoryuken: "623P", "Tatsumaki, also in the air": "214K", Roll: "214P|AV",
+    Leap: "236 start|AV", Shoryureppa: "23623P|AX", Shinryuken: "23623K|A", "Shippu jinraikyaku": "21421K|A!" },
+  Akuma: { "Gohadoken, also in the air": "236P", "Red gohadoken": "63214P", Goshoryuken: "623P",
+    "Tatsumaki, also in the air": "214K", Roll: "214P|AV", "Demon flip": "2369P|AV",
+    "Ashura senku": "623PPP or KKK, or 421", "Messatsu gohado": "632143214P|A",
+    "Messatsu gohado in the air": "236236P|A", "Messatsu goshoryu": "23623P|A",
+    "Shun goku satsu": "weak punch, weak punch, →, weak kick, strong punch|AX!" },
+  Charlie: { "Sonic boom": "[4]6P", "Somersault shell": "[2]8K", Run: "→ → kick|AV", "Sonic break": "[4]646P|A",
+    "Somersault justice": "[1]319K|AX", "Crossfire blitz": "[4]646K|A" },
+  "Chun-Li": { Kikoken: "1236P|AV", "Kikoken with a charge": "[4]6P|X", Hyakuretsukyaku: "a kick, many times",
+    Hazanshu: "63214K|AV", "Tensho kyaku": "[2]8K", "Spinning bird kick, also in the air": "[4]6K|X",
+    Kikosho: "236236P|A", "Senretsu kyaku": "[4]646K|AX", "Hazan tensho kyaku": "[1]319K|A" },
+  Adon: { "Jaguar kick": "421K|AV", "Rising jaguar": "623K", "Jaguar tooth": "63214K",
+    "Jaguar revolver": "23623K|A", "Jaguar varied assault": "23623P|AX" },
+  Sodom: { "Jigoku scrape": "236P", "Butsumetsu buster": "close, 360P", "Daikyo burning": "close, 360K",
+    "Sit down and get up": "623K", Slide: "421K", "Run on getting up": "412K", "Run when falling": "412K",
+    "Meido no miyage": "236236P|AX", "Tenchusatsu": "close, 720P|A" },
+  Guy: { "Bushin izuna otoshi": "236P, and a punch when near", Hayagake: "236K, and a kick",
+    "Bushin senpukyaku": "214K", "Kubikari and hozanto": "214P", "Bushin hasso ken": "23623P|A",
+    "Bushin goraikyaku": "23623K|A", "Bushin muso renge": "close, 632143214P|AX!" },
+  Birdie: { "Bull head": "[4]6P", "Bull horn": "hold two punches or two kicks, and let them go",
+    "Murderer chain": "close, 360P", "Bandit chain": "close, 360K", "Bull revenge": "[4]646P|AX",
+    "The birdie": "23623P or K|A" },
+  Rose: { "Soul spark": "41236P", "Soul reflect": "214P", "Soul throw": "623P", "Soul spiral": "236K",
+    "Aura soul spark": "214214P|A", "Aura soul throw": "23623P|AX", "Soul illusion": "23623K|A" },
+  "M. Bison": { "Psycho shot": "[4]6P|AV", "Psycho crusher": "[4]6P|X", "Double knee press": "[4]6K",
+    "Head press": "[2]8K, and punch", "Somersault skull diver": "[2]8P", Warp: "623 or 421 PPP or KKK|AV",
+    "Psycho crusher, the big one": "[4]646P|A", "Knee press nightmare": "[4]646K|AX" },
+  Sagat: { "Tiger shot": "236P", "Ground tiger shot": "236K", "Tiger blow": "623P|AV",
+    "Tiger uppercut": "623P|X", "Tiger crush": "623K|AV", "Tiger knee": "2369K|X",
+    "Tiger cannon": "236236P|A", "Tiger genocide": "23623K|AX", "Tiger raid": "21421K|A",
+    "Angry charge": "236 start|A" },
+  Dan: { Gadoken: "236P", Koryuken: "623P", "Dankukyaku, also in the air with A and V": "214K",
+    "Rolling taunts": "236 or 214 start", "Shinku gadoken": "236236P|A", "Koryu rekka": "23623K|A",
+    "Hissho buraiken": "21421K|AX", "Chohatsu shinwa": "236236 start|A", "Otoko michi": "214214 start|A!" },
+  Sakura: { Hadoken: "236P, and the same punch again", Shouoken: "623P", "Shunpukyaku, also in the air": "214K",
+    "Sakura otoshi": "623K, and punches|AV", "Shinku hadoken": "236236P|A", "Midare zakura": "23623K|AX",
+    "Haru ichiban": "21421K|A" },
+  Rolento: { "Patriot circle": "236P, up to three times", "Stinger": "623K, and punch or kick",
+    "Mekong delta attack": "PPP, and punch", "Mekong delta air raid": "214P, and punch",
+    "Mekong delta escape": "214K", "High jump": "↓ ↑|AV", "Trick landing": "KKK, on landing",
+    "Staff jump": "in the air, ↓ and medium kick|AV",
+    "Steel rain": "214214P|A", "Take no prisoners": "23623K|A", "Mine sweeper": "236236P|AX" },
+  Dhalsim: { "Yoga fire": "236P", "Yoga flame": "63214P, or 41236 with X", "Yoga blast": "63214K, or 41236 with X",
+    "Yoga teleport, also in the air": "623 or 421 PPP or KKK", "Fall elsewhere when thrown up": "412K|AV",
+    "Yoga inferno": "236236P|A", "Yoga legend": "214214P|A", "Yoga stream": "23623K|A",
+    "Yoga inferno of style X": "412361236P|X" },
+  Zangief: { "Screw piledriver": "close, 360P", "Flying powerbomb": "360K", "Banishing flat": "623P, or 632 with X",
+    "Double lariat": "PPP", "Quick lariat": "KKK", "Final atomic buster": "close, 720P|AX", "Aerial russian slam": "23623K|A" },
+  Gen: { "Change of hands": "PPP or KKK|AV", Hyakurenko: "a punch, many times", Gekiro: "623K, and kicks",
+    "Jyasen, the other hands": "[4]6P", "Ouga, the other hands": "[2]8K", Zanei: "23623P|AX",
+    "Shitenketsu": "21421P|A", Jyakoha: "the other hands, 23623K|AX",
+    "Koga": "the other hands, in the air, 21421K|A" },
+  Balrog: { "Dash straight": "[4]6P", "Dash upper": "[4]6K", "Dash ground": "[4]3P|AV", "Dash ground upper": "[4]3K|AV",
+    "Buffalo head": "[2]8P|AV", "Turn punch": "hold PPP or KKK, and let them go",
+    "Crazy buffalo": "[4]646P|AX", "Gigaton blow": "[4]646K|A!" },
+  Cammy: { "Cannon spike": "623K", "Spiral arrow": "236K", "Axel spin knuckle": "63214P|AX",
+    "Hooligan combination": "1239P, and ← or → and punch", "Dive": "in the air, 214K|V", "Spiral knuckle": "214P|V",
+    "Spin drive smasher": "23623K|AX", "Reverse shaft breaker": "21421K|A", "Killer bee assault": "[1]319K|A!" },
+  "E. Honda": { "Super headbutt": "[4]6P", "Sumo drop": "[2]8K", "Hundred slaps": "a punch, many times",
+    "Oicho throw": "close, 360P", "Oni muso": "[4]646P|AX", "Fuji drop": "[4]646K|A", "Orochi crush": "close, 720P|A!" },
+  Blanka: { Electricity: "a punch, many times", "Rolling attack": "[4]6P", "Backstep rolling": "[4]6K",
+    "Vertical rolling": "[2]8K", "Hop forward or back": "KKK, with ← for going back",
+    "Ground shave rolling": "[4]646P|AX", "Tropical hazard": "[1]319K|A" },
+  "R. Mika": { "Flying peach": "214P", "Shooting peach": "214K", "Paradise hold": "close, 360P",
+    "Daydream headlock": "close, 360K", "Wingless airplane": "in the air, 63214K",
+    "Sardine's beach special": "23623K|AX", "Heavenly dynamite": "23623P|A", "Rainbow hip rush": "close, 720P|A" },
+  Cody: { "Bad stone": "236P", "Fake stone": "236 start|AV", "Criminal upper": "214P", "Ruffian kick": "236K",
+    "Get up attacking": "falling, 412P|AV", "Dead end irony": "23623K|A", "Final destruction": "236236P|AX",
+    "Pick up the knife": "↓ and two punches" },
+  Vega: { "Rolling crystal flash": "[4]6P", "Sky high claw": "[2]8P", "Flying Barcelona": "[2]8K, and punch",
+    "Scarlet terror": "[1]6K|V", "Back slash": "PPP", "Short back slash": "KKK",
+    "Rolling Izuna drop": "[1]319K|AX", "Scarlet mirage": "[4]646K|A", "Red impact": "[4]646P with the claw|A!" },
+  Karin: { "Guren ken": "236P, and more punches or kicks", "Mujin kyaku": "2369K", "Shoko ken": "623P",
+    "Ressenha": "623K", "Hokojin": "421P", "Arakuma, against high or low blows": "214P or K", "Yasha gaeshi": "close, 360K",
+    "Kanzuki kobu": "236236P|AX", "Kanzuki shinpi kaibyaku": "23623K|A" },
+  Juni: { "Cannon spike": "623K", "Spin knuckle": "63214P", "Earth direct": "236K",
+    "Spin drive smasher": "23623K|A", "Reverse shaft breaker": "21421K|AX" },
+  Juli: { "Cannon spike": "[2]8K", "Sniping arrow, also in the air": "[4]6K", "Hooligan combination": "1239P",
+    "Run, or dive in the air": "236K", "Throw with a jump": "close, 360P", "Psycho rolling": "[4]646P|AX",
+    "Spin drive smasher": "[1]319K|A" },
+};
+const WAYS_OF_STICK = { 1: "↙", 2: "↓", 3: "↘", 4: "←", 6: "→", 7: "↖", 8: "↑", 9: "↗" };
+const STYLES = { A: "style A", V: "style V", X: "style X", AV: "styles A and V", AX: "styles A and X" };
+// What has to be done for one of those, in words and arrows.
+function alphaMove(text) {
+  const [how, only = ""] = text.split("|");
+  const words = how.replace(/720/g, "turn the stick around twice, ").replace(/360/g, "turn the stick around, ")
+    .replace(/\[(\d)\](\d+)/g, (_, held, rest) => `hold ${WAYS_OF_STICK[held]}, then ${[...rest].map(way => WAYS_OF_STICK[way]).join(" ")} `)
+    .replace(/\d\d+/g, ways => [...ways].map(way => WAYS_OF_STICK[way]).join(" ") + " ")
+    .replace(/PPP/g, "three punches").replace(/KKK/g, "three kicks")
+    .replace(/P(?![a-z])/g, "punch").replace(/K(?![a-z])/g, "kick").replace(/ +/g, " ").trim();
+  const style = STYLES[only.replace("!", "")];
+  return words + (style ? ` (${style}${only.endsWith("!") ? ", the whole meter" : ""})` : "");
+}
+const allAlphaMoves = () => Object.fromEntries(Object.entries(ALPHA_MOVES).map(([who, list]) =>
+  [who, Object.fromEntries(Object.entries(list).map(([move, how]) => [move, alphaMove(how)]))]));
+const usualMoves = () => ({ ...MOVES,
+  ...(variant > 0 && BOSS_MOVES), ...(variant === 2 && SUPER_MOVES) });
+const showMoves = () => byId("moves-page").replaceChildren(...Object.entries(
+  isAlpha() ? allAlphaMoves() : usualMoves()).map(([who, list]) => {
   const all = document.createElement("div"), name = document.createElement("h3");
   const table = document.createElement("dl");
   all.className = "moves";
@@ -1071,12 +1224,14 @@ showMoves();
 
 // The page of the mods.
 let loadedMods = "";
+// Those that were kept before there were some for other games do not say it.
+const gameOf = one => one.game ?? "Street Fighter II";
 function showMods() {
   byId("mods").replaceChildren(...mods.map(one => {
     const row = document.createElement("label"), name = document.createElement("span");
     const select = document.createElement("select");
     row.className = "row option";
-    row.dataset.note = [one.about, one.author && `By ${one.author}`].filter(Boolean).join(". ");
+    row.dataset.note = [one.about, `For ${gameOf(one)}`, one.author && `By ${one.author}`].filter(Boolean).join(". ");
     name.textContent = one.name;
     select.add(new Option("Off", "", true));
     select.add(new Option("On", "on"));
@@ -1102,13 +1257,13 @@ function upload(data) {
   bytes(at, data.length).set(data);
 }
 const text = (at, length) => new TextDecoder().decode(new Uint8Array(core.memory.buffer, at, length));
-// Adds a mod, or puts it in the place of the one that had its name, and turns it on.
+// Adds a mod, or puts it in the place of the one that had its name and its game, and turns it on.
 function addMod(data) {
   upload(data);
   if (!core.add_mod()) { say(failure()); return; }
-  const [name, author, about] = text(core.mod_text(), core.mod_length()).split("\n");
-  const old = mods.findIndex(one => one.name === name);
-  const one = { id: `${Date.now()}`, name, author, about, data };
+  const [name, author, about, game] = text(core.mod_text(), core.mod_length()).split("\n");
+  const old = mods.findIndex(one => one.name === name && gameOf(one) === game);
+  const one = { id: `${Date.now()}`, name, author, about, game, data };
   mods.splice(old < 0 ? mods.length : old, old < 0 ? 0 : 1, one);
   turnMod(one.id, true);
   saveMods();
@@ -1151,6 +1306,7 @@ function useMods() {
 const guarded = what => {
   try { return what(); } catch (error) {
     core = new WebAssembly.Instance(program.module).exports;
+    for (const key of romKeys) { upload(Uint8Array.from(key)); core.add_key(); }
     setMatch();
     setView();
     return 0;
@@ -1265,7 +1421,10 @@ async function forgetRom(one) {
   loose.delete(one);
   try { await (await folder()).removeEntry(fileOf(one)); } catch {}
 }
+// The keys of the encrypted games, which can come apart from their files.
+const romKeys = kept("rom-keys", Array.isArray, []);
 async function findRoms() {
+  for (const key of romKeys) { upload(Uint8Array.from(key)); core.add_key(); }
   try {
     const all = await folder();
     for (const one of GAMES.keys()) {
@@ -1389,9 +1548,17 @@ async function openGame(one) {
 async function openFiles(files) {
   const asked = wanted, added = [], errors = [];
   wanted = undefined;
-  for (const file of files) {
+  // The keys go first, because the sets need them.
+  const isKey = file => file.name.toLowerCase().endsWith(".key");
+  for (const file of [...files.filter(isKey), ...files.filter(file => !isKey(file))]) {
     const data = new Uint8Array(await file.arrayBuffer());
     upload(data);
+    if (core.add_key()) {
+      romKeys.push([...data]);
+      keep("rom-keys", romKeys);
+      if (files.length === 1) fail("The key is kept. Add now the file of the game.");
+      continue;
+    }
     if (core.is_mod()) { addMod(data); continue; }
     if (!begin(data)) { errors.push(`${file.name}: ${message.textContent}`); continue; }
     added.push(variant);

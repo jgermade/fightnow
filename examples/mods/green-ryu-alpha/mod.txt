@@ -1,0 +1,8 @@
+fightnow-mod 1
+game sfa3
+name Green Ryu
+author The fightnow authors
+about Ryu wears green in style A, when he is chosen with a punch
+
+# The first eight are those of the skin, the hair and the band.
+colors ryu - - - - - - - - beb 9d9 7b7 5a5 484

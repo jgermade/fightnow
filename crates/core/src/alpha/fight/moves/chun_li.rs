@@ -10,7 +10,7 @@ use super::{
         },
         shot::{Cast, Class},
     },
-    END, FINISH, RECOVER, SLIDE,
+    END, FINISH, RECOVER, SLIDE, strike_again,
 };
 use crate::{
     DataError,
@@ -32,40 +32,13 @@ const KICKS: Script = &[
     RECOVER,
 ];
 fn kick_again(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    /// The kicks have to be faster to change to a stronger one: how many steps are left at most.
-    const SOONER: [u8; 3] = [0, 3, 6];
-    const TIME: u8 = 0xF;
-    const END: &[Do] = &[Next, Unbind, ShowByLevel(0xA)];
-    if player.is_beaten() || scene.other.is_beaten() {
-        return player.follow(scene, END);
-    }
-    if scene.other.harm.wall != 0 {
-        scene.other.harm.wall = 0;
-        scene.other.harm.is_out = true;
-    }
-    if player.animation.steps == 1 && player.animation.frame.stride != 0 {
-        player.animation.frame.stride = 0;
-        player.doing.weakness = 0;
-    }
-    let pressed = player.input().pressed >> 12 & 7;
-    let strength = pressed.trailing_zeros() as usize;
-    if strength < SOONER.len() && SOONER[strength] < player.hold.count {
-        player.hold.count = TIME;
-        let strength = 2 * strength as u8;
-        if strength != player.last_strength {
-            player.last_strength = strength;
-            let same = u32::from(player.animation.frame.mark);
-            player.follow_one(scene, ShowByLevel(9))?;
-            return player.show_frame_at(scene.program, same);
-        }
-        return player.follow_one(scene, Step);
-    }
-    player.follow(scene, &[Tick, When(IsWaiting, &[Step]), All(END)])
+    let buttons = player.input().pressed >> 12;
+    strike_again(player, scene, buttons, 9)
 }
 
 /// Two kicks forward.
 const TWO_KICKS_FORWARD: Part = &[
-    When(Marked, &[Next, NotInAir, Step]),
+    When(Marked, &[Next, NotInAir, SayLand, Step]),
     Also(GoesBack, &[StopAcross]),
     Also(HasSlowed, &[]),
     Step,
@@ -86,7 +59,8 @@ pub(super) fn go_on_after_hit(player: &mut Player, program: &Memory) -> Result<(
         return Ok(());
     }
     let is_this = special.id == 2 && !special.is_super;
-    if !is_this || player.character.style == Style::X || !core::mem::take(&mut player.has_hit) {
+    let is_as_usual = player.character.style == Style::X || player.shadows.is_some();
+    if !is_this || is_as_usual || !core::mem::take(&mut player.has_hit) {
         return Ok(());
     }
     let index = if player.was_guarded { 0x2A + player.last_strength } else { 0x2F };
@@ -129,7 +103,7 @@ const TURNING_KICKS: Script = &[
     &[Call(space_hits), Move, Also(Falling, &[StopUp, Pull(0)]), Call(turn_faster)],
     &[Call(space_hits), Move, Call(turn_fast)],
     &[Call(space_hits), Move, Call(end_turning), Call(turn_slower)],
-    &[Also(Marked, &[NotInAir, ClearMark]), All(END)],
+    &[Also(Marked, &[NotInAir, SayLand, ClearMark]), All(END)],
     &[
         When(Playing, &[When(Lands, LAND_TURNING), Step]),
         Next,
@@ -223,7 +197,7 @@ fn end_turning(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
         return Ok(false);
     }
     if player.row() <= (FLOOR >> 16) as i16 {
-        player.follow(scene, &[Next, Lower, WholeRow, ShowByThree(0x1E)])?;
+        player.follow(scene, &[Next, SayLand, Lower, WholeRow, ShowByThree(0x1E)])?;
         return Ok(true);
     }
     player.follow(scene, &[Rise(-4 << 16), Pull(-0x6000)])

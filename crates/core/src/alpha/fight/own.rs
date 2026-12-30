@@ -5,11 +5,16 @@
 use super::{
     FLOOR, Player,
     blows::{Blow, Buttons, Side},
+    effects,
+    knife::{CODY, Hand},
     player::{Action, Asked, Jump},
 };
 use crate::{
     DataError,
-    alpha::character::{Character, Frame, List, Motion, Style, Way, word},
+    alpha::{
+        character::{Character, Frame, List, Motion, Style, Way, word},
+        sound::common,
+    },
     rom::Memory,
 };
 
@@ -72,6 +77,8 @@ enum Course {
     Dhalsim,
     /// His weak punch with the stick back, which waits while the button is held.
     Hold,
+    /// *Cody* takes the knife from the floor.
+    TakeKnife,
     /// In the air.
     Air(Air),
 }
@@ -93,6 +100,8 @@ enum Air {
     Steered,
     /// *Dhalsim*.
     Drill,
+    /// *Akuma* goes down to where he looks (`0x37C62`).
+    DiveKick,
 }
 
 /// The ways of sliding that there are.
@@ -167,6 +176,7 @@ const V: &[Style] = &[Style::V];
 const X: &[Style] = &[Style::X];
 
 const RYU: &[u8] = &[0, 18, 20, 23];
+const AKUMA: u8 = 2;
 const RYU_AND_AKUMA: &[u8] = &[0, 2, 18, 20, 23];
 
 const fn button(name: &str) -> Blow {
@@ -354,7 +364,9 @@ mod dhalsim {
         distance: i16,
     ) -> Result<(&'static Own, u8), DataError> {
         let is_low_kick = blow.is_low && blow.is_kick;
-        if style != Style::X && !blow.is_low && blow.number() == 0 {
+        // The computer chooses by the distance, whatever the style.
+        let is_x = style == Style::X || side.is_ignored;
+        if !is_x && !blow.is_low && blow.number() == 0 {
             const HELD: u8 = 0x37;
             return Ok(match (side.is_forward, side.is_back && style == Style::A) {
                 (true, _) => (&USUAL, 0),
@@ -362,7 +374,7 @@ mod dhalsim {
                 _ => (&OTHER, MORE),
             });
         }
-        let (is_other, is_usual) = if style == Style::X {
+        let (is_other, is_usual) = if is_x {
             let table = NEAR[usize::from(blow.is_low)][usize::from(blow.is_kick)];
             let at = Memory::encrypted(table + 2 * u32::from(blow.strength));
             let is_near = distance as u16 <= word(program, at)?;
@@ -390,7 +402,7 @@ mod dhalsim {
         const HIGH: i16 = 0x30;
         const DRILL_HEAD: u8 = 0x30;
         const DRILL_FEET: u8 = 0x31;
-        let is_x = player.character.style == Style::X;
+        let is_x = player.character.style == Style::X || side.is_ignored;
         let usual = InAir {
             list: List::Fourth,
             index: 0,
@@ -424,7 +436,7 @@ pub(super) fn choose(
     side: Side,
     distance: i16,
 ) -> Result<(Option<&'static Own>, u8), DataError> {
-    let Character { index, style } = character;
+    let Character { index, style, .. } = character;
     if index == dhalsim::INDEX {
         let (own, animation) = dhalsim::blow(program, style, blow, side, distance)?;
         return Ok((Some(own), animation));
@@ -459,6 +471,7 @@ static KNEE_DROP: Own = in_air(&[16], Air::Fall(0x2B));
 static SPLASH: Own = in_air(&[16], Air::Fall(0x2C));
 static TWO_KICKS: Own = in_air(&[19], Air::Twice);
 static STEERED: Own = in_air(&[21], Air::Steered);
+static DIVE_KICK: Own = in_air(&[AKUMA], Air::DiveKick);
 static DRILL: Own = in_air(&[dhalsim::INDEX], Air::Drill);
 
 const fn in_air(who: &'static [u8], air: Air) -> Own {
@@ -473,7 +486,8 @@ pub(super) fn choose_in_air(
     side: Side,
     is_up: bool,
 ) -> Result<InAir, DataError> {
-    let Character { index, style } = player.character;
+    const DIVES_OVER: i16 = (FLOOR >> 16) as i16 + 0x50;
+    let Character { index, style, .. } = player.character;
     let is_to_a_side = player.way != Way::None;
     let is_x = style == Style::X;
     // Whether the stick is down.
@@ -490,6 +504,10 @@ pub(super) fn choose_in_air(
     let with = |own, one| InAir { own: Some(own), ..one };
     let of_side = |alone, to_a_side| if is_to_a_side { to_a_side } else { alone };
     Ok(match (index, blow.is_kick, blow.strength) {
+        // Akuma
+        (AKUMA, true, 1) if is_down && player.way == Way::Forward && player.row() > DIVES_OVER => {
+            with(&DIVE_KICK, other(0x21))
+        }
         // Chun-Li
         (4, true, 1) if is_down && !side.is_forward && !side.is_back => {
             with(&STOMP, other(of_side(0x20, 0x21)))
@@ -523,6 +541,10 @@ pub(super) fn choose_in_air(
         // R. Mika
         (26, false, 2) if is_down && is_to_a_side => other(0x20),
         (26, true, 0) if is_down && is_to_a_side => other(0x21),
+        // Cody, with the knife
+        (27, false, strength) if player.hand == Hand::Holds => {
+            other(strength + of_side(0x29, 0x2C))
+        }
         _ => usual,
     })
 }
@@ -566,6 +588,11 @@ impl Own {
         self.part
     }
 
+    /// *Cody* slides, which takes random numbers some of the times.
+    pub(super) fn raises_dust(&self, part: u8) -> bool {
+        part == 8 && matches!(self.course, Course::Slide(Slide::Timed(..)))
+    }
+
     /// Whether they are crouched.
     pub(super) fn is_low(&self, blow: Blow, part: u8) -> bool {
         blow.is_low
@@ -577,15 +604,44 @@ impl Own {
     }
 }
 
+/// With its animation.
+pub(super) static TAKES_KNIFE: (Option<&Own>, u8) =
+    (Some(&own(&[CODY], ALL, "LP1", Ask::Any, 0, 4, Course::TakeKnife)), 0x22);
+
 impl Player {
+    /// *Cody* can hit as soon as he has the knife.
+    fn go_on_taking(
+        &mut self,
+        program: &Memory,
+        asked: Asked<'_>,
+        blow: Blow,
+    ) -> Result<(), DataError> {
+        const PUNCHES: u16 = 7;
+        if self.hand == Hand::Holds {
+            if self.pressed >> 8 & PUNCHES != 0 {
+                self.action = Action::start_attack(Blow { is_low: asked.down, ..blow });
+                return self.animation.step(program);
+            }
+            self.take_mark();
+        }
+        if self.animation.is_over() {
+            return self.start_standing(program);
+        }
+        self.animation.step(program)
+    }
+
     /// Starts one of these, before its animation.
     pub(super) fn start_own(&mut self, own: &Own) {
-        self.motion = own.motion;
+        // That of *Rolento* keeps what was left of the last one, which his moves look at.
+        if own.course != Course::Leap(Leap::Hop) {
+            self.motion = own.motion;
+        }
         self.go_on(own.step);
         match own.course {
             Course::ByChange => self.harm.timer = u16::MAX,
             Course::Hold => self.harm.timer = 0x20,
             Course::TwoHits => self.harm.timer = 0,
+            Course::TakeKnife => self.is_attacking = false,
             Course::Leap(Leap::Hop | Leap::BackKick) => self.is_in_air = true,
             // The one that starts in the air.
             Course::Leap(Leap::Flip) if own.part == 6 => {
@@ -666,6 +722,7 @@ impl Player {
             Course::Usual => return self.go_on_as_usual(program, asked, blow),
             Course::Dhalsim => return self.go_on_as_dhalsim(program, asked, blow),
             Course::Hold => return self.go_on_holding(program, asked, blow, part),
+            Course::TakeKnife => return self.go_on_taking(program, asked, blow),
             Course::Slide(kind) => return self.go_on_sliding(program, asked, blow, part, kind),
             Course::Leap(kind) => return self.go_on_leaping(program, blow, part, kind),
             Course::Dive => return self.go_on_diving(program, part),
@@ -853,6 +910,9 @@ impl Player {
             (Slide::Whole(..) | Slide::WholeStill(..), 6) => {
                 self.slide_forward();
                 let is_still = matches!(kind, Slide::WholeStill(..));
+                if !is_still && asked.view.pictures & 3 == 0 {
+                    self.made.push(effects::puff_at(self, effects::DUST, [-0x30, 0]));
+                }
                 if self.motion.x == 0 {
                     self.change_part(8);
                     self.x &= !0xFFFF;
@@ -933,12 +993,20 @@ impl Player {
         const BACK_KICK: Motion = leap(-0x2_8000, 0, 0x5_8000, -0x5000);
         const VEGA: Motion = leap(0x2_0000, 0, 0x6_0000, -0xA800);
         const VEGA_FORWARD: Motion = leap(0x5_0000, -0x1000, 0x2_E000, -0x5400);
+        /// What *Ryu* says when he touches them.
+        const TOUCHES: u8 = 0xD;
         let has_mark = self.animation.frame.mark != 0;
         match (kind, part) {
             (Leap::Unmarked, 4) if !has_mark => {
+                if self.character.index != AKUMA && core::mem::take(&mut self.has_hit) {
+                    self.say_voice(program, TOUCHES)?;
+                }
                 self.is_in_air = true;
                 if self.fly_forward() {
                     self.touch_floor(6);
+                    if self.character.index != AKUMA {
+                        self.say_on_floor(common::LAND);
+                    }
                     self.is_attacking = false;
                     return self.show_from(program, List::Fourth, 0x20);
                 }
@@ -958,6 +1026,7 @@ impl Player {
             (Leap::Flip, 6) => {
                 if self.fly_forward() && self.motion.y < 0 {
                     self.come_down(8);
+                    self.say_on_floor(common::LAND);
                     if blow.strength == 2 {
                         self.looks_right = !self.looks_right;
                     }
@@ -974,6 +1043,7 @@ impl Player {
             (Leap::Knee, 6) => {
                 if self.fall_forward() {
                     self.come_down(8);
+                    self.say_on_floor(common::LAND);
                     self.animation.steps = 1;
                     self.x &= !0xFFFF;
                 }
@@ -990,6 +1060,7 @@ impl Player {
             (Leap::Step, 0xC) => {
                 if self.fly_forward() {
                     self.come_down(0xE);
+                    self.say_on_floor(common::LAND);
                     return self.show_from(program, List::Third, 0x31);
                 }
             }
@@ -1038,6 +1109,7 @@ impl Player {
             (Leap::VegaKick, 4) => {
                 if self.fly_forward() {
                     self.come_down(6);
+                    self.say_on_floor(common::LAND);
                     self.animation.steps = 1;
                 }
                 if has_mark {
@@ -1063,6 +1135,7 @@ impl Player {
                     return Ok(());
                 }
                 self.come_down(0xC);
+                self.say_on_floor(common::LAND);
                 self.animation.steps = 1;
             }
             (Leap::Unmarked, 4) => {}
@@ -1096,6 +1169,8 @@ impl Player {
         let to_the_front = |columns: i32| if self.looks_right { columns } else { -columns };
         match kind {
             Air::Stomp if self.has_hit => {
+                const JUMPS: u8 = 0x10;
+                self.say_voice(program, JUMPS)?;
                 self.stomp(asked);
                 return Ok(());
             }
@@ -1126,6 +1201,7 @@ impl Player {
                         self.go_through_air();
                         if self.row() <= (FLOOR >> 16) as i16 {
                             self.come_down(6);
+                            self.say_on_floor(common::LAND);
                         }
                         const WAITS: u8 = 0x80;
                         if self.animation.frame.mark & WAITS != 0 {
@@ -1139,11 +1215,13 @@ impl Player {
             Air::Drop => {
                 const UNDER: i16 = 0x14;
                 if self.go_through_air() && self.row() <= (FLOOR >> 16) as i16 - UNDER {
+                    self.is_attacking = false;
                     return self.land_facing(program, asked);
                 }
             }
             Air::Fall(end) => {
                 if self.go_through_air() {
+                    self.is_attacking = false;
                     self.land_facing(program, asked)?;
                     if self.action == Action::Jump(Jump::Land) {
                         return self.show_from(program, List::Third, end);
@@ -1154,8 +1232,12 @@ impl Player {
             Air::Twice => {
                 const AGAIN: u8 = 0x1E;
                 let frame = self.animation.frame;
-                if self.has_hit && frame.stride != 0 && asked.buttons.0 & Buttons::STRONG_KICK != 0
-                {
+                let is_asked = if self.is_alone() {
+                    self.asked_stick() & 2 != 0
+                } else {
+                    asked.buttons.0 & Buttons::STRONG_KICK != 0
+                };
+                if self.has_hit && frame.stride != 0 && is_asked {
                     let index = AGAIN + u8::from(self.way != Way::None);
                     return self.show_from(program, List::Fourth, index);
                 }
@@ -1176,6 +1258,20 @@ impl Player {
                     return self.land_facing(program, asked);
                 }
             }
+            Air::DiveKick => {
+                if part == 0 {
+                    self.motion.x = to_the_front(0x4_0000);
+                    self.motion.y = -0x4_C000;
+                    self.change_part(2);
+                }
+                self.x += self.motion.x;
+                self.y += self.motion.y;
+                if self.y >> 16 <= FLOOR >> 16 {
+                    self.y = FLOOR | self.y & 0xFFFF;
+                    self.is_in_air = false;
+                    return self.start_standing(program);
+                }
+            }
             Air::Drill => match part {
                 0 => {
                     const MOTIONS: [[i32; 2]; 3] =
@@ -1193,6 +1289,7 @@ impl Player {
                     if self.row() <= (FLOOR >> 16) as i16 {
                         const WAIT: u16 = 8;
                         self.touch_floor(4);
+                        self.say_on_floor(common::LAND);
                         self.is_attacking = false;
                         self.harm.timer = WAIT;
                         return self.show(program, 0x10);
@@ -1339,8 +1436,8 @@ impl Player {
             return self.end_or_step(program, blow.is_low);
         }
         if let Some(to) = asked.blow().filter(|_| self.has_hit) {
-            let side = Side { is_forward: asked.forward, is_back: asked.back };
-            if dhalsim_can_link(program, blow, to, side)? {
+            let side = Side { is_forward: asked.forward, is_back: asked.back, is_ignored: false };
+            if self.doing.is_free || dhalsim_can_link(program, blow, to, side)? {
                 self.action = Action::start_attack(to);
             }
         }
@@ -1356,8 +1453,9 @@ mod tests {
     fn a_blow_of_their_own_needs_the_stick_and_the_style() {
         let program = Memory::plain(alloc::vec![0; 0xE_0000]);
         let choose = |index, style, name: &str, is_forward| {
-            let side = Side { is_forward, is_back: false };
-            choose(&program, Character { index, style }, button(name), side, 50).unwrap()
+            let side = Side { is_forward, is_back: false, is_ignored: false };
+            choose(&program, Character { index, style, is_bare: false }, button(name), side, 50)
+                .unwrap()
         };
         let (own, animation) = choose(0, Style::A, "SP2", true);
         assert_eq!((own.map(|one| one.part), animation), (Some(4), 0x1E));
@@ -1379,8 +1477,8 @@ mod tests {
         data[0x5_1F91] = 0x4D;
         let program = Memory::plain(data);
         let choose = |style, name: &str, is_back, distance| {
-            let side = Side { is_forward: false, is_back };
-            let character = Character { index: 15, style };
+            let side = Side { is_forward: false, is_back, is_ignored: false };
+            let character = Character { index: 15, style, is_bare: false };
             choose(&program, character, button(name), side, distance).unwrap()
         };
         assert_eq!(choose(Style::A, "SP2", false, 0), (Some(&dhalsim::USUAL), 1));
@@ -1399,9 +1497,9 @@ mod tests {
         data[0xD_CA73] = 0x40;
         data[0xD_CA72 + 0x41] = 0b100;
         let program = Memory::plain(data);
-        let character = Character { index: 0, style: Style::A };
+        let character = Character { index: 0, style: Style::A, is_bare: false };
         let link = |to: &str, is_forward, is_back| {
-            let side = Side { is_forward, is_back };
+            let side = Side { is_forward, is_back, is_ignored: false };
             can_link(&program, character, button("SP1"), button(to), side).unwrap()
         };
         assert!(link("SP2", false, false));

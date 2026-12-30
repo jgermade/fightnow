@@ -7,9 +7,9 @@ use crate::{
     settings::Settings,
 };
 use fightnow_core::{
+    alpha::{self, character::Style as Fighting},
     fight::Character,
     game::{EVERYONE, HARDEST},
-    rom::Variant,
     smooth::Smoothing,
 };
 use sdl3::keyboard::Scancode;
@@ -88,6 +88,8 @@ enum Item {
     Players,
     /// The character of a player.
     Character(usize),
+    /// How a character fights, in *Street Fighter Alpha 3*.
+    Fighting(usize),
     /// How well the computer plays.
     Level,
     Stage,
@@ -95,6 +97,7 @@ enum Item {
     Fullscreen,
     Wide,
     Smooth,
+    Blend,
     /// One of the mods, by its place.
     Mod(usize),
     AddMod,
@@ -104,6 +107,13 @@ enum Item {
 const NAMES: [&str; 16] = [
     "Ryu", "E. Honda", "Blanka", "Guile", "Ken", "Chun-Li", "Zangief", "Dhalsim", "M. Bison",
     "Sagat", "Balrog", "Vega", "Cammy", "T. Hawk", "Fei Long", "Dee Jay",
+];
+/// Those of *Street Fighter Alpha 3*, which are also those of the stages.
+const ALPHA_NAMES: [&str; 32] = [
+    "Ryu", "Ken", "Akuma", "Charlie", "Chun-Li", "Adon", "Sodom", "Guy", "Birdie", "Rose",
+    "M. Bison", "Sagat", "Dan", "Sakura", "Rolento", "Dhalsim", "Zangief", "Gen", "?", "?", "?",
+    "Balrog", "Cammy", "?", "E. Honda", "Blanka", "R. Mika", "Cody", "Vega", "Karin", "Juni",
+    "Juli",
 ];
 const VOLUME_STEP: u32 = 10;
 
@@ -153,6 +163,15 @@ fn next(numbers: &[u32], now: u32, back: bool) -> u32 {
     numbers[(place + step) % numbers.len()]
 }
 
+/// The characters of *Street Fighter Alpha 3*, and their stages.
+fn alpha_numbers() -> Vec<u32> {
+    alpha::game::CHARACTERS.map(u32::from).to_vec()
+}
+
+fn alpha_name(number: u8) -> &'static str {
+    ALPHA_NAMES.get(usize::from(number)).copied().unwrap_or("?")
+}
+
 impl Menu {
     /// Opens it at the start.
     pub fn open(&mut self) {
@@ -188,12 +207,21 @@ impl Menu {
             }
             // In the arcade the characters are chosen in the game.
             Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
+            Page::Game if settings.is_alpha => {
+                let first = [Item::Game, Item::Players, Item::Character(0), Item::Fighting(0)];
+                let style = (!settings.has_alpha_everyone()).then_some(Item::Fighting(1));
+                let level = (!settings.controls.two).then_some(Item::Level);
+                let second = [Item::Character(1)].into_iter().chain(style).chain(level);
+                first.into_iter().chain(second).chain([Item::Stage]).collect()
+            }
             Page::Game => {
                 let level = (!settings.controls.two).then_some(Item::Level);
                 let first = [Item::Game, Item::Players, Item::Character(0), Item::Character(1)];
                 first.into_iter().chain(level).chain([Item::Stage]).collect()
             }
-            Page::Picture => vec![Item::Wide, Item::Smooth, Item::Fullscreen, Item::Volume],
+            Page::Picture => {
+                vec![Item::Wide, Item::Smooth, Item::Blend, Item::Fullscreen, Item::Volume]
+            }
             Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
             Page::Controls => Vec::new(),
         }
@@ -267,6 +295,31 @@ impl Menu {
             (Press::Accept, Item::Quit) => return Some(Request::Quit),
             (_, Item::Game) => settings.arcade ^= true,
             (_, Item::Players) => settings.change_players(),
+            (_, Item::Character(player)) if settings.is_alpha => {
+                let can_be_all = player == 1 && !settings.controls.two;
+                let everyone = can_be_all.then_some(EVERYONE);
+                let numbers: Vec<_> = everyone.into_iter().chain(alpha_numbers()).collect();
+                let now = &mut settings.alpha.players[player].0;
+                let is_all = can_be_all && settings.alpha.everyone;
+                let number = if is_all { EVERYONE } else { (*now).into() };
+                let chosen = next(&numbers, number, press == Press::Left);
+                if can_be_all {
+                    settings.alpha.everyone = chosen == EVERYONE;
+                }
+                if chosen != EVERYONE {
+                    *now = chosen as u8;
+                }
+            }
+            (_, Item::Fighting(player)) => {
+                let style = &mut settings.alpha.players[player].1;
+                let change = if press == Press::Left { Fighting::ALL.len() - 1 } else { 1 };
+                *style = Fighting::ALL[(*style as usize + change) % Fighting::ALL.len()];
+            }
+            (_, Item::Stage) if settings.is_alpha && settings.has_alpha_everyone() => {}
+            (_, Item::Stage) if settings.is_alpha => {
+                let stage = &mut settings.alpha.stage;
+                *stage = next(&alpha_numbers(), (*stage).into(), press == Press::Left) as u8;
+            }
             (_, Item::Character(player)) => {
                 let plays = player == 1 && !settings.controls.two;
                 let number = |one: Character| u32::from(one.index);
@@ -295,6 +348,7 @@ impl Menu {
             }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
+            (_, Item::Blend) => settings.blends ^= true,
             (_, Item::Smooth) => {
                 let change = if press == Press::Left { Smoothing::ALL.len() - 1 } else { 1 };
                 let place = settings.smoothing as usize + change;
@@ -460,6 +514,8 @@ impl Menu {
             let x = 18 + 15 * i;
             let who = if settings.arcade {
                 format!("Player {}", player + 1)
+            } else if settings.is_alpha {
+                alpha_name(settings.alpha.players[player].0).into()
             } else {
                 name(settings.characters[player]).into()
             };
@@ -507,6 +563,26 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
     match item {
         Item::Game => ("Game", if settings.arcade { "arcade" } else { "single fight" }.into()),
         Item::Players => ("Players", if two { "two" } else { "one" }.into()),
+        Item::Character(player) if settings.is_alpha => {
+            let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
+            let is_all = player == 1 && settings.has_alpha_everyone();
+            let name = alpha_name(settings.alpha.players[player].0);
+            (who, if is_all { "everyone" } else { name }.into())
+        }
+        Item::Fighting(player) => {
+            let style = match settings.alpha.players[player].1 {
+                Fighting::A => "A",
+                Fighting::X => "X",
+                Fighting::V => "V",
+            };
+            ("  Style", style.into())
+        }
+        Item::Stage if settings.is_alpha && settings.has_alpha_everyone() => {
+            ("Stage", "of each one".into())
+        }
+        Item::Stage if settings.is_alpha => {
+            ("Stage", format!("{}'s", alpha_name(settings.alpha.stage)))
+        }
         Item::Character(player) => {
             let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
             let number = settings.characters[player];
@@ -524,7 +600,8 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         }
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
-        Item::Wide => ("Wide view", is(settings.wide).into()),
+        Item::Wide => ("Widescreen", is(settings.wide).into()),
+        Item::Blend => ("Transparency", is(settings.blends).into()),
         Item::Smooth => {
             let value = match settings.smoothing {
                 Smoothing::Off => "off",
@@ -533,7 +610,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
                 Smoothing::Triple => "3x",
                 Smoothing::Quadruple => "4x",
             };
-            ("Smooth edges", value.into())
+            ("Soft edges", value.into())
         }
         Item::AddMod => ("Add a mod", String::new()),
         _ => ("", String::new()),
@@ -550,15 +627,29 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Game => "You choose here who fights, and where",
         Item::Players if settings.controls.two => "One against the other",
         Item::Players => "Against the computer",
+        Item::Character(1) if settings.is_alpha => {
+            if settings.has_alpha_everyone() {
+                "One after another, as in the arcade"
+            } else {
+                ""
+            }
+        }
+        Item::Stage if settings.is_alpha => {
+            if settings.has_alpha_everyone() {
+                "Each opponent has their own"
+            } else {
+                ""
+            }
+        }
         Item::Character(1) if settings.characters[1] == EVERYONE => {
             "One after another, as in the arcade"
         }
         Item::Level => "How well the computer plays, from 0 to 7",
         Item::Stage if settings.characters[1] == EVERYONE => "Each opponent has their own",
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
-        Item::AddMod if settings.variant == Variant::Super => "Mods do not change this game yet",
         Item::AddMod => "A zip file with changes to the game",
         Item::Wide => "16:9, with more of the stage at the sides",
+        Item::Blend => "Lights and shadows are see-through",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
     }
@@ -618,7 +709,7 @@ mod tests {
         assert_eq!(chosen(&menu, &settings), "Game arcade < >");
         menu.press(Press::Accept, &mut settings, 0);
         assert_eq!(chosen(&menu, &settings), "Game single fight < >");
-        assert!(!settings.playing().arcade);
+        assert!(!settings.street().arcade);
         assert_eq!(menu.items(&settings).len(), 6);
     }
 
@@ -652,12 +743,12 @@ mod tests {
         times(&mut menu, &mut settings, 1, Press::Picture);
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(menu.bar && settings.wide);
-        assert_eq!(chosen(&menu, &settings), "Wide view on < >");
+        assert_eq!(chosen(&menu, &settings), "Widescreen on < >");
         times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 2, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Smooth edges 2x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 2x < >");
         times(&mut menu, &mut settings, 3, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Smooth edges 4x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 4x < >");
         times(&mut menu, &mut settings, 2, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
@@ -701,7 +792,7 @@ mod tests {
         menu.row = 5;
         times(&mut menu, &mut settings, 1, Press::Right);
         assert_eq!(chosen(&menu, &settings), "Stage M. Bison's < >");
-        assert_eq!((settings.stage, settings.playing().stage), (0, 8));
+        assert_eq!((settings.stage, settings.street().stage), (0, 8));
         menu.row = 4;
         assert_eq!(chosen(&menu, &settings), "Level 3 < >");
         times(&mut menu, &mut settings, 4, Press::Left);
@@ -716,7 +807,7 @@ mod tests {
     fn what_is_not_usual_is_bright() {
         let (menu, mut settings) = (open(Page::Picture), Settings::default());
         let volume = |settings: &Settings| {
-            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 13 && text.at.0 > 8)
+            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 15 && text.at.0 > 8)
         };
         assert_eq!(volume(&settings).unwrap().style, Style::Normal);
         settings.volume = 50;

@@ -33,7 +33,7 @@ const THROW: Script = &[
         Threaten,
         ShowBy(0x12),
     ],
-    &[Step, When(NoMark, &[]), Next, Wait(5), Cast(&BALL)],
+    &[Step, When(NoMark, &[]), Next, Wait(5), Call(say_size), Cast(&BALL)],
     &[
         When(Over, &[Stand]),
         When(IsWaiting, &[Also(HasWaited, &[Unbind, AllowBlows]), Step]),
@@ -55,7 +55,12 @@ fn start_small(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError
     Ok(false)
 }
 fn look_at_buttons(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    if player.pressed & 0x100 << (player.last_strength / 2) != 0 {
+    let asks = if player.is_alone() {
+        player.last_strength != 0
+    } else {
+        player.pressed & 0x100 << (player.last_strength / 2) != 0
+    };
+    if asks {
         player.counts[PRESSED] = 1;
     }
     Ok(false)
@@ -64,10 +69,16 @@ fn gets_bigger(player: &mut Player, _: &mut Scene<'_>) -> bool {
     let is_asked = core::mem::take(&mut player.counts[PRESSED]) != 0;
     let is_bigger = is_asked && player.counts[BIGGER] < MOST;
     player.counts[BIGGER] += u8::from(is_bigger);
+    if is_bigger && player.is_alone() {
+        player.last_strength -= 1;
+    }
     is_bigger
 }
 fn show_bigger(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.follow_one(scene, Show(0xF + player.counts[BIGGER]))
+}
+fn say_size(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.follow_one(scene, Voice(if player.last_strength == 0 { 0x17 } else { 0x18 }))
 }
 fn end_growing(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     player.last_strength = 2 * player.counts[BIGGER];
@@ -76,13 +87,13 @@ fn end_growing(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError
 
 /// After guarding.
 const ANSWER: Script = &[
-    &[When(Over, &[Next, Show(0x1A)]), Also(Marked, &[ClearMark]), Step],
+    &[When(Over, &[Next, Show(0x1A)]), Also(Marked, &[ClearMark, Shine]), Step],
     &[Step, When(NoMark, &[]), Next, Fly, Speed([0x1_8000, 0x7_8000, 0, FALLS])],
     &[FALL, When(TouchesStraight, &[Next, Land, Show(0xD)]), ACROSS, Step],
     END,
 ];
 const OTHER_ANSWER: Script =
-    &[&[When(Over, &[Next, Show(0x1B)]), Also(Marked, &[ClearMark]), Step], FINISH];
+    &[&[When(Over, &[Next, Show(0x1B)]), Also(Marked, &[ClearMark, Shine]), Step], FINISH];
 
 /// She runs and goes up with a punch.
 const RISING_PUNCH: Script = &[
@@ -129,7 +140,12 @@ const FALLING_KICKS: Script = &[
         Pull(FALLS),
         LaunchBy(0x4_E6A4),
     ],
-    &[Also(Is(kicks), &[Part(8)]), FALL, When(TouchesStraight, LANDS_FROM_KICKS), ACROSS],
+    &[
+        Also(Is(kicks), &[Part(8), Call(say_kick)]),
+        FALL,
+        When(TouchesStraight, LANDS_FROM_KICKS),
+        ACROSS,
+    ],
     &[Step, When(Playing, &[]), SaveOther, Stand],
     &[
         Step,
@@ -139,7 +155,7 @@ const FALLING_KICKS: Script = &[
         ACROSS,
     ],
     &[],
-    &[Step, When(Marked, &[]), When(HasSlowed, &[]), Next, Show(0x2A)],
+    &[Step, When(Marked, &[]), When(HasSlowed, &[Call(slides)]), Next, Show(0x2A)],
     &[Step, When(Playing, &[]), SaveOther, Turn, Stand],
     &[
         Step,
@@ -149,9 +165,13 @@ const FALLING_KICKS: Script = &[
         When(Falling, &[Also(Is(can_kick), &[Part(4), Call(forget_hit), ShowBy(0x2B)])]),
     ],
 ];
+fn slides(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.raise_as_slides(scene)?;
+    Ok(false)
+}
 const LANDS_FROM_KICKS: &[Do] = &[
-    Land,
-    When(Is(has_kicked), &[Part(6), Show(0x27)]),
+    When(Is(has_kicked), &[Land, Part(6), Show(0x27)]),
+    LandQuietly,
     Part(0xC),
     Turn,
     SpeedAcross([-2 << 16, 0x2000]),
@@ -176,6 +196,12 @@ fn kicks(player: &mut Player, scene: &mut Scene<'_>) -> bool {
         player.doing.more[KICKS] -= 1;
     }
     is_asked
+}
+/// The first one is another one, and so is the last one (`0x4E6BC`).
+fn say_kick(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    const VOICES: [u8; 4] = [0xF, 0xD, 0xC, 0xC];
+    let left = player.doing.more[KICKS] as usize;
+    player.follow_one(scene, Voice(VOICES[left.min(VOICES.len() - 1)]))
 }
 fn can_kick(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[KICKS] != 0
@@ -226,7 +252,7 @@ const SUPER_PUNCH: Script = &[
 ];
 
 const SUPER_KICKS: Script = &[
-    &[Next, Low, Spend, Threaten, ShowBy(0x21)],
+    &[Next, Low, ThreatenLow, Spend, Threaten, ShowBy(0x21)],
     &[Step, When(NoMark, &[]), Next, Freeze],
     &[
         Step,

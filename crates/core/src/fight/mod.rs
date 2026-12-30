@@ -51,6 +51,7 @@ pub use bonus::is_bonus;
 pub use car::Car;
 pub use casino::Walker;
 pub(crate) use cast::{Act, TARGET_PALETTE};
+pub(crate) use colors::super_colors_at;
 pub use cpu::Skill;
 pub use crates::Crate;
 pub(crate) use effects::Seen;

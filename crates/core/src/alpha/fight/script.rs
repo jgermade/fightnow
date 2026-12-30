@@ -1,14 +1,18 @@
 //! What somebody does step by step, as lists of [things to do](Do): how they hold others, and their special moves.
 
 use super::{
-    Action, Animation, FLOOR, Player, Random, View,
+    Action, Animation, FLOOR, Player, Random, View, effects,
     hold::{Hold, Reach},
     player::{Asked, SAFE_FROM_HOLDS},
     shot::{Cast, Shots},
 };
 use crate::{
     DataError,
-    alpha::character::{Frame, List, Motion, Style, Way, long},
+    alpha::{
+        character::{Frame, List, Motion, Style, Way, long},
+        secret::Secret,
+        sound::common,
+    },
     rom::Memory,
 };
 
@@ -95,10 +99,34 @@ pub(super) enum Do {
     /// Throws them, with another blow if they did not ask to get free.
     Throw(u8),
     ThrowBy(u8, u8),
-    /// A light that is seen, which takes random numbers.
-    Spark,
-    /// Dust, which also takes one after all of them have moved.
-    Dust,
+    /// The light of one of their attacks.
+    Light(u8),
+    /// Dust, of a kind and so far ahead.
+    Dust(u8, i16),
+    /// They shine, as when something special starts.
+    Shine,
+    /// The colors that they have from now on, as in [`glow`](super::glow).
+    Glow(u8),
+    /// The same, with the stride of the frame.
+    GlowByStride,
+    /// And those of the other one.
+    GlowOther(u8),
+    /// The whole picture shakes, for so many steps.
+    Shake(u8),
+    /// The same, and longer for each strength: one of three, two steps more for each one, or eight.
+    Shakes([u8; 3]),
+    ShakeByLevel(u8),
+    ShakeByStrength(u8),
+    /// What is seen when they fall on the other one.
+    Slam,
+    /// Something that is only seen once, with its number and how far ahead and up.
+    Puff(u8, [i16; 2]),
+    /// A sound.
+    Say(u16),
+    /// One of the sounds of their own list.
+    Voice(u8),
+    /// Smoke, so far ahead.
+    Smoke(i16),
     /// Moves forward and up from now on, with this speed and how it changes, in columns with 16 bits of fraction.
     Speed([i32; 4]),
     /// Only the first two, and it does not change forward.
@@ -129,10 +157,16 @@ pub(super) enum Do {
     GoAcross,
     /// They are on the floor.
     Land,
+    /// Only its sound.
+    SayLand,
     /// Also without a fraction of their column.
     LandWhole,
     /// Keeps the fraction of the row.
     LandAsIs,
+    /// The same, without any sound.
+    LandQuietly,
+    LandQuietlyWhole,
+    LandQuietlyAsIs,
     /// Only the row, with its fraction, or this much over it and without it.
     Lower,
     LowerTo(i16),
@@ -234,11 +268,22 @@ pub(super) enum Do {
     Cast(&'static Cast),
     /// Who presses back guards.
     Threaten,
+    /// The computer has to guard it crouched.
+    ThreatenLow,
     /// Takes what a super combo needs from the meter.
     Spend,
     /// Nothing else moves, or everything does again.
     Freeze,
+    /// The same, without the sound and the lights of a super combo.
+    FreezeQuietly,
+    /// Only that sound and those lights, for those that have them later.
+    Flash,
     Unfreeze,
+    /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
+    Cover(u16),
+    CoverAll(u16),
+    /// Everything is seen again (`0xB674`).
+    Uncover,
     /// For how many steps nothing can hit them, for each strength.
     Safe([u8; 3]),
     /// For how many steps the other one stops.
@@ -270,6 +315,8 @@ pub(super) enum If {
     /// About the stride of it.
     NoStride,
     NegativeStride,
+    /// Has something from 1 to 0x7F.
+    HasPositiveMark,
     /// Falls, and has not come to the floor, or has.
     Flies,
     Falls,
@@ -324,6 +371,9 @@ pub(super) enum If {
     IsLeft,
     /// They go up, and not to the sides.
     RisesStraight,
+    /// Style V was active when this started.
+    IsFreely,
+    IsOnFloor,
     /// They came forward, with the stick.
     GoesForward,
     /// Something that only one move looks at.
@@ -378,7 +428,16 @@ impl Player {
             Do::ShowOther(index) => scene.other.show_from(program, List::Own, index)?,
             Do::Part(to) => self.set_part(|_| to),
             Do::Next => self.set_part(|part| part + 2),
-            Do::Gain(points) => self.gain(points),
+            // With her doubles she does not get anything for her moves, but who presses back guards.
+            Do::Gain(_) if self.doubles != 0 => {
+                if matches!(self.action, Action::Special { .. }) {
+                    self.doing.is_threat = true;
+                }
+            }
+            Do::Gain(points) => {
+                self.credit += 1;
+                self.gain(points);
+            }
             Do::Grab(index, then) | Do::GrabInAir(index, then) => {
                 let in_air = matches!(one, Do::GrabInAir(..));
                 return self.follow_one(
@@ -409,6 +468,16 @@ impl Player {
                     return Ok(true);
                 }
             }
+            Do::Toward
+            | Do::Away
+            | Do::AwayOrLeft
+            | Do::TowardOrRight
+            | Do::TurnRight
+            | Do::TurnUnlessBack
+                if self.is_alone =>
+            {
+                self.looks_right = self.throws_alone_to_right(one, scene.view);
+            }
             Do::Toward | Do::Away if scene.asked.forward == scene.asked.back => {}
             Do::Toward => self.looks_right = scene.asked.stick.right,
             Do::Away => self.looks_right = scene.asked.stick.left,
@@ -438,18 +507,33 @@ impl Player {
                 return self.squeeze_fast(scene, first, next, lost);
             }
             Do::Struggle => {
-                self.press(program)?;
-                scene.other.resist(&mut self.hold.left);
+                self.press(program, scene.random)?;
+                scene.other.resist(program, scene.random, &mut self.hold.left)?;
             }
             Do::Throw(index) => self.throw(scene, index)?,
             Do::ThrowBy(index, free) => {
                 self.throw(scene, if scene.other.harm.has_fallen { index } else { free })?;
             }
-            Do::Dust => {
-                scene.random.skip(2);
-                self.effects += 1;
+            Do::Dust(show, ahead) => self.raise_dust(program, show, ahead, scene.random)?,
+            Do::Shine => self.shine(program)?,
+            Do::Shake(steps) => self.shakes = steps,
+            Do::Shakes(steps) => self.shakes = steps[usize::from(self.last_strength / 2)],
+            Do::ShakeByLevel(steps) => self.shakes = steps + self.last_strength,
+            Do::ShakeByStrength(steps) => self.shakes = steps + 4 * self.last_strength,
+            Do::Glow(kind) => self.glow.kind = kind,
+            Do::GlowByStride => self.glow.kind = self.animation.frame.stride as u8,
+            Do::GlowOther(kind) => scene.other.glow.kind = kind,
+            Do::Slam => self.made.extend(effects::slam(self, scene.other)),
+            Do::Puff(show, at) => self.made.push(effects::puff_at(self, show, at)),
+            Do::Say(sound) => self.say(sound),
+            Do::Voice(number) => self.say_voice(program, number)?,
+            Do::Smoke(ahead) => {
+                const SMOKE: u8 = 0xF;
+                self.made.push(effects::loose(program, self, SMOKE, 2, ahead, scene.random)?);
             }
-            Do::Spark => scene.random.skip(2),
+            Do::Light(number) => {
+                self.made.push(effects::light(program, self, scene.other, number, scene.random)?);
+            }
             Do::Speed([x, y, more_x, more_y]) => {
                 self.motion = Motion { x: self.ahead(x), y, more_x: self.ahead(more_x), more_y };
             }
@@ -478,14 +562,28 @@ impl Player {
             Do::Pull(speed) => self.motion.more_y = speed,
             Do::LookAtBoth => scene.other.hold.is_left_out = false,
             Do::Fly => self.is_in_air = true,
-            Do::NotInAir => self.is_in_air = false,
+            Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),
-            Do::Land | Do::LandWhole | Do::LandAsIs => {
-                self.y = FLOOR | if matches!(one, Do::LandAsIs) { self.y & 0xFFFF } else { 0 };
+            Do::SayLand => self.say_on_floor(common::LAND),
+            Do::Land
+            | Do::LandWhole
+            | Do::LandAsIs
+            | Do::LandQuietly
+            | Do::LandQuietlyWhole
+            | Do::LandQuietlyAsIs => {
+                self.y = FLOOR
+                    | if matches!(one, Do::LandAsIs | Do::LandQuietlyAsIs) {
+                        self.y & 0xFFFF
+                    } else {
+                        0
+                    };
                 self.is_in_air = false;
                 self.goes_through = false;
-                if matches!(one, Do::LandWhole) {
+                if matches!(one, Do::Land | Do::LandWhole | Do::LandAsIs) {
+                    self.say_on_floor(common::LAND);
+                }
+                if matches!(one, Do::LandWhole | Do::LandQuietlyWhole) {
                     self.x &= !0xFFFF;
                 }
             }
@@ -499,7 +597,7 @@ impl Player {
             Do::Crouch => self.start_crouch(program)?,
             Do::StandOrCrouch if self.is_low => self.start_crouch(program)?,
             Do::StandOrCrouch => self.start_standing(program)?,
-            Do::LandReady => self.land_from_hold(program, scene.asked)?,
+            Do::LandReady => self.land_facing(program, scene.asked)?,
             Do::LandAsUsual => self.start_landing(program)?,
             Do::JumpIfAlive => {
                 if !scene.other.is_beaten() && scene.asked.up {
@@ -548,7 +646,10 @@ impl Player {
             }
             Do::Bind => self.doing.is_bound = true,
             Do::Unbind => self.doing.is_bound = false,
-            Do::GainBy(points) => self.gain(points + self.last_strength / 2),
+            Do::GainBy(points) => {
+                self.credit += 1;
+                self.gain(points + self.last_strength / 2);
+            }
             Do::ShowBy(index) => {
                 self.show_from(program, List::Third, index + self.last_strength / 2)?;
             }
@@ -605,7 +706,11 @@ impl Player {
             Do::NotLow => self.is_low = false,
             Do::Sink(speed) => self.y += speed,
             Do::StopOther(steps) => {
-                scene.other.stop = steps[usize::from(self.last_strength / 2)];
+                scene.other.stop = if self.is(Secret::Classic) {
+                    0
+                } else {
+                    steps[usize::from(self.last_strength / 2)]
+                };
             }
             Do::StopAttack => self.is_attacking = false,
             Do::Attack => self.is_attacking = true,
@@ -634,17 +739,39 @@ impl Player {
                     && !scene.other.is_beaten()
                     && self.pressed >> 8 & 0x77 != 0
                 {
+                    // What comes after this goes on with the blow.
                     self.start_blow_now(program, scene.asked)?;
-                    return Ok(true);
                 }
             }
             Do::Cast(cast) => scene.shots.add(self, cast),
-            Do::Threaten => self.doing.is_threat = true,
+            Do::ThreatenLow => self.doing.is_low_blow = true,
+            Do::Threaten => {
+                self.credit += 2 + self.last_strength;
+                self.doing.is_threat = true;
+                self.leave_trail();
+            }
             Do::Spend => {
                 self.meter = self.meter.saturating_sub(0x30 * (self.last_strength / 2 + 1));
             }
-            Do::Freeze => self.doing.is_freezing = true,
+            Do::Freeze => return self.follow(scene, &[Do::FreezeQuietly, Do::Flash]),
+            Do::Flash => {
+                self.say_freeze();
+                self.flash(program)?;
+            }
+            Do::FreezeQuietly => self.doing.is_freezing = true,
             Do::Unfreeze => self.doing.is_freezing = false,
+            Do::Cover(color) => {
+                self.covers = Some(color);
+                scene.other.is_unseen = true;
+            }
+            Do::CoverAll(color) => {
+                self.covers = Some(color);
+                [self.is_unseen, scene.other.is_unseen] = [true; 2];
+            }
+            Do::Uncover => {
+                self.covers = None;
+                [self.is_unseen, scene.other.is_unseen] = [false; 2];
+            }
             Do::Safe(steps) => self.harm.safe = steps[usize::from(self.last_strength / 2)],
             Do::Damage(damage) => self.doing.damage = damage,
             Do::Weaken(how) => self.doing.weakness = how,
@@ -673,6 +800,7 @@ impl Player {
             If::HasSomething => mark != 0 || self.animation.frame.stride != 0,
             If::NoStride => self.animation.frame.stride == 0,
             If::NegativeStride => self.animation.frame.stride < 0,
+            If::HasPositiveMark => mark != 0 && mark & HIGH == 0,
             If::Flies => !self.fall(),
             If::Falls => self.fall(),
             If::Stays | If::Sinks | If::Floats => {
@@ -720,6 +848,8 @@ impl Player {
                 self.hold.count == 0
             }
             If::IsOther => self.hold.is_other,
+            If::Forward if self.is_alone => self.is_past_middle(scene.view),
+            If::NotForward if self.is_alone => !self.is_past_middle(scene.view),
             If::Forward => scene.asked.forward && !scene.asked.back,
             If::NotForward => !scene.asked.forward || scene.asked.back,
             If::HasFallen => scene.other.harm.has_fallen,
@@ -767,6 +897,8 @@ impl Player {
                 self.move_straight();
                 self.motion.y >= 0
             }
+            If::IsFreely => self.doing.is_free,
+            If::IsOnFloor => !self.is_in_air,
             If::Is(is) => is(self, scene),
             If::Falling => self.motion.y < 0,
             If::HasFallenDown => self.motion.y < 0 && self.row() <= FLOOR_ROW,
@@ -779,7 +911,9 @@ impl Player {
     }
 
     pub(super) fn set_part(&mut self, change: impl FnOnce(u8) -> u8) {
-        if let Action::Throw { part, .. } | Action::Special { part, .. } = &mut self.action {
+        if let Action::Throw { part, .. } | Action::Special { part, .. } | Action::Intro { part } =
+            &mut self.action
+        {
             *part = change(*part);
         }
     }

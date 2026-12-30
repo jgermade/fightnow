@@ -31,6 +31,11 @@ const JUMPS_START: u32 = 0xD_D792;
 const STUN_LIMITS: u32 = 0xD_F912;
 const GUARD_SIZES: u32 = 0xD_F932;
 
+/// The part of the graphics of a character, or of some other things that come after them (`0x2FC88`).
+pub(super) fn part(program: &Memory, number: u8) -> Result<u16, DataError> {
+    word(program, PARTS + 2 * u32::from(number))
+}
+
 pub(super) fn byte(program: &Memory, address: u32) -> Result<u8, DataError> {
     program.u8(address).ok_or(DataError { address })
 }
@@ -59,7 +64,7 @@ impl Style {
     pub const ALL: [Self; 3] = [Self::A, Self::X, Self::V];
 
     /// The place of its colors, whose order is another one.
-    fn colors(self) -> u32 {
+    pub(super) fn colors(self) -> u32 {
         match self {
             Self::X => 0,
             Self::A => 1,
@@ -211,6 +216,11 @@ pub struct Boxes {
     pub attack: Option<Area>,
 }
 
+/// Where one of the lists of boxes starts. It can be before the place that says it.
+fn list_at(program: &Memory, lists: u32, index: u32) -> Result<u32, DataError> {
+    Ok(lists.wrapping_add_signed(i32::from(word(program, lists + 2 * index)? as i16)))
+}
+
 /// A character with a style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Character {
@@ -218,6 +228,8 @@ pub struct Character {
     pub index: u8,
     /// Their style.
     pub style: Style,
+    /// *Vega* has lost his claw, so his boxes are others.
+    pub is_bare: bool,
 }
 
 impl Character {
@@ -307,7 +319,7 @@ impl Character {
         let lists = self.box_lists(program)?;
         // Zero means that there is none.
         let area = |list: u32, index: u8, bytes: u32| {
-            let start = lists + u32::from(word(program, lists + 2 * list)?);
+            let start = list_at(program, lists, list)?;
             let at = start + bytes * u32::from(index);
             (index != 0).then(|| Area::read(program, at)).transpose()
         };
@@ -324,12 +336,17 @@ impl Character {
     /// here, so that some of them are read from before the list.
     pub(super) fn feared(self, program: &Memory, frame: &Frame) -> Result<Option<Area>, DataError> {
         let lists = self.box_lists(program)?;
-        let start = lists + u32::from(word(program, lists + 8)?);
+        let start = list_at(program, lists, 4)?;
         let offset = Strike::BYTES as i32 * i32::from(frame.attack as i8);
         (offset != 0).then(|| Area::read(program, start.wrapping_add_signed(offset))).transpose()
     }
 
-    fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
+    /// Where the lists of the boxes are.
+    pub(super) fn box_lists(self, program: &Memory) -> Result<u32, DataError> {
+        const BARE: u32 = 0x13_E498;
+        if self.is_bare {
+            return Ok(BARE);
+        }
         long(program, self.entry(program, BOXES)? + 4 * self.style as u32)
     }
 
@@ -341,7 +358,7 @@ impl Character {
     /// One of the attacks that they have, which can also be a way to hold or to throw.
     pub(super) fn strike_at(self, program: &Memory, index: u8) -> Result<Strike, DataError> {
         let lists = self.box_lists(program)?;
-        let start = lists + u32::from(word(program, lists + 8)?);
+        let start = list_at(program, lists, 4)?;
         Strike::read(program, start + Strike::BYTES * u32::from(index))
     }
 
@@ -389,14 +406,19 @@ impl Character {
 
     /// The part of the graphics that their sprites use, as [`Sprite::compose`](super::sprite::Sprite::compose) takes it.
     pub fn part(self, program: &Memory) -> Result<u16, DataError> {
-        word(program, PARTS + 2 * u32::from(self.index))
+        part(program, self.index)
+    }
+
+    /// Where their [palettes](Self::colors) are.
+    pub(crate) fn colors_at(self, program: &Memory, with_kick: bool) -> Result<u32, DataError> {
+        let set = 2 * self.style.colors() + u32::from(with_kick);
+        let offset = word(program, COLORS + 2 * u32::from(self.index))?;
+        Ok(COLORS + u32::from(offset) + COLORS_BYTES * set)
     }
 
     /// Their five palettes. There are two sets of them for each style: with a punch and with a kick.
     pub fn colors(self, program: &Memory, with_kick: bool) -> Result<[[Rgb; 16]; 5], DataError> {
-        let set = 2 * self.style.colors() + u32::from(with_kick);
-        let offset = word(program, COLORS + 2 * u32::from(self.index))?;
-        let start = COLORS + u32::from(offset) + COLORS_BYTES * set;
+        let start = self.colors_at(program, with_kick)?;
         let mut palettes = [[[0; 3]; 16]; 5];
         let addresses = (start..).step_by(2);
         for (color, address) in palettes.as_flattened_mut().iter_mut().zip(addresses) {
@@ -425,7 +447,7 @@ mod tests {
         }
         data[0x40..0x4C].copy_from_slice(&[0, 0x0C, 0, 0, 0, 0x20, 0, 0x30, 0, 0, 0, 1]);
         let program = Memory::plain(data);
-        let character = Character { index: 0, style: Style::A };
+        let character = Character { index: 0, style: Style::A, is_bare: false };
         let list = |list| character.animations(&program, list).unwrap();
         assert_eq!(list(List::Common), [Some(0x4C), None, Some(0x60)]);
         assert_eq!(list(List::Own), [Some(0x76), None, Some(0x47)]);

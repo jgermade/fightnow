@@ -24,7 +24,7 @@ const LAYER_PALETTES: [Table; 3] = [Table(0xC_0000), Table(0xC_5000), Table(0xC_
 const STAGE_SPRITE_PALETTES: Table = Table(0x8_AEBA);
 /// The color of the shadows by stage, and the palette where it goes, as its pen 0 (`0x2052`).
 const SHADOW_COLORS: Table = Table(0x2066);
-const SHADOW_PALETTE: usize = 10;
+pub(crate) const SHADOW_PALETTE: usize = 10;
 
 /// See [`blue_flames`].
 pub const BLUE_FLAMES: usize = 17;
@@ -38,6 +38,14 @@ pub fn decode_color(raw: u16) -> Rgb {
     let brightness = 0x0F + (u32::from(raw >> 12) << 1);
     let channel = |shift: u16| (u32::from(raw >> shift & 0xF) * 0x11 * brightness / 0x2D) as u8;
     [channel(8), channel(4), channel(0)]
+}
+
+/// Levels of the light of the screen. The lowest one is not black.
+pub(crate) const FULL_LIGHT: u32 = 15;
+
+/// A color with less light.
+pub(crate) fn faded(color: Rgb, light: u32) -> Rgb {
+    color.map(|channel| (u32::from(channel) * (15 + 2 * light) / 45) as u8)
 }
 
 /// Reads one of the palettes shared by all stages, as raw hardware colors.

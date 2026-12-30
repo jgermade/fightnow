@@ -14,6 +14,8 @@ use super::{
 };
 use crate::DataError;
 
+const CAMMY: u8 = 22;
+
 /// What is done at once when they come to the floor again.
 const RECOVER_LOW: Part = &[When(Playing, &[AllowBlows, Step]), SaveOther, Crouch];
 const FREEZE: Part = &[SafeFromHolds(2), When(LowMark, &[Step]), Next, Freeze, Step];
@@ -38,7 +40,7 @@ fn stop_up(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
 /// She goes up with her feet ahead, and bounces off the other one.
 pub(super) const SPIKE: Script = &[
     &[Next, NotLow, Call(forget_hit), Bind, GainBy(6), ShowBy(3)],
-    &[When(NoMark, &[Step]), Next, Fly, Wait(7), SlideBy(0x5_B634), Step],
+    &[When(NoMark, &[Step]), Next, Fly, Wait(7), SlideBy(0x5_B634), Call(only_them::<0x14>), Step],
     &[When(Is(has_touched), BOUNCE_4), ACROSS, Also(HasWaited, &[Next, Call(rise)]), Step],
     &[
         When(Is(has_touched), BOUNCE_4),
@@ -48,7 +50,7 @@ pub(super) const SPIKE: Script = &[
     ],
     &[
         Move,
-        When(Is(is_down), &[Next, Land, StopAttack, Unbind, Show(0xC), Call(stay_longer)]),
+        When(Is(is_down), &[Next, LandQuietly, StopAttack, Unbind, Show(0xC), Call(stay_longer)]),
         Step,
     ],
     RECOVER,
@@ -62,7 +64,9 @@ fn rise(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     Ok(false)
 }
 fn stay_longer(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
-    player.animation.steps += player.last_strength + 1;
+    if player.character.index == CAMMY {
+        player.animation.steps += player.last_strength + 1;
+    }
     Ok(false)
 }
 
@@ -84,22 +88,32 @@ pub(super) const DRILL: Script = &[
         When(Is(ends_in_air), &[Part(0xC), Speed([2 << 16, 0, 0, -0x6000]), Show(0x34)]),
         When(Flies, &[Step]),
         Next,
-        Land,
+        LandQuietly,
         Call(stop_up),
         SlideBy(0x5_B910),
         Show(0x10),
     ],
     &[When(HasSlowed, &[Next, StopAcross, Unbind])],
     &[AllowBlows, When(Playing, &[Step]), SaveOther, Crouch],
-    &[When(Lands, &[Part(6), Land, Show(0x2C)]), Step],
-    &[When(Lands, &[Part(6), Land, Slow(-0x4000), Show(0x35)]), Step],
+    &[When(Lands, &[Part(6), LandQuietly, Show(0x2C)]), Step],
+    &[When(Lands, &[Part(6), LandQuietly, Slow(-0x4000), Show(0x35)]), Step],
 ];
 const BOUNCE_BACK: &[Do] = &[Speed([-0x8000, 8 << 16, 0, -0x8000]), ShowBy(9)];
 /// What she counts in some of her moves.
 const COUNT: usize = 0;
-fn start_drill(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+/// What only *Juni* and *Juli* say.
+fn only_them<const VOICE: u8>(
+    player: &mut Player,
+    scene: &mut Scene<'_>,
+) -> Result<bool, DataError> {
+    match player.character.index {
+        30 | 31 => player.follow_one(scene, Voice(VOICE)),
+        _ => Ok(false),
+    }
+}
+fn start_drill(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.doing.more[COUNT] = player.is_in_air.into();
-    Ok(false)
+    only_them::<0x13>(player, scene)
 }
 fn started_in_air(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[COUNT] != 0
@@ -126,19 +140,30 @@ pub(super) const KNUCKLE: Script = &[
     &[Also(NoMark, &[Step]), When(Lands, &[Next, Land, Speed([0; 4]), Dash(0x18), Hurry, Step])],
     &[When(Over, &[Stand]), Also(HighMark, &[Unbind]), AllowBlows, Step],
 ];
+/// *Juni* and *Juli* land without a sound.
+pub(super) const QUIET_KNUCKLE: Script = &[
+    KNUCKLE[0],
+    KNUCKLE[1],
+    &[
+        Also(NoMark, &[Step]),
+        When(Lands, &[Next, LandQuietly, Speed([0; 4]), Dash(0x18), Hurry, Step]),
+    ],
+    KNUCKLE[3],
+];
 
 /// She jumps as a ball, and can hold the other one in two ways, or slide when she comes down.
 pub(super) const COMBINATION: Script = &[
-    &[Next, Times(0), NotLow, StopAttack, Bind, Call(threaten_if_free), Gain(2), Show(0x17)],
+    &[Next, Times(0), NotLow, StopAttack, Bind, Also(IsFreely, &[Threaten]), Gain(2), Show(0x17)],
     &[Step, When(Marked, &[]), Next, Fly, LaunchAllBy(0x5_BC2A)],
     &[Step, When(NoMark, &[]), Next, Raise(0x28)],
     &[
         Move,
-        When(Is(comes_down), &[Part(0xC), Land, Gain(3), Show(0x1A)]),
+        When(Is(comes_down), &[Part(0xC), LandQuietly, Gain(3), Show(0x1A)]),
         When(Is(is_too_soon), &[Step]),
         When(Is(is_near_floor), &[Step]),
+        When(Is(Player::is_alone_in), &[HOLD, Step]),
         When(Is(has_not_kicked), &[Step]),
-        When(Is(uses_stick), &[GrabWithoutStrength(&[Call(choose_throw)])]),
+        Call(grab_by_stick),
         Part(0xE),
         Gain(4),
         Show(0x1B),
@@ -148,13 +173,6 @@ pub(super) const COMBINATION: Script = &[
     &[Call(slide)],
     &[Call(kick_down)],
 ];
-#[allow(non_snake_case, reason = "it is used as one of the others")]
-const fn GrabWithoutStrength(then: &'static [Do]) -> Do {
-    GrabAs(Reach::Anywhere, 0x59, then)
-}
-fn threaten_if_free(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    if player.doing.is_free { player.follow_one(scene, Threaten) } else { Ok(false) }
-}
 fn comes_down(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.motion.y < 0 && player.row() <= 0x28
 }
@@ -167,18 +185,30 @@ fn is_near_floor(player: &mut Player, _: &mut Scene<'_>) -> bool {
 fn has_not_kicked(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.pressed >> 8 & 0x70 == 0
 }
-fn uses_stick(_: &mut Player, scene: &mut Scene<'_>) -> bool {
-    scene.asked.stick.left || scene.asked.stick.right
+/// With the stick to a side she can hold the other one. If not, she goes on with a kick.
+fn grab_by_stick(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if !(scene.asked.stick.left || scene.asked.stick.right) {
+        return Ok(false);
+    }
+    player.follow_one(scene, HOLD)
 }
+const HOLD: Do = GrabAs(Reach::Anywhere, 0x59, &[Call(choose_throw)]);
 /// It depends on how high the other one is.
 fn choose_throw(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    const HEIGHTS: [i16; 32] = [
+    const HERS: [i16; 32] = [
         0x36, 0x36, 0x3A, 0x3C, 0x2B, 0x3C, 0x44, 0x39, 0x4C, 0x3B, 0x33, 0x4F, 0x39, 0x31, 0x39,
         0x3A, 0x43, 0x31, 0x2B, 0x31, 0x44, 0x3D, 0x36, 0x36, 0x30, 0x34, 0x31, 0x40, 0x42, 0x2E,
         0x36, 0x36,
     ];
+    /// Those of *Juli*.
+    const JULI: [i16; 32] = [
+        0x35, 0x35, 0x35, 0x3E, 0x33, 0x3E, 0x40, 0x3B, 0x3E, 0x3C, 0x36, 0x41, 0x35, 0x37, 0x3B,
+        0x3C, 0x3E, 0x32, 0x33, 0x3C, 0x35, 0x3E, 0x3C, 0x35, 0x36, 0x41, 0x35, 0x35, 0x33, 0x37,
+        0x36, 0,
+    ];
+    let heights = if player.character.index == CAMMY { HERS } else { JULI };
     let other = &*scene.other;
-    let height = HEIGHTS[usize::from(other.character.index) % HEIGHTS.len()];
+    let height = heights[usize::from(other.character.index) % heights.len()];
     let over = player.row().wrapping_sub(other.row());
     let is_high = other.is_in_air || !other.is_low && over < height;
     player.follow(scene, if is_high { &[Part(0xA), Show(0x19)] } else { &[Part(8), Show(0x18)] })
@@ -203,17 +233,36 @@ const MORE: Do = Call(go_on);
 const THROW_DOWN: Script = &[
     &[Step, When(HighMark, &[Put(Place::Holder)]), MORE, Gain(7)],
     &[Step, Also(Marked, &[MORE, Speed([1 << 16, 4 << 16, 0, -0x7000])])],
-    &[Also(NotMark(2), &[Step]), When(Lands, &[MORE, LowerTo(0), Hurt(0x5B), Hurry, Step])],
+    &[Also(NotMark(2), &[Step]), When(Lands, &[MORE, LowerTo(0), Call(hurt_down), Hurry, Step])],
     &[
         MORE,
         Call(free_other),
-        Throw(0x60),
+        Call(throw_from_floor),
         Speed([0x1_3000, 8 << 16, 0, -0xB000]),
         Put(Place::Nothing),
     ],
     &[Put(Place::Nothing), Also(NoMark, &[Hurry, Step]), When(Lands, &[MORE, Hurry, Step])],
     CROUCH,
 ];
+// *Juli* does the same with other blows.
+fn hurt_down(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.character.index == CAMMY { player.follow_one(scene, Hurt(0x5B)) } else { Ok(false) }
+}
+fn throw_from_floor(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.character.index == CAMMY {
+        player.follow_one(scene, Throw(0x60))
+    } else {
+        player.follow(scene, &[Light(0x5B), Throw(0x59)])
+    }
+}
+fn hurt_with_legs(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let blow = if player.character.index == CAMMY { 0x5A } else { 0x5B };
+    player.follow(scene, &[Shake(0x16), Hurt(blow)])
+}
+fn throw_far(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let blow = if player.character.index == CAMMY { 0x61 } else { 0x5A };
+    player.follow_one(scene, Throw(blow))
+}
 fn throw_down(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     follow_times(player, scene, THROW_DOWN)
 }
@@ -233,14 +282,14 @@ const THROW_WITH_LEGS: Script = &[
         Speed([4 << 16, 0x4_8000, -0x800, -0x3800]),
         Gain(5),
     ],
-    &[When(Is(has_come_down), &[MORE, Land, Hurry, Step]), Move, Also(NoMark, &[Step])],
-    &[MORE, Wait(0x10), Hurt(0x5A)],
+    &[When(Is(has_come_down), &[MORE, LandQuietly, Hurry, Step]), Move, Also(NoMark, &[Step])],
+    &[MORE, Wait(0x10), Call(hurt_with_legs)],
     &[When(
         HasWaited,
         &[
             MORE,
             Call(free_other),
-            Throw(0x61),
+            Call(throw_far),
             Speed([-2 << 16, 5 << 16, 0, -0x3C00]),
             Put(Place::Nothing),
         ],
@@ -266,7 +315,7 @@ fn slow_slide(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     player.follow_one(scene, Slow(slow))
 }
 const KICK_DOWN: Script =
-    &[&[Move, When(Is(is_down), &[MORE, Land, Show(0x1C)]), Step], RECOVER_LOW];
+    &[&[Move, When(Is(is_down), &[MORE, LandQuietly, Show(0x1C)]), Step], RECOVER_LOW];
 fn kick_down(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     follow_times(player, scene, KICK_DOWN)
 }
@@ -282,7 +331,7 @@ pub(super) const SUPER_DRILL: Script = &[
         Next,
         Unfreeze,
         StopOther([0, 2, 5]),
-        Safe([5, 0xA, 0x21]),
+        Call(stay_safe),
         Fly,
         LaunchPairsBy(0x5_C1CA),
     ],
@@ -304,10 +353,14 @@ pub(super) const SUPER_DRILL: Script = &[
         Move,
         Step,
     ],
-    &[Also(NoMark, &[Step]), Move, When(Is(is_down), &[Next, Land, ShowBy(0x4A)])],
+    &[Also(NoMark, &[Step]), Move, When(Is(is_down), &[Next, LandQuietly, ShowBy(0x4A)])],
     &[When(Over, &[Stand]), Step],
 ];
 const BOUNCE_10: &[Do] = &[Part(0x10), All(BOUNCE)];
+fn stay_safe(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let first = if player.character.index == CAMMY { 5 } else { 4 };
+    player.follow_one(scene, Safe([first, 0xA, 0x21]))
+}
 fn lands_with_mark(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.is_in_air && player.animation.frame.mark != 0
 }
@@ -315,13 +368,13 @@ fn hits_with_mark(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.animation.frame.mark != 0 && (player.has_hit || player.was_guarded)
 }
 
-const ANSWER: Script = &[
-    &[When(Over, &[Next, NotLow, Show(1)]), Also(Marked, &[ClearMark]), Step],
+pub(super) const ANSWER: Script = &[
+    &[When(Over, &[Next, NotLow, Show(1)]), Also(Marked, &[ClearMark, Shine]), Step],
     &[When(Over, &[Stand]), Step],
 ];
 
 /// She jumps straight up with her feet.
-const SUPER_SPIKE: Script = &[
+pub(super) const SUPER_SPIKE: Script = &[
     &[Next, Low, SafeFromHolds(2), Spend, Threaten, ShowByLevel(0x36)],
     &[Step, When(LowMark, &[]), Next, Freeze],
     &[Step, When(HighMark, &[]), Next, Unfreeze, StopOther([0, 2, 5]), Safe([4, 8, 0xC])],
@@ -330,6 +383,7 @@ const SUPER_SPIKE: Script = &[
         MoveStraight,
         When(Is(is_highest), &[Next, Pull(-0x800), Call(stop_hitting), Step]),
         Also(Is(has_pressed), &[Hurry]),
+        Call(turn_faster_alone),
         Step,
     ],
     &[
@@ -340,11 +394,15 @@ const SUPER_SPIKE: Script = &[
     ],
     &[
         MoveStraight,
-        When(Is(is_down), &[Next, Call(lose_fraction), LandAsIs, StopAttack, ShowBy(0x63)]),
+        When(Is(is_down), &[Next, Call(lose_fraction), LandAsIs, StopAttack, Call(show_landing)]),
         Step,
     ],
     END,
 ];
+fn show_landing(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    let show = if player.character.index == CAMMY { 0x63 } else { 0x75 };
+    player.follow_one(scene, ShowBy(show))
+}
 fn rise_more(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
     let speed = [7 << 16, 8 << 16, 9 << 16][usize::from(player.last_strength / 2).min(2)];
     [player.motion.y, player.motion.more_y] = [speed, -0x5800];
@@ -361,6 +419,9 @@ fn stop_hitting(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErro
 fn has_pressed(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.pressed & 0x770F != 0
 }
+fn turn_faster_alone(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    if player.dares(scene, 0x5_DCB4)? { player.follow_one(scene, Hurry) } else { Ok(false) }
+}
 fn is_odd(player: &mut Player, _: &mut Scene<'_>) -> bool {
     player.doing.more[COUNT] ^= 1;
     player.doing.more[COUNT] != 0
@@ -371,18 +432,18 @@ fn lose_fraction(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
 }
 
 /// She comes down from a jump with one foot ahead, and bounces off the other one if they guard.
-const DIVE: Script = &[
+pub(super) const DIVE: Script = &[
     &[Next, Fly, Bind, Call(forget_hit), LaunchPairsBy(0x5_C6B6), Gain(6), ShowBy(0x29)],
     &[Step, When(Marked, &[]), Next],
     &[
         When(Is(was_guarded), &[Also(Is(is_down), &[LowerTo(0)]), Part(6), All(BOUNCE_BACK)]),
         When(Flies, &[Step]),
         Part(8),
-        Land,
+        LandQuietly,
         Unbind,
         Show(0x2C),
     ],
-    &[Move, When(Is(is_down), &[Part(8), Land, Unbind, Show(0x2C)]), Step],
+    &[Move, When(Is(is_down), &[Part(8), LandQuietly, Unbind, Show(0x2C)]), Step],
     CROUCH,
 ];
 
@@ -404,7 +465,9 @@ const REVENGE: Script = &[
     &[Move, When(Is(is_down), &[Next, Land, StopAttack, Unbind, Show(0xC)]), Step],
     RECOVER,
 ];
-fn wait_for_blow(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+fn wait_for_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
+    // The original makes a mistake with who is attacking.
+    scene.other.is_attacking &= player.is_of_three;
     player.hold.count = [0x20, 0x28, 0x30][usize::from(player.last_strength / 2).min(2)] + 1;
     Ok(false)
 }
@@ -436,6 +499,7 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0xE => ANSWER,
         0x10 => SUPER_SPIKE,
         0x12 => DIVE,
+        0x14 => super::cammy_dives::DIVES,
         0x18 => REVENGE,
         _ => return None,
     })
