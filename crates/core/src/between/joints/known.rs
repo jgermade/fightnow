@@ -1,7 +1,7 @@
 //! Where the limbs are in some drawings of *Ryu* and *Ken*. Somebody has measured it: nothing here comes from the ROM but the
 //! marks by which the drawings are known. Except for the head, those of both fighters are the same.
 
-use super::{Known, Limb, Mend, Side};
+use super::{Foot, Known, Limb, Mend, Side};
 
 /// Which drawings go to which others, both ways, by the mark of *Ryu*.
 #[rustfmt::skip]
@@ -56,6 +56,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -77,6 +78,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[&[(-8, -31), (60, -31), (60, -6), (-11, -6)]],
@@ -98,6 +100,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -121,6 +124,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::NOT_BELT,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -132,6 +136,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::SKIN,
                 thick: 5,
                 front: 1,
+                foot: None,
             },
             Limb {
                 parts: None,
@@ -140,6 +145,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -151,6 +157,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::BELT,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -175,6 +182,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::NOT_BELT,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -186,6 +194,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::SKIN,
                 thick: 5,
                 front: 1,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -197,6 +206,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -208,6 +218,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::BELT,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -232,6 +243,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::NOT_BELT,
                 thick: 7,
                 front: 0,
+                foot: Some(Foot { around: &[(-50, -98), (-30, -98), (-30, -82), (-50, -78)], ankle: (-30, -87), turn: 270 }),
             },
             Limb {
                 parts: Some([
@@ -243,6 +255,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::SKIN,
                 thick: 5,
                 front: 1,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -254,6 +267,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -265,6 +279,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::BELT,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -290,6 +305,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -313,6 +329,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -336,6 +353,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -357,6 +375,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -378,6 +397,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -399,6 +419,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -420,6 +441,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -441,6 +463,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -462,6 +485,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -483,6 +507,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: None,
@@ -491,6 +516,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -512,6 +538,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
             Limb {
                 parts: Some([
@@ -523,6 +550,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -544,6 +572,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -567,6 +596,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -590,6 +620,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -613,6 +644,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::ALL,
                 thick: 7,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -633,6 +665,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -654,6 +687,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -675,6 +709,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -696,6 +731,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -717,6 +753,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -738,6 +775,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -759,6 +797,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -780,6 +819,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],
@@ -801,6 +841,7 @@ pub(super) const ALL: &[Known] = &[
                 pens: Limb::RIBBON,
                 thick: 0,
                 front: 0,
+                foot: None,
             },
         ],
         gone: &[],

@@ -33,6 +33,30 @@ struct Limb {
     thick: i32,
     /// Which part is in front of the other one.
     front: usize,
+    foot: Option<Foot>,
+}
+
+/// A foot that does not go as it is with the leg.
+struct Foot {
+    around: Area,
+    ankle: Point,
+    /// How much it is turned to be in line with the leg, in tenths of a degree. It is so while the leg goes from a place to another
+    /// one, as in people: an ankle does not bend more than that to the side of the sole.
+    turn: i32,
+}
+
+impl Foot {
+    /// Whether a point goes with the foot and with the leg.
+    fn is_ankle(&self, (x, y): Point) -> bool {
+        const THICK: i32 = 4;
+        let (x, y) = (x - self.ankle.0, y - self.ankle.1);
+        x * x + y * y <= THICK * THICK
+    }
+
+    /// How much it is turned after a part of the way from its drawing: soon it is in line.
+    fn turn_at(&self, (part, all): (i32, i32)) -> i32 {
+        self.turn * (4 * part).min(all) / all
+    }
 }
 
 impl Limb {
@@ -222,6 +246,16 @@ impl Bone {
         Self { angle: self.angle + turn * part / all, length: length.max(1) }
     }
 
+    /// Where a place next to it goes when it is in another place.
+    fn moved(self, from: Point, (x, y): Point, (to, now): (Point, Self)) -> Point {
+        let ([cos, sin], [cos_to, sin_to]) = (self.turn(), now.turn());
+        let (x, y) = (x - from.0, y - from.1);
+        let along = (x * cos + y * sin) / UNIT * now.length / self.length;
+        let side = (y * cos - x * sin) / UNIT;
+        let x = to.0 + (along * cos_to - side * sin_to) / UNIT;
+        (x, to.1 + (along * sin_to + side * cos_to) / UNIT)
+    }
+
     /// The cosine and the sine of its angle.
     pub(super) fn turn(self) -> [i32; 2] {
         [sine(self.angle + 900), sine(self.angle)]
@@ -270,6 +304,7 @@ struct Held {
     limb: &'static Limb,
     bones: [Bone; 2],
     parts: Option<[Part; 2]>,
+    foot: Option<Part>,
 }
 
 /// What there is in two drawings without the limbs.
@@ -301,16 +336,24 @@ impl Limbs {
             limbs.filter(|limb| is_ryu || limb.pens != Limb::RIBBON).collect::<Vec<_>>()
         });
         let held = |i: usize, limb: &'static Limb| {
-            let part = |around: Area| {
-                let is_part = |place, pen| {
-                    limb.has(place, pen) && (is_inside(around, place) || limb.is_next_to(1, place))
-                };
+            let cut = |is_part: &dyn Fn(Point) -> bool| {
+                let is_part = |place, pen| limb.has(place, pen) && is_part(place);
                 Part::new(&only(&drawings[i], is_part))
             };
+            let is_foot = |place| {
+                let foot = limb.foot.as_ref();
+                foot.is_some_and(|foot| is_inside(foot.around, place) && !foot.is_ankle(place))
+            };
+            let part = |around: Area| {
+                let is_in = |place| is_inside(around, place) && !is_foot(place);
+                cut(&|place| is_in(place) || limb.is_next_to(1, place))
+            };
+            let foot = |foot: &Foot| cut(&|place| is_foot(place) || foot.is_ankle(place));
             Held {
                 limb,
                 bones: [0, 1].map(|j| limb.bone(j)),
                 parts: limb.parts.map(|parts| parts.map(part)),
+                foot: limb.foot.as_ref().map(foot),
             }
         };
         let pairs = limbs[0].iter().zip(&limbs[1]);
@@ -349,14 +392,27 @@ impl Limbs {
             let Some(parts) = &both[from].parts else { continue };
             let (held, is_behind) = (&both[from], both[from].limb.side == Side::Behind);
             let front = held.limb.front;
-            for i in if is_behind { [front, 1 - front] } else { [1 - front, front] } {
-                let at = (held.limb.joint(i), held.bones[i]);
-                let turned = turned(over, &parts[i], at, ([hip, knee][i], bones[i]));
+            let mut put = |turned: Vec<u16>| {
                 for (dot, part) in over.dots.iter_mut().zip(turned) {
                     if part != NOTHING && !(is_behind && *dot != NOTHING) {
                         *dot = part;
                     }
                 }
+            };
+            let like = Art { dots: Vec::new(), ..*over };
+            for i in if is_behind { [front, 1 - front] } else { [1 - front, front] } {
+                let at = (held.limb.joint(i), held.bones[i]);
+                let to = ([hip, knee][i], bones[i]);
+                // The leg is over the foot.
+                if let (1, Some(foot), Some(part_of_foot)) = (i, &held.limb.foot, &held.foot) {
+                    let gone = if from == 0 { part } else { all - part };
+                    let ankle = (foot.ankle.0 * FINE, foot.ankle.1 * FINE);
+                    let place = at.1.moved(at.0, ankle, to);
+                    let angle = to.1.angle + foot.turn_at((gone, all));
+                    let now = Bone { angle, ..at.1 };
+                    put(turned(&like, part_of_foot, (ankle, at.1), (place, now)));
+                }
+                put(turned(&like, &parts[i], at, to));
             }
         }
     }
@@ -417,7 +473,7 @@ fn turned(
         let most = all.iter().fold(i32::MIN, |most, at| most.max(*at));
         inside(least - 2)..inside(most + 3)
     };
-    let mut dots = vec![NOTHING; like.dots.len()];
+    let mut dots = vec![NOTHING; like.width * like.height];
     for row in reach(1, like.height) {
         for column in reach(0, like.width) {
             let (x, y) = (like.left + column as i32, like.top + row as i32);
@@ -462,12 +518,25 @@ mod tests {
     #[test]
     fn the_angle_and_the_length_come_from_the_joints() {
         let joints = [(0, 0), (-10, 0), (-7, 4)];
-        let limb =
-            Limb { parts: None, joints, side: Side::Front, pens: Limb::ALL, thick: 0, front: 0 };
+        let (side, pens) = (Side::Front, Limb::ALL);
+        let limb = Limb { parts: None, joints, side, pens, thick: 0, front: 0, foot: None };
         let [one, other] = [limb.bone(0), limb.bone(1)];
         assert_eq!((one.angle, one.length), (1800, 10 * FINE));
         assert!((other.angle - 531).abs() < 5, "{}", other.angle);
         assert_eq!(other.length, 5 * FINE);
+    }
+
+    #[test]
+    fn an_ankle_goes_with_the_leg_and_the_foot_turns_in_it() {
+        let bone = |angle, length| Bone { angle, length: length * FINE };
+        // The leg points to the left, and then down and half as long.
+        let (from, to) = ((0, 0), (5 * FINE, 0));
+        let ankle = bone(1800, 20).moved(from, (-10 * FINE, 0), (to, bone(900, 10)));
+        assert!((ankle.0 - 5 * FINE).abs() < 2 && (ankle.1 - 5 * FINE).abs() < 2, "{ankle:?}");
+        // As it is in its drawing, and in line from a quarter of the way.
+        let foot = Foot { around: &[(0, 0), (4, 0), (4, 4)], ankle: (0, 0), turn: 300 };
+        let turns = [0, 1, 2, 4, 8].map(|part| foot.turn_at((part, 8)));
+        assert_eq!(turns, [0, 150, 300, 300, 300]);
     }
 
     #[test]
@@ -507,6 +576,8 @@ mod tests {
             let mends = known.mends.iter().map(|mend| mend.around);
             assert!(parts.chain(mends).chain(known.gone.iter().copied()).all(|one| one.len() > 2));
             assert!(known.mends.iter().all(|mend| mend.rows.0 < mend.rows.1));
+            let feet = known.limbs.iter().filter_map(|limb| limb.foot.as_ref());
+            assert!(feet.into_iter().all(|foot| foot.around.len() > 2));
         }
     }
 }
