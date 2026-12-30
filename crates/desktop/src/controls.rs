@@ -212,6 +212,17 @@ impl Controls {
         }
     }
 
+    /// Whether a key is for something of the ones who play now.
+    pub fn uses_key(&self, key: Scancode) -> bool {
+        let sets = if self.two { 0..3 } else { 0..1 };
+        self.keys[sets].iter().flatten().any(|one| *one == key)
+    }
+
+    /// The same with a button.
+    pub fn uses_button(&self, button: PadButton) -> bool {
+        self.pads.iter().flatten().any(|one| *one == button)
+    }
+
     /// Goes back to the first keys and buttons.
     pub fn reset(&mut self) {
         *self = Self { two: self.two, ..Self::default() };

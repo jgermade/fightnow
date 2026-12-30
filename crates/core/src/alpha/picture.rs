@@ -4,6 +4,7 @@ use crate::{
     mesh::blend,
     palette::{Rgb, decode_color},
     smooth::{Canvas, Plain},
+    training::Scene,
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, TileLayer},
 };
 use alloc::{vec, vec::Vec};
@@ -30,6 +31,8 @@ pub struct Picture<'a> {
     pub objects: &'a [Object],
     /// The palettes: 32 for the objects and 32 for each layer.
     pub colors: &'a [u16],
+    /// What is seen instead of the layers.
+    pub room: Option<Scene<'a>>,
 }
 
 /// Palettes of the objects, and of each layer.
@@ -197,8 +200,10 @@ impl Picture<'_> {
         };
         let mut stage = vec![(BACKGROUND, 0); frame.width];
         for line in 0..SCREEN.1 {
-            read(line, &mut stage);
-            if !frame.is_only {
+            if self.room.is_none() {
+                read(line, &mut stage);
+            }
+            if !frame.is_only && self.room.is_none() {
                 let start = (-frame.left).clamp(0, frame.width as i32) as usize;
                 let end = (SCREEN.0 as i32 - frame.left).clamp(0, frame.width as i32) as usize;
                 fill_holes(&mut stage, start);
@@ -223,6 +228,7 @@ impl Picture<'_> {
                     canvas.put(place, covers(of_object(palette, pen)));
                     continue;
                 }
+                let art = self.room.as_ref().map(|room| frame.lit(room.pixel(x, line)));
                 let column =
                     if frame.is_only { column.clamp(0, SCREEN.0 as i32 - 1) } else { column };
                 let x = (column - frame.left) as usize;
@@ -237,15 +243,16 @@ impl Picture<'_> {
                     }))
                 };
                 let hides = object.is_none() && masks[USUAL] >> has & 1 != 0;
+                let behind = || art.unwrap_or_else(|| color(top));
                 canvas.put_layers(
                     place,
-                    || hides.then(|| veiled(color(top))),
+                    || hides.then(|| veiled(behind())),
                     || {
                         object.map(|(palette, pen, _)| {
                             (veiled(of_object(palette, pen)), element(palette))
                         })
                     },
-                    || veiled(color(top)),
+                    || veiled(behind()),
                 );
             }
         }

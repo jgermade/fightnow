@@ -17,6 +17,7 @@ use fightnow_core::{
     mods::Mod,
     rom::{Kind, is_key},
     smooth::{Look, Smoother},
+    training::Order,
 };
 use menu::{Menu, Press, Request, Style};
 use sdl3::{
@@ -59,6 +60,9 @@ const BRIGHT: Color = Color::RGB(255, 210, 31);
 const FAINT: Color = Color::RGB(160, 184, 245);
 const BAR: Color = Color::RGB(36, 86, 208);
 const SHADE: Color = Color::RGBA(8, 12, 40, 200);
+
+/// What the training is asked with, in the order of [`Order::ALL`].
+const ORDER_KEYS: [Scancode; 3] = [Scancode::_1, Scancode::_2, Scancode::_3];
 
 const MODS_OFF: &str = "Some mod is wrong, and they are now off";
 /// Behind the menu, the picture has a point for each square of this many, and is darker.
@@ -346,6 +350,33 @@ impl App {
         game.waits_for_start() || game.is_invited(player)
     }
 
+    /// Does what a key or a button of the training asks for, if they are not for a blow. Returns whether it was one.
+    fn train(&mut self, event: &Event) -> bool {
+        const BUTTONS: [Button; 3] = [Button::LeftStick, Button::RightStick, Button::Back];
+        if self.paused || !self.settings.is_training() {
+            return false;
+        }
+        let place = match *event {
+            Event::KeyDown { scancode: Some(key), repeat: false, .. } => {
+                let place = ORDER_KEYS.iter().position(|one| *one == key);
+                place.filter(|_| !self.settings.controls.uses_key(key))
+            }
+            Event::GamepadButtonDown { button, .. } => {
+                let place = BUTTONS.iter().position(|one| *one == button);
+                place.filter(|_| !self.settings.controls.uses_button(PadButton::Button(button)))
+            }
+            _ => None,
+        };
+        let Some(order) = place.map(|place| Order::ALL[place]) else { return false };
+        // The computer cannot do what somebody else recorded.
+        if let Some(game) = &mut self.game
+            && (order == Order::Reset || !self.settings.has_computer())
+        {
+            game.train(order);
+        }
+        true
+    }
+
     fn pause(&mut self) {
         self.paused = true;
         self.menu.open();
@@ -384,8 +415,13 @@ impl App {
             .iter()
             .map(|(directions, button)| (*directions, button as &dyn Fn(PadButton) -> bool))
             .collect();
+        // In a training some of the keys to start have another use.
+        let controls = &self.settings.controls;
+        let is_order = |key: Scancode| {
+            self.settings.is_training() && ORDER_KEYS.contains(&key) && !controls.uses_key(key)
+        };
         let held =
-            self.settings.controls.inputs(|key| keyboard.is_scancode_pressed(key), &gamepads);
+            controls.inputs(|key| keyboard.is_scancode_pressed(key) && !is_order(key), &gamepads);
         self.stale &= held;
         held & !self.stale
     }
@@ -610,6 +646,7 @@ fn run() -> Result<(), Failure> {
                     None
                 }
                 _ if app.paused => app.use_menu(&event),
+                _ if app.train(&event) => None,
                 _ => None,
             };
             match request {
@@ -685,6 +722,7 @@ fn run() -> Result<(), Failure> {
             let inputs = app.inputs(&events);
             let Some(game) = &mut app.game else { break };
             game.widen_walls(app.settings.wide && app.settings.wide_walls);
+            game.set_training(app.settings.options());
             if let Err(error) = guarded(|| game.step(inputs)) {
                 app.stop(&error);
                 break;

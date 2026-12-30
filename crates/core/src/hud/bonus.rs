@@ -67,6 +67,7 @@ enum Task {
 }
 
 /// The prize, or what counts. They take a place among the effects.
+#[derive(Clone)]
 struct Counting {
     /// It is the prize, which is still seen in its last step.
     is_prize: bool,
@@ -79,6 +80,7 @@ struct Counting {
     at: (i16, i16),
 }
 
+#[derive(Clone)]
 pub(super) struct Bonus {
     ending: Ending,
     counting: Option<Counting>,

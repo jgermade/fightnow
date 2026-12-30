@@ -1288,10 +1288,10 @@ impl Game {
                 let is_seen = arcade.screen.is_none();
                 let cover = fight.cover().filter(|_| is_seen);
                 let objects = [&objects[..], &over[..]];
-                scene::paint(&self.set, (stage, cover), objects, colors, frame, canvas)?;
+                scene::paint(&self.set, (stage, cover, None), objects, colors, frame, canvas)?;
             }
             Some((layers, order)) => {
-                Picture { layers, order, objects: &objects, colors: &colors }.paint(
+                Picture { layers, order, objects: &objects, colors: &colors, room: None }.paint(
                     &self.set.graphics,
                     frame,
                     &over,

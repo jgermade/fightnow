@@ -733,6 +733,7 @@ impl Ending {
             order: self.order,
             objects: &objects,
             colors: &self.colors(program)?,
+            room: None,
         };
         if !is_wide || !self.has_pages {
             picture.paint(&set.graphics, frame, &[], canvas);

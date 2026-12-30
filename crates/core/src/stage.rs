@@ -1353,6 +1353,8 @@ pub struct State {
 /// The stage of a round.
 #[derive(Clone)]
 pub struct Stage {
+    /// Something else is seen instead of it, so nothing of it is drawn: a [room](crate::training::Room).
+    pub(crate) is_bare: bool,
     layout: &'static Layout,
     layers: [TileLayer; 3],
     /// The second and the third one without people.
@@ -1448,6 +1450,7 @@ impl Stage {
         let empty = [near(program, number)?, far(program, number, 1)?];
         let [near, far] = empty.clone();
         let mut stage = Self {
+            is_bare: false,
             layout,
             layers: [sky(program, number)?, near, far],
             empty,
@@ -2150,6 +2153,9 @@ impl Stage {
         wide: bool,
     ) -> Result<Vec<Drawn>, DataError> {
         let mut sprites = Vec::new();
+        if self.is_bare {
+            return Ok(sprites);
+        }
         for prop in self.props.iter().filter(|prop| prop.depth == depth && (wide || prop.near)) {
             self.draw_prop(program, prop, wide, &mut sprites)?;
         }
@@ -2198,7 +2204,7 @@ impl Stage {
     /// screen is in the middle, except near the ends of the stage: there the view stops where
     /// the drawing ends.
     pub fn wide_left(&self) -> i32 {
-        if self.is_narrow() {
+        if self.is_narrow() || self.is_bare {
             return (SCREEN.0 as i32 - WIDE_SCREEN.0 as i32) / 2;
         }
         let camera = i32::from(self.camera.0);

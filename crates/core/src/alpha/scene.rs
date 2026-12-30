@@ -12,6 +12,7 @@ use crate::{
     DataError,
     rom::Memory,
     smooth::Canvas,
+    training,
     video::{FLIP_X, FLIP_Y, Object, SCREEN, SCREEN_ORIGIN, WIDE_SCREEN},
 };
 use alloc::{vec, vec::Vec};
@@ -314,7 +315,8 @@ fn order(fight: &Fight, program: &Memory) -> Result<Vec<usize>, DataError> {
 
 /// The things of the stage that are behind everything else, or in front.
 fn things(program: &Memory, stage: &Stage, is_behind: bool) -> Result<Vec<Drawn>, DataError> {
-    let things = stage.things.iter().flatten().filter(|one| one.is_behind == is_behind);
+    let is_seen = |one: &&Thing| !stage.is_bare && one.is_behind == is_behind;
+    let things = stage.things.iter().flatten().filter(is_seen);
     things.filter_map(|thing| Drawn::thing(thing, program).transpose()).collect()
 }
 
@@ -593,7 +595,7 @@ pub(super) fn wide_left(fight: &Fight) -> i32 {
 /// Paints some objects over a stage, or over the color that hides it. `over` are those that hide it while the screen changes.
 pub(super) fn paint(
     set: &AlphaSet,
-    (stage, cover): (&Stage, Option<Cover>),
+    (stage, cover, room): (&Stage, Option<Cover>, Option<training::Scene<'_>>),
     [objects, over]: [&[Object]; 2],
     mut colors: Vec<u16>,
     mut frame: Frame,
@@ -634,7 +636,7 @@ pub(super) fn paint(
             }
         };
     }
-    let picture = Picture { layers, order, objects, colors: &colors };
+    let picture = Picture { layers, order, objects, colors: &colors, room };
     picture.paint(&set.graphics, frame, over, canvas);
     Ok(())
 }

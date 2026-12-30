@@ -41,6 +41,7 @@ pub(crate) mod score;
 mod ship;
 mod special;
 mod street;
+mod training;
 mod verdict;
 mod victory;
 mod zangief;

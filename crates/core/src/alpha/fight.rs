@@ -25,6 +25,7 @@ mod round;
 mod script;
 mod shot;
 mod special;
+mod training;
 mod view;
 mod worn;
 

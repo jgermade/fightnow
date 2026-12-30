@@ -9,6 +9,7 @@ use fightnow_core::{
     mods::Mod,
     rom::{Kind, Variant, is_key},
     smooth::{Look, Smoother, Smoothing},
+    training::{Guarding, Options, Order, Room, Stance},
 };
 use std::cell::RefCell;
 
@@ -31,6 +32,8 @@ struct State {
     view: View,
     /// The players can go as far as the wide view shows.
     wide_walls: bool,
+    /// If this is a training.
+    training: Option<Options>,
     look: Look,
     smoother: Smoother,
     picture: Vec<u8>,
@@ -170,6 +173,7 @@ pub extern "C" fn load_rom(luck: u32) -> u32 {
         });
         let result = game.map(|mut game| {
             game.widen_walls(state.wide_walls);
+            game.set_training(state.training);
             state.game = Some(game);
         });
         finish(state, result)
@@ -263,6 +267,35 @@ pub extern "C" fn set_alpha_match(
         };
         finish(state, result.map_err(|e| e.to_string()))
     })
+}
+
+/// Starts a training, or ends it with a 0 in `on`. The others are the places of what the partner does in
+/// [`Stance::ALL`] and in [`Guarding::ALL`], that of the room in [`Room::ALL`] after a 0 for the stage, and what is shown
+/// over the picture: 1 for the boxes and 2 for the numbers. It can change at any time, and stays for the next games.
+#[unsafe(no_mangle)]
+pub extern "C" fn set_training(on: u32, stance: usize, guarding: usize, room: usize, shown: u32) {
+    STATE.with_borrow_mut(|state| {
+        state.training = (on != 0).then(|| Options {
+            stance: Stance::ALL.get(stance).copied().unwrap_or_default(),
+            guarding: Guarding::ALL.get(guarding).copied().unwrap_or_default(),
+            room: room.checked_sub(1).and_then(|room| Room::ALL.get(room)).copied(),
+            shows_boxes: shown & 1 != 0,
+            shows_data: shown & 2 != 0,
+        });
+        if let Some(game) = &mut state.game {
+            game.set_training(state.training);
+        }
+    });
+}
+
+/// Asks for something in the training, by its place in [`Order::ALL`].
+#[unsafe(no_mangle)]
+pub extern "C" fn train(order: usize) {
+    STATE.with_borrow_mut(|state| {
+        if let (Some(game), Some(order)) = (&mut state.game, Order::ALL.get(order)) {
+            game.train(*order);
+        }
+    });
 }
 
 /// Starts the game again: in the arcade, from its title.

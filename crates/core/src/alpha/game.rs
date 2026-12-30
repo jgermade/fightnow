@@ -4,6 +4,7 @@
 mod arcade;
 mod attract;
 mod chat;
+mod training;
 
 use super::{
     AlphaSet, Version,
@@ -34,6 +35,7 @@ use crate::{
 
 use alloc::{boxed::Box, vec, vec::Vec};
 use arcade::Arcade;
+use training::Training;
 
 /// The characters that can be chosen, by their numbers in the original. Those that are left out are others with another
 /// look, or only for the computer.
@@ -249,6 +251,7 @@ pub struct Game {
     lost: u8,
     /// What there is around the fights, if it is the game of the arcade.
     arcade: Option<Box<Arcade>>,
+    training: Option<Training>,
     /// How well the computer plays.
     rank: Option<Rank>,
     fight: Fight,
@@ -289,6 +292,7 @@ impl Game {
             ladder,
             lost: 0,
             arcade,
+            training: None,
             rank,
             fight,
             stage,
@@ -309,6 +313,7 @@ impl Game {
     /// Starts another match.
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         self.playing = playing;
+        self.forget_start();
         self.sound.send(sound::orders::START);
         self.arcade = new_arcade(&self.set.program, playing)?;
         self.start_game()?;
@@ -460,6 +465,8 @@ impl Game {
             self.sound.frame();
             return Ok(());
         }
+        self.show_room();
+        let inputs = self.ask_partner(inputs);
         // Nobody plays then.
         let inputs = if self.is_demo() { [0; 2] } else { inputs };
         if self.ended >= PAUSE {
@@ -538,6 +545,7 @@ impl Game {
                 };
                 self.sound.send(music);
             }
+            self.follow_training()?;
             self.fight.sounds.drain(..).for_each(|order| self.sound.send(order));
             if turn != Turn::Unseen {
                 self.sound.frame();
@@ -598,12 +606,13 @@ impl Game {
     ) -> Result<(), DataError> {
         let Look { smoothing, blends } = look.into();
         if smoothing == Smoothing::Off {
-            return self.paint(view, &mut Plain::new(picture, blends));
+            self.paint(view, &mut Plain::new(picture, blends))?;
+        } else {
+            smoother.clear(view.size(), blends);
+            self.paint(view, smoother)?;
+            smoother.finish(smoothing, picture);
         }
-        smoother.clear(view.size(), blends);
-        self.paint(view, smoother)?;
-        smoother.finish(smoothing, picture);
-        Ok(())
+        self.draw_training(view, smoothing.scale(), picture)
     }
 
     fn paint(&self, view: game::View, canvas: &mut impl Canvas) -> Result<(), DataError> {
@@ -621,7 +630,12 @@ impl Game {
         let Self { set, fight, stage, .. } = self;
         let objects = scene::list(&set.program, fight, stage, frame.columns())?;
         let colors = scene::colors(&set.program, fight, stage)?;
-        scene::paint(set, (stage, fight.cover()), [&objects, &[]], colors, frame, canvas)
+        // What hides the stage also hides the room.
+        let room = self.art().filter(|_| fight.cover().is_none()).map(|art| {
+            let (x, y) = (i32::from(fight.view.x), i32::from(fight.view.y - stage.shaken));
+            art.scene(x + left, width, y, self.room_time())
+        });
+        scene::paint(set, (stage, fight.cover(), room), [&objects, &[]], colors, frame, canvas)
     }
 }
 

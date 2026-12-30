@@ -439,7 +439,7 @@ pub fn picture(
             pens.push((0..4).fold(0, |pen, i| pen | (planes[i] >> (7 - x % 8) & 1) << i));
         }
     }
-    Some(Picture { width, height, pens })
+    Some(Picture { width, height, pens, colors: Vec::new() })
 }
 
 /// The colors of a character in the fights, or those of an address, as a line of a mod names them.

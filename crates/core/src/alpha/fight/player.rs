@@ -2236,15 +2236,24 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<bool, DataError> {
+        let Threat { is_away, feared, other } = asked.threat;
+        Ok(is_away && self.is_in_danger(program, feared, other)?)
+    }
+
+    /// Whether the blow of the other one could arrive, and they can guard.
+    pub(super) fn is_in_danger(
+        &self,
+        program: &Memory,
+        feared: Feared,
+        other: &Self,
+    ) -> Result<bool, DataError> {
         /// How far from the box of a blow, and from who is about to have one.
         const NEAR_BLOW: u16 = 0x58;
         const NEAR: u16 = 0x100;
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
-        let Threat { is_away, feared, other } = asked.threat;
         // With style V active they never guard, and the other one does it as soon as they can.
-        if !is_away || self.is_in_air && self.character.style == Style::X || self.shadows.is_some()
-        {
+        if self.is_in_air && self.character.style == Style::X || self.shadows.is_some() {
             return Ok(false);
         }
         if other.shadows.is_some() {

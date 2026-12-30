@@ -321,6 +321,7 @@ impl Opening {
             order: self.order(),
             objects: &self.list(program)?,
             colors: self.colors(),
+            room: None,
         };
         if frame.width == SCREEN.0 || self.world.sides[self.world.seen].scene == scene::TITLE {
             picture.paint(&set.graphics, frame, &[], canvas);

@@ -173,6 +173,8 @@ make up               # to try it, at http://localhost:8000
 - **No Capcom assets in the repository**: no ROMs, no extracted data, no captures, no
   memory dumps, and no such data embedded in tests or documentation. Local copies go in
   the git-ignored `roms/` and `dumps/`.
+- **The rooms of the training** (`crates/core/assets/rooms`) are art of the owner of the project. `tools/make_rooms.py` makes them from the
+  originals, which are not here. It needs Python with Pillow, and only has to be used to change them.
 - **The project is MIT (`LICENSE`), so no GPL code.** SF2Recomp is GPL-2.0: do not copy or
   translate its code. Facts learned from its documentation must be cited and then checked
   against the ROM or MAME before the code relies on them.

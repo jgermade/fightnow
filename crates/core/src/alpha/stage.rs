@@ -83,6 +83,8 @@ impl Around {
 /// A stage.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Stage {
+    /// Something else is seen instead of it, so nothing of it is drawn: a [room](crate::training::Room).
+    pub(in crate::alpha) is_bare: bool,
     /// Which one it is, of [`STAGES`].
     pub number: u8,
     mode: Mode,
@@ -118,6 +120,7 @@ impl Stage {
         random: &mut Random,
     ) -> Result<Self, DataError> {
         let mut stage = Self {
+            is_bare: false,
             number,
             mode,
             layers: layers::start(program, number, mode, is_first, view, random)?,

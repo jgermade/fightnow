@@ -88,7 +88,8 @@ mod tests {
         // More than a block.
         let (width, height) = (256, 300);
         let pens = (0..width * height).map(|i| (i % 7 + i / 256 % 9) as u8).collect();
-        let picture = Picture { width, height, pens };
+        let colors = vec![[1, 2, 3]; 16];
+        let picture = Picture { width, height, colors, pens };
         assert_eq!(Picture::read(&png(&picture, &[[1, 2, 3]; 16])).unwrap(), picture);
         assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
     }

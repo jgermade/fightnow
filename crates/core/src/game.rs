@@ -30,7 +30,9 @@ pub use crate::video::SCREEN;
 mod arcade;
 mod attract;
 mod seats;
+mod training;
 use arcade::Arcade;
+use training::Training;
 
 /// Bits of the inputs of the second player, over those of the first one.
 pub const SECOND_PLAYER: u32 = 16;
@@ -352,6 +354,7 @@ pub struct Game {
     last_stage: u32,
     /// What there is around the fights, if it is not only them.
     arcade: Option<Arcade>,
+    training: Option<Training>,
     /// Frames since the start of the round or the screen, and since its end.
     frames: u32,
     ended: u32,
@@ -397,6 +400,7 @@ impl Game {
             rank: None,
             last_stage: number,
             arcade,
+            training: None,
             frames,
             ended,
         })
@@ -427,6 +431,7 @@ impl Game {
         if self.arcade.is_none() {
             self.sound.ask(orders::music(program, current.stage)?);
         }
+        self.forget_start();
         Ok(())
     }
 
@@ -474,7 +479,9 @@ impl Game {
         // There is nothing more to show in a bonus stage, and the shows are only pictures.
         let can_be_wide = self.has_wide_walls && !self.stage.is_narrow() && !self.fight.is_show();
         self.fight.camera.wide = can_be_wide.then(|| self.stage.wide_left() as i16);
+        self.show_room();
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
+        let inputs = self.ask_partner(inputs);
         self.step_seats(inputs)?;
         let Some(inputs) = self.step_demo(inputs)? else { return Ok(()) };
         if self.step_screen(inputs)? {
@@ -502,6 +509,7 @@ impl Game {
             self.frames += 1;
         }
         self.advance(inputs)?;
+        self.follow_training()?;
         // The original does not wait for the screen, and it does about two steps per frame.
         let pressed = (inputs[0] | inputs[1]) & !input::DIRECTIONS != 0;
         if pressed && self.hud.can_hurry() && !self.is_demo() {
@@ -655,12 +663,13 @@ impl Game {
     ) -> Result<(), DataError> {
         let Look { smoothing, blends } = look.into();
         if smoothing == Smoothing::Off {
-            return self.paint(view, &mut Plain::new(picture, blends));
+            self.paint(view, &mut Plain::new(picture, blends))?;
+        } else {
+            smoother.clear(view.size(), blends);
+            self.paint(view, smoother)?;
+            smoother.finish(smoothing, picture);
         }
-        smoother.clear(view.size(), blends);
-        self.paint(view, smoother)?;
-        smoother.finish(smoothing, picture);
-        Ok(())
+        self.draw_training(view, smoothing.scale(), picture)
     }
 
     fn paint(&self, view: View, canvas: &mut impl Canvas) -> Result<(), DataError> {
@@ -725,6 +734,9 @@ impl Game {
                 (left, layer, 0)
             }
         };
+        let art = self.art().map(|art| {
+            art.scene(i32::from(camera.0) + left, width, camera.1.into(), self.room_time())
+        });
         let margin = (width - SCREEN.0) / 2;
         let open = ending.map_or(0..SCREEN.1, Ending::open_lines);
         let words = ending.map(|ending| ending.words(&rom.program)).transpose()?;
@@ -755,12 +767,20 @@ impl Game {
                 let veils = layer.veils(x + origin, y + SCREEN_ORIGIN.1);
                 veils.fold(behind, |behind, (palette, pen, _)| blend(behind, color((palette, pen))))
             };
-            let front = || Some(faded(stage.pixel_in_front(&rom.graphics, column, y)?));
+            let front = || {
+                if art.is_some() {
+                    return None;
+                }
+                Some(faded(stage.pixel_in_front(&rom.graphics, column, y)?))
+            };
             let sprite = || {
                 let dot = layer.get(x + origin, y + SCREEN_ORIGIN.1)?;
                 Some((veiled(color(dot)), dot.0))
             };
             let back = || {
+                if let Some(art) = &art {
+                    return veiled(faded(art.pixel(x, y)));
+                }
                 let color = stage.pixel(&rom.graphics, column, y).map(faded);
                 veiled(color.or_else(word).unwrap_or_default())
             };

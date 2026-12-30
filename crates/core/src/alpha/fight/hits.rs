@@ -9,6 +9,7 @@ use super::{
     player::Action,
     special::Special,
 };
+use crate::training::Need;
 use crate::{
     DataError,
     alpha::{
@@ -109,6 +110,17 @@ impl Strike {
     }
 
     /// Reads the one that is at an address.
+    /// How it has to be guarded.
+    pub(super) fn need(&self) -> Need {
+        if self.height & 1 != 0 {
+            Need::Crouching
+        } else if self.height & 2 != 0 {
+            Need::Standing
+        } else {
+            Need::Any
+        }
+    }
+
     pub(in crate::alpha) fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
         let bytes: [u8; Self::BYTES as usize] =
             program.bytes(address).ok_or(DataError { address })?;

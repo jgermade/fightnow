@@ -7,6 +7,7 @@ use crate::{
     rom::{Kind, RomError, RomSet},
     smooth::{Look, Smoother},
     sound::Format,
+    training::{Options, Order},
 };
 use alloc::{boxed::Box, vec::Vec};
 
@@ -116,6 +117,23 @@ impl AnyGame {
         match self {
             Self::Street(game) => game.widen_walls(are_wide),
             Self::Alpha(game) => game.widen_walls(are_wide),
+        }
+    }
+
+    /// Trains against somebody who does what is asked, or not any more. It is only for fights between two: the game of the
+    /// arcade and that of all the opponents go on as they are. It can change while the fight goes on.
+    pub fn set_training(&mut self, options: Option<Options>) {
+        match self {
+            Self::Street(game) => game.set_training(options),
+            Self::Alpha(game) => game.set_training(options),
+        }
+    }
+
+    /// Asks for something of the training, if there is one.
+    pub fn train(&mut self, order: Order) {
+        match self {
+            Self::Street(game) => game.train(order),
+            Self::Alpha(game) => game.train(order),
         }
     }
 

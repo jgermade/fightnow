@@ -37,6 +37,10 @@
     padding: 0; border: 0; border-radius: 50%; background: #0b1445b0; font-size: 1.2rem; }
   #open-menu { right: calc(var(--right) + .5rem); }
   #fullscreen { right: calc(var(--right) + 3.75rem); }
+  #orders { position: absolute; left: calc(var(--left) + .5rem); top: calc(var(--top) + .5rem); display: flex;
+    gap: .4rem; }
+  #orders button { height: 2.75rem; padding: 0 .9rem; border: 0; border-radius: 1.4rem; background: #0b1445b0; }
+  .idle:not(.touch) #orders { opacity: 0; }
   .idle:not(.touch) .round { opacity: 0; }
   .idle:not(.touch) #stage { cursor: none; }
   #start { position: absolute; left: 50%; translate: -50%; bottom: calc(var(--bottom) + 3vh);
@@ -106,7 +110,7 @@
   canvas { transition: filter .2s; }
   .paused canvas { filter: blur(7px) brightness(.38); }
   .paused.bar canvas { filter: none; }
-  .paused .round, .paused #start, .paused #pad, .paused #attacks { visibility: hidden; }
+  .paused .round, .paused #orders, .paused #start, .paused #pad, .paused #attacks { visibility: hidden; }
   @media (prefers-reduced-motion: reduce) { canvas { transition: none; } }
   #menu { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr auto; gap: .6rem;
     justify-items: center; padding: calc(var(--top) + 3vh) calc(var(--right) + 1rem)
@@ -143,7 +147,8 @@
   .value b { font-weight: inherit; white-space: nowrap; }
   #mods .option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     max-width: 100%; box-sizing: border-box; }
-  .arcade .fight, .arcade .alpha-only, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only { display: none; }
+  .arcade .fight, .arcade .alpha-only, .alpha .street, .alpha .fight, body:not(.alpha) .alpha-only,
+    body:not(.training) .training-only { display: none; }
   /* Only the chosen option, at the bottom, to see what it does to the picture. */
   .bar #menu::before { content: ""; position: absolute; inset: auto 0 0; height: 9.6em;
     background: #0b1445d8; z-index: -1; }
@@ -172,6 +177,8 @@
     <div id="attacks"></div>
   </div>
   <button id="start" hidden></button>
+  <!-- In the order of the ones of the core. -->
+  <div id="orders" class="training-only" hidden><button>Record</button><button>Play</button><button>Reset</button></div>
   <button id="fullscreen" class="round" aria-label="Full screen" hidden>⛶</button>
   <button id="open-menu" class="round" aria-label="Pause and open the menu" hidden>☰</button>
 </main>
@@ -212,8 +219,10 @@
     <button class="row" data-page="licenses-page">Licenses</button>
   </div>
   <div class="page" id="game-page" data-title="Fight" hidden>
-    <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option></select></label>
-    <label class="row option" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
+    <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option><option value="training">Training</option></select></label>
+    <label class="row option" id="players-row" data-note=""><span>Players</span> <select id="players"><option value="1" selected>One</option><option value="2">Two</option></select></label>
+    <label class="row option training-only" data-note=""><span>Partner</span> <select id="partner"><option value="0" selected>Stands</option><option value="1">Crouches</option><option value="2">Jumps</option><option value="computer">Computer</option><option value="player">Player 2</option></select></label>
+    <label class="row option training-only" id="guarding-row" data-note=""><span>Guard</span> <select id="guarding"><option value="0" selected>Never</option><option value="1">After a blow</option><option value="2">Always</option></select></label>
     <!-- The values are the numbers of the original. -->
     <label class="row option fight" data-note=""><span>Player 1</span> <select id="player-1">
   <option value="0" selected>Ryu</option>
@@ -277,6 +286,9 @@
     <label class="row option alpha-only" data-note=""><span id="alpha-opponent">Computer</span> <select id="alpha-2"><option value="64" selected>Everyone</option><option value="0">Ryu</option><option value="1">Ken</option><option value="2">Akuma</option><option value="3">Charlie</option><option value="4">Chun-Li</option><option value="5">Adon</option><option value="6">Sodom</option><option value="7">Guy</option><option value="8">Birdie</option><option value="9">Rose</option><option value="10">M. Bison</option><option value="11">Sagat</option><option value="12">Dan</option><option value="13">Sakura</option><option value="14">Rolento</option><option value="15">Dhalsim</option><option value="16">Zangief</option><option value="17">Gen</option><option value="21">Balrog</option><option value="22">Cammy</option><option value="24">E. Honda</option><option value="25">Blanka</option><option value="26">R. Mika</option><option value="27">Cody</option><option value="28">Vega</option><option value="29">Karin</option><option value="30">Juni</option><option value="31">Juli</option></select></label>
     <label class="row option alpha-only" id="style-2-row" data-note=""><span>Their style</span> <select id="style-2"><option value="0" selected>A</option><option value="1">X</option><option value="2">V</option></select></label>
     <label class="row option alpha-only" data-note=""><span>Stage</span> <select id="alpha-place"><option value="64" hidden>Of each one</option><option value="0" selected>Ryu's</option><option value="1">Ken's</option><option value="2">Akuma's</option><option value="3">Charlie's</option><option value="4">Chun-Li's</option><option value="5">Adon's</option><option value="6">Sodom's</option><option value="7">Guy's</option><option value="8">Birdie's</option><option value="9">Rose's</option><option value="10">M. Bison's</option><option value="11">Sagat's</option><option value="12">Dan's</option><option value="13">Sakura's</option><option value="14">Rolento's</option><option value="15">Dhalsim's</option><option value="16">Zangief's</option><option value="17">Gen's</option><option value="21">Balrog's</option><option value="22">Cammy's</option><option value="24">E. Honda's</option><option value="25">Blanka's</option><option value="26">R. Mika's</option><option value="27">Cody's</option><option value="28">Vega's</option><option value="29">Karin's</option><option value="30">Juni's</option><option value="31">Juli's</option></select></label>
+    <label class="row option training-only" data-note=""><span>Room</span> <select id="room"><option value="0">The stage</option><option value="1" selected>Dojo</option><option value="2">Gym</option><option value="3">City square</option></select></label>
+    <label class="row option training-only" data-note="Blue can be hit, red hits, and white cannot be gone through."><span>Boxes</span> <select id="boxes"><option value="">Off</option><option value="on" selected>On</option></select></label>
+    <label class="row option training-only" data-note="What the last blow does, in frames, and who can move first."><span>Frame data</span> <select id="data"><option value="">Off</option><option value="on" selected>On</option></select></label>
   </div>
   <div class="page" id="picture-page" data-title="Picture and sound" hidden>
     <label class="row option" data-note="16:9, with more of the stage at the sides."><span>Widescreen</span> <select id="wide"><option value="" selected>Off</option><option value="on">On</option></select></label>
@@ -369,8 +381,14 @@ const SETUPS = {
   pads: [[0, "pads", 0], [1, "pads", 1]],
 };
 const game = document.getElementById("game");
-game.value = kept("game", value => value === "fight", "arcade");
-const isArcade = () => game.value === "arcade";
+game.value = kept("game", value => ["fight", "training"].includes(value), "arcade");
+const isArcade = () => game.value === "arcade", isTraining = () => game.value === "training";
+const trainingChoices = ["partner", "guarding", "room", "boxes", "data"].map(byId);
+const [partner, guarding, room, boxes, data] = trainingChoices;
+for (const choice of trainingChoices) {
+  choice.value = kept(choice.id,
+    value => [...choice.options].some(option => option.value === value), choice.value);
+}
 const players = byId("players");
 players.value = kept("players", value => value === "2", "1");
 const choices = ["player-1", "player-2", "place", "level"].map(id => document.getElementById(id));
@@ -379,7 +397,10 @@ for (const choice of choices) {
   choice.value = kept(choice.id,
     value => [...choice.options].some(option => option.value === value), choice.value);
 }
-const alone = () => players.value === "1";
+const alone = () => isTraining() ? partner.value !== "player" : players.value === "1";
+// The computer moves the other one, who in a training can also stay still.
+const hasComputer = () => isTraining() ? partner.value === "computer" : alone();
+const canBeEveryone = () => alone() && !isTraining();
 // The World Warrior (0), Champion Edition (1), Super Street Fighter II (2) or Street Fighter Alpha 3 (3). In the first one only the computer has the
 // bosses, and both players cannot be the same one. In any game only the computer is everyone, one after another.
 let variant = kept("variant", value => [0, 1, 2, 3].includes(value), 0);
@@ -405,20 +426,21 @@ const EVERYONE = "64", BOSSES = ["8", "9", "10", "11"], CHALLENGERS = ["12", "13
 const hasMirrors = () => variant > 0;
 const isUsual = value => ![EVERYONE, ...BOSSES, ...CHALLENGERS].includes(value);
 function canBe(player, value) {
-  const computer = player === 1 && alone();
-  if (value === EVERYONE) return computer;
+  const computer = player === 1 && hasComputer();
+  if (value === EVERYONE) return player === 1 && canBeEveryone();
   if (CHALLENGERS.includes(value)) return variant === 2;
   return value !== "" && (isUsual(value) || computer || variant > 0);
 }
 const freeFor = player => [...fighters[0].options].find(
   option => isUsual(option.value) && option.value !== fighters[1 - player].value).value;
+const opponentName = () => isTraining() ? "Partner is" : alone() ? "Computer" : "Player 2";
 // With one player the computer can be everyone, each one with their style and in their stage.
 function showAlpha() {
   const [, , who, style, stage] = alphaChoices, all = who.options[0];
-  all.hidden = all.disabled = !alone();
-  if (!alone() && who.value === EVERYONE) who.value = "1";
+  all.hidden = all.disabled = !canBeEveryone();
+  if (!canBeEveryone() && who.value === EVERYONE) who.value = "1";
   const isAll = who.value === EVERYONE;
-  byId("alpha-opponent").textContent = alone() ? "Computer" : "Player 2";
+  byId("alpha-opponent").textContent = opponentName();
   byId("style-2-row").hidden = style.disabled = isAll;
   stage.disabled = isAll;
   if (isAll) stage.value = EVERYONE;
@@ -428,11 +450,14 @@ function choosePlayers() {
   fighters.forEach((choice, player) => {
     for (const option of choice.options) option.hidden = option.disabled = !canBe(player, option.value);
     if (canBe(player, choice.value)) return;
-    choice.value = player === 1 && alone() ? EVERYONE : freeFor(player);
+    choice.value = player === 1 && canBeEveryone() ? EVERYONE : freeFor(player);
   });
   if (!hasMirrors() && fighters[0].value === fighters[1].value) fighters[1].value = freeFor(1);
-  document.getElementById("opponent").textContent = alone() ? "Computer" : "Player 2";
-  document.getElementById("level-label").hidden = !alone() && !isArcade();
+  document.getElementById("opponent").textContent = opponentName();
+  document.getElementById("level-label").hidden = !hasComputer() && !isArcade();
+  byId("players-row").hidden = isTraining();
+  byId("guarding-row").hidden = !/\d/.test(partner.value);
+  document.body.classList.toggle("training", isTraining());
   document.body.classList.toggle("arcade", isArcade());
   document.body.classList.toggle("alpha", isAlpha());
   showAlpha();
@@ -472,10 +497,14 @@ const NOBODY = 0xFF; // it is not a level of the computer
 const setMatch = () => {
   const [one, two, place, level] = choices.map(choice => Number(choice.value));
   if (isAlpha() && isArcade()) return core.set_alpha_match(ARCADE, 0, 0, 0, 0, level);
-  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)), alone() ? level : NOBODY);
+  if (isAlpha()) return core.set_alpha_match(...alphaChoices.map(choice => Number(choice.value)), hasComputer() ? level : NOBODY);
   if (isArcade()) return core.set_match(ARCADE, 0, 0, level);
-  return core.set_match(one, two, place, alone() ? level : NOBODY);
+  return core.set_match(one, two, place, hasComputer() ? level : NOBODY);
 };
+// What does not need another match changes at once.
+const FREE = 3;
+const setTraining = () => core.set_training(isTraining() ? 1 : 0, /\d/.test(partner.value) ? Number(partner.value) : FREE,
+  Number(guarding.value), Number(room.value), (boxes.value ? 1 : 0) + (data.value ? 2 : 0));
 // Changes to the game, in the order in which they were added. They stay in the browser with the ROM set.
 let mods = [], modsOn = kept("mods", Array.isArray, []);
 // The one that comes with the game, before those of the user.
@@ -483,7 +512,7 @@ const FIXES = { id: "bug-fixes", name: "Bug fixes", about: "Corrects known mista
 const allMods = () => [FIXES, ...mods];
 const isOn = one => modsOn.includes(one.id);
 // The choices of the menu count when it is closed, so that none of them ends the fight by mistake.
-const chosenMatch = () => [variant, game.value, players.value,
+const chosenMatch = () => [variant, game.value, alone(), hasComputer(),
   ...(isArcade() ? choices.slice(3) : isAlpha() ? [...alphaChoices, choices[3]] : choices).map(choice => typeof choice === "string" ? choice : choice.value), chosenMods()].join();
 const chosenMods = () => allMods().filter(isOn).map(one => one.id).join("+");
 let playing = chosenMatch();
@@ -492,6 +521,7 @@ function showChanges() {
   showValues();
 }
 setMatch();
+setTraining();
 const gamepads = () => [...navigator.getGamepads()].filter(pad => pad?.connected);
 let keys = 0, bindings, setup;
 let waiting; // the button of the page whose key is being changed
@@ -515,8 +545,8 @@ function showControls() {
     .flatMap(([player, , set]) => controls.keys[set].map((code, i) =>
       [code, ACTIONS[i] << player * SECOND_PLAYER])));
   // Unless they do something else.
-  bindings = { Digit1: START, Enter: START, NumpadEnter: START,
-    ...(alone() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
+  bindings = { Enter: START, NumpadEnter: START, ...(isTraining() ? {} : { Digit1: START }),
+    ...(alone() || isTraining() ? {} : { Digit2: START << SECOND_PLAYER }), ...bindings };
   byId("controls").replaceChildren(...SETUPS[setup].flatMap(([player, kind, set]) => {
     const title = document.createElement("h3"), all = document.createElement("div");
     const who = isArcade() ? undefined : isAlpha() ? alphaChoices[2 * player] : fighters[player];
@@ -600,7 +630,7 @@ document.getElementById("reset").addEventListener("click", event => {
   showControls();
 });
 
-for (const choice of [players, game]) {
+for (const choice of [players, game, ...trainingChoices]) {
   choice.addEventListener("change", () => {
     keep(choice.id, choice.value);
     choosePlayers();
@@ -624,6 +654,12 @@ addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (!menu.hidden) { useMenu(event); return; }
   light(event.code, true);
+  const order = ORDER_KEYS.indexOf(event.code);
+  if (running && isTraining() && order >= 0 && !bindings[event.code]) {
+    if (!event.repeat) train(order);
+    event.preventDefault();
+    return;
+  }
   if (!welcome.hidden && ["ArrowUp", "ArrowDown"].includes(event.code)) {
     event.preventDefault();
     goGame(event.code === "ArrowUp" ? -1 : 1);
@@ -638,6 +674,19 @@ addEventListener("keydown", event => {
     event.preventDefault();
   }
 });
+// Those of the training. The gamepad has them in the buttons that are not for the attacks.
+const ORDER_KEYS = ["Digit1", "Digit2", "Digit3"], ORDER_BUTTONS = [10, 11, 8];
+// The computer cannot do what somebody else recorded.
+const train = order => { if (order === 2 || !hasComputer()) core.train(order); };
+const orders = byId("orders");
+for (const [i, button] of [...orders.children].entries()) {
+  button.addEventListener("click", () => { train(i); button.blur(); });
+  button.title = `Key ${i + 1}`;
+}
+function showOrders() {
+  orders.hidden = !running || !isTraining();
+  [...orders.children].forEach((button, i) => { button.hidden = i < 2 && hasComputer(); });
+}
 const light = (code, on) => document.querySelectorAll("#machine kbd").forEach(cap => {
   if (cap.dataset.code === code) cap.classList.toggle("held", on);
 });
@@ -852,7 +901,10 @@ function showValues() {
   }
 }
 const NOTES = {
-  game: () => isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
+  partner: () => hasComputer() ? "It fights as in the arcade." : alone() ? "" : "Somebody else moves the partner.",
+  guarding: () => ["", "Shows whether what comes after a blow is a combo.", "Crouched or standing, as each blow needs."][guarding.value],
+  room: () => room.value === "0" ? "" : "It is seen instead of the stage, whose music is heard.",
+  game: () => isTraining() ? `The keys 1, 2 and 3 record, play and reset.` : isArcade() ? "From the title to the last opponent." : "You choose here who fights, and where.",
   players: () => alone() ? "Against the computer."
     : isArcade() ? "Whoever is not playing can join with the start button." : "One against the other.",
   "alpha-2": () => alphaChoices[2].value === EVERYONE ? "One after another, as in the arcade." : "",
@@ -916,6 +968,8 @@ function closeMenu() {
   page.classList.remove("paused", "bar");
   document.activeElement?.blur();
   stale = heldNow();
+  setTraining();
+  showOrders();
   if (playing === chosenMatch()) return;
   if (loadedMods !== chosenMods()) { setMatch(); begin(rom); return; }
   // In the arcade the number of players only counts from the title on.
@@ -1021,10 +1075,14 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) openM
 // What a gamepad does out of the fights. Its directions repeat while they are held.
 const MENU_BUTTONS = { up: 12, down: 13, left: 14, right: 15, accept: 0, back: 1, bar: 2, start: 9 };
 const REPEAT_AFTER = 400, REPEAT_EACH = 120; // milliseconds
-let padHeld = {};
+let padHeld = {}, ordersHeld = [];
 function watchMenuPads(now) {
   const held = {};
   let joins = 0;
+  const asked = ORDER_BUTTONS.map(i => gamepads().some(pad => pad.buttons[i]?.pressed)
+    && !controls.pads.flat().includes(i));
+  if (running && menu.hidden && isTraining()) asked.forEach((on, i) => { if (on && !ordersHeld[i]) train(i); });
+  ordersHeld = asked;
   for (const [pad, { buttons, axes: [x = 0, y = 0] }] of gamepads().entries()) {
     for (const [name, i] of Object.entries(MENU_BUTTONS)) held[name] ||= buttons[i]?.pressed;
     // Who does not play can come with their button, which does not open the menu then.
@@ -1550,6 +1608,8 @@ function begin(data) {
   byId("fullscreen").hidden = !document.fullscreenEnabled;
   document.activeElement?.blur();
   running = true;
+  setTraining();
+  showOrders();
   stale = heldNow();
   wakeMouse();
   return true;

@@ -32,6 +32,7 @@ pub mod smooth;
 pub mod sound;
 pub mod sprite;
 pub mod stage;
+pub mod training;
 pub mod video;
 pub mod zip;
 
