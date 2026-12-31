@@ -146,6 +146,8 @@ pub(super) struct Body {
     is_back: bool,
     /// Something with the place and size of the drawings.
     like: Art,
+    /// How far each drawing is bent, in hundredths of the way. What is between both is not seen.
+    leap: [i32; 2],
 }
 
 impl Body {
@@ -181,7 +183,14 @@ impl Body {
             sources: sources.into_iter().map(source).collect(),
             is_back,
             like: Art { dots: Vec::new(), ..*like },
+            leap: [100, 0],
         }
+    }
+
+    /// The same without the middle of the way, for what turns too much to be bent so far: the first drawing goes as far as the first
+    /// hundredth, and the other one comes from the second one.
+    pub(super) fn leaping(self, leap: [i32; 2]) -> Self {
+        Self { leap, ..self }
     }
 
     /// The same part of the way, from the first pose.
@@ -189,8 +198,23 @@ impl Body {
         (if self.is_back { all - part } else { part }, all)
     }
 
+    /// The same part without what is not seen.
+    fn leapt(&self, (part, all): (i32, i32)) -> (i32, i32) {
+        let [last, first] = self.leap;
+        let until = self.sources[0].0;
+        if last > first {
+            (part, all)
+        } else if 100 * part <= until * all {
+            (1000 * part * last / (until * all), 1000)
+        } else {
+            let after = 100 * part - until * all;
+            (10 * after * (100 - first) / ((100 - until) * all) + 10 * first, 1000)
+        }
+    }
+
     /// Where the bones are after a part of the way from the first pose.
     fn bones_at(&self, (part, all): (i32, i32)) -> Vec<Point> {
+        let (part, all) = self.leapt((part, all));
         let next = self.poses.iter().position(|pose| pose.0 * all >= 100 * part);
         let next = next.unwrap_or(self.poses.len() - 1).max(1);
         let [(first, one), (last, other)] = [&self.poses[next - 1], &self.poses[next]];

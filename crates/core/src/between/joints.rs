@@ -14,6 +14,7 @@ use crate::checksum::crc32;
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::ops::Range;
 
+mod cast;
 mod known;
 mod side;
 mod swing;
@@ -423,6 +424,9 @@ impl Limbs {
                 let limbs = Self { all: Vec::new(), arms: Some(arms) };
                 return Some((limbs, Rest::Bends(Box::new(body))));
             }
+        }
+        if let Some(body) = cast::find(marks, drawings) {
+            return Some((Self { all: Vec::new(), arms: None }, Rest::Bends(body)));
         }
         let find =
             |mark: u32| known::ALL.iter().find(|one| one.mark == mark || one.ken == Some(mark));

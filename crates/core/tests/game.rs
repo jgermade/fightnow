@@ -340,42 +340,44 @@ fn blows_have_their_drawings_in_between() {
     const DOWN: u32 = 0x4;
     const UP: u32 = 0x8;
     const BACK: u32 = 0x2;
-    // The buttons, what is held, and how many pictures of the blow have something else than in the arcade.
+    // The buttons, what is held, and how many pictures of the blow have something else than in the arcade,
+    // for Ryu and Ken, and for E. Honda.
     let blows = [
-        ("light kick", 0x100, 0, 10),
-        ("middle punch", 0x20, 0, 5),
-        ("hard punch", 0x40, 0, 10),
-        ("middle kick, crouching", 0x200, DOWN, 8),
-        ("hard kick", 0x400, 0, 14),
-        ("hard kick, crouching", 0x400, DOWN, 16),
-        ("middle punch, crouching", 0x20, DOWN, 7),
-        ("hard punch, crouching", 0x40, DOWN, 18),
-        ("light punch, near", 0x10, NEAR, 29),
-        ("middle punch, near", 0x20, NEAR, 20),
-        ("hard punch, near", 0x40, NEAR, 12),
-        ("light kick, near", 0x100, NEAR, 22),
-        ("middle kick, near", 0x200, NEAR, 18),
-        ("hard kick, near", 0x400, NEAR, 15),
-        ("light punch, jumping", 0x10, UP, 10),
-        ("middle punch, jumping", 0x20, UP, 17),
-        ("light kick, jumping", 0x100, UP, 11),
-        ("middle kick, jumping", 0x200, UP, 23),
-        ("hard kick, jumping", 0x400, UP, 24),
-        ("light kick, jumping back", 0x100, UP | BACK, 4),
-        ("middle kick, jumping back", 0x200, UP | BACK, 13),
-        ("hard kick, jumping back", 0x400, UP | BACK, 13),
+        ("light kick", 0x100, 0, [10, 28]),
+        ("middle punch", 0x20, 0, [5, 27]),
+        ("hard punch", 0x40, 0, [10, 30]),
+        ("middle kick, crouching", 0x200, DOWN, [8, 18]),
+        ("hard kick", 0x400, 0, [14, 27]),
+        ("hard kick, crouching", 0x400, DOWN, [16, 10]),
+        ("middle punch, crouching", 0x20, DOWN, [7, 16]),
+        ("hard punch, crouching", 0x40, DOWN, [18, 26]),
+        ("light punch, near", 0x10, NEAR, [29, 20]),
+        ("middle punch, near", 0x20, NEAR, [20, 20]),
+        ("hard punch, near", 0x40, NEAR, [12, 24]),
+        ("light kick, near", 0x100, NEAR, [22, 22]),
+        ("middle kick, near", 0x200, NEAR, [18, 22]),
+        ("hard kick, near", 0x400, NEAR, [15, 23]),
+        ("light punch, jumping", 0x10, UP, [10, 43]),
+        ("middle punch, jumping", 0x20, UP, [17, 43]),
+        ("light kick, jumping", 0x100, UP, [11, 32]),
+        ("middle kick, jumping", 0x200, UP, [23, 40]),
+        ("hard kick, jumping", 0x400, UP, [24, 44]),
+        ("light kick, jumping back", 0x100, UP | BACK, [4, 32]),
+        ("middle kick, jumping back", 0x200, UP | BACK, [13, 32]),
+        ("hard kick, jumping back", 0x400, UP | BACK, [13, 40]),
     ];
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     // Several at a time, because each one is a fight.
     std::thread::scope(|scope| {
         for (fighter, part) in
-            [0, 4].into_iter().flat_map(|one: u32| blows.chunks(6).map(move |part| (one, part)))
+            [0, 4, 1].into_iter().flat_map(|one: u32| blows.chunks(6).map(move |part| (one, part)))
         {
             let data = &data;
             scope.spawn(move || {
                 for (name, blow, held, least) in part {
                     let changes = changes_in_a_blow(data, fighter, *blow, *held);
-                    assert!(changes >= *least, "{name} of {fighter}: {changes}");
+                    let least = least[usize::from(fighter == 1)];
+                    assert!(changes >= least, "{name} of {fighter}: {changes}");
                 }
             });
         }
