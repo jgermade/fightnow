@@ -10,11 +10,12 @@ mod things;
 use super::{
     character::{byte, long, word},
     fight::{Random, View},
+    picture::Beside,
 };
 use crate::{
     DataError,
     rom::Memory,
-    video::{Tile, TileLayer},
+    video::{SCREEN, Tile, TileLayer},
 };
 use alloc::{vec, vec::Vec};
 pub use floor::Floor;
@@ -236,6 +237,38 @@ impl Stage {
     /// The tiles of a layer that can be seen now: 0 for the one of 8 pixels, 1 for that of 16, and 2 for that of 32.
     pub fn map(&self, layer: usize) -> &TileLayer {
         &self.maps[layer][self.layers[layer].map]
+    }
+
+    /// The first column of the picture of a layer and the one after the last one, when it is so narrow that a wide view would
+    /// show it again.
+    pub(super) fn ends(&self, layer: usize) -> Option<[i32; 2]> {
+        match (layer, self.number) {
+            (0, 0 | 23) => Some([8, 512]),
+            (0, 2) => Some([24, 512]),
+            (0, 11) => Some([32, 480]),
+            (0, 15) => Some([48, 480]),
+            (0, 22) => Some([16, 496]),
+            _ => None,
+        }
+    }
+
+    /// If the colors depend on which side is seen, the columns of the picture that a wide view shows of the other one, and its colors.
+    pub(super) fn beside(&self, program: &Memory) -> Result<Option<Beside>, DataError> {
+        // The layer of the players goes with the view.
+        let view = self.layers[1].x;
+        for thing in self.things.iter().flatten() {
+            let mut colors = self.colors.clone();
+            if thing.color_beside(program, &mut colors, self.number)? {
+                // The first column that is never seen with the colors of this side.
+                let columns = if view < MIDDLE {
+                    i32::from(MIDDLE - view) + SCREEN.0 as i32 - 1..i32::MAX
+                } else {
+                    i32::MIN..i32::from(MIDDLE - view)
+                };
+                return Ok(Some(Beside { columns, colors }));
+            }
+        }
+        Ok(None)
     }
 
     /// The order of the layers (`0x18876`), as the hardware takes it.

@@ -144,7 +144,7 @@ impl Backdrop {
     pub fn seen(&self, height: i16, is_other: bool) -> [Seen<'_>; 3] {
         const TOP: i32 = 16;
         const MAP: i32 = 0x100;
-        let seen = |map, x, y| Seen { map, x, y, shifts: Vec::new() };
+        let seen = |map, x, y| Seen { map, x, y, shifts: Vec::new(), ends: None };
         let first = &self.first[usize::from(is_other) % self.first.len()];
         let [second, third] = &self.others;
         [

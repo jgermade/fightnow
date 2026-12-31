@@ -8,6 +8,7 @@ use crate::{
     video::{Object, ObjectLayer, SCREEN, SCREEN_ORIGIN, TileLayer},
 };
 use alloc::{vec, vec::Vec};
+use core::ops::Range;
 
 /// A layer as it is seen.
 pub struct Seen<'a> {
@@ -19,6 +20,17 @@ pub struct Seen<'a> {
     pub y: i32,
     /// How much farther each line goes, if they are not all the same.
     pub shifts: Vec<i16>,
+    /// The first column of its picture and the one after the last one, if there is another picture beside it that a wide view
+    /// would reach. There it goes on as in a mirror.
+    pub ends: Option<[i32; 2]>,
+}
+
+/// What has the colors of the other side of a stage.
+pub struct Beside {
+    /// The columns of the layers, from the left of what the original shows.
+    pub columns: Range<i32>,
+    /// All the colors that there are with those.
+    pub colors: Vec<u16>,
 }
 
 /// Everything that a picture has.
@@ -31,6 +43,8 @@ pub struct Picture<'a> {
     pub objects: &'a [Object],
     /// The palettes: 32 for the objects and 32 for each layer.
     pub colors: &'a [u16],
+    /// What has other colors, in a wide view.
+    pub beside: Option<Beside>,
     /// What is seen instead of the layers.
     pub room: Option<Scene<'a>>,
 }
@@ -161,6 +175,16 @@ impl Picture<'_> {
         let (order, masks) = masks(self.order);
         let mut lit: Vec<_> = self.colors.iter().map(|one| frame.lit(decode_color(*one))).collect();
         lit.resize(lit.len().max(BACKGROUND + 1), frame.lit(decode_color(0)));
+        // The other colors go after those.
+        let own = lit.len();
+        let mut others = 0..0;
+        if let Some(Beside { columns, colors }) = &self.beside {
+            lit.extend(colors.iter().map(|one| frame.lit(decode_color(*one))));
+            let place = |column: i32| {
+                column.saturating_sub(frame.left).clamp(0, frame.width as i32) as usize
+            };
+            others = place(columns.start)..place(columns.end);
+        }
         let color = |index: usize| lit[index];
         let of_object = |palette: u8, pen: u8| color(16 * usize::from(palette) + usize::from(pen));
         // What there is of the layers, and in which of them.
@@ -176,13 +200,30 @@ impl Picture<'_> {
                     if is_mirrored { (0, SCREEN.0) } else { (frame.left, stage_width) };
                 let x = layer.x + i32::from(shift) + left;
                 let y = (layer.y + line as i32).rem_euclid(layer.map.height() as i32);
-                layer.map.read_line(graphics, (x, y), width, |x, palette, pen| {
-                    let mut put = |x: usize| {
-                        let (top, has) = &mut stage[x];
-                        *top =
-                            16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
-                        *has |= 1 << place;
+                let mut put = |x: usize, palette: u8, pen: u8| {
+                    let (top, has) = &mut stage[x];
+                    *top = 16 * (PALETTES * (index + 1) + usize::from(palette)) + usize::from(pen);
+                    *has |= 1 << place;
+                };
+                // How many columns are before its picture, and after it.
+                let ends = layer.ends.filter(|_| frame.columns().is_some() && !is_mirrored);
+                let [before, after] = ends.map_or([0; 2], |ends| {
+                    [ends[0] - x, x + width as i32 - ends[1]].map(|one| one.max(0) as usize)
+                });
+                if before + after > 0 && before + after < width {
+                    let end = width - after;
+                    let mut read = |x: i32, count, to: &dyn Fn(usize) -> usize| {
+                        layer.map.read_line(graphics, (x, y), count, |x, palette, pen| {
+                            put(to(x), palette, pen);
+                        });
                     };
+                    read(x + before as i32, end - before, &|x| before + x);
+                    read(x + before as i32, before, &|x| before - 1 - x);
+                    read(x + (end - after) as i32, after, &|x| width - 1 - x);
+                    continue;
+                }
+                layer.map.read_line(graphics, (x, y), width, |x, palette, pen| {
+                    let mut put = |x| put(x, palette, pen);
                     if !is_mirrored {
                         return put(x);
                     }
@@ -210,6 +251,9 @@ impl Picture<'_> {
                 stage.reverse();
                 fill_holes(&mut stage, frame.width - end);
                 stage.reverse();
+            }
+            for (top, _) in stage[others.clone()].iter_mut().filter(|one| one.0 != BACKGROUND) {
+                *top += own;
             }
             for x in 0..frame.width {
                 let place = line * frame.width + x;
@@ -269,6 +313,7 @@ impl Picture<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{smooth::Plain, video::Tile};
 
     #[test]
     fn an_object_goes_between_two_layers() {
@@ -286,5 +331,63 @@ mod tests {
         // The one at the back has the highest priority.
         let (_, masks) = masks([3 << 6 | 2 << 8 | 1 << 10, 0x5310]);
         assert_eq!(masks[4], 0b0000_0010);
+    }
+
+    /// A picture as wide as its layers, where each column of tiles has its own color.
+    fn wide(ends: Option<[i32; 2]>, beside: Option<Beside>) -> Vec<u8> {
+        const WIDTH: usize = 512;
+        let tile = |column: usize, _| Ok::<_, ()>(Tile { code: 0, attributes: column as u16 });
+        let map = TileLayer::new(16, (32, 32), 0, tile).unwrap().with_graphics(0);
+        let empty =
+            TileLayer::new(16, (32, 32), 0, |_, _| Ok::<_, ()>(Tile { code: 1, attributes: 0 }));
+        let empty = empty.unwrap().with_graphics(0);
+        // One tile with the first pen, and one with nothing.
+        let graphics = [[0; 128], [0xFF; 128]].concat();
+        let seen = |map, ends| Seen { map, x: 40, y: 0, shifts: Vec::new(), ends };
+        let mut colors = vec![0; 0x1000];
+        for column in 0..32 {
+            colors[16 * (PALETTES + column)] = 0xF000 | column as u16;
+        }
+        let picture = Picture {
+            layers: [seen(&map, ends), seen(&empty, None), seen(&empty, None)],
+            order: [3 << 6 | 2 << 8 | 1 << 10, 0x1350],
+            objects: &[],
+            colors: &colors,
+            beside,
+            room: None,
+        };
+        let mut pixels = vec![0; 4 * WIDTH * SCREEN.1];
+        let frame = Frame { width: WIDTH, left: -64, ..Frame::ORIGINAL };
+        picture.paint(&graphics, frame, &[], &mut Plain::new(&mut pixels, false));
+        // The first line has only blues: 17 for each step.
+        pixels[..4 * WIDTH].chunks_exact(4).map(|dot| dot[2]).collect()
+    }
+
+    #[test]
+    fn a_layer_goes_on_as_in_a_mirror_where_its_picture_ends() {
+        // It starts at the column -24 of the layer.
+        const FROM: i32 = 40 - 64;
+        let [again, mirrored] = [None, Some([16, 480])].map(|ends| wide(ends, None));
+        let of = |column: i32| again[(column - FROM).rem_euclid(512) as usize];
+        assert_ne!(of(16), of(32));
+        for (place, &dot) in mirrored.iter().enumerate() {
+            let column = FROM + place as i32;
+            let same = match column {
+                ..16 => 2 * 16 - 1 - column,
+                480.. => 2 * 480 - 1 - column,
+                _ => column,
+            };
+            assert_eq!(dot, of(same), "column {column}");
+        }
+    }
+
+    #[test]
+    fn some_columns_have_the_colors_of_the_other_side() {
+        let own = wide(None, None);
+        let other = Beside { columns: 400..i32::MAX, colors: vec![0xFFFF; 0x1000] };
+        let both = wide(None, Some(other));
+        let first = 400 + 64;
+        assert_eq!(both[..first], own[..first]);
+        assert!(both[first..].iter().all(|&dot| dot == 0xFF));
     }
 }

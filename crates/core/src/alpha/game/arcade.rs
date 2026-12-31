@@ -1194,9 +1194,16 @@ impl Game {
         let mut colors = arcade.colors.clone();
         let over_stage = |lists: [Vec<Object>; 2]| {
             let [behind, front] = lists.map(fixed);
-            let mut objects = scene::stage_list(program, stage, true)?;
+            let own = |is_behind| {
+                let mut objects = scene::stage_list(program, stage, is_behind)?;
+                if is_wide {
+                    objects.extend(scene::beside(program, stage, is_behind)?);
+                }
+                Ok::<_, DataError>(objects)
+            };
+            let mut objects = own(true)?;
             objects.extend(behind);
-            objects.extend(scene::stage_list(program, stage, false)?);
+            objects.extend(own(false)?);
             objects.extend(front);
             Ok::<_, DataError>(objects)
         };
@@ -1291,12 +1298,15 @@ impl Game {
                 scene::paint(&self.set, (stage, cover, None), objects, colors, frame, canvas)?;
             }
             Some((layers, order)) => {
-                Picture { layers, order, objects: &objects, colors: &colors, room: None }.paint(
-                    &self.set.graphics,
-                    frame,
-                    &over,
-                    canvas,
-                );
+                Picture {
+                    layers,
+                    order,
+                    objects: &objects,
+                    colors: &colors,
+                    room: None,
+                    beside: None,
+                }
+                .paint(&self.set.graphics, frame, &over, canvas);
             }
         }
         Ok(true)
@@ -1796,5 +1806,53 @@ mod tests {
         }
         assert_eq!(scene::wide_left(&game.fight), -64);
         assert_eq!(compare_views(&game), (true, [true; 2]));
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn in_every_stage_the_wide_view_has_what_the_original_shows() {
+        const LEFT: u32 = 2;
+        const RIGHT: u32 = 1;
+        const WIDE: usize = 512;
+        // Between the bars, which are always in the middle.
+        const LINES: core::ops::Range<usize> = 48..200;
+        let set = game().set;
+        for stage in 0..32 {
+            let playing = Match { stage, ..Match::default() };
+            let mut game = Game::new(set.clone(), playing, stage.into()).unwrap();
+            // In the middle once the fight has started, then to one end, and then to the other one.
+            for (held, steps) in [(0, 400), (LEFT, 160), (RIGHT, 160), (RIGHT, 160)] {
+                for _ in 0..steps {
+                    game.step(held | held << 16).unwrap();
+                }
+                let [wide, original] = [View::Wide, View::Original].map(|view| draw(&game, view));
+                let from = usize::try_from(-scene::wide_left(&game.fight)).unwrap();
+                let place = game.fight.view.x;
+                for line in LINES {
+                    let wide = &wide[line * WIDE + from..][..SCREEN.0];
+                    let original = &original[line * SCREEN.0..][..SCREEN.0];
+                    assert!(wide == original, "stage {stage}, view {place:x}, line {line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn what_is_seen_while_nobody_plays_can_be_drawn() {
+        // In one of its fights *Rose* takes a projectile in, with an effect whose pictures have more bytes than usual.
+        let mut game = Game::new(game().set, Match::arcade(0), 3).unwrap();
+        for picture in 0..5300 {
+            game.step(0).unwrap();
+            if picture % 5 == 0 {
+                draw(&game, View::Wide);
+            }
+        }
     }
 }

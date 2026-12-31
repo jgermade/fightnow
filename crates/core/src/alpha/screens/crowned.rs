@@ -246,6 +246,7 @@ impl Crowned {
                 objects: &[],
                 colors: &colors,
                 room: None,
+                beside: None,
             }
             .paint(&set.graphics, frame, &[], canvas);
             return Ok(());
@@ -283,6 +284,7 @@ impl Crowned {
             objects: &objects,
             colors: &colors,
             room: None,
+            beside: None,
         }
         .paint(&set.graphics, frame, &[], canvas);
         Ok(())

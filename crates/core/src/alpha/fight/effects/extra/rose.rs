@@ -207,7 +207,9 @@ impl Rose {
                     return Ok(());
                 }
                 extra.ends = effect.animation.is_over();
-                effect.animation.step(world.program)?;
+                // The pictures of this one have more bytes (`0x97678`).
+                let bytes = if what == Once::Absorbed { 0x14 } else { Animation::FRAME };
+                effect.animation.step_by(world.program, bytes)?;
             }
             Self::Orb => {
                 let program = world.program;
