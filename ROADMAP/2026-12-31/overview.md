@@ -295,5 +295,5 @@ Added on 2026-12-22 from the first research pass
 ## Next step
 
 The drawings in between of the other fighters, one at a time, which the user reviews
-in their sprite editor: *Ryu*, *Ken* and *E. Honda* are done, and *Blanka* is next (`2026-12-30.drawings-in-between`). Later, and without a date: what phase 8 has
+in their sprite editor: *Ryu*, *Ken*, *E. Honda* and *Blanka* are done, and *Guile* is next (`2026-12-30.drawings-in-between`). Later, and without a date: what phase 8 has
 open, which is only internal, and the netcode, which is paused by the user.

@@ -341,42 +341,43 @@ fn blows_have_their_drawings_in_between() {
     const UP: u32 = 0x8;
     const BACK: u32 = 0x2;
     // The buttons, what is held, and how many pictures of the blow have something else than in the arcade,
-    // for Ryu and Ken, and for E. Honda.
+    // for Ryu and Ken, for E. Honda, and for Blanka.
     let blows = [
-        ("light kick", 0x100, 0, [10, 28]),
-        ("middle punch", 0x20, 0, [5, 27]),
-        ("hard punch", 0x40, 0, [10, 30]),
-        ("middle kick, crouching", 0x200, DOWN, [8, 18]),
-        ("hard kick", 0x400, 0, [14, 27]),
-        ("hard kick, crouching", 0x400, DOWN, [16, 10]),
-        ("middle punch, crouching", 0x20, DOWN, [7, 16]),
-        ("hard punch, crouching", 0x40, DOWN, [18, 26]),
-        ("light punch, near", 0x10, NEAR, [29, 20]),
-        ("middle punch, near", 0x20, NEAR, [20, 20]),
-        ("hard punch, near", 0x40, NEAR, [12, 24]),
-        ("light kick, near", 0x100, NEAR, [22, 22]),
-        ("middle kick, near", 0x200, NEAR, [18, 22]),
-        ("hard kick, near", 0x400, NEAR, [15, 23]),
-        ("light punch, jumping", 0x10, UP, [10, 43]),
-        ("middle punch, jumping", 0x20, UP, [17, 43]),
-        ("light kick, jumping", 0x100, UP, [11, 32]),
-        ("middle kick, jumping", 0x200, UP, [23, 40]),
-        ("hard kick, jumping", 0x400, UP, [24, 44]),
-        ("light kick, jumping back", 0x100, UP | BACK, [4, 32]),
-        ("middle kick, jumping back", 0x200, UP | BACK, [13, 32]),
-        ("hard kick, jumping back", 0x400, UP | BACK, [13, 40]),
+        ("light kick", 0x100, 0, [10, 28, 26]),
+        ("middle punch", 0x20, 0, [5, 27, 25]),
+        ("hard punch", 0x40, 0, [10, 30, 27]),
+        ("middle kick, crouching", 0x200, DOWN, [8, 18, 9]),
+        ("hard kick", 0x400, 0, [14, 27, 24]),
+        ("hard kick, crouching", 0x400, DOWN, [16, 10, 11]),
+        ("middle punch, crouching", 0x20, DOWN, [7, 16, 16]),
+        ("hard punch, crouching", 0x40, DOWN, [18, 26, 20]),
+        ("light punch, near", 0x10, NEAR, [29, 20, 20]),
+        ("middle punch, near", 0x20, NEAR, [20, 20, 20]),
+        ("hard punch, near", 0x40, NEAR, [12, 24, 26]),
+        ("light kick, near", 0x100, NEAR, [22, 22, 23]),
+        ("middle kick, near", 0x200, NEAR, [18, 22, 22]),
+        ("hard kick, near", 0x400, NEAR, [15, 23, 19]),
+        ("light punch, jumping", 0x10, UP, [10, 43, 33]),
+        ("middle punch, jumping", 0x20, UP, [17, 43, 38]),
+        ("light kick, jumping", 0x100, UP, [11, 32, 33]),
+        ("middle kick, jumping", 0x200, UP, [23, 40, 38]),
+        ("hard kick, jumping", 0x400, UP, [24, 44, 40]),
+        ("light kick, jumping back", 0x100, UP | BACK, [4, 32, 34]),
+        ("middle kick, jumping back", 0x200, UP | BACK, [13, 32, 39]),
+        ("hard kick, jumping back", 0x400, UP | BACK, [13, 40, 41]),
     ];
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     // Several at a time, because each one is a fight.
     std::thread::scope(|scope| {
-        for (fighter, part) in
-            [0, 4, 1].into_iter().flat_map(|one: u32| blows.chunks(6).map(move |part| (one, part)))
+        for (fighter, part) in [0, 4, 1, 2]
+            .into_iter()
+            .flat_map(|one: u32| blows.chunks(6).map(move |part| (one, part)))
         {
             let data = &data;
             scope.spawn(move || {
                 for (name, blow, held, least) in part {
                     let changes = changes_in_a_blow(data, fighter, *blow, *held);
-                    let least = least[usize::from(fighter == 1)];
+                    let least = least[if fighter == 4 { 0 } else { fighter as usize }];
                     assert!(changes >= least, "{name} of {fighter}: {changes}");
                 }
             });
@@ -390,7 +391,8 @@ const NEAR: u32 = 0x2_0000;
 /// How many pictures of a blow have something else in the part of the first fighter when there are drawings in between.
 fn changes_in_a_blow(data: &[u8], fighter: u32, blow: u32, held: u32) -> u32 {
     let rom = RomSet::from_zip(data).unwrap_or_else(|e| panic!("{e}"));
-    let players = Match::choose(Variant::default(), [fighter, 2], 3, None).unwrap();
+    let other = if fighter == 2 { 1 } else { 2 };
+    let players = Match::choose(Variant::default(), [fighter, other], 3, None).unwrap();
     let mut game = Game::new(rom, players).unwrap();
     let mut smoother = Smoother::default();
     let mut changes = 0;

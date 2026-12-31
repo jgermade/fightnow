@@ -10,6 +10,7 @@ use crate::between::{
 };
 use alloc::{boxed::Box, vec, vec::Vec};
 
+mod blanka;
 mod honda;
 
 /// The joints of a drawing: the middle of the body, the hip, the knee, the ankle and the toe of the nearer leg and of the other one,
@@ -39,7 +40,7 @@ struct Fighter {
     ways: &'static [Way],
 }
 
-const CAST: &[Fighter] = &[honda::HONDA];
+const CAST: &[Fighter] = &[blanka::BLANKA, honda::HONDA];
 
 /// From a drawing to another one, bent all the way until the same place.
 const fn way(from: u32, to: u32, until: i32) -> Way {
