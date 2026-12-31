@@ -346,6 +346,8 @@ fn blows_have_their_drawings_in_between() {
         ("middle kick, crouching", 0x200, DOWN, 8),
         ("hard kick", 0x400, 0, 14),
         ("hard kick, crouching", 0x400, DOWN, 16),
+        ("middle punch, crouching", 0x20, DOWN, 7),
+        ("hard punch, crouching", 0x40, DOWN, 18),
     ];
     let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
     for (fighter, (name, blow, held, least)) in

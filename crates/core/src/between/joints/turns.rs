@@ -9,6 +9,7 @@ use super::{
 };
 use crate::between::body::{CROUCHED, WHOLE};
 
+mod crouching;
 mod roundhouse;
 mod sweep;
 
@@ -25,6 +26,12 @@ pub(super) const TURNS: &[Swing] = &[
     sweep::ROUND,
     sweep::FRONT,
     sweep::GUARD,
+    crouching::READY,
+    crouching::PUNCH,
+    crouching::REST,
+    crouching::RISE,
+    crouching::UPPERCUT,
+    crouching::SIT,
 ];
 
 /// The joints of the guard, and of the step before a punch.
