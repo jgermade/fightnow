@@ -137,6 +137,18 @@ impl Art {
         }))
     }
 
+    /// The place of a drawing with more of it around, for what goes out of it on its way. There is nothing in it.
+    pub(super) fn with_room(&self) -> Self {
+        const ROOM: usize = 24;
+        Self {
+            left: self.left - ROOM as i32,
+            top: self.top - ROOM as i32,
+            width: self.width + 2 * ROOM,
+            height: self.height + 2 * ROOM,
+            dots: Vec::new(),
+        }
+    }
+
     /// The same drawing with four times as many points to each side, and diagonal edges.
     pub(super) fn larger(&self) -> Vec<u16> {
         let half = doubled(&self.dots, self.width);

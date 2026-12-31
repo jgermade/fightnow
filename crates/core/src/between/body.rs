@@ -53,6 +53,13 @@ pub(super) const WHOLE: Rig = Rig {
     kept: &[1, 13],
 };
 
+/// A whole body, with a leg that goes from the hip because it is in the air.
+pub(super) const KICKING: Rig = Rig {
+    held_from: &[0, 0, 0, 2, 3, 3, 5, 6, 6, 8, 9, 10, 14, 12, 4, 6, 15, 16],
+    bones: WHOLE.bones,
+    kept: &[1],
+};
+
 /// One that is crouching over a leg, and has the other one in front: the ankle and the toe of the first one, which stay on the ground,
 /// its knee and hip, and the same as in the others up to the fist of the nearer arm. Then the knee, the ankle and the toe of the other
 /// leg, and the shoulder, the elbow and the fist of the other arm.

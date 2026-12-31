@@ -1,7 +1,7 @@
 //! Blows in which the whole body turns, and what is seen of it is not the same in both drawings.
 //!
 //! Somebody has looked for other drawings of the same fighter that are as in the middle of the way, and has said where the
-//! joints are in all of them.
+//! joints are in all of them. A leg or an arm that goes behind the body, or too far, is apart.
 
 use super::{
     Point, Side,
@@ -9,7 +9,23 @@ use super::{
 };
 use crate::between::body::{CROUCHED, WHOLE};
 
-pub(super) const TURNS: &[Swing] = &[STEP, PUNCH, LEG_OUT, LEG_FAR];
+mod roundhouse;
+mod sweep;
+
+pub(super) const TURNS: &[Swing] = &[
+    STEP,
+    PUNCH,
+    LEG_OUT,
+    LEG_FAR,
+    roundhouse::UP,
+    roundhouse::FAR,
+    roundhouse::DOWN,
+    roundhouse::ROUND,
+    sweep::OUT,
+    sweep::ROUND,
+    sweep::FRONT,
+    sweep::GUARD,
+];
 
 /// The joints of the guard, and of the step before a punch.
 #[rustfmt::skip]
@@ -409,8 +425,17 @@ mod tests {
             let turns = swing.turns.as_ref().unwrap();
             let [first, last] = [&turns.through[0], &turns.through[turns.through.len() - 1]];
             assert_eq!([first.drawing, last.drawing], [0, 1]);
-            assert_eq!(first.joints, turns.poses[0].1);
-            assert_eq!(last.joints, turns.poses[turns.poses.len() - 1].1);
+            // An arm or a leg that is apart has no length in the drawing.
+            let is_same = |drawn: &[Point], pose: &[Point]| {
+                let mut both = drawn.iter().zip(pose).enumerate();
+                both.all(|(i, (at, now))| at == now || *at == drawn[turns.rig.held_from[i]])
+            };
+            assert!(is_same(first.joints, turns.poses[0].1), "{:x?}", swing.pair);
+            assert!(
+                is_same(last.joints, turns.poses[turns.poses.len() - 1].1),
+                "{:x?}",
+                swing.pair
+            );
         }
     }
 }

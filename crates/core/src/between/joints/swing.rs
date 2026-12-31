@@ -377,7 +377,7 @@ impl Swing {
         };
         let poses = turns.poses.iter().map(|(at, joints)| (*at, joints.to_vec())).collect();
         let sources = turns.through.iter().map(source).collect();
-        Some(Body::through(turns.rig, poses, sources, is_back, &drawings[0]))
+        Some(Body::through(turns.rig, poses, sources, is_back, &drawings[0].with_room()))
     }
 }
 
@@ -467,9 +467,29 @@ mod tests {
     }
 
     #[test]
+    fn a_leg_can_go_out_of_the_place_of_both_drawings() {
+        let dots = alloc::vec![0x32; 32 * 64];
+        let art = Art { left: -16, top: -64, width: 32, height: 64, dots };
+        let drawings = [art.clone(), art.clone()];
+        let swing = super::super::turns::TURNS.iter().find(|swing| swing.borrowed.is_empty());
+        let body = swing.unwrap().body(false, &drawings, &[]).unwrap().at((1, 2));
+        assert_eq!(body.dots.len(), body.width * body.height);
+        assert!(body.left < art.left && body.top < art.top);
+        assert!(body.left + body.width as i32 > art.left + art.width as i32);
+    }
+
+    #[test]
+    fn an_arm_has_steps_from_the_beginning_to_the_end() {
+        let swings = super::super::turns::TURNS.iter().chain([&KICK]);
+        for arm in swings.flat_map(|swing| swing.arms) {
+            assert!(arm.steps.is_sorted_by_key(|step| step.at));
+            assert_eq!([arm.steps[0].at, arm.steps[arm.steps.len() - 1].at], [0, 100]);
+        }
+    }
+
+    #[test]
     fn everything_in_the_table_can_be_used() {
         for arm in KICK.arms {
-            assert!(arm.steps.is_sorted_by_key(|step| step.at));
             assert!(arm.looks.is_sorted_by_key(|look| look.until));
             let sleeves =
                 arm.looks.iter().filter_map(|look| look.sleeves).flatten().chain(arm.held);

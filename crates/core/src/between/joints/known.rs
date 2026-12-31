@@ -24,8 +24,6 @@ pub(super) const PAIRS: &[[u32; 2]] = &[
     [0x0EFF_557C, 0x297D_0938],
     // Hard kick, jumping up.
     [0xBCC2_7F81, 0xFFA7_E78D],
-    // Hard kick from far.
-    [0x1D65_CE96, 0x364E_42AF],
     // Ribbon, walking.
     [0xAEF3_F3E1, 0xD6DC_0350],
     [0xD6DC_0350, 0xD6D3_BF65],
@@ -607,56 +605,6 @@ pub(super) const ALL: &[Known] = &[
         gone: &[],
         mends: &[
             Mend { around: &[(-10, -66), (12, -60), (12, -50), (-9, -50)], columns: (-8, 8), rows: (-50, -38) },
-        ],
-        bones: None,
-    },
-    // Hard kick from far.
-    Known {
-        mark: 0x1D65_CE96,
-        ken: Some(0xEB9F_8E71),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-10, -63), (-9, -50), (-14, -47), (-27, -49), (-30, -52), (-31, -67)],
-                    &[(-28, -68), (-27, -50), (-37, -55), (-55, -63), (-57, -68), (-68, -74), (-77, -76), (-80, -91), (-72, -92), (-66, -82), (-50, -80), (-46, -80), (-40, -72)],
-                ]),
-                joints: [(-12, -55), (-30, -59), (-72, -80)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-10, -63), (-9, -46), (-27, -47), (-27, -60)], columns: (-24, -10), rows: (-46, -30) },
-        ],
-        bones: None,
-    },
-    // Hard kick from far.
-    Known {
-        mark: 0x364E_42AF,
-        ken: Some(0x1849_A39C),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-5, -58), (-12, -62), (-30, -67), (-38, -67), (-45, -60), (-34, -57), (-30, -49), (-22, -49), (-16, -45), (-5, -47)],
-                    &[(-48, -60), (-40, -59), (-33, -58), (-31, -46), (-38, -46), (-41, -37), (-48, -36), (-60, -39), (-64, -50), (-60, -51), (-55, -48), (-47, -50)],
-                ]),
-                joints: [(-10, -54), (-38, -59), (-58, -44)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-20, -62), (-4, -58), (-4, -42), (-20, -42)], columns: (-18, -6), rows: (-42, -28) },
         ],
         bones: None,
     },
