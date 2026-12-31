@@ -84,6 +84,47 @@ pub(super) const CROUCHED: Rig = Rig {
     kept: &[0, 1, 14],
 };
 
+/// The bones of a body that is held from the middle: it is followed by the hip, the knee, the ankle and the toe of a leg, the same of the
+/// other one, the neck, the top of the head, and the shoulder, the elbow, the wrist and the fist of each arm.
+const FROM_MIDDLE: &[[usize; 2]] = &[
+    [1, 2],
+    [2, 3],
+    [3, 4],
+    [5, 6],
+    [6, 7],
+    [7, 8],
+    [1, 5],
+    [0, 9],
+    [9, 10],
+    [11, 12],
+    [12, 13],
+    [13, 14],
+    [15, 16],
+    [16, 17],
+    [17, 18],
+];
+
+/// A whole body in the air.
+pub(super) const FLYING: Rig = Rig {
+    held_from: &[0, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 9, 11, 12, 13, 9, 15, 16, 17],
+    bones: FROM_MIDDLE,
+    kept: &[],
+};
+
+/// The same with both feet on the ground.
+pub(super) const GROUNDED: Rig = Rig {
+    held_from: &[0, 1, 2, 3, 3, 5, 6, 7, 7, 0, 9, 9, 11, 12, 13, 9, 15, 16, 17],
+    bones: FROM_MIDDLE,
+    kept: &[4, 8],
+};
+
+/// The same with the first leg up.
+pub(super) const LIFTED: Rig = Rig {
+    held_from: &[0, 0, 1, 2, 3, 5, 6, 7, 7, 0, 9, 9, 11, 12, 13, 9, 15, 16, 17],
+    bones: FROM_MIDDLE,
+    kept: &[8],
+};
+
 /// Where the joints are at a point of the way, in hundredths of it.
 pub(super) type Pose = (i32, Vec<Point>);
 

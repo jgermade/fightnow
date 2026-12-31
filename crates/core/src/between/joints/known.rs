@@ -7,59 +7,26 @@ use super::{Foot, Known, Limb, Mend, Side};
 #[rustfmt::skip]
 pub(super) const PAIRS: &[[u32; 2]] = &[
     // Middle kick from near.
-    [0xE69B_4699, 0xD4F2_40D9],
     [0xD4F2_40D9, 0x1DAE_4A9D],
     // Light and middle kick from far.
     [0x26C4_871C, 0xED2C_1FB6],
     [0xED2C_1FB6, 0x288B_7130],
-    // Light kick from near.
-    [0x86F4_C721, 0xE188_1E8B],
     // Light punch from far.
     [0xD4D1_D096, 0xE92F_6C2A],
     // Light punch, crouching.
     [0x94DD_9A52, 0xB2EE_1A63],
     // Light kick, crouching.
     [0x64A5_8C12, 0x6DA4_08E4],
-    // Middle and hard kick, jumping to a side.
-    [0x0EFF_557C, 0x297D_0938],
-    // Hard kick, jumping up.
-    [0xBCC2_7F81, 0xFFA7_E78D],
     // Ribbon, walking.
     [0xAEF3_F3E1, 0xD6DC_0350],
     [0xD6DC_0350, 0xD6D3_BF65],
     [0xD6D3_BF65, 0xBD12_AE81],
     [0x4BCF_3887, 0x39B3_3E79],
     [0x39B3_3E79, 0xAEF3_F3E1],
-    // Ribbon, falling.
-    [0x49A4_B861, 0x85D7_58C9],
-    [0x85D7_58C9, 0xD784_A19A],
 ];
 
 #[rustfmt::skip]
 pub(super) const ALL: &[Known] = &[
-    // Middle kick from near.
-    Known {
-        mark: 0xE69B_4699,
-        ken: Some(0x5C27_FE78),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-5, -38), (0, -41), (6, -47), (13, -41), (17, -26), (16, -17), (5, -14), (-2, -27)],
-                    &[(4, -18), (12, -27), (20, -27), (27, -13), (34, -9), (31, 3), (15, 3), (18, -5), (20, -7), (12, -8)],
-                ]),
-                joints: [(-1, -42), (9, -24), (33, 3)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
     // Middle kick from near.
     Known {
         mark: 0xD4F2_40D9,
@@ -301,56 +268,6 @@ pub(super) const ALL: &[Known] = &[
         ],
         bones: Some([(15, -10), (26, -2), (18, -28), (18, -48), (19, -64), (25, -57), (47, -76), (47, -91), (61, -71), (51, -56), (46, -67), (43, -76)]),
     },
-    // Light kick from near.
-    Known {
-        mark: 0x86F4_C721,
-        ken: Some(0xDC64_5DFF),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-32, -41), (-19, -48), (-8, -48), (-6, -42), (0, -41), (-6, -34), (-14, -30), (-27, -34), (-34, -32), (-35, -38)],
-                    &[(-35, -34), (-26, -35), (-14, -32), (-10, -28), (-5, -26), (-2, -14), (-2, -7), (-9, -7), (-8, -14), (-14, -21), (-20, -19), (-23, -18), (-29, -22), (-35, -30)],
-                ]),
-                joints: [(-6, -43), (-30, -35), (-6, -10)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-24, -46), (-4, -44), (-6, -36), (-10, -17), (-27, -17)], columns: (-25, -16), rows: (-17, -10) },
-        ],
-        bones: None,
-    },
-    // Light kick from near.
-    Known {
-        mark: 0xE188_1E8B,
-        ken: Some(0xAC10_82BD),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-59, -49), (-48, -54), (-35, -53), (-30, -50), (-26, -47), (-23, -41), (-29, -38), (-49, -39), (-54, -46)],
-                    &[(-70, -39), (-60, -48), (-55, -47), (-50, -41), (-50, -37), (-58, -28), (-61, -30), (-67, -29), (-78, -21), (-85, -25), (-84, -30)],
-                ]),
-                joints: [(-28, -46), (-55, -45), (-82, -26)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-37, -53), (-24, -48), (-22, -38), (-37, -38)], columns: (-35, -20), rows: (-38, -28) },
-        ],
-        bones: None,
-    },
     // Light punch from far.
     Known {
         mark: 0xD4D1_D096,
@@ -489,125 +406,6 @@ pub(super) const ALL: &[Known] = &[
         mends: &[],
         bones: None,
     },
-    // Middle and hard kick, jumping to a side.
-    Known {
-        mark: 0x0EFF_557C,
-        ken: Some(0xBD85_913E),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-4, -70), (-16, -66), (-18, -58), (-12, -54), (-4, -55), (2, -62), (6, -70)],
-                    &[(-19, -60), (-6, -58), (-5, -52), (0, -47), (-1, -32), (-23, -32), (-16, -44), (-19, -48)],
-                ]),
-                joints: [(2, -67), (-12, -61), (-9, -36)],
-                side: Side::Behind,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-            Limb {
-                parts: None,
-                joints: [(-4, -102), (-3, -101), (-2, -100)],
-                side: Side::Front,
-                pens: Limb::RIBBON,
-                thick: 0,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Middle and hard kick, jumping to a side.
-    Known {
-        mark: 0x297D_0938,
-        ken: Some(0xFFDB_9535),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-8, -73), (-2, -70), (-2, -64), (-18, -63), (-22, -66), (-28, -65), (-32, -58), (-32, -70)],
-                    &[(-30, -70), (-28, -64), (-27, -60), (-20, -54), (-20, -51), (-50, -49), (-66, -49), (-76, -60), (-72, -69), (-66, -69), (-62, -60), (-54, -62)],
-                ]),
-                joints: [(2, -66), (-28, -61), (-62, -55)],
-                side: Side::Behind,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-            Limb {
-                parts: Some([
-                    &[(0, -106), (7, -106), (7, -101), (0, -101)],
-                    &[(6, -109), (13, -109), (13, -102), (6, -102)],
-                ]),
-                joints: [(0, -103), (6, -104), (12, -107)],
-                side: Side::Front,
-                pens: Limb::RIBBON,
-                thick: 0,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Hard kick, jumping up.
-    Known {
-        mark: 0xBCC2_7F81,
-        ken: Some(0x7D77_C174),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-12, -71), (-7, -67), (4, -60), (10, -58), (9, -50), (0, -48), (-9, -51), (-15, -56), (-17, -71)],
-                    &[(-20, -76), (-20, -71), (-14, -71), (-13, -55), (-18, -60), (-26, -62), (-29, -66), (-27, -75)],
-                ]),
-                joints: [(5, -56), (-13, -63), (-27, -70)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-10, -64), (10, -58), (9, -48), (-9, -50)], columns: (-10, 6), rows: (-48, -40) },
-        ],
-        bones: None,
-    },
-    // Hard kick, jumping up.
-    Known {
-        mark: 0xFFA7_E78D,
-        ken: Some(0xDF3C_2533),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(-28, -66), (-8, -66), (0, -62), (12, -60), (12, -51), (-28, -53)],
-                    &[(-26, -67), (-26, -53), (-45, -49), (-62, -49), (-72, -62), (-66, -67), (-60, -60), (-52, -61), (-36, -67)],
-                ]),
-                joints: [(5, -57), (-26, -58), (-62, -57)],
-                side: Side::Front,
-                pens: Limb::ALL,
-                thick: 7,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[
-            Mend { around: &[(-10, -66), (12, -60), (12, -50), (-9, -50)], columns: (-8, 8), rows: (-50, -38) },
-        ],
-        bones: None,
-    },
     // Ribbon, walking.
     Known {
         mark: 0xAEF3_F3E1,
@@ -731,75 +529,6 @@ pub(super) const ALL: &[Known] = &[
                     &[(5, -85), (12, -85), (12, -81), (5, -81)],
                 ]),
                 joints: [(0, -84), (5, -83), (11, -82)],
-                side: Side::Front,
-                pens: Limb::RIBBON,
-                thick: 0,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Ribbon, falling.
-    Known {
-        mark: 0x49A4_B861,
-        ken: Some(0x9147_2677),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(0, -100), (5, -100), (5, -95), (0, -95)],
-                    &[(2, -97), (6, -97), (6, -91), (2, -91)],
-                ]),
-                joints: [(0, -98), (4, -96), (5, -92)],
-                side: Side::Front,
-                pens: Limb::RIBBON,
-                thick: 0,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Ribbon, falling.
-    Known {
-        mark: 0x85D7_58C9,
-        ken: Some(0xCC58_9221),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(4, -107), (9, -107), (9, -104), (6, -104), (6, -100), (4, -100)],
-                    &[(8, -107), (15, -107), (15, -98), (11, -98), (11, -104), (8, -104)],
-                ]),
-                joints: [(4, -101), (8, -106), (13, -100)],
-                side: Side::Front,
-                pens: Limb::RIBBON,
-                thick: 0,
-                front: 0,
-                foot: None,
-                is_cloth: false,
-            },
-        ],
-        gone: &[],
-        mends: &[],
-        bones: None,
-    },
-    // Ribbon, falling.
-    Known {
-        mark: 0xD784_A19A,
-        ken: Some(0x7FDE_7283),
-        limbs: &[
-            Limb {
-                parts: Some([
-                    &[(11, -108), (17, -108), (17, -100), (11, -100)],
-                    &[(9, -115), (17, -115), (17, -107), (9, -107)],
-                ]),
-                joints: [(13, -101), (13, -107), (13, -113)],
                 side: Side::Front,
                 pens: Limb::RIBBON,
                 thick: 0,

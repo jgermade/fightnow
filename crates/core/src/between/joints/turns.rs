@@ -7,9 +7,11 @@ use super::{
     Point, Side,
     swing::{Arm, Borrowed, Coat, Look, SHADED, Swing, Turn, Turns, sleeve, step},
 };
-use crate::between::body::{CROUCHED, WHOLE};
+use crate::between::body::{CROUCHED, Rig, WHOLE};
 
 mod crouching;
+mod jumping;
+mod near;
 mod roundhouse;
 mod sweep;
 
@@ -32,7 +34,67 @@ pub(super) const TURNS: &[Swing] = &[
     crouching::RISE,
     crouching::UPPERCUT,
     crouching::SIT,
+    jumping::TUCKED_JAB,
+    jumping::TUCKED_COCKED,
+    jumping::COCKED_PUNCH,
+    jumping::PUNCH_TUCKED,
+    jumping::TUCKED_FALLING,
+    jumping::FALLING_OPENING,
+    jumping::OPENING_DOWN,
+    jumping::KNEE_KICK,
+    jumping::KICK_FALLING,
+    jumping::GATHERED_KNEE_OUT,
+    jumping::KNEE_OUT_KNEE_HIT,
+    jumping::GATHERED_FEET_IN,
+    jumping::FEET_IN_SIDE_KICK,
+    jumping::FEET_IN_FALLING,
+    jumping::BEHIND_FOLDED,
+    jumping::FOLDED_ROUNDHOUSE,
+    jumping::ROUNDHOUSE_BACK,
+    jumping::BACK_CLOSED,
+    jumping::CLOSED_OPENING,
+    near::GUARD_ELBOW_UP,
+    near::GUARD_ARMED,
+    near::ARMED_ELBOW,
+    near::ELBOW_HOOKED,
+    near::LOW_OPEN,
+    near::OPEN_UPPERCUT,
+    near::OPEN_GUARD,
+    near::GUARD_KNEE,
+    near::KNEE_KICK_LOW,
+    near::LEANING_LEG_BACK,
+    near::LEANING_IDLE,
+    near::GUARD_KNEE_UP,
+    near::KNEE_UP_KICK_HIGH,
+    near::KICK_HIGH_KICK_DOWN,
+    near::KICK_DOWN_KNEE,
+    near::GUARD_IDLE,
 ];
+
+/// Between two drawings that are bent whole, with nothing apart.
+const fn between(
+    rig: &'static Rig,
+    pair: [u32; 2],
+    ken: [u32; 2],
+    poses: &'static [(i32, &'static [Point])],
+    through: &'static [Turn],
+) -> Swing {
+    Swing {
+        pair,
+        ken,
+        higher: None,
+        borrowed: &[],
+        coats: &[],
+        sleeves: &[],
+        arms: &[],
+        turns: Some(Turns { rig, poses, through }),
+    }
+}
+
+/// A drawing that is all there, until a point of the way.
+const fn until(until: i32, drawing: usize, joints: &'static [Point]) -> Turn {
+    Turn { until, drawing, joints, gone: &[] }
+}
 
 /// The joints of the guard, and of the step before a punch.
 #[rustfmt::skip]

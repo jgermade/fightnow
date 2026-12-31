@@ -1,8 +1,11 @@
 //! The middle and the hard punch, crouching. In the first one the fighter turns, and in the other one stands up too.
 
-use super::super::{
-    Area, Limb, Point, Side,
-    swing::{Arm, BARE, Coat, Look, SHADED, Swing, Turn, Turns, sleeve, step},
+use super::{
+    super::{
+        Area, Limb, Point, Side,
+        swing::{Arm, BARE, Coat, Look, SHADED, Swing, Turn, Turns, sleeve, step},
+    },
+    between,
 };
 use crate::between::body::WHOLE;
 
@@ -87,26 +90,8 @@ const FRONT: &[Point] = &[
     (19, -6), (16, 1), (-5, -6), (-17, -46), (-20, -36), (-23, -46),
 ];
 
-/// Between two drawings that are almost the same.
-const fn between(
-    pair: [u32; 2],
-    ken: [u32; 2],
-    poses: &'static [(i32, &'static [Point])],
-    through: &'static [Turn],
-) -> Swing {
-    Swing {
-        pair,
-        ken,
-        higher: None,
-        borrowed: &[],
-        coats: &[],
-        sleeves: &[],
-        arms: &[],
-        turns: Some(Turns { rig: &WHOLE, poses, through }),
-    }
-}
-
 pub(super) const READY: Swing = between(
+    &WHOLE,
     [0x8354_ED3B, 0x2D0D_55D9],
     [0x585F_4663, 0xC0DB_A414],
     &[(0, ARMED), (100, ELBOW)],
@@ -117,6 +102,7 @@ pub(super) const READY: Swing = between(
 );
 
 pub(super) const REST: Swing = between(
+    &WHOLE,
     [0x8354_ED3B, 0x2075_C6DA],
     [0x585F_4663, 0xBA39_0798],
     &[(0, ARMED), (100, GUARD)],
