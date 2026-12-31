@@ -185,7 +185,7 @@
 
 <section id="welcome">
   <h1 class="name">fightnow</h1>
-  <p id="intro">Play <em>Street Fighter II</em> and <em>Street Fighter Alpha 3</em> in your browser. Each game needs your own copy of its
+  <p id="intro" class="not-hosted">Play <em>Street Fighter II</em> and <em>Street Fighter Alpha 3</em> in your browser. Each game needs your own copy of its
     arcade ROM set, with the name that MAME gives it.</p>
   <div id="games"></div>
   <p id="message" role="alert"></p>
@@ -195,7 +195,8 @@
   </div>
   <p class="for-keys">Punches are blue and kicks are red, from weak to strong. Enter starts, and Escape opens the
     menu. A gamepad works too.</p>
-  <p class="small">The files are never sent anywhere. They are kept in this browser for the next time, and you
+  <button class="row leave" hidden>Leave the game</button>
+  <p class="small not-hosted">The files are never sent anywhere. They are kept in this browser for the next time, and you
     can remove them from the menu.</p>
   <input type="file" id="file" accept=".zip,.key" multiple hidden>
   <input type="file" id="mod-file" accept=".zip" hidden>
@@ -210,13 +211,14 @@
   <div class="page" id="main" data-title="Pause">
     <button class="row" id="resume">Go on playing</button>
     <button class="row" id="restart" data-note="The game of now is lost.">Start again</button>
-    <button class="row" data-page="games-page">Change the game</button>
+    <button class="row" id="change-game" data-page="games-page">Change the game</button>
     <button class="row" data-page="game-page">Fight</button>
     <button class="row" data-page="picture-page">Picture and sound</button>
     <button class="row" data-page="controls-page">Controls</button>
     <button class="row" data-page="moves-page">Moves</button>
     <button class="row" data-page="mods-page">Mods</button>
     <button class="row" data-page="licenses-page">Licenses</button>
+    <button class="row leave" data-note="The game of now is lost." hidden>Leave the game</button>
   </div>
   <div class="page" id="game-page" data-title="Fight" hidden>
     <label class="row option" data-note=""><span>Mode</span> <select id="game"><option value="arcade" selected>Arcade</option><option value="fight">Single fight</option><option value="training">Training</option></select></label>
@@ -350,11 +352,16 @@ const DEFAULTS = {
 const PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", , , "LS", "RS"];
 const NOT_FOR_ATTACKS = [8, 9, 12, 13, 14, 15, 16]; // select, start, the pad and the logo
 
+// What a launcher gives when it has this page in a frame of its own (engine/fightnow.sdk.js): the files of the games, which are
+// its business, and how to leave. What is kept has its own place then.
+const host = window.frameElement?.fightnowHost;
+const placeOf = name => host ? `${host.folder}/${name}` : name;
+
 // The browser can refuse to keep things.
-const keep = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch {} };
+const keep = (name, value) => { try { localStorage.setItem(placeOf(name), JSON.stringify(value)); } catch {} };
 function kept(name, isRight, other) {
   try {
-    const value = JSON.parse(localStorage.getItem(name));
+    const value = JSON.parse(localStorage.getItem(placeOf(name)));
     if (isRight(value)) return value;
   } catch {}
   return structuredClone(other);
@@ -367,7 +374,20 @@ let controls = kept("controls", value => sameShape(value.keys, DEFAULTS.keys, "s
 const canvas = document.getElementById("canvas"), context = canvas.getContext("2d");
 const byId = id => document.getElementById(id);
 const status = byId("status"), message = byId("message");
-const program = await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm"));
+if (host) {
+  byId("welcome").hidden = true;
+  for (const one of document.querySelectorAll(".not-hosted")) one.hidden = true;
+  for (const one of document.querySelectorAll(".leave")) {
+    one.hidden = false;
+    one.addEventListener("click", () => host.leave());
+  }
+  // A link would take the place of the game.
+  for (const one of document.querySelectorAll("a")) one.target = "_blank";
+}
+const program = await WebAssembly.instantiateStreaming(fetch("fightnow_web.wasm")).catch(error => {
+  host?.failed(`The program of the game cannot be loaded: ${error.message}`);
+  throw error;
+});
 let core = program.instance.exports;
 const bytes = (at, length) => new Uint8ClampedArray(core.memory.buffer, at, length);
 const failure = () => new TextDecoder().decode(
@@ -1108,7 +1128,7 @@ function watchMenuPads(now) {
 function usePad(name) {
   use("pad");
   if (!welcome.hidden) {
-    if (["accept", "start"].includes(name)) focusedGame().click();
+    if (["accept", "start"].includes(name)) focusedGame()?.click();
     else if (name === "up" || name === "down") goGame(name === "up" ? -1 : 1);
   } else if (menu.hidden) {
     if (name === "start" && !core.waits_for_start()) openMenu();
@@ -1418,7 +1438,7 @@ function fail(text = failure()) {
   page.classList.remove("paused", "bar");
   welcome.hidden = false;
   message.textContent = text;
-  focusedGame().focus();
+  focusedGame()?.focus();
 }
 function tick(now) {
   requestAnimationFrame(tick);
@@ -1442,7 +1462,7 @@ requestAnimationFrame(tick);
 // The mods stay in the browser, if it lets us.
 function storage(mode, use) {
   return new Promise((done, failed) => {
-    const opening = indexedDB.open("fightnow", 1);
+    const opening = indexedDB.open(host?.folder ?? "fightnow", 1);
     opening.onupgradeneeded = () => opening.result.createObjectStore("files");
     opening.onerror = () => failed(opening.error);
     opening.onsuccess = () => {
@@ -1491,6 +1511,7 @@ const here = new Set(); // the games whose file we have
 const loose = new Map(); // the files that the browser does not keep, until the page is closed
 async function keepRom(one, data) {
   here.add(one);
+  if (host) { loose.set(one, data); return; }
   try {
     await write(await (await folder()).getFileHandle(fileOf(one), { create: true }), data);
     loose.delete(one);
@@ -1510,7 +1531,7 @@ async function forgetRom(one) {
   try { await (await folder()).removeEntry(fileOf(one)); } catch {}
 }
 // The keys of the encrypted games, which can come apart from their files.
-const romKeys = kept("rom-keys", Array.isArray, []);
+const romKeys = host ? [] : kept("rom-keys", Array.isArray, []);
 async function findRoms() {
   for (const key of romKeys) { upload(Uint8Array.from(key)); core.add_key(); }
   try {
@@ -1544,8 +1565,12 @@ function goGame(by) {
   all[at < 0 ? all.indexOf(focusedGame()) : (at + by + all.length) % all.length].focus();
 }
 function showGames() {
-  byId("intro").hidden = here.size === GAMES.length;
-  byId("games").replaceChildren(...GAMES.map(({ name, set }, one) => {
+  byId("intro").hidden = !!host || here.size === GAMES.length;
+  // In a launcher there are only those that it has given.
+  const shown = [...GAMES.keys()].filter(one => !host || here.has(one));
+  byId("change-game").hidden = shown.length < 2;
+  byId("games").replaceChildren(...shown.map(one => {
+    const { name, set } = GAMES[one];
     const button = document.createElement("button"), title = document.createElement("b");
     title.textContent = name;
     button.append(title, here.has(one) ? "Play" : `Add ${set}.zip`);
@@ -1563,9 +1588,9 @@ function showGames() {
     return button;
   };
   byId("games-page").replaceChildren(
-    ...GAMES.map(({ name, set }, one) => row(name, !here.has(one) ? `Add its file: ${set}.zip.`
+    ...shown.map(one => row(GAMES[one].name, !here.has(one) ? `Add its file: ${GAMES[one].set}.zip.`
       : one === variant ? "It is the one of now. It starts again." : "The game of now is lost.", () => pickGame(one))),
-    ...[...here].sort().map(one => row(`Remove ${GAMES[one].name}`,
+    ...(host ? [] : [...here].sort()).map(one => row(`Remove ${GAMES[one].name}`,
       "From this browser. Your file stays where it is.", () => removeGame(one))));
 }
 async function removeGame(one) {
@@ -1643,6 +1668,10 @@ async function openFiles(files) {
   for (const file of [...files.filter(isKey), ...files.filter(file => !isKey(file))]) {
     const data = new Uint8Array(await file.arrayBuffer());
     upload(data);
+    if (host) { // the games are those of the launcher
+      if (core.is_mod()) addMod(data);
+      continue;
+    }
     if (core.add_key()) {
       romKeys.push([...data]);
       keep("rom-keys", romKeys);
@@ -1675,13 +1704,34 @@ addEventListener("drop", event => {
   wanted = undefined;
   openFiles([...event.dataTransfer.files]);
 });
-await findRoms();
+if (!host) await findRoms();
 try {
   mods = await storage("readonly", files => files.get("mods")) ?? [];
 } catch {}
 showMods();
 showGames();
 showValues();
-if (here.size) focusedGame().focus();
+// The games of a launcher start at once, with the last one that was played if there are several.
+async function openHosted() {
+  const last = variant;
+  for (const { name, data } of host.files) {
+    if (name === "key") {
+      upload(data);
+      if (!core.add_key()) throw new Error("the key is not one of these games");
+      romKeys.push([...data]);
+    } else if (begin(data)) await keepRom(variant, data);
+    else throw new Error(`${name}: ${message.textContent}`);
+  }
+  if (here.has(last) && variant !== last) await openGame(last);
+  showGames();
+  host.ready({
+    isPaused: () => !menu.hidden,
+    pause: openMenu,
+    resume: closeMenu,
+    end() { running = false; speaker?.close(); },
+  });
+}
+if (host) await openHosted().catch(error => host.failed(error.message));
+else if (here.size) focusedGame().focus();
 </script>
 </html>

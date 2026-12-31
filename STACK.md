@@ -8,10 +8,10 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
-*Street Fighter Alpha 3* can be played by two players or against the computer, with its own engine in `crates/core/src/alpha/`. It does not have
-yet the fight against *Juni* and *Juli* together, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
+*Street Fighter Alpha 3* has its own engine in `crates/core/src/alpha/`. Its set is `sfa3.zip`, and `sfa3.key` can be next to it. All of them can be
+played from the title to the endings, on the desktop and the web.
 
-## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
+## Stack
 
 | Piece | Choice |
 |---|---|
@@ -155,12 +155,22 @@ tools/check_web.sh    # needs Node.js and the user's set. With another one: roms
 make up               # to try it, at http://localhost:8000
 ```
 
+`crates/web/engine/` turns the same page into an engine for launchers, with the contract of `@wasm-gaming/engine-specs`
+(`RECORD/2026-12-31.engine-for-launchers`). `engine-specs.js` is that package as it is published, and is not edited here.
+
+```bash
+make build-engine                                                             # dist/engine
+node tools/check_engine.cjs sfa3=roms/sfa3.zip key=roms/sfa3.key              # needs Playwright
+```
+
 ## Releases
 
 - `.github/workflows/build.yml` tests and builds every commit to `main`, without the ROM.
 - `.github/workflows/release.yml` is started by hand on `main`, choosing which part of the
   version to increase. It runs the build, publishes a GitHub release with the packages and
   deploys the web version to GitHub Pages.
+- One of its packages is `fightnow.tar.gz`, the engine for launchers, which is the web version again with its version written in it.
+  [play.germade](https://github.com/jgermade/play.germade) downloads it by its version: its name and its folders cannot change.
 - If the macOS build does not finish, the release goes on without it and says so in the
   summary of the run, which GitHub marks as failed. Everything else is required.
 - Its pre-release option publishes `v1.2.3-rc.1`, `-rc.2`... of the chosen version, marked as
