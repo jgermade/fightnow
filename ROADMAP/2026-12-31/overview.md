@@ -257,7 +257,7 @@ two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
 
 - [x] The games as an engine for launchers. (See the `2026-12-31.engine-for-launchers` record.)
 - [x] The first release, v0.1.0, with the web version in GitHub Pages. It has no macOS package: GitHub had no machine free.
-- [ ] The cards of the games in [play.germade](https://github.com/jgermade/play.germade), the launcher of the user, ready to play.
+- [x] The cards of the games in [play.germade](https://github.com/jgermade/play.germade), the launcher of the user, ready to play.
 - [x] Try *Champion Edition* and *Super Street Fighter II* again with their sets: the wide view, the mod that corrects mistakes, and the training. (See the `2026-12-31.super-wide-view` record.)
 - [ ] Try a real gamepad, and the window of the desktop on a real computer.
 
@@ -294,6 +294,6 @@ Added on 2026-12-22 from the first research pass
 
 ## Next step
 
-The cards of the launcher (phase 10). After them, the drawings in between of the other fighters, one at a time, which the user reviews
+The drawings in between of the other fighters, one at a time, which the user reviews
 in their sprite editor: *Ryu*, *Ken* and *E. Honda* are done, and *Blanka* is next (`2026-12-30.drawings-in-between`). Later, and without a date: what phase 8 has
 open, which is only internal, and the netcode, which is paused by the user.
