@@ -183,8 +183,7 @@ fn appear(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
     const PLACES: [i16; 4] = [0x100, 0x160, 0x80, 0x20];
     let is_back = player.doing.to_right != player.looks_right;
     let place = PLACES[2 * usize::from(is_back) + usize::from(player.doing.is_other_way)];
-    let view = scene.asked.view.x;
-    let x = if player.looks_right { view + place } else { view + View::WIDTH - place };
+    let x = scene.asked.view.column(if player.looks_right { place } else { View::WIDTH - place });
     player.x = i32::from(x) << 16 | player.x & 0xFFFF;
     let other = &mut *scene.other;
     if other.edge.take().is_some() {
@@ -256,7 +255,7 @@ fn aim_behind(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     const BEHIND: i16 = 0x1C0;
     const STEPS: i32 = 4;
     let to = if player.looks_right { 0 } else { BEHIND };
-    let away = scene.view.x.wrapping_sub(player.column()).wrapping_add(to);
+    let away = scene.view.column(to).wrapping_sub(player.column());
     player.motion.x = i32::from(away) << 16 >> STEPS;
     player.motion.more_x = 0;
     player.harm.leaves_view = true;
@@ -337,11 +336,12 @@ fn start_crusher(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataErr
 const SUPER_KICKS: Script = &[
     &[
         Next,
-        Threaten,
         Spend,
+        // Only here the lights take their places before the images that he leaves (`0x48450`).
+        Flash,
+        Threaten,
         Fly,
         Speed([8 << 16, 0x2_8000, -0x4000, -0x4000]),
-        Flash,
         ShowBy(0x1D),
     ],
     &[
@@ -388,7 +388,7 @@ const SKULL_DIVER: Script = &[
     &[DIVES, Also(NoMark, &[Call(steer::<4>)]), Step],
     ENDS,
 ];
-const DIVES: Do = When(Is(goes_under), &[Part(8), LowerTo(0), Show(0x30)]);
+const DIVES: Do = When(Is(goes_under), &[Part(8), SayLand, LowerTo(0), Show(0x30)]);
 fn is_fast(player: &mut Player, _: &mut Scene<'_>) -> bool {
     let fast = if player.is_alone() { 4 } else { 5 };
     (player.motion.y >> 16).abs() > fast
@@ -472,4 +472,15 @@ pub(super) fn script(id: u8) -> Option<Script> {
         0x16 => CRUSHER,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lights_of_his_kicks_come_before_his_images() {
+        let place = |wanted: fn(&Do) -> bool| SUPER_KICKS[0].iter().position(wanted).unwrap();
+        assert!(place(|one| matches!(one, Flash)) < place(|one| matches!(one, Threaten)));
+    }
 }

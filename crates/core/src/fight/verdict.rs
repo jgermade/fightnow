@@ -9,7 +9,7 @@ use crate::boxes::AttackEffect;
 
 /// How an attack has to be blocked.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Needs {
+pub(super) enum Needs {
     /// Any guard, but the legs only crouching.
     Usual,
     Standing,
@@ -17,7 +17,7 @@ enum Needs {
     Any,
 }
 
-fn needs(kind: u8) -> Needs {
+pub(super) fn needs(kind: u8) -> Needs {
     match kind {
         0x0C | 0x24 | 0x26 | 0x34 => Needs::Standing,
         0x0E | 0x28 => Needs::Crouching,

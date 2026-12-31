@@ -303,7 +303,7 @@ impl Opening {
         Ok(core::array::from_fn(|layer| {
             let (x, y) = place(layer);
             let shifts = if layer == 1 { lines.take() } else { None };
-            Seen { map: &layers[layer], x, y, shifts: shifts.unwrap_or_default() }
+            Seen { map: &layers[layer], x, y, shifts: shifts.unwrap_or_default(), ends: None }
         }))
     }
 
@@ -321,6 +321,8 @@ impl Opening {
             order: self.order(),
             objects: &self.list(program)?,
             colors: self.colors(),
+            room: None,
+            beside: None,
         };
         if frame.width == SCREEN.0 || self.world.sides[self.world.seen].scene == scene::TITLE {
             picture.paint(&set.graphics, frame, &[], canvas);

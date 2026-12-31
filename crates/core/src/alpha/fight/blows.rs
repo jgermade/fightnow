@@ -158,7 +158,12 @@ impl Blow {
         if self.is_low {
             return Ok(LOW + self.number());
         }
-        let normals = &NORMALS[usize::from(character.index % 32)];
+        const GEN_IN_STYLE_X: Normals = normals(0x5_6F22, 0x5_6F28, Choice::Back, 0);
+        let normals = if (character.index, character.style) == (GEN, Style::X) {
+            &GEN_IN_STYLE_X
+        } else {
+            &NORMALS[usize::from(character.index % 32)]
+        };
         let choice = if character.style == Style::V && !side.is_ignored {
             normals.choice
         } else {

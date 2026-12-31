@@ -36,7 +36,7 @@ pub use logo::{Logo, Whose};
 pub use map::{Map, Route};
 pub use opening::{Opening, Tale};
 pub use prologue::Prologue;
-pub use quote::{Quote, Won};
+pub use quote::{Quote, Won, announce};
 pub use ranking::Ranking;
 pub use talk::{Moment, Talk};
 pub use title::{Title, starts};

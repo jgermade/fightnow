@@ -4,7 +4,7 @@ use fightnow_core::{
     DataError,
     alpha::{
         AlphaSet,
-        character::{Character, Frame, Style},
+        character::{Character, Frame, Style, Way},
         fight::{
             Action, Buttons, Computer, Controls, Edge, Fight, Hand, Knife, Phase, Player, Progress,
             Random, Round, Special, Stick, View, Waits, Winner, Worn,
@@ -235,7 +235,7 @@ impl Seen<'_> {
     }
 
     /// Where the next projectiles of each player go, the last one first, and the fractions that each place has.
-    fn free_shots(self) -> ([Vec<u8>; 2], [[[u16; 2]; PLACES]; 2]) {
+    fn free_shots(self) -> ([Vec<u8>; 2], [[[i32; 2]; PLACES]; 2]) {
         let word = |at: usize| u16::from_be_bytes([self.0[at], self.0[at + 1]]);
         let places = [0, 1].map(|player| {
             let at = FREE + 2 * (PLACES + 1) * player;
@@ -248,7 +248,11 @@ impl Seen<'_> {
         });
         let rests = [0, 1].map(|player| {
             core::array::from_fn(|place| {
-                [6, 8].map(|one| word(SHOTS + SHOT * (PLACES * player + place) + 2 * one))
+                let at = SHOTS + SHOT * (PLACES * player + place);
+                [5, 7].map(|one| {
+                    (u32::from(word(at + 2 * one)) << 16 | u32::from(word(at + 2 * one + 2)))
+                        .cast_signed()
+                })
             })
         });
         (places, rests)
@@ -303,6 +307,8 @@ impl Seen<'_> {
             ("colors", self.byte(at + 0x2A0).into()),
             ("colors for some steps", flash([0x2AE, 0x2AD].map(|one| self.byte(at + one)))),
             ("trembling", self.byte(at + 0x27B).into()),
+            ("fallen", self.byte(at + 0x2CA).into()),
+            ("projectiles", self.byte(at + 0x238).into()),
         ]
     }
 }
@@ -312,7 +318,7 @@ fn flash([kind, left]: [u8; 2]) -> i32 {
     if left == 0 { 0 } else { i32::from(kind) << 8 | i32::from(left) }
 }
 
-fn values(player: &Player) -> [i32; 25] {
+fn values(player: &Player) -> [i32; 27] {
     let edge = match player.edge {
         None => 0,
         Some(Edge::Left) => 1,
@@ -345,6 +351,8 @@ fn values(player: &Player) -> [i32; 25] {
         player.glow.kind.into(),
         flash(player.glow.flash),
         player.glow.trembles.into(),
+        player.has_fallen().into(),
+        player.shots.into(),
     ]
 }
 
@@ -438,6 +446,17 @@ fn differences(fight: &Fight, seen: Seen) -> Vec<String> {
                 "player {} hand: {:?}, and {theirs:?} in MAME",
                 index + 1,
                 player.hand
+            ));
+        }
+    }
+    for (index, at) in seen.places().into_iter().enumerate() {
+        let (ours, theirs) = (fight.shots.is_known(index), seen.word(at + 0xA4) != 0);
+        if ours != theirs {
+            let mine = fight.shots.iter().filter(|shot| usize::from(shot.owner) == index);
+            let all: Vec<_> = mine.map(|shot| (shot.kind, shot.numbers())).collect();
+            found.push(format!(
+                "player {} last projectile: {ours}, and {theirs} in MAME, of {all:?}",
+                index + 1
             ));
         }
     }
@@ -556,6 +575,12 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
         player.play_alone(seen.computer(at));
         player.has_last_bison = seen.byte(at + 0x15D) != 0;
         player.has_cage = seen.word(STAGE) == CAGE;
+        player.way = match seen.byte(at + 0x3C) {
+            0 => Way::None,
+            1 => Way::Forward,
+            0xFF => Way::Back,
+            _ => Way::Unknown,
+        };
         player.x = seen.long(at + 0x10);
         player.looks_right = seen.byte(at + 0xB) & 1 != 0;
         player.wants_right = seen.byte(at + 0x2C9) != 0;
@@ -621,6 +646,9 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     let waits = seen.byte(0x124) | seen.byte(0x125) != 0;
     [fight.round.time, fight.round.ticks] = [0x109, 0x10A].map(|at| seen.byte(at));
     fight.round.ticks += u8::from(!waits);
+    fight.round.number = seen.byte(0x103);
+    let places = seen.places();
+    fight.round.wins = [0, 1].map(|side| seen.byte(places[side] + 0x126));
     fight.has_first = seen.byte(0x135) != 0;
     // They give points.
     fight.signs.follow_blows(program)?;
@@ -631,7 +659,8 @@ fn resume(program: &Memory, seen: Seen, before: Option<Things>) -> Result<Fight,
     Ok(fight)
 }
 
-/// Follows how the players come in before the first round, from the first step of a dump until the round starts.
+/// Follows how the players come in before the first round, from the first step of a dump until the round starts. If two of them go
+/// together nobody comes in, and it goes on until the end of the dump.
 pub fn follow_intros(
     set: &AlphaSet,
     dump: &[u8],
@@ -640,12 +669,15 @@ pub fn follow_intros(
     let program: &Memory = &set.program;
     let error = |e: DataError| e.to_string();
     let records: Vec<_> = dump.chunks_exact(RECORD).map(Seen).collect();
-    let has_started = |seen: &Seen| PLAYERS.iter().all(|at| seen.word(at + 4) == 0x20E);
-    let Some(first) = records.get(1).filter(|seen| has_started(seen)).copied() else {
+    let are_friends = records.first().is_some_and(|seen| seen.word(0x138) == 6);
+    let (starts, state) = if are_friends { (2, 0x200) } else { (1, 0x20E) };
+    let places = records.first().map(|seen| seen.places()).unwrap_or_default();
+    let has_started = |seen: &Seen| places.iter().all(|at| seen.word(at + 4) == state);
+    let Some(first) = records.get(starts).filter(|seen| has_started(seen)).copied() else {
         return Err("they do not come in".into());
     };
-    let mut fight = Fight::new(program, PLAYERS.map(|at| first.character(at))).map_err(error)?;
-    for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+    let mut fight = new(program, first).map_err(error)?;
+    for (player, at) in fight.players.all_mut().zip(first.places()) {
         player.play_alone(first.computer(at));
         player.has_last_bison = first.byte(at + 0x15D) != 0;
         player.has_kick_colors = first.byte(at + 0x128) != 0;
@@ -653,18 +685,23 @@ pub fn follow_intros(
     fight.open(program, 0).map_err(error)?;
     let mut steps = 0;
     let mut shakes = Shakes::default();
-    for (index, pair) in records.windows(2).enumerate() {
+    for (index, pair) in records.windows(2).enumerate().skip(starts - 1) {
         let [before, after] = pair else { break };
         fight.random = Random(before.word(RANDOM));
+        fight.friend = if index == starts - 1 { Controls::default() } else { before.friend() };
         fight.view.pictures = before.byte(PICTURES);
         fight.view.all_pictures = before.byte(ALL_PICTURES);
         fight.view.steps = before.byte(STEPS);
-        for (player, at) in fight.players.iter_mut().zip(PLAYERS) {
+        for (player, at) in fight.players.all_mut().zip(before.places()) {
+            player.set_level(before.byte(at + 0x127));
             // It fills in the first round.
             player.meter = after.byte(at + 0x11F);
         }
         fight.sounds.clear();
-        fight.step(program, before.all_controls()).map_err(error)?;
+        // The first step only prepares them, and does not look at their sticks.
+        let controls =
+            if index == starts - 1 { [Controls::default(); 2] } else { before.all_controls() };
+        fight.step(program, controls).map_err(error)?;
         steps += 1;
         let found = differences(&fight, *after);
         if !found.is_empty() {
@@ -701,6 +738,12 @@ pub fn follow(
     let error = |e: fightnow_core::DataError| e.to_string();
     let Some(mut before) = records.next() else { return Err("it is empty".into()) };
     let mut fight = Some(resume(program, before, None).map_err(error)?);
+    let mut first = fight.as_ref().map(|fight| (None, fight.worn)).unwrap_or_default();
+    for (worn, at) in first.1.iter_mut().zip(before.places()) {
+        for _ in 0..before.byte(at + 0x5E) {
+            worn.iter_mut().for_each(Worn::count_hit);
+        }
+    }
     if !before.places().iter().all(|at| before.is_still(*at)) {
         // The computer does not wait there.
         if !before.places().iter().any(|at| before.computer(*at).is_some()) {
@@ -717,7 +760,8 @@ pub fn follow(
     let mut misfits = Vec::new();
     let mut scores = Vec::new();
     let mut steps = 0;
-    let mut things: Option<Things> = None;
+    // They can have been hit already.
+    let mut things: Option<Things> = Some(first);
     let mut missed = [0; 2];
     let mut shakes = Shakes::default();
     let mut taken = 0;
@@ -777,6 +821,7 @@ pub fn follow(
                     player.meter = 0x90;
                 }
             }
+            fight.players.share_meter();
         };
         // The dumps do not have the steps in which the players do not move.
         let go_on = |fight: &mut Fight| -> Result<(), DataError> {

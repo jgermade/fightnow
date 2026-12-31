@@ -185,6 +185,7 @@ impl Fighter {
                     // By mistake, Vega can only dive releasing it, unless it comes with the stick.
                     let ignored = a_move.kind == Special::WallDive
                         && was_open
+                        && !world.program.fixes()
                         && world.buttons.pressed & a_move.buttons != 0;
                     if button != 0 && !ignored {
                         let strength = input::strength(button);

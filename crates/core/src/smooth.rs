@@ -6,7 +6,7 @@
 //! each corner of a pixel say whether an edge goes through it, and with which slope. Then that
 //! part of the pixel takes the color of the other side.
 
-use crate::palette::Rgb;
+use crate::{between::Betweens, palette::Rgb};
 use alloc::vec::Vec;
 
 /// How the edges are drawn. The game is the same with all of them.
@@ -47,11 +47,13 @@ pub struct Look {
     pub smoothing: Smoothing,
     /// What the arcade draws with one point of every two is transparent, and so are the shadows.
     pub blends: bool,
+    /// The fighters move between their drawings in every picture, in the games that came from *Street Fighter II*.
+    pub between: bool,
 }
 
 impl From<Smoothing> for Look {
     fn from(smoothing: Smoothing) -> Self {
-        Self { smoothing, blends: false }
+        Self { smoothing, ..Self::default() }
     }
 }
 
@@ -500,12 +502,19 @@ impl Layer {
 /// Makes smooth pictures. It keeps its memory from one to the next.
 #[derive(Debug, Clone, Default)]
 pub struct Smoother {
+    /// What there is between the drawings that have been seen.
+    pub(crate) between: Betweens,
     blends: bool,
     size: (usize, usize),
     layers: [Layer; LAYERS],
 }
 
 impl Smoother {
+    /// How many pairs of drawings have something [between](Look::between) them, of how many that have been seen.
+    pub fn known(&self) -> [usize; 2] {
+        self.between.known()
+    }
+
     /// Starts a picture with nothing.
     pub(crate) fn clear(&mut self, (width, height): (usize, usize), blends: bool) {
         self.blends = blends;

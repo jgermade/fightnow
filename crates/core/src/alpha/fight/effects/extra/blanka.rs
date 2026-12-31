@@ -1,5 +1,6 @@
 //! What *Blanka* breaks when he comes in (`0x964FE`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra};
 use crate::{
     DataError,
@@ -124,7 +125,7 @@ impl Blanka {
                     let away = world.random.roll() as i8;
                     let by = world.owner(effect);
                     effect.x = by.x + (i32::from(away) << 16);
-                    effect.y = FLOOR + (0xE8 << 16);
+                    place_at(&mut effect.y, FLOOR + (0xE8 << 16));
                     extra.floor = FLOOR;
                     extra.count = wait.into();
                     effect.animation = Animation::of(program, ANIMATIONS, 0x11)?;
@@ -161,7 +162,7 @@ impl Blanka {
                 let by = world.owner(effect);
                 let mark = by.animation.frame.mark as i8;
                 effect.is_seen = mark > 0;
-                [effect.x, effect.y] = [by.column(), by.row()].map(super::near);
+                effect.go_to([by.column(), by.row()].map(super::near));
                 effect.turns = [by.looks_right, false];
                 if mark != 0 && part == 0 {
                     extra.next();

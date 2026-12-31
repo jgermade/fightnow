@@ -344,7 +344,7 @@ impl Effect {
                     self.fly(&mut debris);
                     debris.pull = pull;
                 }
-                let far = !(-0x60..=0x1E0).contains(&(self.pixel_x() - camera.x))
+                let far = !(-0x60..=0x1E0).contains(&camera.place(self.pixel_x()))
                     || !(-0x60..=0x160).contains(&(self.pixel_y() - camera.y));
                 // The original looks every 8 steps, not all of them in the same one.
                 let turn = clock.wrapping_add(STAGE_END + 1 - place);

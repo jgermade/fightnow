@@ -5,11 +5,11 @@ use super::{
     Edge, FLOOR, Random, Stick, View,
     blows::{Blow, Buttons, Side, Steps},
     computer::{self, Computer, Whole},
-    effects::{self, Effect, LOW_DUST},
+    effects::{self, Effect},
     end::End,
     hits::{Guard, HEALTH, Stun},
     hold::{From, Hold, Link},
-    hurt::{Harm, Hurt, Roll},
+    hurt::{self, Harm, Hurt, Roll},
     knife::{CODY, Hand},
     motion::Progress,
     own::{self, InAir, Own},
@@ -230,6 +230,8 @@ pub(super) mod animations {
 
 /// What everybody has of it at first.
 const METER: u8 = 0x90;
+/// The stick down, in what is held.
+const DOWN: u16 = 4;
 const HONDA: u8 = 24;
 const GUY: u8 = 7;
 const BIRDIE: u8 = 8;
@@ -531,6 +533,8 @@ pub struct Player {
     pub is_unseen: bool,
     /// For how long they have just made the picture shake (`$123` of the game).
     pub(super) shakes: u8,
+    /// They have just made the next picture all white.
+    pub(super) whitens: bool,
     /// They hide the stage behind a color, for as long as they want (`$124`).
     pub covers: Option<u16>,
     /// How many of the steps with other colors are left, for a blow that is seen like that.
@@ -601,7 +605,7 @@ pub struct Player {
     /// meter (`$23E` and `$293`).
     pub(super) stops_for: [u8; 2],
     /// How many projectiles of theirs there are (`$238`).
-    pub(super) shots: u8,
+    pub shots: u8,
     /// How many times they can still provoke the other one in this round (`$BC`).
     pub(super) taunts: u8,
     /// How many random numbers the things that have just started around them take, once both players have done
@@ -629,6 +633,8 @@ pub struct Player {
     pub(super) side: u8,
     /// Whether it is one of those (`$138`).
     pub(super) is_of_three: bool,
+    /// Nobody counts their points, as two persons play together.
+    pub(super) is_unscored: bool,
     /// The one that the original gives them, which is not the same with a friend (`$101`).
     pub(super) number: u8,
     /// How the second player is, if there are three and it is not them.
@@ -643,6 +649,8 @@ pub struct Player {
     pub(super) team: u8,
     /// In those, the one that fights at their side (`$276`). They are only here while this one moves.
     pub(super) partner: Option<Box<Player>>,
+    /// When there are three, whose blows the computer thinks that these are.
+    pub(super) reaches_as: Option<Character>,
     /// How the round is.
     pub(super) ending: Ending,
     /// What is seen for a while after their last blow (`$12B`).
@@ -659,6 +667,16 @@ pub struct Player {
     pub(super) is_done: bool,
     /// They have already been left without health in this round (`$2A4`).
     pub(super) was_beaten: bool,
+    /// Somebody else of their side can still fight, so that the round goes on without them (`0x9ED0`).
+    pub(super) has_company: bool,
+    /// Those of their side are all already on the floor for good, or there is nobody else (`0x2AF7A`).
+    pub(super) is_company_dead: bool,
+    /// Style V has just ended because there is nothing left of the meter.
+    pub(super) has_run_out: bool,
+    /// *Balrog* leaves whoever he has hit with the same frame for longer.
+    pub(super) staggers: bool,
+    /// They have just won the round, for all those of their side.
+    pub(super) has_decided: bool,
     /// They have already gone to the floor with the other one in the air (*Sodom*, `$3A`).
     pub(super) has_come_near: bool,
     /// The other one does not push them (`$DE`).
@@ -717,7 +735,7 @@ impl Default for Player {
             wants_right: true,
             action: Action::Start,
             animation: Animation::new(frame),
-            way: Way::None,
+            way: Way::Unknown,
             stays: false,
             is_in_air: false,
             was_in_air: false,
@@ -737,9 +755,11 @@ impl Default for Player {
             is_alone: false,
             has_last_bison: true,
             is_of_three: false,
+            is_unscored: false,
             level: PERSON_LEVEL,
             team: 0,
             partner: None,
+            reaches_as: None,
             score: 0,
             score_before: 0,
             has_kick_colors: false,
@@ -748,6 +768,7 @@ impl Default for Player {
             flickers: false,
             is_unseen: false,
             shakes: 0,
+            whitens: false,
             victory: 0,
             has_posed: false,
             will_talk: false,
@@ -796,6 +817,11 @@ impl Default for Player {
             ending: Ending::default(),
             is_done: false,
             was_beaten: false,
+            has_company: false,
+            is_company_dead: true,
+            has_run_out: false,
+            staggers: false,
+            has_decided: false,
             finish: None,
             has_come_near: false,
             goes_through: false,
@@ -1192,7 +1218,7 @@ impl Player {
             }
             Action::Held { is_ready } => {
                 self.be_held(program, ask(other), random, is_ready)?;
-                self.keep_both_inside(other, view.x);
+                self.keep_both_inside(other, view);
                 return Ok(());
             }
             _ => {}
@@ -1205,8 +1231,7 @@ impl Player {
             return Ok(());
         }
         if self.ends_chain() {
-            const DOWN: u16 = 4;
-            if self.character.style == Style::X && self.input().held_by_look & DOWN != 0 {
+            if self.input().held_by_look & DOWN != 0 {
                 self.action = Action::Special { special: super::moves::CHAIN_HOLD, part: 0 };
             } else {
                 self.kick_after_chain(program)?;
@@ -1293,13 +1318,11 @@ impl Player {
             Action::Attack { blow, part, own } => {
                 self.attack(program, asked, blow, part, own)?;
                 if own.is_some_and(|own| own.raises_dust(part)) && asked.view.pictures & 3 == 0 {
-                    self.raise_dust(program, LOW_DUST, 0, random)?;
+                    self.raise_dust(program, effects::DUST, 0, random)?;
                 }
             }
             Action::Guard { is_low, is_over: false } => self.guard(program, asked, is_low)?,
-            Action::Dodge { is_low, is_going } => {
-                self.dodge(program, asked, random, is_low, is_going)?;
-            }
+            Action::Dodge { is_going, .. } => self.dodge(program, asked, random, is_going)?,
             Action::Guard { is_low, is_over: true } => self.stop_guard(program, asked, is_low)?,
             Action::Hurt(hurt) => self.suffer(program, asked, random, hurt)?,
             Action::Special { .. }
@@ -1313,7 +1336,7 @@ impl Player {
     }
 
     /// The computer decides what to do next. Not while *Sodom* and *Dhalsim* do the move that they fall with (`0x28002`).
-    fn can_think(&self) -> bool {
+    pub(super) fn can_think(&self) -> bool {
         const SODOM: u8 = 6;
         const DHALSIM: u8 = 15;
         const FALLS: Special = Special { id: 0xC, is_super: false };
@@ -1341,6 +1364,20 @@ impl Player {
         )
     }
 
+    /// Stays longer with what they do after a blow, if it has just started (`0x2FD28`).
+    pub(super) fn stagger(&mut self) {
+        const FRESH: u8 = 0xA;
+        const LONGER: u8 = 0x1E;
+        if self.action == Action::Hurt(Hurt::End(hurt::End::Slide, 2))
+            && !self.is_beaten()
+            && !self.is_in_air
+            && self.animation.steps >= FRESH
+        {
+            self.has_hit = false;
+            self.animation.steps = LONGER;
+        }
+    }
+
     /// How many times the touch of *Gen* is still going to hurt them, if any, and how much each time.
     pub(super) fn curse_left(&self) -> Option<(u8, u8)> {
         self.curse.map(|curse| (curse.times, curse.damage))
@@ -1359,7 +1396,8 @@ impl Player {
         self.curse = left;
         if hurts {
             self.health -= i16::from(curse.damage);
-            if self.is_beaten() {
+            if self.is_beaten() && !self.has_company {
+                other.has_decided = true;
                 other.victory = curse.victory;
             }
         }
@@ -1415,6 +1453,7 @@ impl Player {
         self.harm.safe = self.harm.safe.saturating_sub(1);
         if let Some(shadows) = self.shadows.filter(|_| !has_won) {
             self.shadows = shadows.step();
+            self.has_run_out = self.shadows.is_none();
             self.meter = self.meter.min(self.shadows.map_or(0, |shadows| shadows.left));
         }
         self.harm.safe_from_holds = self.harm.safe_from_holds.saturating_sub(1);
@@ -1459,6 +1498,8 @@ impl Player {
         let is_other = list == List::Fourth && index < LAST_BISON && self.is_last_bison();
         let index = if is_other { index + LAST_BISON } else { index };
         let frame = self.character.first_frame(program, list, index)?;
+        // A frame that comes and goes in the same step is not seen, but it is heard.
+        self.say_frame(program)?;
         if list == List::Fourth {
             self.stops_for = if self.is(Secret::Classic) {
                 [0; 2]
@@ -1467,7 +1508,8 @@ impl Player {
             };
         }
         self.animation = Animation::new(frame);
-        Ok(())
+        // It is heard from where they are now, and not from where they end the step.
+        self.say_frame(program)
     }
 
     /// Shows the one of a few animations that the frame says.
@@ -1696,7 +1738,7 @@ impl Player {
         stick: Stick,
     ) -> Result<(), DataError> {
         let index = match self.way {
-            Way::None => animations::JUMP,
+            Way::None | Way::Unknown => animations::JUMP,
             Way::Forward => animations::JUMP_FORWARD,
             Way::Back => animations::JUMP_BACK,
         };
@@ -1763,9 +1805,11 @@ impl Player {
                 }
             }
             Jump::Wall if self.animation.is_over() => {
-                self.way = Way::Forward;
+                // The computer still sees the jump as it was before.
+                let before = core::mem::replace(&mut self.way, Way::Forward);
                 self.looks_right = !self.looks_right;
                 self.take_off(program)?;
+                self.way = before;
                 self.start(program, Action::Jump(Jump::Air), animations::JUMP_FORWARD)
             }
             _ => self.animation.step(program),
@@ -1991,6 +2035,7 @@ impl Player {
     }
 
     /// Whether he can end the chain with a kick, or with a hold in style X (`0x4178E`).
+    /// With the stick down, only style X has something there.
     pub(super) fn ends_chain(&self) -> bool {
         const KICK: u16 = 0x40;
         matches!(self.action, Action::Attack { blow: STRONG_PUNCH, part: 2, .. })
@@ -2000,6 +2045,7 @@ impl Player {
             && self.counts[GUY_CHAIN] == WHOLE_CHAIN
             && self.pressed >> 8 & KICK != 0
             && self.has_hit
+            && (self.character.style == Style::X || self.input().held_by_look & DOWN == 0)
     }
 
     /// The kick that ends it (`0x417D2`).
@@ -2190,15 +2236,24 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
     ) -> Result<bool, DataError> {
+        let Threat { is_away, feared, other } = asked.threat;
+        Ok(is_away && self.is_in_danger(program, feared, other)?)
+    }
+
+    /// Whether the blow of the other one could arrive, and they can guard.
+    pub(super) fn is_in_danger(
+        &self,
+        program: &Memory,
+        feared: Feared,
+        other: &Self,
+    ) -> Result<bool, DataError> {
         /// How far from the box of a blow, and from who is about to have one.
         const NEAR_BLOW: u16 = 0x58;
         const NEAR: u16 = 0x100;
         /// Of what the frame does: it cannot hit any more.
         const IS_DONE: u8 = 0x80;
-        let Threat { is_away, feared, other } = asked.threat;
         // With style V active they never guard, and the other one does it as soon as they can.
-        if !is_away || self.is_in_air && self.character.style == Style::X || self.shadows.is_some()
-        {
+        if self.is_in_air && self.character.style == Style::X || self.shadows.is_some() {
             return Ok(false);
         }
         if other.shadows.is_some() {
@@ -2276,13 +2331,13 @@ impl Player {
         program: &Memory,
         asked: Asked<'_>,
         random: &mut Random,
-        is_low: bool,
         is_going: bool,
     ) -> Result<(), DataError> {
         const WAITS: u32 = Memory::encrypted(0x2_8A2A);
         if !is_going {
             self.harm.timer = byte(program, WAITS + u32::from(self.harm.push))?.into();
-            return self.show_dodge(program, is_low);
+            // Whoever is moved by the computer can be crouched in the frames of who stands.
+            return self.show_dodge(program, self.is_low);
         }
         let is_over = self.animation.is_over();
         if !is_over && self.harm.timer != 0 {
@@ -2319,7 +2374,7 @@ impl Player {
         if asked.up {
             return self.start_jump(program, asked);
         }
-        if asked.down != is_low {
+        if asked.down != self.is_low {
             return self.show_dodge(program, asked.down);
         }
         self.animation.step(program)
@@ -2327,6 +2382,7 @@ impl Player {
 
     fn show_dodge(&mut self, program: &Memory, is_low: bool) -> Result<(), DataError> {
         const DODGES: u32 = 0x2_D0BC;
+        self.is_low = is_low;
         self.action = Action::Dodge { is_low, is_going: true };
         let list = DODGES + if is_low { 8 } else { 0 };
         let index = byte(program, list + u32::from(self.dodges))?;
@@ -2401,8 +2457,9 @@ impl Player {
         if self.harm.leaves_view {
             return;
         }
-        let left = self.column().wrapping_sub(self.half_width).wrapping_sub(view.x);
-        let right = left + 2 * self.half_width - View::WIDTH;
+        let edges = view.edges();
+        let left = self.column().wrapping_sub(self.half_width).wrapping_sub(edges.left);
+        let right = self.column().wrapping_add(self.half_width).wrapping_sub(edges.right);
         let (edge, out) = match (left, right) {
             (..=0, _) => (Edge::Left, left),
             (_, 0..) => (Edge::Right, right),

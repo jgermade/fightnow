@@ -509,7 +509,7 @@ impl Contents {
         }
         Ok(Self {
             kind,
-            memory: Memory { data, code },
+            memory: Memory { data, code, fixes: false },
             graphics,
             sound_program: region(Region::SoundProgram)?,
             samples: region(Region::Samples)?,
@@ -585,6 +585,8 @@ pub struct Memory {
     data: Vec<u8>,
     /// The same after decrypting it, which only has a meaning in the code and what is among it.
     code: Vec<u8>,
+    /// See [`fixes`](Self::fixes).
+    fixes: bool,
 }
 
 /// The program of one of the [variants](Variant) of *Street Fighter II*.
@@ -605,7 +607,10 @@ impl Deref for Program {
 impl Program {
     /// Wraps an already combined program image.
     pub fn new(data: Vec<u8>) -> Self {
-        Self { memory: Memory { data, code: Vec::new() }, variant: Variant::WorldWarrior }
+        Self {
+            memory: Memory { data, code: Vec::new(), fixes: false },
+            variant: Variant::WorldWarrior,
+        }
     }
 
     /// The same as if it were *Champion Edition*.
@@ -617,12 +622,17 @@ impl Program {
     /// The same as if it were *Super Street Fighter II*, with nothing encrypted.
     #[cfg(test)]
     pub(crate) fn super_game(data: Vec<u8>) -> Self {
-        Self { memory: Memory { code: data.clone(), data }, variant: Variant::Super }
+        Self { memory: Memory::plain(data), variant: Variant::Super }
     }
 
     /// See [`Memory::change`].
     pub(crate) fn change(&mut self, at: usize, bytes: &[u8]) {
         self.memory.change(at, bytes);
+    }
+
+    /// See [`Memory::fixes`].
+    pub(crate) fn fix(&mut self) {
+        self.memory.fix();
     }
 
     /// The variant of the game that it is.
@@ -672,7 +682,23 @@ impl Memory {
     /// One without anything encrypted.
     #[cfg(test)]
     pub(crate) fn plain(data: Vec<u8>) -> Self {
-        Self { code: data.clone(), data }
+        Self { code: data.clone(), data, fixes: false }
+    }
+
+    /// One where what is encrypted has nothing to do with the rest.
+    #[cfg(test)]
+    pub(crate) fn with_code(data: Vec<u8>, code: Vec<u8>) -> Self {
+        Self { data, code, fixes: false }
+    }
+
+    /// Whether the known mistakes of the original are corrected, which nobody does if they are not asked to.
+    pub fn fixes(&self) -> bool {
+        self.fixes
+    }
+
+    /// See [`fixes`](Self::fixes).
+    pub(crate) fn fix(&mut self) {
+        self.fixes = true;
     }
 
     /// Puts something in place of what there is, however the program reads it.
@@ -806,6 +832,14 @@ mod tests {
         assert_eq!(program.at(Table::champion(0x1234)), 0x1234);
         assert_eq!(program.at(Table(1)), NOWHERE | 1);
         assert!(champion::TABLES.is_sorted_by_key(|&(table, _)| table));
+    }
+
+    #[test]
+    fn mistakes_are_only_corrected_if_somebody_asks() {
+        let mut program = Program::new(vec![]);
+        assert!(!program.fixes());
+        program.fix();
+        assert!(program.fixes() && program.clone().fixes());
     }
 
     #[test]

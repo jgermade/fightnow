@@ -83,6 +83,8 @@ pub enum Way {
     Forward,
     /// Away from it.
     Back,
+    /// None of them, as before they walk or jump for the first time.
+    Unknown,
 }
 
 /// A speed and what is added to it in every step, with 16 bits of fraction.
@@ -296,7 +298,7 @@ impl Character {
     /// How they start a jump. The table also has a fourth one, which is equal to the first one in Ryu and not used yet.
     pub fn jump(self, program: &Memory, way: Way) -> Result<Motion, DataError> {
         let place = match way {
-            Way::None => 0,
+            Way::None | Way::Unknown => 0,
             Way::Forward => 0x20,
             Way::Back => 0x30,
         };

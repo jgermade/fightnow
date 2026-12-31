@@ -17,10 +17,11 @@ pub enum Secret {
     Survival,
 }
 
+const BUTTONS: u16 = 0x7700;
+
 impl Secret {
     /// The one of the buttons that are held when the start button is pressed.
     pub(super) fn of(held: u16) -> Option<Self> {
-        const BUTTONS: u16 = 0x7700;
         Some(match held & BUTTONS {
             0x0700 => Self::Survival,
             0x1100 => Self::Classic,
@@ -29,5 +30,16 @@ impl Secret {
             BUTTONS => Self::Hardest,
             _ => return None,
         })
+    }
+
+    /// Whether these ones, held with the start when the choice ends, go straight to the last fight (`0x1E54E`). There can be nothing else.
+    pub(super) fn is_straight(held: u16) -> bool {
+        held == 0xA500
+    }
+
+    /// Whether these buttons, held when somebody starts at the title, are for the way where two fight together against each opponent
+    /// (`0x8F1E`). It counts for the whole game, and nobody has another one then.
+    pub(super) fn is_together(held: u16) -> bool {
+        held & BUTTONS == 0x7000
     }
 }

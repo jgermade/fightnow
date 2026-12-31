@@ -395,7 +395,7 @@ impl Fighter {
         if style.is_challenger() && self.strength == 0 {
             self.repeat_as_challenger(button.limit, button.far);
         }
-        if style == Style::Ryu {
+        if style == Style::Ryu && !world.program.fixes() {
             // The near punch forgets to say it, and the kick is always the far one then.
             self.revised.repeat.allowed &= self.kick || !is_near;
             self.revised.repeat.near = self.variant;

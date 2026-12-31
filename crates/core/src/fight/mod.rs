@@ -41,6 +41,7 @@ pub(crate) mod score;
 mod ship;
 mod special;
 mod street;
+mod training;
 mod verdict;
 mod victory;
 mod zangief;
@@ -78,6 +79,7 @@ pub use rank::Rank;
 
 use crate::{
     DataError,
+    edges::Edges,
     palette::{self, Rgb, SPRITE_PALETTES},
     rng::Rng,
     rom::Program,
@@ -130,7 +132,7 @@ pub mod input {
 }
 
 /// Width of the part of the stage that is seen.
-const SCREEN_WIDTH: i16 = 384;
+const SCREEN_WIDTH: i16 = Edges::WIDTH;
 
 /// Reads a word of the program ROM.
 fn word(program: &Program, address: u32) -> Result<u16, DataError> {
@@ -181,9 +183,8 @@ struct World<'a> {
     time_left: u8,
     /// See [`Fight::is_show`].
     is_show: bool,
-    /// Left edge of the screen.
-    camera_x: i16,
-    camera_y: i16,
+    /// What is seen of the stage.
+    camera: Camera,
     /// See [`Fight::clock`].
     clock: u8,
     /// The slow motion before this step.
@@ -379,6 +380,9 @@ pub struct Camera {
     pub x_range: (i16, i16),
     /// Lowest and highest `y`.
     pub y_range: (i16, i16),
+    /// Where a wide view starts, from [`x`](Self::x), if the players can go as far as it shows. See
+    /// [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub wide: Option<i16>,
 }
 
 /// Everything that changes during a fight.
@@ -459,7 +463,7 @@ impl Fight {
         // Between what both of them take, but only if it is enough for the camera to do that.
         let (left, right) = (552 - one.half_width, 728 + two.half_width);
         let x = if right - left < CENTERED { MIDDLE } else { (left + right - SCREEN_WIDTH) / 2 };
-        let camera = Camera { x, y: 0, x_range: (256, 640), y_range: (0, 16) };
+        let camera = Camera { x, y: 0, x_range: (256, 640), y_range: (0, 16), wide: None };
         Self::resume(fighters, camera, stage, rng)
     }
 
@@ -533,7 +537,8 @@ impl Fight {
         let characters = [0, 1].map(|i| self.fighters[i].character);
         let is_last = self.round + 1 == Self::last_round(program);
         // Who wins the last round wins the fight. *World Warrior* forgets it if somebody has won the one before.
-        let evens = is_last && (program.is_champion() || self.outcome == Some(Outcome::Draw));
+        let evens = is_last
+            && (program.is_champion() || program.fixes() || self.outcome == Some(Outcome::Draw));
         let mut next = Self {
             wins: if evens { [1; 2] } else { self.wins },
             clock: self.clock,
@@ -727,7 +732,7 @@ impl Fight {
         let has_step = self.slow_motion.next_frame();
         if !has_step && self.goes_on(program) {
             let throwing = self.holder().is_some();
-            self.camera.follow(&self.fighters, throwing || self.shaken);
+            self.camera.follow(&self.fighters, throwing || self.shaken, program.fixes());
         }
         has_step
     }
@@ -936,13 +941,13 @@ impl Fight {
         };
         for one in crates {
             let shown = (&mut self.rng, &mut self.effects, &mut self.sounds);
-            one.step(program, (self.stage, self.camera.x), &mut self.fighters, shown)?;
+            one.step(program, (self.stage, &self.camera), &mut self.fighters, shown)?;
         }
         self.step_bonus(program)?;
         self.clock = self.clock.wrapping_add(1);
         for (fighter, asked) in self.fighters.iter_mut().zip(asked) {
             if core::mem::take(&mut fighter.hushed) {
-                self.sounds.push_from(fighter.speaker(self.camera.x), orders::HUSH);
+                self.sounds.push_from(fighter.speaker(&self.camera), orders::HUSH);
             }
             self.slow_motion.expected |= fighter.slows_down && !asked;
             fighter.lost_with_hit |= fighter.slows_down && fighter.health < 0;
@@ -982,8 +987,8 @@ impl Fight {
         if program.is_super() {
             if let Scenery::Scene(scene) = scenery {
                 for x in scene.take_hoots().into_iter().flatten() {
-                    let x = x - self.camera.x;
-                    let speaker = Speaker { x, ..self.fighters[0].speaker(0) };
+                    let x = self.camera.place(x);
+                    let speaker = Speaker { x, ..self.fighters[0].speaker(&self.camera) };
                     if (-16..SCREEN_WIDTH + 16).contains(&x) {
                         let hoot = if cheering { 0x19A } else { 0x1A6 };
                         self.sounds.push_from(speaker, orders::OWN | hoot);
@@ -1011,7 +1016,7 @@ impl Fight {
         if self.camera_rest > 0 {
             self.camera_rest -= 1;
         } else if self.stage != stage::CAR && !self.is_show {
-            self.camera.follow(&self.fighters, throwing || self.shaken);
+            self.camera.follow(&self.fighters, throwing || self.shaken, program.fixes());
         }
         if self.cage.as_mut().is_some_and(stage::Cage::falls) {
             self.cage = None;
@@ -1026,11 +1031,11 @@ impl Fight {
         if !throwing && !self.ended && self.bonus.is_none() {
             let [one, two] = &mut self.fighters;
             if let Some(hit) = hit::test(program, one, two, &mut self.rng)? {
-                self.sounds.push_from(one.speaker(self.camera.x), hit.sound);
+                self.sounds.push_from(one.speaker(&self.camera), hit.sound);
                 self.effects.push_hit(hit);
             }
             if let Some(hit) = hit::test(program, two, one, &mut self.rng)? {
-                self.sounds.push_from(two.speaker(self.camera.x), hit.sound);
+                self.sounds.push_from(two.speaker(&self.camera), hit.sound);
                 self.effects.push_hit(hit);
             }
         }
@@ -1131,8 +1136,7 @@ impl Fight {
             time_over: self.time.ended,
             time_left: self.time.seconds,
             is_show: self.is_show,
-            camera_x: self.camera.x,
-            camera_y: self.camera.y,
+            camera: self.camera,
             clock: self.clock,
             slow_motion: self.slow_motion,
             wins: self.wins[index],
@@ -1150,7 +1154,7 @@ impl Fight {
         let [one, two] = &mut self.fighters;
         let (fighter, opponent) = if index == 0 { (one, two) } else { (two, one) };
         fighter.step(&mut world, opponent)?;
-        fighter.keep_on_screen(opponent, self.camera.x, SCREEN_WIDTH);
+        fighter.keep_on_screen(opponent, self.camera.edges());
         self.update_rank(program)
     }
 
@@ -1203,8 +1207,21 @@ const CAMERA_REST: u8 = 3;
 const CENTERED: i16 = 0x100;
 
 impl Camera {
+    /// Where the players have to stop.
+    pub(crate) fn edges(&self) -> Edges {
+        match self.wide {
+            Some(left) => Edges::wide(self.x + left),
+            None => Edges::original(self.x),
+        }
+    }
+
+    /// The place in the screen of the original for a column of the stage. See [`Edges::place`].
+    fn place(&self, column: i16) -> i16 {
+        self.edges().place(column)
+    }
+
     /// Moves after the players (`0x83620`).
-    fn follow(&mut self, fighters: &[Fighter; 2], steady: bool) {
+    fn follow(&mut self, fighters: &[Fighter; 2], steady: bool, fixes: bool) {
         let [one, two] = fighters;
         let (left, right) = if two.pixel_x() > one.pixel_x() { (one, two) } else { (two, one) };
         let left = left.pixel_x() - left.half_width();
@@ -1212,8 +1229,8 @@ impl Camera {
         let center = SCREEN_WIDTH / 2;
         let wanted = match right - left {
             // Far apart: look at the point between them.
-            CENTERED..0x180 => (left + right) / 2 - self.x - center,
-            0x180.. => 0,
+            0x180.. if self.wide.is_none() => 0,
+            CENTERED.. => (left + right) / 2 - self.x - center,
             // Otherwise keep both away from the edges.
             _ if right - self.x >= SCREEN_WIDTH - 0x40 => right - self.x - (SCREEN_WIDTH - 0x40),
             _ => (left - self.x - 0x40).min(0),
@@ -1226,7 +1243,10 @@ impl Camera {
         }
         // The original forgets the sign. It goes up if both are under the floor, or if one is a lot, as below zero is the
         // highest of all.
-        let [one, two] = [one, two].map(|fighter| fighter.height() as u16);
+        let [one, two] = [one, two].map(|fighter| {
+            let height = fighter.height();
+            (if fixes { height.max(Fighter::GROUND) } else { height }) as u16
+        });
         let height = one.max(two).min(0xA8).wrapping_sub(Fighter::GROUND as u16) / 8;
         let wanted = match height as i16 - self.y {
             3.. => 2,
@@ -1251,7 +1271,7 @@ mod tests {
 
     fn follow(one: i16, two: i16) -> i16 {
         let mut fight = fight(one, two);
-        fight.camera.follow(&fight.fighters, false);
+        fight.camera.follow(&fight.fighters, false, false);
         fight.camera.x - 448
     }
 
@@ -1272,7 +1292,7 @@ mod tests {
     fn the_camera_stops_at_the_ends_of_the_stage() {
         let mut fight = fight(300, 400);
         fight.camera.x = 258;
-        fight.camera.follow(&fight.fighters, false);
+        fight.camera.follow(&fight.fighters, false, false);
         assert_eq!(fight.camera.x, 256);
     }
 
@@ -1282,7 +1302,7 @@ mod tests {
         let mut look = |one, two| {
             fight.fighters[0].y = one << 16;
             fight.fighters[1].y = two << 16;
-            fight.camera.follow(&fight.fighters, false);
+            fight.camera.follow(&fight.fighters, false, false);
             fight.camera.y
         };
         assert_eq!(look(40, 104), 2);
@@ -1291,6 +1311,18 @@ mod tests {
         assert_eq!(look(40, 20), 0);
         assert_eq!(look(40, -7), 2);
         assert_eq!(look(40, 20), 0);
+    }
+
+    #[test]
+    fn the_camera_can_stay_down_if_somebody_is_under_the_floor() {
+        for (one, two, fixed, original) in [(33, 20, 0, 2), (40, -7, 0, 2), (40, 104, 2, 2)] {
+            for (fixes, expected) in [(true, fixed), (false, original)] {
+                let mut fight = fight(552, 728);
+                (fight.fighters[0].y, fight.fighters[1].y) = (one << 16, two << 16);
+                fight.camera.follow(&fight.fighters, false, fixes);
+                assert_eq!(fight.camera.y, expected, "{one} {two} {fixes}");
+            }
+        }
     }
 
     #[test]
@@ -1361,6 +1393,39 @@ mod tests {
         let [one, two] = &fight.fighters;
         assert_eq!((one.wall, two.wall), (Some(Wall::Left), Some(Wall::Right)));
         assert_eq!(two.pixel_x() - one.pixel_x(), SCREEN_WIDTH - 80);
+    }
+
+    #[test]
+    fn the_players_can_go_as_far_as_a_wide_view_shows() {
+        let program = test_program();
+        let mut fight = Fight::new([fighter::TEST, fighter::TEST], stage::BLANKA, Rng::POWER_ON);
+        fight.camera.wide = Some(-64);
+        for _ in 0..200 {
+            fight.step(&program, [input::LEFT, input::RIGHT]).unwrap();
+        }
+        let ends = |fight: &Fight| fight.fighters.each_ref().map(Fighter::pixel_x);
+        assert_eq!((fight.camera.x, ends(&fight)), (448, [384 + 40, 896 - 40]));
+        // The camera stays between both, who stop at the end of the stage.
+        for _ in 0..200 {
+            fight.step(&program, [0, input::LEFT]).unwrap();
+        }
+        for _ in 0..300 {
+            fight.camera.wide = Some((256 - fight.camera.x).max(-64));
+            fight.step(&program, [input::LEFT; 2]).unwrap();
+        }
+        assert_eq!((fight.camera.x, ends(&fight)[0]), (256, 256 + 40));
+        assert_eq!(fight.fighters[0].wall, Some(Wall::Left));
+        // Again as in the original, whoever is farther comes back.
+        for _ in 0..200 {
+            fight.camera.wide = Some((256 - fight.camera.x).max(-64));
+            fight.step(&program, [input::LEFT, input::RIGHT]).unwrap();
+        }
+        assert_eq!(ends(&fight)[1] - ends(&fight)[0], 512 - 80);
+        fight.camera.wide = None;
+        for _ in 0..60 {
+            fight.step(&program, [0; 2]).unwrap();
+        }
+        assert_eq!(ends(&fight)[1] - ends(&fight)[0], SCREEN_WIDTH - 80);
     }
 
     /// Two players near each other, already standing.
@@ -1624,6 +1689,18 @@ mod tests {
                 fight.end_now(Outcome::Draw);
                 assert!(fight.is_lost_by_both(&program));
             }
+        }
+    }
+
+    #[test]
+    fn who_wins_the_last_round_can_always_win() {
+        let mut program = Program::new(vec![]);
+        for expected in [[1, 0], [1, 1]] {
+            let mut fight = Fight::new([RYU, KEN], crate::stage::BLANKA, Rng::POWER_ON);
+            (fight.round, fight.wins) = (Fight::last_round(&program) - 1, [1, 0]);
+            fight.end_now(Outcome::Winner(0));
+            assert_eq!(fight.next_round(&program).wins, expected);
+            program.fix();
         }
     }
 

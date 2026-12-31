@@ -147,6 +147,8 @@ pub(super) enum Do {
     Pull(i32),
     /// They leave the floor.
     Fly,
+    /// It is as if they jumped that way (`$3C`).
+    Goes(Way),
     NotInAir,
     /// They are not crouched.
     NotLow,
@@ -281,6 +283,8 @@ pub(super) enum Do {
     Unfreeze,
     /// Hides the stage behind a color (`0xB69A`), and the other one, and also this one (`0xB652`).
     Cover(u16),
+    /// The next picture is all white.
+    White,
     CoverAll(u16),
     /// Everything is seen again (`0xB674`).
     Uncover,
@@ -421,7 +425,11 @@ impl Player {
     pub(super) fn follow_one(&mut self, scene: &mut Scene<'_>, one: Do) -> Result<bool, DataError> {
         let program = scene.program;
         match one {
-            Do::Step => self.animation.step(program)?,
+            Do::Step => {
+                self.say_frame(program)?;
+                self.animation.step(program)?;
+                self.say_frame(program)?;
+            }
             Do::Show(index) => self.show_from(program, List::Third, index)?,
             Do::ShowUsual(index) => self.show(program, index)?,
             Do::StepOther => scene.other.animation.step(program)?,
@@ -562,6 +570,7 @@ impl Player {
             Do::Pull(speed) => self.motion.more_y = speed,
             Do::LookAtBoth => scene.other.hold.is_left_out = false,
             Do::Fly => self.is_in_air = true,
+            Do::Goes(way) => self.way = way,
             Do::NotInAir => [self.is_in_air, self.harm.is_thrown] = [false; 2],
             Do::GoAcross => self.x = self.x.wrapping_add(self.motion.x),
             Do::Move => self.move_freely(),
@@ -760,6 +769,7 @@ impl Player {
             }
             Do::FreezeQuietly => self.doing.is_freezing = true,
             Do::Unfreeze => self.doing.is_freezing = false,
+            Do::White => self.whitens = true,
             Do::Cover(color) => {
                 self.covers = Some(color);
                 scene.other.is_unseen = true;

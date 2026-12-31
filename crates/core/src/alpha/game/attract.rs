@@ -1,6 +1,10 @@
 //! What is seen while nobody plays (`0x40A2`): the logos, the title, a fight between two that the computer moves, and the best players.
 
-use super::{Bout, Game, HARDEST, HARDEST_ROW, arcade::Next, input};
+use super::{
+    Bout, Game, HARDEST, HARDEST_ROW,
+    arcade::{Next, pad},
+    input,
+};
 use crate::{
     DataError,
     alpha::{
@@ -183,6 +187,7 @@ impl Game {
         self.current = Bout {
             players,
             partner: None,
+            friend: None,
             kicks: [players[0].index == players[1].index, false],
             secrets: [None; 2],
             stage: players[0].index,
@@ -234,9 +239,7 @@ impl Game {
         }
         arcade.tour.stop_demo();
         arcade.tour.records.forget_new();
-        for player in (0..2).filter(|side| starts[*side]) {
-            arcade.sit(player);
-        }
+        arcade.start(starts);
         self.rank = self.playing.rank(&self.set.program)?;
         self.sound.send(orders::STOP_ALL);
         self.open(Next::Choose)?;
@@ -252,6 +255,5 @@ impl Game {
 /// What is held is what the machine has: the start too.
 pub(super) fn all_buttons(inputs: u16) -> u16 {
     const START: u16 = 0x8000;
-    const PAD: u16 = 0x770F;
-    inputs & PAD | if inputs & input::START != 0 { START } else { 0 }
+    pad(inputs) | if inputs & input::START != 0 { START } else { 0 }
 }

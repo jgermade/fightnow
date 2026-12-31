@@ -1,6 +1,6 @@
 //! Blows that stop another one, or a jump.
 
-use super::{Player, Sight, long};
+use super::{GEN, OTHER_GEN, Player, Sight, long};
 use crate::{
     DataError,
     alpha::character::{Area, Frame, List, byte, word},
@@ -38,11 +38,16 @@ fn wait(program: &Memory, mut frame: u32, bytes: u32) -> Result<Option<(u16, u32
 
 impl Player {
     fn reach_of(&self, program: &Memory, index: u8) -> Result<Reach, DataError> {
-        let start = self.character.first_frame(program, List::Fourth, index)?.address;
+        // *Gen* writes his own ones whenever he changes.
+        let who = match self.reaches_as {
+            Some(last) if !matches!(self.character.index, GEN | OTHER_GEN) => last,
+            _ => self.character,
+        };
+        let start = who.first_frame(program, List::Fourth, index)?.address;
         let Some((steps, address)) = wait(program, start, 0x14)? else {
             return Ok(Reach::default());
         };
-        let boxes = self.character.boxes(program, &Frame::read(program, address)?)?;
+        let boxes = who.boxes(program, &Frame::read(program, address)?)?;
         let front = |area: &Area| area.width.wrapping_sub(area.x as u16);
         Ok(Reach {
             steps,

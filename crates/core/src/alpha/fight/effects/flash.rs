@@ -1,6 +1,6 @@
 //! What shines when all stops because of a super combo (`0x82A60`). The stronger it is, the more lights there are.
 
-use super::{ANIMATIONS, Around, Effect, Kind, Player};
+use super::{ANIMATIONS, Around, Effect, FRACTION, Kind, Player};
 use crate::{
     DataError,
     alpha::{
@@ -22,6 +22,8 @@ enum Form {
     Three,
     /// The only one of style X.
     Plain,
+    /// The one of the waves of *Ryu* in style X, which shines twice in the same place. The second time is the last one.
+    Twice { is_last: bool },
 }
 
 /// One of the lights.
@@ -39,6 +41,14 @@ pub(super) struct Flash {
     path: [i32; 4],
     /// Where it is in the turn that the third level does.
     turn: u8,
+    /// It is gone when it has waited, and does not shine at the end (`$31`).
+    is_short: bool,
+}
+
+/// Those that are not like the others (`0x82F74`): the waves of *Ryu* and the last super combo of *Sagat*. They have no lights with the
+/// first level, and the others end sooner.
+fn is_short(who: u8, id: u8) -> bool {
+    matches!((who, id), (0, 8) | (0xB, 0xC))
 }
 
 /// Where the lights are for each super combo of each character. They are written with the instructions of each one.
@@ -54,6 +64,7 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
         (2, 0xE) => [-0x12, 0x30],
         (2, 0x16) => [-0x10, 0x58],
         (2, 0x12) => [-0x34, 0x2C],
+        (2, 0x13) => [-0x40, 0x2E],
         (3, 4) => [0xF, 0x4E],
         (3, 6) => [-0x18, 0x28],
         (3, 8) => [0x34, 0x4C],
@@ -61,7 +72,7 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
         (4, 0xE) => [0x32, 0x2F],
         (4, 0x10) => [-0x1A, 0x33],
         (5, 8 | 0xA) => [-0x10, 0x43],
-        (6, 0) => [-0x26, 0x62],
+        (6, 0 | 6) => [-0x26, 0x62],
         (6, _) => [-2, 0x5C],
         (7, 4) => [-0x28, 0x3C],
         (7, 0xA) => [0, 0x5C],
@@ -100,7 +111,7 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
         (0x15, 0x12) => [-0x15, 0x58],
         (0x15, _) => [0x23, 0x44],
         (0x16, 0xC) | (0x1E | 0x1F, 0xC | 0x28) => [-6, 0x16],
-        (0x16, 0x1A) | (0x1E | 0x1F, 0x1E | 0x24) => [-0xE, 0x3C],
+        (0x16, 0x10) | (0x1E | 0x1F, 0x1E | 0x24) => [-0xE, 0x3C],
         (0x16, _) | (0x1E | 0x1F, 0x20) => [9, 0x4C],
         (0x18, 2) => [0, 0x5C],
         (0x18, 4) => [-0x26, 0x35],
@@ -125,6 +136,17 @@ fn place(who: u8, id: u8, level: u8) -> [i16; 2] {
     }
 }
 
+/// Those of *Akuma* in the air when they come once more, which can be a bit further (`0x39050`).
+pub(in crate::alpha::fight) fn flash_in_air(
+    program: &Memory,
+    by: &Player,
+    is_further: bool,
+) -> Result<Vec<Effect>, DataError> {
+    /// No move of his has this number.
+    const FURTHER: u8 = 0x13;
+    flash(program, by, if is_further { FURTHER } else { FURTHER - 1 })
+}
+
 /// The lights of a super combo (`0x82E36`), the last one first.
 pub(in crate::alpha::fight) fn flash(
     program: &Memory,
@@ -135,11 +157,22 @@ pub(in crate::alpha::fight) fn flash(
     const VEGA: u8 = 0x1C;
     let who = by.character.index;
     let level = by.last_strength / 2;
+    let is_short = is_short(who, id);
     let new = |form, away, index, turn| {
-        let flash = Flash { form, away, index, part: 0, left: 0, path: [0; 4], turn };
+        let flash = Flash { form, away, index, part: 0, left: 0, path: [0; 4], turn, is_short };
         Effect { row: 2, ..Effect::new(Kind::Flash(flash), by) }
     };
-    if by.character.style == Style::X {
+    let is_simple = by.character.style == Style::X;
+    if is_short && level == 0 {
+        return Ok(Vec::new());
+    }
+    if is_short && is_simple && who == 0 && level > 1 {
+        let mut effect = new(Form::Twice { is_last: false }, place(who, id, level), 0, 0);
+        effect.show = 0x51;
+        effect.row = 0;
+        return Ok([effect].into());
+    }
+    if is_simple && !is_short {
         // It is first in one place, and then in another one.
         const PLACES: u32 = Memory::encrypted(0x8_311E);
         const AWAY: u8 = 0x20;
@@ -155,6 +188,8 @@ pub(in crate::alpha::fight) fn flash(
     const TURNS: [u8; 3] = [0x15, 0x1A, 0x20];
     let away = place(who, id, level);
     let mut all: Vec<_> = match level {
+        // That of *Akuma* in the air is always alone (`0x82DF2`).
+        _ if who == AKUMA && matches!(id, 0x12 | 0x13) => [new(Form::One, away, 0, 0)].into(),
         0 => [new(Form::One, away, 0, 0)].into(),
         1 => [1, 0].map(|index| new(Form::Two, away, index, 0)).into(),
         _ => [2, 1, 0].map(|index| new(Form::Three, away, index, TURNS[usize::from(index)])).into(),
@@ -173,10 +208,13 @@ impl Flash {
 
     /// How it starts.
     pub(super) fn start(self, effect: &mut Effect, program: &Memory) -> Result<(), DataError> {
-        if self.form == Form::Plain {
+        if matches!(self.form, Form::Plain | Form::Twice { .. }) {
             let player = [effect.x, effect.y];
-            effect.x = player[0] + self.ahead(effect);
-            effect.y = player[1] + (i32::from(self.away[1]) << 16);
+            let y = player[1] + (i32::from(self.away[1]) << 16);
+            effect.go_to([player[0] + self.ahead(effect), y]);
+            if self.form != Form::Plain {
+                effect.turns[0] = false;
+            }
             effect.animation = Animation::of(program, ANIMATIONS, effect.show)?;
             return Ok(());
         }
@@ -192,8 +230,10 @@ impl Flash {
     /// Goes with them.
     fn follow(self, effect: &mut Effect, by: &Player, [x, y]: [i32; 2]) {
         effect.turns[0] = by.looks_right;
-        effect.x = (i32::from(by.column()) << 16) + self.ahead(effect) + x;
-        effect.y = (i32::from(by.row() + self.away[1]) << 16) + y;
+        let far = [self.ahead(effect) + x, (i32::from(self.away[1]) << 16) + y];
+        effect.go_to([by.column(), by.row()].map(|at| i32::from(at) << 16));
+        effect.x += far[0] & !FRACTION;
+        effect.y += far[1] & !FRACTION;
     }
 
     /// Goes on for a step, and says whether it is still there.
@@ -213,6 +253,15 @@ impl Flash {
             Form::Two => self.cross(effect, program, by)?,
             Form::Three => self.turn(effect, program, by)?,
             Form::Plain => self.shine(effect, program, by)?,
+            Form::Twice { is_last } => {
+                effect.animation.step(program)?;
+                if effect.animation.is_over() && is_last {
+                    effect.is_last = true;
+                } else if effect.animation.is_over() {
+                    self.form = Form::Twice { is_last: true };
+                    effect.animation = Animation::of(program, ANIMATIONS, effect.show)?;
+                }
+            }
         }
         effect.kind = Kind::Flash(self);
         Ok(true)
@@ -295,7 +344,9 @@ impl Flash {
             }
             4 => {
                 let waits = self.waits();
-                if !waits {
+                if !waits && self.is_short {
+                    effect.is_last = true;
+                } else if !waits {
                     self.part = 5;
                     self.follow(effect, by, [0; 2]);
                     Self::end(effect, program)?;
@@ -344,6 +395,10 @@ impl Flash {
             }
             2 => {
                 if !self.waits() {
+                    if self.is_short {
+                        effect.is_last = true;
+                        return Ok(());
+                    }
                     self.part = 3;
                     Self::end(effect, program)?;
                 } else if self.turn == 0 && self.index == 0 {
@@ -371,7 +426,10 @@ impl Flash {
         self.turn = self.turn.saturating_sub(1);
         let place = PLACES + 8 * u32::from(self.turn);
         let away = [long(program, place)? as i32, long(program, place + 4)? as i32];
-        self.follow(effect, by, away);
+        self.follow(effect, by, [0; 2]);
+        // This one is exactly there, also after the point (`0x82D9A`).
+        effect.x = (effect.x & !FRACTION) + away[0];
+        effect.y = (effect.y & !FRACTION) + away[1];
         Ok(())
     }
 

@@ -207,6 +207,9 @@ fn compare(
     const PALETTES: usize = 10;
     let mut painted = BTreeMap::new();
     let mut unseen = BTreeMap::new();
+    /// Where the colors are then.
+    const WHITE: u16 = 0x9280;
+    let mut whites = BTreeMap::new();
     let mut report = String::new();
     /// How many effects that are not in their places are told.
     const MOST_LOST: usize = 4;
@@ -228,6 +231,12 @@ fn compare(
         stage.shaken = seen.low(0x14E);
         let before = &records[index - 1];
         sounds.compare(before, seen, fight);
+        // Whether the picture is all white, or the next one.
+        let theirs = [0x48, 0x20].map(|at| seen.word(PICTURE + at) == WHITE);
+        let ours = [fight.white.is_new, fight.white.stays];
+        if ours != theirs {
+            whites.entry((ours, theirs)).or_insert((0, seen.word(2))).0 += 1;
+        }
         // The meters are filling while they come in.
         if !comes_in {
             hud::compare_seen(before, seen, &fight.hud)?;
@@ -363,6 +372,14 @@ fn compare(
         .iter()
         .map(|(what, count)| format!("place {what:x?} {count}\n"))
         .collect::<String>()
+        + &whites
+            .into_iter()
+            .map(|((ours, theirs), (count, first))| {
+                format!(
+                    "\nwhite now and later {ours:?}, and {theirs:?} in MAME, {count} times, first in picture {first}"
+                )
+            })
+            .collect::<String>()
         + &painted
             .iter()
             .map(|(what, (count, picture))| {

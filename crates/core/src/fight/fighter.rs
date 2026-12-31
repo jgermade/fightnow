@@ -1,7 +1,7 @@
 //! One player: what they are doing and how they move.
 
 use super::{
-    World,
+    Camera, World,
     bosses::Boss,
     chosen::Chosen,
     chun_li::ChunLi,
@@ -22,7 +22,8 @@ use super::{
 };
 use crate::{
     DataError,
-    animation::Pose,
+    animation::{Animation, Pose},
+    edges::Edges,
     rng::Rng,
     rom::{Program, Table},
     sound::orders::{self, Speaker},
@@ -778,18 +779,18 @@ impl Fighter {
     }
 
     /// Who makes the sounds of this one.
-    pub(super) fn speaker(&self, camera_x: i16) -> Speaker {
+    pub(super) fn speaker(&self, camera: &Camera) -> Speaker {
         Speaker {
             character: self.character.index,
             is_second: self.player == 1,
             faces_right: self.faces_right,
-            x: self.pixel_x() - camera_x,
+            x: camera.place(self.pixel_x()),
         }
     }
 
     /// Asks for a sound.
     pub(super) fn say(&self, world: &mut World, order: u16) {
-        let speaker = self.speaker(world.camera_x);
+        let speaker = self.speaker(&world.camera);
         world.sounds.push_from(speaker, order);
     }
 
@@ -1059,7 +1060,9 @@ impl Fighter {
         } else if self.character.style.is_boss() {
             self.start_boss_special(special, input::strength(button));
             // The original forgets to say it, and the computer does not see it.
-            self.attacking = world.program.is_super() || self.character.style != Style::Sagat;
+            self.attacking = world.program.is_super()
+                || world.program.fixes()
+                || self.character.style != Style::Sagat;
         } else {
             if world.program.is_super() {
                 self.forget_motion(special);
@@ -1089,13 +1092,13 @@ impl Fighter {
 
     /// Stops at the edges of the screen (`0x2D98`), and with them who they hold or who holds
     /// them. Only whole pixels change.
-    pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, left: i16, width: i16) {
+    pub(super) fn keep_on_screen(&mut self, opponent: &mut Fighter, edges: Edges) {
         self.wall = None;
         if self.revised.loose {
             return;
         }
         let room = self.half_width();
-        let (first, last) = (left + room, left + width - room);
+        let (first, last) = (edges.left + room, edges.right - room);
         let x = self.pixel_x();
         let mut stop = |wall, edge: i16| {
             self.wall = Some(wall);
@@ -1676,6 +1679,18 @@ impl Fighter {
     fn actions(&self, program: &Program, offset: u16) -> Result<u32, DataError> {
         let (table, offset) = (self.character.actions, offset.into());
         program.list(table, offset).ok_or(DataError { address: program.at(table) + offset })
+    }
+
+    /// The poses of a variant of an action, by its place in the table.
+    pub(crate) fn poses(
+        &self,
+        program: &Program,
+        action: u16,
+        variant: u8,
+    ) -> Result<alloc::vec::Vec<Pose>, DataError> {
+        let list = self.actions(program, 2 * action)?;
+        let first = word(program, list + 2 * u32::from(variant))?;
+        Ok(Animation::read(program, list + u32::from(first))?.poses)
     }
 
     /// Shows the action at an offset of the table. Returns the offset of the pose from the list of

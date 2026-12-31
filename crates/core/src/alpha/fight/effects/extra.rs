@@ -10,8 +10,10 @@ mod dropped;
 mod flames;
 mod friend;
 mod karin;
+mod mika;
 mod others;
 mod partners;
+mod poses;
 mod rolento;
 mod rose;
 mod sodom;
@@ -25,21 +27,23 @@ pub(in crate::alpha::fight) use {
     balrog::{bag, fists, raised, wave},
     blanka::{dusts, falls, raises, shadow_of_fruit, surrounds},
     bosses::{cape, falling_bison, floating_bison, glowing_bison, inside_the_ball, landing_bison},
-    cody::{glow_of_cody, pebbles},
+    cody::{car, car_that_comes_back, glow_of_cody, pebbles},
     dropped::dropped,
     flames::{Cause, flames},
     friend::looks_at,
-    karin::servants,
+    karin::{servants, visits},
+    mika::helpers,
     others::{
         cape_of_cammy, cape_of_sodom, fan, friends, glint, knife, mask, plane, ribbon, ring, seat,
-        stars,
+        stars, waves_of_ball,
     },
     partners::{blow_of_both, falls_with, gets_health, gets_meter, lights_feet},
-    rolento::{Falls, bomb, explodes, grenades, pole, wire, wire_ends},
+    poses::{around_company, company, fruit, gloves, thrown_by_sakura},
+    rolento::{Falls, bomb, explodes, grenades, pole, strip, wire, wire_ends},
     rose::{From, held, leaves_her, orb, pose_of_rose, returned, sparks, thrown, waves},
     sodom::{Thing, chip, falls_off},
     starts::{calls_shadows, puff, spark_of_dhalsim, streaks, twisters},
-    traces::{aura, count, weak_guard},
+    traces::{aura, count, flame_of_ken, weak_guard},
     vega::unmasks,
 };
 
@@ -58,6 +62,9 @@ use alloc::vec::Vec;
 /// The part of the graphics of what is not of anybody.
 const COMMON: u16 = 0x2000;
 
+/// The part of one that is still there for its last step.
+const LINGERS: u8 = 0xFF;
+
 /// Which one it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum What {
@@ -72,8 +79,11 @@ enum What {
     /// *Vega*, while he taunts.
     Unmasks,
     Karin(karin::Karin),
+    Mika(mika::Mika),
     Other(others::Other),
     Partner(partners::Partner),
+    /// Something of a pose.
+    Posing(poses::Posing),
     Rolento(rolento::Rolento),
     Rose(rose::Rose),
     Sodom(sodom::Sodom),
@@ -113,6 +123,9 @@ struct Half {
     faster: [i32; 2],
     animation: Animation,
     is_gone: bool,
+    /// It looks to the right, and this is the last step in which it is seen. Not all of them need them.
+    looks_right: bool,
+    is_last: bool,
 }
 
 /// What it has to know, and what it can change.
@@ -124,6 +137,8 @@ pub(super) struct World<'a> {
     pub more: &'a mut Vec<Effect>,
     /// Steps more for which the picture shakes.
     pub shakes: &'a mut u8,
+    /// What each player is told.
+    pub told: &'a mut [i16; 3],
     /// The one that it goes with, if any.
     pub parent: Option<&'a Effect>,
 }
@@ -177,9 +192,23 @@ fn extra(what: What, by: &Player) -> Effect {
 }
 
 impl Extra {
+    pub(super) fn is_dropped(&self, which: usize) -> bool {
+        matches!(&self.what, What::Dropped(one) if one.is(which))
+    }
+
     /// How many of them are made at once in order, and how many places they need.
     pub(super) fn group(&self) -> [usize; 2] {
         self.group.map(usize::from)
+    }
+
+    /// What goes with it, and is seen even when it is not: where it is, to where it looks and its animation.
+    pub(in crate::alpha) fn beside(self) -> impl Iterator<Item = ([i32; 2], bool, Animation)> {
+        let halves = matches!(self.what, What::Trace(traces::Trace::Count { .. }))
+            .then_some(self.halves)
+            .into_iter()
+            .flatten();
+        let seen = halves.filter(|half| half.animation.frame != 0 && !half.is_gone);
+        seen.map(|half| (half.at, half.looks_right, half.animation))
     }
 
     /// The place of the one that it goes with.
@@ -195,6 +224,21 @@ impl Extra {
         is_new: bool,
     ) -> Result<bool, DataError> {
         if self.ends {
+            // Some are still there for a step.
+            let is_car = matches!(self.what, What::Cody(cody::Cody::Car { .. }));
+            let is_wave = matches!(self.what, What::Other(others::Other::Wave { .. }));
+            let is_of_rose = matches!(self.what, What::Rose(which) if which.lingers());
+            if (is_car || is_wave || is_of_rose || matches!(self.what, What::Karin(_)))
+                && self.part != LINGERS
+            {
+                self.part = LINGERS;
+                effect.is_seen &= !is_wave && !is_of_rose;
+                effect.kind = Kind::Extra(self);
+                return Ok(true);
+            }
+            if is_car {
+                world.told[usize::from(effect.side)] = 1;
+            }
             effect.is_seen = false;
             return Ok(false);
         }
@@ -206,6 +250,8 @@ impl Extra {
             What::Boss(which) => which.step(&mut self, effect, world, is_new)?,
             What::Flame(which) => which.step(&mut self, effect, world, is_new)?,
             What::Karin(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Mika(which) => which.step(&mut self, effect, world, is_new)?,
+            What::Posing(which) => which.step(&mut self, effect, world, is_new)?,
             What::Other(which) => which.step(&mut self, effect, world, is_new)?,
             What::Partner(which) => which.step(&mut self, effect, world, is_new)?,
             What::Sodom(which) => which.step(&mut self, effect, world, is_new)?,

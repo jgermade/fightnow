@@ -4,6 +4,7 @@
 
 use crate::{
     DataError,
+    between::Art,
     checksum::crc32,
     fight::{
         self, BALROG, BISON, BLANKA, CAMMY, CHUN_LI, Character, DEE_JAY, DHALSIM, FEI_LONG, Fight,
@@ -15,22 +16,24 @@ use crate::{
     palette::{self, FULL_LIGHT, Rgb, SHADOW_PALETTE, SPRITE_PALETTES},
     rng::Rng,
     rom::{Program, RomSet, Variant},
-    scene::Scene,
+    scene::{Place, Scene},
     screens::Ending,
     smooth::{Canvas, Look, Plain, Smoother, Smoothing},
     sound::{Format, Sound, orders},
     stage::{self, Stage},
-    video::{ObjectLayer, SCREEN_ORIGIN, WIDE_SCREEN},
+    video::{ObjectLayer, SCREEN_ORIGIN, Stamp, WIDE_SCREEN},
 };
 
-use alloc::{vec, vec::Vec};
+use alloc::{rc::Rc, vec, vec::Vec};
 
 pub use crate::video::SCREEN;
 
 mod arcade;
 mod attract;
 mod seats;
+mod training;
 use arcade::Arcade;
+use training::Training;
 
 /// Bits of the inputs of the second player, over those of the first one.
 pub const SECOND_PLAYER: u32 = 16;
@@ -342,6 +345,8 @@ pub struct Game {
     current: Match,
     fight: Fight,
     stage: Stage,
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    has_wide_walls: bool,
     hud: Hud,
     sound: Sound,
     /// How the computer is after the last fight.
@@ -350,6 +355,7 @@ pub struct Game {
     last_stage: u32,
     /// What there is around the fights, if it is not only them.
     arcade: Option<Arcade>,
+    training: Option<Training>,
     /// Frames since the start of the round or the screen, and since its end.
     frames: u32,
     ended: u32,
@@ -389,14 +395,21 @@ impl Game {
             current,
             fight,
             stage,
+            has_wide_walls: false,
             hud,
             sound,
             rank: None,
             last_stage: number,
             arcade,
+            training: None,
             frames,
             ended,
         })
+    }
+
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        self.has_wide_walls = are_wide;
     }
 
     /// Leaves the fight and starts another one.
@@ -419,6 +432,7 @@ impl Game {
         if self.arcade.is_none() {
             self.sound.ask(orders::music(program, current.stage)?);
         }
+        self.forget_start();
         Ok(())
     }
 
@@ -463,7 +477,12 @@ impl Game {
     }
 
     fn play(&mut self, inputs: u32) -> Result<(), DataError> {
+        // There is nothing more to show in a bonus stage, and the shows are only pictures.
+        let can_be_wide = self.has_wide_walls && !self.stage.is_narrow() && !self.fight.is_show();
+        self.fight.camera.wide = can_be_wide.then(|| self.stage.wide_left() as i16);
+        self.show_room();
         let inputs = [inputs, inputs >> SECOND_PLAYER].map(|i| i as u16);
+        let inputs = self.ask_partner(inputs);
         self.step_seats(inputs)?;
         let Some(inputs) = self.step_demo(inputs)? else { return Ok(()) };
         if self.step_screen(inputs)? {
@@ -491,6 +510,7 @@ impl Game {
             self.frames += 1;
         }
         self.advance(inputs)?;
+        self.follow_training()?;
         // The original does not wait for the screen, and it does about two steps per frame.
         let pressed = (inputs[0] | inputs[1]) & !input::DIRECTIONS != 0;
         if pressed && self.hud.can_hurry() && !self.is_demo() {
@@ -630,7 +650,7 @@ impl Game {
 
     /// Draws the frame as RGBA. The picture has to have the [size](View::size) of the view.
     pub fn draw(&self, view: View, picture: &mut [u8]) -> Result<(), DataError> {
-        self.paint(view, &mut Plain::new(picture, false))
+        self.paint(view, &[None, None], &mut Plain::new(picture, false))
     }
 
     /// The same with its edges smoothed. The picture has the size of the view, as many times as
@@ -642,17 +662,29 @@ impl Game {
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
-        let Look { smoothing, blends } = look.into();
+        let Look { smoothing, blends, between } = look.into();
+        let arts = if between {
+            smoother.between.find(&self.rom, &self.palettes, &self.fight)?
+        } else {
+            [None, None]
+        };
         if smoothing == Smoothing::Off {
-            return self.paint(view, &mut Plain::new(picture, blends));
+            self.paint(view, &arts, &mut Plain::new(picture, blends))?;
+        } else {
+            smoother.clear(view.size(), blends);
+            self.paint(view, &arts, smoother)?;
+            smoother.finish(smoothing, picture);
         }
-        smoother.clear(view.size(), blends);
-        self.paint(view, smoother)?;
-        smoother.finish(smoothing, picture);
-        Ok(())
+        self.draw_training(view, smoothing.scale(), picture)
     }
 
-    fn paint(&self, view: View, canvas: &mut impl Canvas) -> Result<(), DataError> {
+    /// `arts` is what the fighters look like, if it is not one of their drawings.
+    fn paint(
+        &self,
+        view: View,
+        arts: &[Option<Rc<Art>>; 2],
+        canvas: &mut impl Canvas,
+    ) -> Result<(), DataError> {
         let (width, height) = view.size();
         let Some(light) = self.light() else {
             for i in 0..width * height {
@@ -683,20 +715,25 @@ impl Game {
             Scene::last(&rom.program, fight, stage, visitors, left)
         };
         let blends = canvas.blends();
-        const SHADOW: (u8, u8) = (SHADOW_PALETTE as u8, 0);
+        let shadow = blends.then_some((SHADOW_PALETTE as u8, 0));
+        let sprites = |scene: Scene, left: Option<i16>| {
+            let places = scene.fighters.clone().into_iter().zip(arts);
+            let stamps: Vec<_> = places
+                .filter_map(|(place, art)| {
+                    let Place { objects, at, is_mirrored } = place?;
+                    Some(Stamp { objects, art: art.as_deref()?, at, is_mirrored })
+                })
+                .collect();
+            let objects = scene.objects();
+            ObjectLayer::with_stamps(&rom.graphics, &objects, left, shadow, &stamps)
+        };
         let (left, layer, origin) = match view {
             View::Original => {
                 let scene = match ending {
                     Some(ending) => last(ending, None),
                     None => Scene::new(&rom.program, fight, stage, hud),
                 }?;
-                let objects = scene.objects();
-                let layer = if blends {
-                    ObjectLayer::blended(&rom.graphics, &objects, None, SHADOW)
-                } else {
-                    ObjectLayer::new(&rom.graphics, &objects)
-                };
-                (0, layer, SCREEN_ORIGIN.0)
+                (0, sprites(scene, None), SCREEN_ORIGIN.0)
             }
             View::Wide => {
                 let left = stage.wide_left();
@@ -705,15 +742,11 @@ impl Game {
                     None => Scene::wide(&rom.program, fight, stage, hud, left),
                 }?;
                 let first = left as i16 + SCREEN_ORIGIN.0 as i16;
-                let objects = scene.objects();
-                let layer = if blends {
-                    ObjectLayer::blended(&rom.graphics, &objects, Some(first), SHADOW)
-                } else {
-                    ObjectLayer::wide(&rom.graphics, &objects, first)
-                };
-                (left, layer, 0)
+                (left, sprites(scene, Some(first)), 0)
             }
         };
+        let art =
+            self.art().map(|art| art.scene(i32::from(camera.0) + left, width, camera.1.into()));
         let margin = (width - SCREEN.0) / 2;
         let open = ending.map_or(0..SCREEN.1, Ending::open_lines);
         let words = ending.map(|ending| ending.words(&rom.program)).transpose()?;
@@ -744,12 +777,20 @@ impl Game {
                 let veils = layer.veils(x + origin, y + SCREEN_ORIGIN.1);
                 veils.fold(behind, |behind, (palette, pen, _)| blend(behind, color((palette, pen))))
             };
-            let front = || Some(faded(stage.pixel_in_front(&rom.graphics, column, y)?));
+            let front = || {
+                if art.is_some() {
+                    return None;
+                }
+                Some(faded(stage.pixel_in_front(&rom.graphics, column, y)?))
+            };
             let sprite = || {
                 let dot = layer.get(x + origin, y + SCREEN_ORIGIN.1)?;
                 Some((veiled(color(dot)), dot.0))
             };
             let back = || {
+                if let Some(art) = &art {
+                    return veiled(faded(art.pixel(x, y)));
+                }
                 let color = stage.pixel(&rom.graphics, column, y).map(faded);
                 veiled(color.or_else(word).unwrap_or_default())
             };
@@ -905,6 +946,75 @@ mod tests {
             picture.as_chunks::<4>().0.iter().filter(|one| **one == [0, 255, 0, 255]).count()
         });
         assert!(pictures[0] == 0 && pictures[1] > 100, "{pictures:?}");
+    }
+
+    /// The computer plays against itself everywhere, as far as the wide view shows.
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn the_walls_can_be_where_the_wide_view_ends() {
+        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let mut farthest = 0;
+        for one in 0..12 {
+            let playing = Match::choose(WW, [one % 8, (one + 3) % 12], one, Some(7)).unwrap();
+            let mut game = Game::new(rom.clone(), playing).unwrap();
+            game.widen_walls(true);
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..4000 {
+                if frame % 6 == 0 {
+                    pressed = u32::from(u16::from_be_bytes([rng.next(), rng.next()])) & 0x077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{one} {frame}: {e}"));
+                let [first, second] = game.fight.fighters.each_ref().map(|one| one.pixel_x());
+                farthest = farthest.max((first - second).abs());
+            }
+        }
+        assert!(farthest > SCREEN.0 as i16, "{farthest}");
+    }
+
+    #[test]
+    #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
+    fn the_game_goes_on_with_its_bugs_fixed() {
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_ROM_PATH"));
+    }
+
+    #[test]
+    #[cfg_attr(not(has_champion), ignore = "needs the user's ROM set in roms/sf2ce.zip")]
+    fn champion_edition_goes_on_with_its_bugs_fixed() {
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_CHAMPION_ROM_PATH"));
+    }
+
+    #[test]
+    #[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+    fn super_goes_on_with_its_bugs_fixed() {
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_SUPER_ROM_PATH"));
+    }
+
+    /// Everybody does things all the time, with the mistakes of the original corrected.
+    fn goes_on_with_its_bugs_fixed(path: &str) {
+        let data = std::fs::read(path).unwrap();
+        let mut set = AnySet::from_zip(&data, &[]).unwrap_or_else(|e| panic!("{e}"));
+        set.fix_bugs();
+        let AnySet::Street(rom) = set else { panic!("it is another game") };
+        assert!(rom.program.fixes());
+        let variant = rom.program.variant();
+        let everybody: Vec<_> = variant.characters().map(|one| u32::from(one.index)).collect();
+        for (at, one) in everybody.iter().copied().enumerate() {
+            let other = everybody[everybody.len() - 1 - at];
+            let computer = (at % 2 == 0).then_some(7);
+            let playing = Match::choose(variant, [one, other], 0, computer).unwrap();
+            let mut game = Game::new((*rom).clone(), playing).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..3000 {
+                if frame % 6 == 0 {
+                    let mut number = || u32::from(u16::from_be_bytes([rng.next(), rng.next()]));
+                    pressed = (number() | number() << 16) & 0x077F_077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{one} {frame}: {e}"));
+            }
+        }
     }
 
     #[test]
@@ -1353,6 +1463,34 @@ mod tests {
                 // The points of the last round are only counted in *World Warrior*. Who loses has one point.
                 let points = game.fight.fighters[0].score - score;
                 assert_eq!(points > 1, outcome != Outcome::Draw && !is_champion);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+    fn the_wide_view_of_super_has_something_everywhere() {
+        const LEFT: u32 = 0x2_0002;
+        const RIGHT: u32 = 0x1_0001;
+        let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let variant = rom.program.variant();
+        for number in variant.stages() {
+            let playing = Match::choose(variant, [0, 4], number, None).unwrap();
+            let mut game = Game::new(rom.clone(), playing).unwrap();
+            for (pressed, steps) in [(0, 200), (LEFT, 400), (RIGHT, 350), (RIGHT, 450)] {
+                (0..steps).for_each(|_| game.step(pressed).unwrap());
+                let left = game.stage.wide_left();
+                assert!((-128..=0).contains(&left), "{number}: {left}");
+                let holes = |x| {
+                    let pixel = |y| game.stage.pixel(&game.rom.graphics, x, y);
+                    (0..SCREEN.1).filter(|y| pixel(*y).is_none()).count()
+                };
+                let seen = left..left + WIDE_SCREEN.0 as i32;
+                let aside = seen.filter(|x| !(0..SCREEN.0 as i32).contains(x));
+                let most = aside.map(holes).max().unwrap();
+                // Some things of the stage, which are not in its layers, cover a few lines.
+                assert!(most < 24, "{number} from {}: {most}", game.stage.camera_of(1).0);
             }
         }
     }

@@ -140,7 +140,10 @@ with Ryu against Ken.)*
       [record](../../RECORD/2026-12-23.wide-view.completed.md).)
 - [x] Smooth edges, as an option. (See the [record](../../RECORD/2026-12-24.smooth-edges.completed.md).)
 - [x] Transparency, as an option, in place of the meshes of the arcade. (See the `2026-12-27.transparency` record.)
-- [ ] **Wide logic:** walls and distances change; flagged as a different mode.
+- [x] A mod that comes with the game and corrects the known mistakes of the original, off by default. (See the
+      `2026-12-30.bug-fixes-mod` record.)
+- [x] **Wide logic:** walls and distances change, as an option that is off by default. (See the
+      [record](../../RECORD/2026-12-30.wide-walls.completed.md).)
 - [ ] Review stage edges, HUD and transitions.
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and
       the [record](../../RECORD/2026-12-23.mods.completed.md). Those of the other two games have
@@ -160,7 +163,8 @@ with Ryu against Ken.)*
 - [x] Endings. (In the same record.)
 - [x] The ranking and the demonstration of *The World Warrior*, with the story before the title. (See the
       `2026-12-29.world-warrior-ranking-and-attract` record.)
-- [ ] Training mode and rollback netcode. (For later: nice to have.)
+- [ ] Training mode, as the one of *Street Fighter 6*: a partner that stands, crouches, jumps or guards. (For later.)
+- [ ] Rollback netcode. (Paused by the user on 2026-12-30.)
 
 **Done when:** the first variant of the first game is closed: everything that the arcade has can be played, from the
 title to the endings. (Training mode and netcode are not in the arcade; whether they are needed
@@ -284,5 +288,5 @@ What closes phase 9 is, in this order: two against one, the small effects and so
 The `2026-12-30.alpha-3-handoff` record tells how to go on in another session, with all that is left; the `2026-12-30.alpha-3-two-against-one`
 one, where the work is.
 
-After it: the review of the wide view and the *wide logic* of phase 5, and the first release, which the launcher of the user needs. The training
-mode and the netcode are for later.
+After it: the review of the wide view, and the first release, which the launcher of the user needs. The training
+mode is for later, and the netcode is paused.

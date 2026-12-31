@@ -9,18 +9,20 @@ mod prop;
 mod trail;
 
 pub(in crate::alpha) use burst::{Rays, burst, option_of, place as burst_place};
-pub(super) use flash::flash;
-pub(super) use trail::{run, shadows, trail};
+pub(super) use flash::{flash, flash_in_air};
+pub(super) use trail::{run, shadows, slides, trail};
 pub(super) use {
     extra::{
-        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, aura, bag, blow_of_both, bomb,
-        calls_shadows, cape, cape_of_cammy, cape_of_sodom, chip, count, dropped, dusts, explodes,
-        falling_bison, falls, falls_off, falls_with, fan, fists, flames, floating_bison, friends,
-        gets_health, gets_meter, glint, glow_of_cody, glowing_bison, grenades, held, images,
-        inside_the_ball, knife, landing_bison, leaves, leaves_her, lights_feet, looks_at, mask,
-        orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises, returned, ribbon, ring,
-        seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks, surrounds,
-        thrown, twisters, unmasks, wave, waves, weak_guard, wire, wire_ends,
+        Cause, Falls, From, Thing, armour_of_cody, armour_of_guy, around_company, aura, bag,
+        blow_of_both, bomb, calls_shadows, cape, cape_of_cammy, cape_of_sodom, car,
+        car_that_comes_back, chip, company, count, dropped, dusts, explodes, falling_bison, falls,
+        falls_off, falls_with, fan, fists, flame_of_ken, flames, floating_bison, friends, fruit,
+        gets_health, gets_meter, glint, gloves, glow_of_cody, glowing_bison, grenades, held,
+        helpers, images, inside_the_ball, knife, landing_bison, leaves, leaves_her, lights_feet,
+        looks_at, mask, orb, pebbles, plane, pole, pose_of_rose, puff, raised, raises, returned,
+        ribbon, ring, seat, servants, shadow_of_fruit, spark_of_dhalsim, sparks, stars, streaks,
+        strip, surrounds, thrown, thrown_by_sakura, twisters, unmasks, visits, wave, waves,
+        waves_of_ball, weak_guard, wire, wire_ends,
     },
     friend::friend,
     prop::{carrier, rope},
@@ -47,6 +49,12 @@ const FRACTION: i32 = 0xFFFF;
 const PART: u16 = 0x6000;
 /// The list of animations that most of them use.
 const ANIMATIONS: u32 = 0x2E_50A0;
+
+/// Moves it to a column or a row. What there was after the point is left there, as in the original: it is still in the place for who
+/// comes next.
+fn place_at(at: &mut i32, to: i32) {
+    *at = to & !FRACTION | *at & FRACTION;
+}
 
 /// How far from its place one can be, at random (`0x80B08`).
 fn away(program: &Memory, random: &mut Random) -> Result<i32, DataError> {
@@ -93,8 +101,8 @@ struct Light {
     is_loose: bool,
     /// Whom it has hit, by side.
     who: u8,
-    /// Steps left for which all is darker, because they were attacking too (`$3A`).
-    dims: u8,
+    /// Steps left for which all is white, because they were attacking too (`$3A`).
+    whitens: u8,
     /// The column where it started.
     from: i16,
 }
@@ -141,7 +149,7 @@ pub struct Effect {
     /// For the hardware, before or after which layers it goes.
     pub(in crate::alpha) priority: u16,
     /// Of whom it is.
-    side: u8,
+    pub(in crate::alpha) side: u8,
     /// The player whose graphics it uses, if they are not those of all the effects.
     pub(in crate::alpha) of: Option<u8>,
     /// Or the character who uses them, if it is somebody else.
@@ -157,6 +165,27 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// The same with both: see [`place_at`].
+    fn go_to(&mut self, [x, y]: [i32; 2]) {
+        place_at(&mut self.x, x);
+        place_at(&mut self.y, y);
+    }
+
+    /// Whether it is that thing that *Vega* has lost.
+    fn is_dropped(&self, which: usize) -> bool {
+        matches!(&self.kind, Kind::Extra(extra) if extra.is_dropped(which))
+    }
+
+    pub(in crate::alpha) fn is_seen(&self) -> bool {
+        self.is_seen
+    }
+
+    /// What goes with it: where it is, to where it looks and its animation.
+    pub(in crate::alpha) fn beside(&self) -> impl Iterator<Item = ([i32; 2], bool, Animation)> {
+        let extra = if let Kind::Extra(extra) = self.kind { Some(extra) } else { None };
+        extra.into_iter().flat_map(|extra| extra.beside())
+    }
+
     /// The picture that is seen.
     pub(in crate::alpha) fn sprite(&self, program: &Memory) -> Result<u32, DataError> {
         match self.kind {
@@ -211,10 +240,14 @@ pub struct Effects {
     free: Vec<u8>,
     /// The game leaves the fractions of where the last one was in each place, and the next one starts with them.
     left: [[i32; 3]; PLACES],
+    /// Whose light has been the last one in each place. Some that are not of anybody sound as if they were theirs.
+    lit: [u8; PLACES],
     /// How far what brings each player is, for them.
     pub(super) told: [i16; 3],
     /// For how many steps more the picture shakes, because something has fallen.
     pub(super) shakes: u8,
+    /// All is white because of a light (`$20`).
+    pub(super) is_white: bool,
 }
 
 impl Default for Effects {
@@ -223,8 +256,10 @@ impl Default for Effects {
             all: [const { None }; PLACES],
             free: (0..PLACES as u8).collect(),
             left: [[0; 3]; PLACES],
+            lit: [0; PLACES],
             told: [0; 3],
             shakes: 0,
+            is_white: false,
         }
     }
 }
@@ -253,6 +288,11 @@ impl Effects {
     /// All that are seen, in the order of their places.
     pub(in crate::alpha) fn iter(&self) -> impl Iterator<Item = &Effect> {
         self.all.iter().flatten().filter(|one| one.is_seen)
+    }
+
+    /// The same, with those that are not seen now.
+    pub(in crate::alpha) fn all(&self) -> impl Iterator<Item = &Effect> {
+        self.all.iter().flatten()
     }
 
     /// Where each one of those who come with the players is, with the frame that is seen and to where they look.
@@ -284,6 +324,11 @@ impl Effects {
                 Kind::Extra(extra) => extra.group(),
                 _ => [1; 2],
             };
+            // The stage is only covered by one at once (`$162`).
+            let is_burst = |one: &Effect| matches!(one.kind, Kind::Burst(_));
+            if is_burst(&effect) && self.all().any(is_burst) {
+                continue;
+            }
             // Some are always from the last place to the first one, and without places for all of them there are none.
             let mut images = core::iter::once(effect).chain(made.by_ref().take(count - 1));
             let Some(first) = self.free.len().checked_sub(count) else {
@@ -307,13 +352,35 @@ impl Effects {
         self.all.each_ref().map(Option::is_some)
     }
 
+    /// The column and the row of each one of them, also of those that are not seen now.
+    pub fn whereabouts(&self) -> impl Iterator<Item = [i16; 2]> {
+        let all = self.all.iter().flatten().filter(|one| !matches!(one.kind, Kind::Burst(_)));
+        all.map(|one| [one.x, one.y].map(|at| (at >> 16) as i16))
+    }
+
+    /// How many there are, without what covers the stage at the end, which the original has among the signs.
+    pub fn count(&self) -> usize {
+        self.all.iter().flatten().filter(|one| !matches!(one.kind, Kind::Burst(_))).count()
+    }
+
     /// A new one, if there is a place for it.
     pub(in crate::alpha) fn add(&mut self, effect: Effect) {
         if let Some(place) = self.free.pop() {
             let [x, y, rest] = self.left[usize::from(place)];
+            if let Kind::Light(Light { number, .. }) = effect.kind
+                && number != light::PLAIN
+            {
+                self.lit[usize::from(place)] = effect.side;
+            }
             let [x, y] = [effect.x & !FRACTION | x, effect.y & !FRACTION | y];
             self.all[usize::from(place)] = Some(Effect { place, x, y, rest, ..effect });
         }
+    }
+
+    /// As whose what *Vega* has lost sounds: see [`Self::lit`].
+    pub(super) fn sounds_like(&self, owner: u8, which: usize) -> u8 {
+        let is_it = |one: &&Effect| one.side == owner && one.is_dropped(which);
+        self.all.iter().flatten().find(is_it).map_or(0, |one| self.lit[usize::from(one.place)])
     }
 
     pub(super) fn step(
@@ -332,6 +399,7 @@ impl Effects {
             let Some(effect) = &mut self.all[place] else { continue };
             let mut more = Vec::new();
             let is_new = core::mem::take(&mut effect.is_new);
+            let was_white = matches!(effect.kind, Kind::Light(Light { whitens: 1.., .. }));
             let goes_on = if let Kind::Extra(extra) = effect.kind {
                 let mut world = extra::World {
                     program,
@@ -340,6 +408,7 @@ impl Effects {
                     said,
                     more: &mut more,
                     shakes: &mut self.shakes,
+                    told: &mut self.told,
                     parent: parent.as_ref(),
                 };
                 extra.step(effect, &mut world, is_new)?
@@ -366,6 +435,14 @@ impl Effects {
             } else {
                 effect.step(program, around)?
             };
+            // (`0x807C2` and `0x80AAE`)
+            if let Kind::Light(Light { whitens, .. }) = effect.kind {
+                if whitens != 0 {
+                    self.is_white = true;
+                } else if was_white {
+                    self.is_white = false;
+                }
+            }
             if !goes_on {
                 self.left[place] = [effect.x, effect.y, effect.rest].map(|at| at & FRACTION);
                 self.all[place] = None;
@@ -457,20 +534,23 @@ impl Effect {
                     return Ok(false);
                 }
                 if self.animation.mark[0] != 0 {
-                    self.x = (i32::from(around.view.x) + MIDDLE[0]) << 16;
+                    place_at(&mut self.x, (i32::from(around.view.x) + MIDDLE[0]) << 16);
                 }
                 if core::mem::take(&mut self.animation.mark[1]) != 0 {
-                    self.x = i32::from(light.from) << 16;
+                    place_at(&mut self.x, i32::from(light.from) << 16);
                 }
             }
             Kind::Light(light) => {
-                light.dims = light.dims.saturating_sub(1);
+                let is_white = light.whitens != 0;
+                light.whitens = light.whitens.saturating_sub(1);
                 if !around.is_still {
                     if has_ended {
-                        return Ok(false);
+                        // It is not seen, but it waits until nothing is white because of it (`0x80A8A`).
+                        self.is_seen = false;
+                        return Ok(is_white);
                     }
                     if light.number == light::PLAIN {
-                        self.y = (i32::from(around.view.y) + MIDDLE[1]) << 16;
+                        place_at(&mut self.y, (i32::from(around.view.y) + MIDDLE[1]) << 16);
                     }
                     let light = *light;
                     if light::ON_THEM.contains(&light.number) {
@@ -493,8 +573,8 @@ impl Effect {
         let [x, y] = word(program, list + 2 * u32::from(which))?.to_be_bytes().map(|one| one as i8);
         self.turns = [player.looks_right, false];
         let x = i32::from(if player.looks_right { -i16::from(x) } else { x.into() });
-        self.x = (i32::from(player.column()) + x) << 16;
-        self.y = (i32::from(player.row()) + i32::from(y)) << 16;
+        place_at(&mut self.x, (i32::from(player.column()) + x) << 16);
+        place_at(&mut self.y, (i32::from(player.row()) + i32::from(y)) << 16);
         Ok(())
     }
 
@@ -521,7 +601,7 @@ impl Effect {
             return Ok(());
         }
         if number == light::FROM_FLOOR {
-            self.y = FLOOR;
+            place_at(&mut self.y, FLOOR);
         }
         let is_exact = light::STILL.contains(&number)
             || [light::FROM_FLOOR, light::OVER_FLOOR].contains(&number);
@@ -554,7 +634,7 @@ impl Effect {
             (number == light::FROM_FLOOR).then_some(light::OVER_FLOOR)
         };
         if let Some(number) = another {
-            let light = Light { number, strength: None, dims: 0, is_loose: false, ..light };
+            let light = Light { number, strength: None, whitens: 0, is_loose: false, ..light };
             more.push(Self {
                 kind: Kind::Light(light),
                 palette: None,
@@ -568,6 +648,10 @@ impl Effect {
         }
         let show = byte(program, SHOWS + u32::from(number))?;
         self.animation = Animation::of(program, ANIMATIONS, show)?;
+        if number == light::OVER_FLOOR && !around.is_still {
+            // It does its first step at once (`0x809AC`), so it ends with the one that it comes with, or before.
+            self.animation.step(program)?;
+        }
         Ok(())
     }
 
@@ -580,7 +664,7 @@ impl Effect {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
         let column = (self.x >> 16) as i16;
-        self.is_seen = column.wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH;
+        self.is_seen = view.place(column).wrapping_add(AROUND) as u16 <= WIDTH;
     }
 }
 
@@ -683,7 +767,7 @@ pub(super) fn hit(
         sound: if how.is_strong { 1 } else { 2 * u8::from(how.is_counter) },
         is_loose: true,
         who: to.side,
-        dims: 2 * u8::from(how.is_counter),
+        whitens: 2 * u8::from(how.is_counter),
         from: 0,
     };
     Effect {
@@ -737,7 +821,7 @@ pub(super) fn light_from(
         sound: to.is_beaten().into(),
         is_loose: false,
         who: to.side,
-        dims: 0,
+        whitens: 0,
         from: 0,
     };
     Effect {
@@ -773,6 +857,28 @@ pub(super) fn still(by: &Player, show: u8, row: u8) -> Effect {
     Effect { show, row, ..Effect::new(Kind::Still, by) }
 }
 
+/// The light that is always in the middle, and for how many pictures all is white.
+fn plain(by: &Player, whitens: u8) -> Effect {
+    let light = Light {
+        number: light::PLAIN,
+        strength: None,
+        sound: 0,
+        is_loose: false,
+        who: by.side,
+        whitens,
+        from: 0,
+    };
+    Effect::new(Kind::Light(light), by)
+}
+
+/// The third time that *Adon* hits the ground (`0x3DC1E`).
+pub(super) fn last_shake(by: &Player) -> [Effect; 1] {
+    const AWAY: i32 = 0x38 << 16;
+    let light = plain(by, 2);
+    let x = light.x + if by.side == 0 { AWAY } else { -AWAY };
+    [Effect { x, turns: [!light.turns[0], light.turns[1]], ..light }]
+}
+
 /// They shine when something starts, which depends on who they are (`0x80E8E`).
 pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataError> {
     const PLACES: u32 = Memory::encrypted(0x8_0EC6);
@@ -781,16 +887,7 @@ pub(super) fn shine(program: &Memory, by: &Player) -> Result<[Effect; 2], DataEr
     let [x, y] =
         [word(program, place)?, word(program, place + 2)?].map(|one| i32::from(one as i16));
     let ring = still(by, SHOW, 4);
-    let light = Light {
-        number: light::PLAIN,
-        strength: None,
-        sound: 0,
-        is_loose: false,
-        who: by.side,
-        dims: 0,
-        from: 0,
-    };
-    let light = Effect::new(Kind::Light(light), by);
+    let light = plain(by, 0);
     let moved = |one: Effect| Effect { x: one.x + by.ahead(x << 16), y: one.y + (y << 16), ..one };
     Ok([ring, light].map(moved))
 }
@@ -828,4 +925,37 @@ pub(super) fn loose(
     effect.x += away(program, random)?;
     effect.y += away(program, random)?;
     Ok(effect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::alpha::fight::tests;
+    use alloc::vec;
+
+    #[test]
+    fn what_is_after_the_point_stays_in_the_place_for_the_next_one() {
+        let fight = tests::start(&tests::program());
+        let by = &fight.players[0];
+        let mut effects = Effects::default();
+        let mut left = [[0; 3]; PLACES];
+        left[5] = [0x1234, 0xC000, 0];
+        effects.follow_on(vec![5], left);
+        effects.add(still(by, 0, 2));
+        let one = effects.all[5].as_mut().unwrap();
+        // It goes to another column and another row, and has the same there.
+        one.go_to([0x40_0000, 0x28_FFFF]);
+        assert_eq!([one.x, one.y], [0x40_1234, 0x28_C000]);
+    }
+
+    #[test]
+    fn the_stage_is_covered_only_once() {
+        let mut effects = Effects::default();
+        let one = || burst(0, true, 0);
+        effects.extend(&mut vec![one(), one()]);
+        effects.extend(&mut vec![one()]);
+        assert_eq!(effects.taken().iter().filter(|is_taken| **is_taken).count(), 1);
+        // And what covers it is not one of those that are counted.
+        assert_eq!(effects.count(), 0);
+    }
 }

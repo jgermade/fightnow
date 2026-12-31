@@ -23,6 +23,10 @@ pub(in crate::alpha::fight) fn dropped(by: &Player, which: usize) -> Effect {
 }
 
 impl Dropped {
+    pub(super) fn is(&self, which: usize) -> bool {
+        self.which == which
+    }
+
     pub(super) fn step(
         mut self,
         extra: &mut Extra,

@@ -246,7 +246,7 @@ impl Fighter {
             self.cpu.plan.air_wait = STOMP_WAIT;
             let speed = self.velocity.0;
             (self.velocity, self.deceleration) = REBOUND;
-            let place = self.pixel_x() - world.camera_x;
+            let place = world.camera.place(self.pixel_x());
             let goes_left = place >= EDGES.0
                 && (place > EDGES.1 || speed < 0 || speed == 0 && !self.faces_right);
             if goes_left {

@@ -70,7 +70,7 @@ const MARK: usize = 1;
 const COLUMN: usize = 2;
 const ROW: usize = 3;
 /// How many marks there have been (`$A`), or what the things around them say.
-const TOLD: usize = 4;
+pub(super) const TOLD: usize = 4;
 
 impl Player {
     /// Makes them ready to come in.
@@ -87,7 +87,7 @@ impl Player {
 
     /// What brings them says how far it is.
     pub(super) fn hear(&mut self, told: i16) {
-        if told != 0 && self.is_coming() {
+        if told != 0 && (self.is_coming() || matches!(self.action, Action::End(_))) {
             self.doing.more[TOLD] = told;
         }
     }
@@ -492,7 +492,7 @@ const AKUMA_COMES: Script = &[
         ],
     )],
     &[
-        Call(light_often::<3, 0x68>),
+        Call(light_often::<3, 0x68, false>),
         When(Is(has_counted), &[Next, Uncover, Call(count::<0x40>), ShowUsual(0)]),
     ],
     &[
@@ -532,13 +532,14 @@ fn show_other(_: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> 
     Ok(false)
 }
 /// A light every some steps.
-fn light_often<const EVERY: u8, const NUMBER: u8>(
+fn light_often<const EVERY: u8, const NUMBER: u8, const WHITENS: bool>(
     player: &mut Player,
     scene: &mut Scene<'_>,
 ) -> Result<bool, DataError> {
     player.hold.count = player.hold.count.wrapping_add(1) & EVERY;
     if player.hold.count == 0 {
         player.follow_one(scene, Light(NUMBER))?;
+        player.whitens |= WHITENS;
     }
     Ok(false)
 }
@@ -568,9 +569,12 @@ const GEN_COMES: Script = &[
         ),
         Step,
     ],
-    &[When(Over, &[Next, SpeedAcross([0x20 << 16, -0x2_4000]), Light(0x54), Show(0x4D)]), Step],
+    &[
+        When(Over, &[Next, SpeedAcross([0x20 << 16, -0x2_4000]), Light(0x54), White, Show(0x4D)]),
+        Step,
+    ],
     &[When(Is(has_come_ahead), &[Next, Call(go_back), Call(count::<0x28>), Wait(0)])],
-    &[Also(LowMark, &[Step]), Call(light_often::<7, 0xDD>), When(Is(has_counted), &[Next])],
+    &[Also(LowMark, &[Step]), Call(light_often::<7, 0xDD, true>), When(Is(has_counted), &[Next])],
     &[When(Over, &[Next, Call(stop_running), Turn, ShowUsual(0xA)]), Step],
     &[When(Is(is_marked_to_end), &[READY]), Step],
 ];
@@ -623,7 +627,7 @@ const BIRDIE_COMES: Script = &[&[Next, ShowUsual(COMES)], ENDS];
 
 // ---- Adon and Sagat, his master.
 
-const HITS_GROUND: &[Do] = &[Next, Call(remember_column), Call(light_by_mark)];
+const HITS_GROUND: &[Do] = &[Next, Call(remember_column), Call(light_by_mark), White];
 const ADON_SHAKES: Part =
     &[When(Is(shake), &[Next, Call(go_to_column), SpeedAcross([-2 << 16, 0x5C00])])];
 fn go_to_column(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
@@ -646,7 +650,13 @@ const ADON_COMES: Script = &[
     &[Also(HasPositiveMark, &[Wait(0x20), All(HITS_GROUND)]), Step],
     ADON_SHAKES,
     SLIDES,
-    &[Also(HasPositiveMark, &[Next, Wait(0x30), Call(remember_column), Say(0x23C)]), Step],
+    &[
+        Also(
+            HasPositiveMark,
+            &[Next, Wait(0x30), Call(remember_column), brings!(effects::last_shake), Say(0x23C)],
+        ),
+        Step,
+    ],
     ADON_SHAKES,
     SLIDES,
     &[When(Over, &[Next, ShowUsual(0x39)]), Step],
@@ -689,6 +699,7 @@ const SAGAT_COMES: Script = &[
                 Next,
                 Uncover,
                 Call(light_himself::<0x14>),
+                White,
                 Speed([9 << 16, 7 << 16, -0x8000, -0x6000]),
                 Fly,
             ],
@@ -1161,7 +1172,7 @@ const BALROG_COMES: Script = &[
     ],
     &[
         Step,
-        Also(NegativeStride, &[ClearStride, Light(0x40), Light(0x41)]),
+        Also(NegativeStride, &[ClearStride, Light(0x40), Light(0x41), White]),
         When(Is(has_come_to_old::<0x60, 0xC0>), &[Next]),
     ],
     ENDS,
@@ -1254,7 +1265,10 @@ const BLANKA_COMES: Script = &[
     ],
     &[
         Move,
-        Also(Is(has_passed_other), &[Next, Light(0x39), Speed([0x2_A000, 6 << 16, 0, -0x3000])]),
+        Also(
+            Is(has_passed_other),
+            &[Next, Light(0x39), White, Speed([0x2_A000, 6 << 16, 0, -0x3000])],
+        ),
         Step,
     ],
     &[When(Touches, &[Part(8), LandQuietlyWhole, Turn, AT_PLACE, ShowUsual(0x37)]), Step],

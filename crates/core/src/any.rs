@@ -7,6 +7,7 @@ use crate::{
     rom::{Kind, RomError, RomSet},
     smooth::{Look, Smoother},
     sound::Format,
+    training::{Options, Order},
 };
 use alloc::{boxed::Box, vec::Vec};
 
@@ -27,6 +28,14 @@ impl AnySet {
                 Ok(Self::Alpha(Box::new(AlphaSet::from_zip_with(data, keys)?)))
             }
             Err(error) => Err(error),
+        }
+    }
+
+    /// Corrects the known mistakes of the original, as a mod does with its changes. `MODS.md` says which ones they are.
+    pub fn fix_bugs(&mut self) {
+        match self {
+            Self::Street(set) => set.program.fix(),
+            Self::Alpha(set) => set.program.fix(),
         }
     }
 
@@ -99,6 +108,32 @@ impl AnyGame {
             (Self::Street(game), AnyMatch::Street(playing)) => game.set_match(playing),
             (Self::Alpha(game), AnyMatch::Alpha(playing)) => game.set_match(playing),
             _ => Ok(()),
+        }
+    }
+
+    /// Lets the players go as far as a wide view shows, or only as far as in the original. What there is in a wide view changes
+    /// how the game is played, so it is for who asks for it.
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        match self {
+            Self::Street(game) => game.widen_walls(are_wide),
+            Self::Alpha(game) => game.widen_walls(are_wide),
+        }
+    }
+
+    /// Trains against somebody who does what is asked, or not any more. It is only for fights between two: the game of the
+    /// arcade and that of all the opponents go on as they are. It can change while the fight goes on.
+    pub fn set_training(&mut self, options: Option<Options>) {
+        match self {
+            Self::Street(game) => game.set_training(options),
+            Self::Alpha(game) => game.set_training(options),
+        }
+    }
+
+    /// Asks for something of the training, if there is one.
+    pub fn train(&mut self, order: Order) {
+        match self {
+            Self::Street(game) => game.train(order),
+            Self::Alpha(game) => game.train(order),
         }
     }
 

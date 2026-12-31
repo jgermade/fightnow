@@ -150,7 +150,7 @@ impl Fighter {
                 word(world.program, dangers + 2 * u32::from(AWAY))?
                     >= world.opponent_distance as u16
             } else {
-                (opponent.pixel_x() - world.camera_x) as u16 >= world.opponent_distance as u16
+                world.camera.place(opponent.pixel_x()) as u16 >= world.opponent_distance as u16
             };
             let leaves = is_near && leaves_screen(world, opponent);
             return Ok(Some(if leaves { AWAY } else { kind }));
@@ -164,7 +164,7 @@ impl Fighter {
         if word(world.program, dangers + 2 * u32::from(AWAY))? < world.opponent_distance as u16 {
             return Ok(None);
         }
-        let place = (world.camera_x - opponent.pixel_x()).abs() - MIDDLE.0;
+        let place = world.camera.place(opponent.pixel_x()).abs() - MIDDLE.0;
         let leaves = if (place as u16) < MIDDLE.1 {
             return Ok(Some(kind));
         } else if opponent.velocity.0 < 0 {
@@ -265,7 +265,7 @@ impl Fighter {
 /// Whether somebody jumps out of the screen from near its edge. Only in *Champion Edition*, where
 /// the others stay as dangerous (`0x3C1F4`).
 fn leaves_screen(world: &World, opponent: &Fighter) -> bool {
-    let place = (opponent.pixel_x() - world.camera_x) as u16;
+    let place = world.camera.place(opponent.pixel_x()) as u16;
     let goes_out = if place < MIDDLE.0 as u16 {
         opponent.velocity.0 < 0
     } else {

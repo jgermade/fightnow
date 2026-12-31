@@ -1,5 +1,6 @@
 //! Who is with *Dhalsim* in his own stage, and looks at the fight (`0xA57F6`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, karin, near};
 use crate::{
     DataError,
@@ -45,10 +46,6 @@ impl Looks {
     ) -> Result<(), DataError> {
         const LIST: u32 = 0x21_2EF6;
         let program = world.program;
-        if world.around.is_still {
-            extra.end(effect);
-            return Ok(());
-        }
         let around = world.around;
         let by = &around.players[usize::from(effect.side)];
         let other = around.players.against(effect.side);
@@ -59,8 +56,11 @@ impl Looks {
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
             effect.turns = [false; 2];
-            effect.x = near(by.column() + if by.looks_right { BEHIND } else { -BEHIND });
-            effect.y = near(by.row() + ABOVE);
+            place_at(
+                &mut effect.x,
+                near(by.column() + if by.looks_right { BEHIND } else { -BEHIND }),
+            );
+            place_at(&mut effect.y, near(by.row() + ABOVE));
             effect.animation = Animation::of(program, LIST, 0)?;
             world.more.push(karin::shadow(effect.place, by));
             effect.see(around.view);

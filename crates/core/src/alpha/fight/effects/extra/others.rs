@@ -1,6 +1,7 @@
 //! What some of the others come in with: the plane of *Charlie*, the ring of *Mika*, what *Zangief* waits with... And the
 //! knife that *Cody* can take from the floor.
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, change, extra, near};
 use crate::{
     DataError,
@@ -44,6 +45,8 @@ pub(super) enum Other {
     Plane,
     /// One of the stars around who is dizzy: where, whether it is for ever, and of which kind (`0x8351C`).
     Star(u8, bool),
+    /// What *Chun-Li* makes with her biggest ball, near her or in front (`0x91D36`).
+    Wave { is_ahead: bool },
 }
 use Other::*;
 
@@ -98,6 +101,11 @@ pub(in crate::alpha::fight) fn friends(by: &Player) -> [Effect; 6] {
     all
 }
 
+/// Both of them (`0x3D574`).
+pub(in crate::alpha::fight) fn waves_of_ball(by: &Player) -> [Effect; 2] {
+    [false, true].map(|is_ahead| other(Wave { is_ahead }, by))
+}
+
 /// The stars of who is dizzy (`0x83628`), or of who has been left like that (`0x836F4`).
 pub(in crate::alpha::fight) fn stars(by: &Player, are_for_ever: bool, show: u8) -> [Effect; 3] {
     [0x10, 0x24, 0x34].map(|place| Effect { show, ..other(Star(place, are_for_ever), by) })
@@ -128,7 +136,7 @@ impl Other {
         effect.turns = [by.looks_right, false];
         effect.of = Some(effect.side);
         effect.palette = Some(Paint::of(effect.side));
-        [effect.x, effect.y] = [by.column(), by.row()].map(near);
+        effect.go_to([by.column(), by.row()].map(near));
         extra.floor = FLOOR;
         match self {
             Glint(_) => {
@@ -144,7 +152,7 @@ impl Other {
             }
             KnifeGlint => {
                 if let Some(knife) = world.around.knife {
-                    [effect.x, effect.y] = [knife.x, knife.y];
+                    effect.go_to([knife.x, knife.y]);
                 }
                 effect.animation = Animation::of(program, CODY, 0xAA)?;
             }
@@ -164,7 +172,7 @@ impl Other {
                 effect.see(world.around.view);
             }
             Cammy => {
-                effect.y = FLOOR;
+                place_at(&mut effect.y, FLOOR);
                 effect.animation = Animation::of(program, 0x24_5AD6, 1)?;
             }
             Sodom => {
@@ -182,12 +190,12 @@ impl Other {
                 effect.animation = Animation::of(program, 0x21_2EF0, 0)?;
             }
             Ring => {
-                effect.y = FLOOR - (0x10 << 16);
+                place_at(&mut effect.y, FLOOR - (0x10 << 16));
                 extra.count = 0x10;
                 let is_second = effect.side != 0;
                 effect.turns = [!is_second, false];
                 let (from, speed) = if is_second { (0x1E0, -10) } else { (-0x60, 10) };
-                effect.x = world.view() + (from << 16);
+                place_at(&mut effect.x, world.view() + (from << 16));
                 extra.speed = [speed << 16, 0];
                 effect.animation = Animation::of(program, MIKA, 0x13)?;
                 effect.see(world.around.view);
@@ -203,6 +211,20 @@ impl Other {
                 [effect.x, effect.y] = [0; 2];
                 effect.animation = Animation::of(program, 0x2F_4284, 0x50)?;
                 effect.see(world.around.view);
+            }
+            Wave { is_ahead } => {
+                const BALLS: u32 = 0x17_BEFA;
+                const AHEAD: i32 = 0x80 << 16;
+                effect.animation = if is_ahead {
+                    effect.row = 0;
+                    effect.of = None;
+                    effect.palette = None;
+                    effect.x += by.ahead(AHEAD);
+                    common(0xF)?
+                } else {
+                    Animation::of(program, BALLS, 0)?
+                };
+                extra.speed = [by.ahead(1 << 16), 0];
             }
             Star(..) => {
                 effect.palette = None;
@@ -247,6 +269,18 @@ impl Other {
                         effect.animation.step(program)?;
                     }
                     _ => {}
+                }
+            }
+            Wave { .. } => {
+                const FAR: i16 = 0x20;
+                effect.x += extra.speed[0];
+                extra.count += if effect.turns[0] { 1 } else { -1 };
+                extra.ends = !(-FAR..FAR).contains(&extra.count);
+                effect.animation.step(program)?;
+                effect.see(view);
+                if !effect.is_seen {
+                    extra.ends = true;
+                    extra.part = super::LINGERS;
                 }
             }
             Honda => {
@@ -333,7 +367,7 @@ impl Other {
             Ribbon(shows) => {
                 /// What it looks like in a frame.
                 const WHICH: u32 = 0x13;
-                [effect.x, effect.y] = [by.column(), by.row()].map(near);
+                effect.go_to([by.column(), by.row()].map(near));
                 effect.turns = [by.looks_right, false];
                 let which = byte(program, by.animation.frame.address + WHICH)?;
                 if which == shows {
@@ -354,7 +388,7 @@ impl Other {
     fn follow(self, effect: &mut Effect, by: &Player) {
         if let Glint([behind, up]) = self {
             let behind = if effect.turns[0] { -behind } else { behind };
-            [effect.x, effect.y] = [by.column() + behind, by.row() + up].map(near);
+            effect.go_to([by.column() + behind, by.row() + up].map(near));
         }
     }
 
@@ -363,7 +397,7 @@ impl Other {
         if let Some(knife) = world.around.knife
             && knife.is_loose()
         {
-            [effect.x, effect.y] = [knife.x, knife.y];
+            effect.go_to([knife.x, knife.y]);
             effect.see(world.around.view);
         }
     }
@@ -385,7 +419,7 @@ impl Other {
         let [turns, row] = turns?.to_be_bytes();
         let [wait, again] = waits?.to_be_bytes();
         effect.turns = [turns != 0, false];
-        (effect.x, effect.y) = (near(x? as i16), near(y? as i16));
+        effect.go_to([near(x? as i16), near(y? as i16)]);
         effect.row = row;
         (effect.of, effect.palette) = (None, None);
         extra.count = wait.into();
@@ -452,8 +486,8 @@ impl Other {
         let read = |at: u32| word(program, at).map(|one| one as i16);
         let ahead = read(head)?;
         let ahead = if by.looks_right { -ahead } else { ahead };
-        effect.x = near(by.column() + ahead + read(away)?);
-        effect.y = near(by.row() + read(head + 2)? + read(away + 2)?);
+        place_at(&mut effect.x, near(by.column() + ahead + read(away)?));
+        place_at(&mut effect.y, near(by.row() + read(head + 2)? + read(away + 2)?));
         let is_behind = place >= BEHIND;
         effect.row = if is_behind { 4 } else { 2 };
         effect.turns = [!is_behind, false];
@@ -467,9 +501,6 @@ impl Other {
         world: &World<'_>,
     ) -> Result<(), DataError> {
         let Star(place, is_for_ever) = self else { return Ok(()) };
-        if world.around.is_still {
-            return Ok(());
-        }
         if !is_for_ever && !world.owner(effect).is_seeing_stars() {
             extra.end(effect);
             return Ok(());

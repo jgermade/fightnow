@@ -1,4 +1,4 @@
-//! What *Vega* does with his mask when he taunts (`0x939A6`).
+//! What *Vega* does with his mask when he taunts, or in one of his poses (`0x939A6`).
 
 use super::{Effect, Extra, What, World, extra};
 use crate::{
@@ -30,7 +30,7 @@ pub(super) fn step(
         effect.row = 0;
         effect.turns = [by.looks_right, false];
         [effect.x, effect.y] = [by.x, by.y];
-    } else if matches!(by.action, Action::Special { .. }) {
+    } else if matches!(by.action, Action::Special { .. } | Action::End(_)) {
         show += by.animation.frame.mark;
     } else {
         extra.vanishes = true;

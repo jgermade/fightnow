@@ -3,7 +3,6 @@
 use super::{
     super::{
         Edge, Player, effects,
-        hurt::{End, Hurt as Suffers},
         player::Action,
         script::{
             Do::{self, *},
@@ -94,20 +93,9 @@ fn start_to_turn(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     player.doing.damage = DAMAGE[usize::from(player.last_strength / 2).min(DAMAGE.len() - 1)];
     player.follow_one(scene, Voice(7 + player.last_strength / 2))
 }
-/// Who has been hit stays with the same frame for longer (`0x2FCF8`).
-fn stagger(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    const FRESH: u8 = 0xA;
-    const LONGER: u8 = 0x1E;
-    let other = &mut *scene.other;
-    if player.has_hit
-        && other.action == Action::Hurt(Suffers::End(End::Slide, 2))
-        && !other.is_beaten()
-        && !other.is_in_air
-        && other.animation.steps >= FRESH
-    {
-        other.has_hit = false;
-        other.animation.steps = LONGER;
-    }
+/// Whoever has been hit stays with the same frame for longer (`0x2FCF8`).
+fn stagger(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError> {
+    player.staggers = player.has_hit;
     Ok(false)
 }
 

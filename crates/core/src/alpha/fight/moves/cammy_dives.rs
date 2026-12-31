@@ -82,7 +82,7 @@ fn jump(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     let x = match player.raw & 3 {
         0 => 0,
         way => {
-            let corner = scene.view.x + if way & RIGHT != 0 { WIDTH } else { 0 };
+            let corner = scene.view.column(if way & RIGHT != 0 { WIDTH } else { 0 });
             ((i32::from(corner) << 16) - player.x) >> 5
         }
     };
@@ -224,7 +224,7 @@ fn look_for_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     let quarter = player.doing.more[WAY] as u8 >> 4 & 3;
     let [goes_up, goes_right] = [matches!(quarter, 0 | 3), quarter < 2];
     let row = player.row();
-    let column = player.column().wrapping_sub(scene.view.x);
+    let column = scene.view.place(player.column());
     let floor = (FLOOR >> 16) as i16;
     let is_over = if goes_up { row > TOP } else { row < floor };
     let is_out = if goes_right { column > WIDTH } else { column < 0 };
@@ -243,7 +243,7 @@ fn look_for_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
         return player.follow(scene, &[Part(part), Show(show)]);
     }
     player.looks_right = !goes_right;
-    let column = scene.view.x + if goes_right { WIDTH } else { 0 };
+    let column = scene.view.column(if goes_right { WIDTH } else { 0 });
     player.x = i32::from(column) << 16 | player.x & 0xFFFF;
     player.follow(scene, &[Part(0x14), Show(0x50)])
 }
@@ -263,7 +263,7 @@ fn take_them(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataErr
         &[Part(0x1A), Call(look_inside), Show(0x4D), Put(Place::Holder)];
     fn look_inside(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
         player.harm.holds_view = false;
-        player.looks_right = player.column().wrapping_sub(scene.view.x) <= MIDDLE;
+        player.looks_right = scene.view.place(player.column()) <= MIDDLE;
         Ok(false)
     }
     if player.follow_one(scene, GrabAs(Reach::SurelyInAir, 0x8D, HOLDS))? {

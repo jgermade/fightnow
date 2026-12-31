@@ -142,6 +142,8 @@ pub struct Shot {
     pub flight: Flight,
     /// It can hit.
     pub is_ready: bool,
+    /// Where the one that had its place before was.
+    last_column: i16,
     /// How many more times it can hit after the next one.
     pub hits: i16,
     /// What it takes, if it is not zero. It is less with the time.
@@ -334,7 +336,7 @@ impl Shot {
     fn is_near(&self, view: &View) -> bool {
         const AROUND: i16 = 0x40;
         const WIDTH: u16 = 0x200;
-        !self.is_unseen && self.column().wrapping_sub(view.x).wrapping_add(AROUND) as u16 <= WIDTH
+        !self.is_unseen && view.place(self.column()).wrapping_add(AROUND) as u16 <= WIDTH
     }
 
     /// What it does also when nothing moves because of a super combo.
@@ -525,12 +527,12 @@ pub struct Shots {
     all: Vec<Shot>,
     /// The places that each player has left. The next one is the last.
     places: [Vec<u8>; 2],
-    /// The fractions of where the last one of each place was. The next one starts with them.
-    rests: [[[u16; 2]; PLACES as usize]; 2],
+    /// Where the last one of each place was. The next one starts with the fractions.
+    rests: [[[i32; 2]; PLACES as usize]; 2],
     /// Where the players have been, for their shadows.
     trails: [Trail; 3],
-    /// The place of the last one of each player (`$A4`).
-    last: [Option<u8>; 2],
+    /// The place of the last one of each player, until any of theirs ends (`$A4`).
+    last: [Option<[u8; 2]>; 3],
 }
 
 impl Default for Shots {
@@ -541,14 +543,14 @@ impl Default for Shots {
             places: [places(), places()],
             rests: [[[0; 2]; PLACES as usize]; 2],
             trails: Default::default(),
-            last: [None; 2],
+            last: [None; 3],
         }
     }
 }
 
 impl Shots {
     /// With these places left, for comparisons.
-    pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[u16; 2]; PLACES as usize]; 2]) {
+    pub fn resume(&mut self, places: [Vec<u8>; 2], rests: [[[i32; 2]; PLACES as usize]; 2]) {
         *self = Self { places, rests, ..Self::default() };
     }
 
@@ -563,10 +565,23 @@ impl Shots {
         self.all.iter()
     }
 
-    /// The last one that a player has thrown, if it is still there.
-    pub(super) fn last_of(&self, team: u8) -> Option<&Shot> {
-        let place = self.last[usize::from(team)]?;
-        self.all.iter().find(|shot| shot.place == [team, place])
+    /// The last one that a player has thrown, if none of theirs has ended since.
+    pub(super) fn last_of(&self, player: u8) -> Option<&Shot> {
+        let place = self.last[usize::from(player)]?;
+        self.all.iter().find(|shot| shot.place == place)
+    }
+
+    /// The stone that a player has thrown, also while it breaks.
+    pub(super) fn stone_of(&self, player: u8) -> Option<&Shot> {
+        let is_it = |shot: &&Shot| {
+            shot.owner == player && shot.kind[0] == STONE && shot.flight != Flight::Gone
+        };
+        self.all.iter().find(is_it)
+    }
+
+    /// Whether the computer still knows of the last one of a player.
+    pub fn is_known(&self, player: usize) -> bool {
+        self.last.get(player).is_some_and(Option::is_some)
     }
 
     /// Those of the other player.
@@ -574,7 +589,9 @@ impl Shots {
         let mut feared = Feared::default();
         let theirs = self.all.iter().filter(|shot| shot.is_ready && shot.team != team);
         for (place, shot) in feared.0.iter_mut().zip(theirs) {
-            *place = Some(shot.column());
+            // The mirror of *Rose* does not say where it is until it moves.
+            let is_new = shot.kind[0] == REFLECT && shot.flight == Flight::Start;
+            *place = Some(if is_new { shot.last_column } else { shot.column() });
         }
         feared
     }
@@ -610,8 +627,9 @@ impl Shots {
             team: by.team,
             kind: [cast.kind, cast.variant],
             number: cast.number.wrapping_add(by.last_strength),
-            x: by.x & !0xFFFF | i32::from(rest[0]),
-            y: by.y & !0xFFFF | i32::from(rest[1]),
+            x: by.x & !0xFFFF | rest[0] & 0xFFFF,
+            y: by.y & !0xFFFF | rest[1] & 0xFFFF,
+            last_column: (rest[0] >> 16) as i16,
             motion: Motion::default(),
             looks_right: by.looks_right,
             animation: by.animation,
@@ -638,7 +656,7 @@ impl Shots {
         };
         if kinds::is_counted(cast.kind) {
             by.shots += 1;
-            self.last[side] = Some(place);
+            self.last[usize::from(by.side)] = Some(shot.place);
         }
         let at = self.all.partition_point(|one| one.place < shot.place);
         self.all.insert(at, shot);
@@ -676,10 +694,13 @@ impl Shots {
             if is_gone {
                 let [side, place] = shot.place;
                 self.places[usize::from(side)].push(place);
-                self.rests[usize::from(side)][usize::from(place)] = [shot.x as u16, shot.y as u16];
+                self.rests[usize::from(side)][usize::from(place)] = [shot.x, shot.y];
                 let owner = &mut players[usize::from(shot.owner)];
                 if kinds::is_counted(shot.kind[0]) {
                     owner.shots = owner.shots.wrapping_sub(1);
+                    if owner.shots == 0 {
+                        self.last[usize::from(shot.owner)] = None;
+                    }
                 }
                 if shot.kind[0] == DOUBLE {
                     owner.doubles -= 1;
@@ -688,6 +709,29 @@ impl Shots {
             }
             !is_gone
         });
+        let before: Vec<_> = self.all.iter().map(|shot| shot.flight).collect();
+        self.go_on(program, players, view, random, is_frozen)?;
+        for (shot, before) in self.all.iter().zip(before) {
+            let ends = match shot.flight {
+                Flight::End(true) => before != shot.flight,
+                Flight::Gone => before == Flight::End(false) && shot.kind != kinds::KNIFE,
+                _ => false,
+            };
+            if ends && kinds::is_forgotten_soon(shot.kind[0]) {
+                self.last[usize::from(shot.owner)] = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn go_on(
+        &mut self,
+        program: &Memory,
+        players: &mut Players,
+        view: &View,
+        random: &mut Random,
+        is_frozen: bool,
+    ) -> Result<(), DataError> {
         for shot in &mut self.all {
             if shot.delay != 0 {
                 shot.delay -= 1;
@@ -740,7 +784,11 @@ impl Shots {
                 continue;
             }
             let owner = &mut players[usize::from(shot.owner)];
-            if (!is_frozen || shot.always_goes_on(owner)) && !waits {
+            let goes_on = shot.always_goes_on(owner);
+            if is_frozen && !goes_on {
+                shot.starts_to_end_still();
+            }
+            if (!is_frozen || goes_on) && !waits {
                 shot.step(program, view, owner)?;
                 shot.push(program, players)?;
             }
@@ -749,7 +797,12 @@ impl Shots {
     }
 
     /// Those of a player touch those of the other one (`0x24D6C`).
-    pub(super) fn meet(&mut self, program: &Memory, view: &View) -> Result<(), DataError> {
+    pub(super) fn meet(
+        &mut self,
+        program: &Memory,
+        players: &mut Players,
+        view: &View,
+    ) -> Result<(), DataError> {
         let of = |owner: usize, all: &[Shot]| {
             let is_there = |shot: &Shot| usize::from(shot.team) == owner && shot.is_near(view);
             (0..all.len()).filter(|one| is_there(&all[*one])).collect::<Vec<_>>()
@@ -779,6 +832,15 @@ impl Shots {
                         self.all[shot].is_ready = false;
                         self.all[shot].flight = how;
                     }
+                    // It counts for its new owner (`0x24F64`).
+                    let before = self.all[to].owner;
+                    let left = players[usize::from(before)].shots.wrapping_sub(1);
+                    players[usize::from(before)].shots = left;
+                    if left == 0 {
+                        self.last[usize::from(before)] = None;
+                    }
+                    players[usize::from(owner)].shots += 1;
+                    self.last[usize::from(owner)] = Some(self.all[to].place);
                     (self.all[to].owner, self.all[to].team) = (owner, team);
                     self.all[from].met = [self.all[to].x, self.all[to].y];
                 } else {
@@ -925,6 +987,18 @@ mod tests {
         assert!(fight.shots.feared(1).are_near(column + 0x40));
         assert!(!fight.shots.feared(1).are_near(column + 0x60));
         assert!(!fight.shots.feared(0).are_near(column));
+    }
+
+    #[test]
+    fn a_new_mirror_is_feared_where_the_last_one_of_its_place_was() {
+        let mut fight = start(&program());
+        let last = fight.shots.places[0].last().copied().unwrap();
+        fight.shots.rests[0][usize::from(last)] = [0x123 << 16, 0];
+        fight.shots.add(&mut fight.players[0], &Cast::new(REFLECT, 0, 0));
+        assert!(fight.shots.feared(1).are_near(0x123));
+        fight.shots.all[0].flight = Flight::Fly;
+        assert!(!fight.shots.feared(1).are_near(0x123));
+        assert!(fight.shots.feared(1).are_near(fight.players[0].column()));
     }
 
     #[test]

@@ -21,8 +21,10 @@ pub struct Shown {
     pub character: Character,
     /// It is less than zero for who is beaten (`$50`).
     pub health: i16,
-    /// That of the one who fights with them, if there is somebody.
-    pub partner: Option<i16>,
+    /// The one who fights with them, if there is somebody.
+    pub partner: Option<Partner>,
+    /// They are alone against two persons, or one with a friend.
+    pub is_outnumbered: bool,
     /// `$11E`.
     pub meter: u8,
     /// It is only of use when it is full, as with style X, whatever the style is (`$123`).
@@ -49,6 +51,22 @@ pub struct Shown {
     pub survived: Option<u8>,
     /// Their points, if they play against the computer.
     pub score: Option<u32>,
+}
+
+/// Who fights with somebody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Partner {
+    /// *Juni* and *Juli*, who have the same face and name. This is the health of the second one.
+    Twin(i16),
+    /// A friend, with their own face and name, and their health. The first one of both can be any of them.
+    Friend {
+        /// Who they are, and with which style.
+        character: Character,
+        /// `$50`.
+        health: i16,
+        /// They are the first one of both.
+        is_first: bool,
+    },
 }
 
 impl Shown {
@@ -234,7 +252,12 @@ impl Hud {
         [
             (5, rows.map(|rows| rows.meters.list())),
             (2, rows.map(|rows| rows.rounds.list())),
-            (9, rows.and_then(|rows| rows.guards.as_ref()).map(guard::Guards::list)),
+            (
+                9,
+                rows.map(|rows| {
+                    rows.guards.as_ref().map_or(guard::NONE.into(), guard::Guards::list)
+                }),
+            ),
             (6, rows.map(|rows| rows.health.list())),
         ]
         .map(|(kind, list)| (kind, list.unwrap_or_default()))

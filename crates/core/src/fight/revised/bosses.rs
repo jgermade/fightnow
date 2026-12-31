@@ -14,7 +14,7 @@ use crate::{
         chun_li::ChargedMove,
         cpu::attacks::{
             bosses::{KNEE, SHOUT, UPPERCUT},
-            tyrants::{CRUSHER_SHOUT, CRUSHERS, TO_RIGHT},
+            tyrants::{CRUSHER_SHOUT, CRUSHERS, FIXED_CRUSHER_STEPS, TO_RIGHT},
         },
         fighter::Style,
         guile::SCORES_MORE,
@@ -114,8 +114,7 @@ const KNEES: [Leap; 3] =
 const KNEE_STEPS: [[i16; 4]; 3] = [[0, 10, 7, 15], [0, 18, 7, 20], [0, 26, 7, 25]];
 const KNEE_FALL: Leap = [0x100, 0, 0, 0x60];
 
-/// Speed and steps. The original reads the steps from the wrong place, so they are 32, 36 and 62
-/// and not 32, 34 and 36.
+/// Speed and steps. The original reads the steps from the wrong place. See [`FIXED_CRUSHER_STEPS`].
 const CRUSHER_SPEEDS: [(i16, u8); 3] = [(0x500, 32), (0x700, 36), (0x900, 62)];
 const CRUSHER_FALL: i16 = 0xC0;
 const SCISSORS: u16 = 0x58;
@@ -738,7 +737,10 @@ impl Fighter {
     ) -> Result<(), DataError> {
         let program = world.program;
         let action = CRUSHERS[usize::from(self.strength)];
-        let (speed, steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        let (speed, mut steps) = CRUSHER_SPEEDS[usize::from(self.strength)];
+        if program.fixes() {
+            steps = FIXED_CRUSHER_STEPS[usize::from(self.strength)];
+        }
         if starts {
             self.show_entry(program, action, 0)?;
             if !self.cpu.plays {
@@ -970,7 +972,7 @@ impl Fighter {
         }
         self.boss.phase = 5;
         // The edge of the screen that he is near.
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         self.faces_right = if world.sideways() {
             left
         } else if place < 0x60 {
@@ -993,7 +995,7 @@ impl Fighter {
         opponent: &Fighter,
     ) -> Result<(), DataError> {
         self.boss.step = 0;
-        let place = self.pixel_x() - world.camera_x;
+        let place = world.camera.place(self.pixel_x());
         let to_right = match place {
             ..0x60 => Some(true),
             0x121.. => Some(false),
@@ -1192,14 +1194,14 @@ impl Fighter {
                     let right = if world.sideways() && !self.cpu.plays {
                         world.buttons.held & input::LEFT == 0
                     } else {
-                        (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2
+                        world.camera.place(self.pixel_x()) as u16 >= SCREEN as u16 / 2
                     };
-                    let edge = world.camera_x + if right { SCREEN } else { 0 };
+                    let edge = world.camera.edges().column(if right { SCREEN } else { 0 });
                     let height = if self.cpu.plays { COMPUTER_EDGE_HEIGHT } else { EDGE_HEIGHT };
                     let speed = |way: i16| ((i32::from(way) << 8) / EDGE_TIME) as i16;
                     self.velocity = (
                         speed(edge - self.pixel_x()),
-                        speed(world.camera_y + height - self.pixel_y()) + 0x80,
+                        speed(world.camera.y + height - self.pixel_y()) + 0x80,
                     );
                     self.deceleration = (0, 0x30);
                     self.faces_right = self.velocity.0 >= 0;

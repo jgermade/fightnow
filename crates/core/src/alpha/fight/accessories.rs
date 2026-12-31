@@ -119,14 +119,14 @@ impl Accessory {
         self.go_with(program, player, number)?;
         if number != self.number {
             self.number = number;
-            let offset = word(program, list + 2 * u32::from(number))?;
-            self.animation = Animation::at(program, list + u32::from(offset))?;
+            self.animation = Animation::from(program, list, number.into())?;
             self.is_other = false;
             self.is_odd &= character == ROSE;
             self.left = 3;
         } else {
             self.blink(character);
-            if character != CODY || !is_stopped {
+            // What *Vega* wears is always the same picture.
+            if character != VEGA && (character != CODY || !is_stopped) {
                 self.animation.step(program)?;
             }
         }

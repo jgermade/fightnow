@@ -2,13 +2,14 @@
 
 use super::glow::glows;
 use super::{
-    Fight, Player, Random,
-    effects::{self, Outcome, Seen},
+    Fight, Player, Random, View,
+    effects::{self, Effect, Outcome, Seen},
     hold::Link,
     hurt::Hurt,
     player::Action,
     special::Special,
 };
+use crate::training::Need;
 use crate::{
     DataError,
     alpha::{
@@ -109,6 +110,17 @@ impl Strike {
     }
 
     /// Reads the one that is at an address.
+    /// How it has to be guarded.
+    pub(super) fn need(&self) -> Need {
+        if self.height & 1 != 0 {
+            Need::Crouching
+        } else if self.height & 2 != 0 {
+            Need::Standing
+        } else {
+            Need::Any
+        }
+    }
+
     pub(in crate::alpha) fn read(program: &Memory, address: u32) -> Result<Self, DataError> {
         let bytes: [u8; Self::BYTES as usize] =
             program.bytes(address).ok_or(DataError { address })?;
@@ -189,6 +201,8 @@ impl Strike {
         let harm = &mut to.harm;
         to.action = Action::Hurt(Hurt::Start);
         if is_guarded && !to.is_in_air {
+            // Without going slowly (`0x23768`).
+            to.was_beaten = true;
             harm.is_counter = false;
             harm.reaction = if to.is_low { 0xB } else { 5 };
             return;
@@ -203,7 +217,7 @@ impl Strike {
     }
 
     /// How it throws somebody who was held (`0x2E7F2`).
-    pub(super) fn throw(self, by: &Player, to: &mut Player, view: i16) {
+    pub(super) fn throw(self, by: &Player, to: &mut Player, view: &View) {
         to.harm.throw = self.throw;
         to.harm.push = self.push;
         to.harm.reaction = self.reaction;
@@ -214,11 +228,11 @@ impl Strike {
     }
 
     /// To which side they go (`0x23C8E`).
-    fn goes_right(&self, by: Source, to: &Player, view: i16) -> bool {
+    fn goes_right(&self, by: Source, to: &Player, view: &View) -> bool {
         const NEAR: i16 = 0xC0;
         match self.side {
             side if side & 0x80 != 0 => by.column < to.column(),
-            2 => to.column().wrapping_sub(view) <= NEAR,
+            2 => view.place(to.column()) <= NEAR,
             side => by.looks_right != (side != 0),
         }
     }
@@ -508,7 +522,7 @@ impl Fight {
     /// Looks for the attacks that touch the other one, and applies them (`0x22DAE`).
     pub(super) fn hit(&mut self, program: &Memory) -> Result<(), DataError> {
         // Those of each player go first against those of the other one.
-        self.shots.meet(program, &self.view)?;
+        self.shots.meet(program, &mut self.players, &self.view)?;
         // If both of the others touch the first one, only the last one counts.
         let (mut by_first, mut by_others, mut last) = ([None; 2], None, 0);
         for (foe, by_first) in self.players.foes().zip(&mut by_first) {
@@ -521,6 +535,7 @@ impl Fight {
             self.players.swap_for(foe);
         }
         for (foe, by_first) in self.players.foes().zip(by_first) {
+            self.players.tell_company();
             self.players.swap_for(foe);
             self.settle(program, by_first, by_others, foe == last)?;
             self.players.swap_for(foe);
@@ -547,11 +562,15 @@ impl Fight {
                         continue;
                     };
                     is_free[who] = false;
+                    players.tell_company();
                     let foe = if who == alone { shot.owner.into() } else { who };
+                    players.swap_hits_for(foe);
                     let [first, second] = players.with(foe);
                     let [by, to] = if team == alone { [first, second] } else { [second, first] };
-                    let is_avoided = contact.apply(program, by, to, random, view.x)?;
+                    let is_avoided = contact.apply(program, by, to, random, view)?;
+                    players.swap_hits_for(foe);
                     shot.has_touched(is_avoided);
+                    players.share_meter();
                 }
             }
         }
@@ -586,19 +605,24 @@ impl Fight {
             glow.flash(glows::WINS, 6);
             glow.trembles = 0xC;
         }
-        let Self { players, random, view, .. } = self;
+        let Self { players, random, view, effects, .. } = self;
         // The blows of friends go first.
         let are_friends = players.are_friends;
         let [first, second] = players.lone_first();
         for is_first in [!are_friends, are_friends] {
             if is_first {
                 if let Some(contact) = by_first.filter(|_| goes_first) {
-                    contact.apply(program, first, second, random, view.x)?;
+                    contact.apply(program, first, second, random, view)?;
+                    // What each blow makes comes before that of the next one.
+                    effects.extend(&mut second.made);
+                    effects.extend(&mut first.made);
                 }
             } else if let Some(contact) =
                 by_second.filter(|_| goes_second && (is_by_second || is_draw))
             {
-                contact.apply(program, second, first, random, view.x)?;
+                contact.apply(program, second, first, random, view)?;
+                effects.extend(&mut first.made);
+                effects.extend(&mut second.made);
             }
         }
         Ok(())
@@ -629,6 +653,13 @@ impl Random {
 }
 
 impl Player {
+    /// What covers the stage because of how they have won (`0x810A8`), if it does. It comes before the light of the blow.
+    pub(super) fn covers_stage(&self, program: &Memory) -> Result<Option<Effect>, DataError> {
+        let Some(kind) = self.finish else { return Ok(None) };
+        let option = effects::option_of(program, self.victory)?;
+        Ok(Some(effects::burst(kind, self.looks_right, option)))
+    }
+
     /// Whether their attack touches the other one (`0x22F54`).
     fn touches(&self, program: &Memory, other: &Self) -> Result<Option<Contact>, DataError> {
         let Some(strike) = self.character.strike(program, &self.animation.frame)? else {
@@ -719,7 +750,7 @@ impl Player {
 
     /// Adds to the meter of who hits or is hit (`0x2EF6C`).
     pub(super) fn earn(&mut self, points: u32) {
-        if !self.is_alone() {
+        if !self.is_alone() && !self.is_unscored {
             score::add(&mut self.score, points);
         }
     }
@@ -799,7 +830,7 @@ impl Contact {
         by: &mut Player,
         to: &mut Player,
         random: &mut Random,
-        view: i16,
+        view: &View,
     ) -> Result<bool, DataError> {
         const LINK_WAIT: u8 = 0x5A;
         /// The last blow with style V active takes this from the meter (`0x23FA2`).
@@ -893,13 +924,17 @@ impl Contact {
                 // It counts as any other one (`0x23588`).
                 to.combo = (to.combo + 1).min(LARGEST_COMBO);
             }
-            by.finish = strike.covers(self.source.is_free, self.source.looks_right);
-            by.victory = strike.wins(by, self.source.is_free);
-            if is_guarded {
-                by.victory |= won::COVERED;
-            }
-            if self.source.is_free {
-                by.meter = by.meter.saturating_sub(PRICE);
+            if !to.has_company {
+                by.finish = strike.covers(self.source.is_free, self.source.looks_right);
+                by.has_decided = true;
+                by.victory = strike.wins(by, self.source.is_free);
+                if is_guarded {
+                    by.victory |= won::COVERED;
+                }
+                to.made.extend(by.covers_stage(program)?);
+                if self.source.is_free {
+                    by.meter = by.meter.saturating_sub(PRICE);
+                }
             }
         }
         const LONGER: u8 = 0x10;

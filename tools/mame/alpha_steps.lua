@@ -30,9 +30,10 @@ local blows = (os.getenv("FN_BLOWS") or "") ~= ""
 -- With FN_MATCH, there are whole matches. If it is "time", the rounds end by the clock.
 local match = os.getenv("FN_MATCH") or ""
 match = match ~= "" and match
--- With FN_LAST, the second round of a match is the last one that it can have.
+-- With FN_LAST, the second round of a match is the last one that it can have, or the first one with FN_POSE.
 local is_last = (os.getenv("FN_LAST") or "") ~= ""
 local since, round = 0, 0
+local frame = 0
 -- With FN_ARCADE, the second player is the computer. FN_LEVEL is how well it plays, from 0 to 31.
 local arcade = (os.getenv("FN_ARCADE") or "") ~= ""
 -- What the game thinks of how the player does, from 0 to 255.
@@ -48,6 +49,17 @@ local PAIR, BEATEN = 0xFF8168, 0x140
 local level = tonumber(os.getenv("FN_LEVEL") or "")
 -- With FN_LIFE, the first player starts the fight with little health, to see how the others win.
 local life = tonumber(os.getenv("FN_LIFE") or "")
+-- With FN_POSE, the second player does nothing and has almost no health, and the first one wins and then holds that button, from 1 to 6, to
+-- choose how to celebrate it. With 0 it is the clock that ends the round.
+local pose = tonumber(os.getenv("FN_POSE") or "")
+local CLOCK = 0xFF8109
+-- It ends when the next round is going to start.
+local has_ended = false
+local function is_celebrated()
+  if not pose then return false end
+  has_ended = has_ended or frame > FIGHTING and memory:read_u16(0xFF800C) >= 8
+  return has_ended and memory:read_u32(PLAYERS[1] + 4) == 0
+end
 local who = { (os.getenv("FN_WHO") or ""):match("^(%d+)-(%d+)$") }
 -- With FN_SECRET, how each player plays, as with the buttons of the start: 0 for nothing, 1 for LP+LK, 2 for MP+MK, 3 for HP+HK and 4 for
 -- the three punches.
@@ -62,7 +74,6 @@ for player = 1, 2 do
   styles[player] = tonumber(os.getenv("FN_STYLE") or "") or styles[player]
 end
 
-local frame = 0
 local function press(name, from)
   if frame == from then fields[name]:set_value(1) elseif frame == from + 6 then fields[name]:set_value(0) end
 end
@@ -206,6 +217,31 @@ subscription = emu.add_machine_frame_notifier(function()
     memory:write_u16(PLAYERS[1] + 0x50, life)
     memory:write_u16(PLAYERS[1] + 0x52, life)
   end
+  if pose and frame > FIGHTING - 60 and frame < FIGHTING - 1 then
+    memory:write_u16(PLAYERS[2] + 0x50, 0)
+    memory:write_u16(PLAYERS[2] + 0x52, 0)
+    if pose == 0 then memory:write_u8(CLOCK, 2) end
+    if is_last then
+      memory:write_u16(0xFF8102, 3)
+      memory:write_u8(0xFF8143, 1)
+      -- They have won one each.
+      for _, player in ipairs({ PLAYERS[1], PLAYERS[2] }) do memory:write_u8(player + 0x126, 1) end
+    end
+  end
+  if pose and frame > FIGHTING then
+    local has_won = memory:read_i16(PLAYERS[2] + 0x50) < 0
+    -- Kicks with the stick down, from near.
+    local apart = memory:read_i16(PLAYERS[2] + 0x10) - memory:read_i16(PLAYERS[1] + 0x10)
+    -- In the last one, the other one is pushed near the wall before, and so they are nearer at the end.
+    local is_near = math.abs(apart) < 0x48 and frame > FIGHTING + (is_last and 110 or 0)
+    fields["P1 Right"]:set_value(pose > 0 and not has_won and not is_near and 1 or 0)
+    fields["P1 Down"]:set_value(pose > 0 and not has_won and is_near and 1 or 0)
+    for button = 1, 6 do
+      local hits = button == 5 and is_near and frame % 40 < 3
+      fields["P1 Button " .. button]:set_value((has_won and button == pose or not has_won and pose > 0 and hits) and 1 or 0)
+    end
+    return
+  end
   if foes and frame > CHOOSING and frame < CHOSEN then memory:write_u16(OPPONENT, ALMOST_LAST) end
   -- In whole matches, who has to lose each round has little life after a while. Or there is little time.
   if match then
@@ -293,7 +329,7 @@ end)
 -- colors of the objects (0x400). It starts before the first round does. The list is empty if that step has not drawn anything.
 if (os.getenv("FN_WHOLE") or "") ~= "" then
   -- With the three punches there is less before the fight.
-  local STARTS = secrets:find("4") and 1600 or 1850
+  local STARTS = pose and FIGHTING or secrets:find("4") and 1600 or 1850
   -- With FN_INTROS, only from when the players come in until the first round starts.
   local intros = (os.getenv("FN_INTROS") or "") ~= ""
   local FIGHT, OPENING, GOES = 0xFF8008, 4, 6
@@ -322,9 +358,19 @@ if (os.getenv("FN_WHOLE") or "") ~= "" then
   done = memory:install_write_tap(DONE, DONE + 1, "list", function(_, data, mask)
     if (intros or frame >= STARTS) and mask & 0xFF ~= 0 and data & 0xFF ~= 0 then list = read(0x708000, 0x2000) end
   end)
+  -- Whether the step has made the next picture all white, which is forgotten before the next step. It is left in the place that says it.
+  local NOW, NEXT, WHITE = 0xFF8048, 0xFF8020, 0x9280
+  local whitens = false
+  whites = memory:install_write_tap(NOW, NOW + 1, "whites", function(_, data)
+    if data == WHITE and memory:read_u16(NEXT) ~= WHITE then whitens = true end
+  end)
   tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
+    local now = string.pack(">I2", whitens and WHITE or 0)
+    whitens = false
     if is_out() then return end
-    out:write(string.pack(">I4", frame), read(0xFF8000, 0x8000), list, read(0x90C000, 0x400))
+    if is_celebrated() then machine:exit() end
+    local all = read(0xFF8000, 0x8000)
+    out:write(string.pack(">I4", frame), all:sub(1, NOW - 0xFF8000), now, all:sub(NOW - 0xFF8000 + 3), list, read(0x90C000, 0x400))
     list = EMPTY
   end)
   return
@@ -341,6 +387,22 @@ local SHOT = { 0x00, 0x02, 0x04, 0x06, 0x0A, 0x10, 0x12, 0x14, 0x16, 0x1C, 0x1E,
 local asks = (os.getenv("FN_ASKS") or "") ~= ""
 local QUEUE, NEXT, EFFECTS = 0xFFDE80, 0xFFEE80, 0xFFB000
 local next_ask
+-- Before the first step: the places that are free, from the next one, and what is after the point in the column, the row and the speed
+-- that the last one has left in each place.
+local EFFECT_LIST, FREE_EFFECTS = 0xFFEE8A, 0xFFEEB9
+local function first_asks()
+  local count, list = memory:read_u8(FREE_EFFECTS), 0xFF0000 | memory:read_u16(EFFECT_LIST)
+  local bytes = {}
+  for one = 0, 31 do
+    bytes[#bytes + 1] = string.char(one < count and ((memory:read_u16(list + 2 * one) - (EFFECTS & 0xFFFF)) // 0x80) or 0xFF)
+  end
+  for effect = 0, 31 do
+    for _, at in ipairs({ 0x12, 0x16, 0x42 }) do
+      bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(EFFECTS + 0x80 * effect + at))
+    end
+  end
+  return table.concat(bytes)
+end
 local function add_asks(bytes)
   local place = memory:read_u16(NEXT)
   local all = {}
@@ -364,6 +426,7 @@ tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
   if pair and memory:read_u8(0xFF8C00 + CHARACTER) == 10 then memory:write_u8(0xFF8C00 + 0x15D, 1) end
   local is_opening = pair and memory:read_u32(0xFF8008) == 0x00060000 and memory:read_u16(0xFF800C) // 4 == 1
   if frame < FIGHTING and not is_opening then return end
+  if is_celebrated() then machine:exit() end
   local bytes = { string.pack(">I4", frame) }
   for address = 0xFF8000, 0xFF93FE, 2 do
     bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(address))
@@ -378,6 +441,9 @@ tap = memory:install_write_tap(HISTORY, HISTORY + 1, "steps", function()
     local list = 0xFF0000 | memory:read_u16(FREE + 2 * player)
     for one = 0, 11 do bytes[#bytes + 1] = string.pack(">I2", memory:read_u16(list + 2 * one)) end
   end
-  if asks then add_asks(bytes) end
+  if asks then
+    if not next_ask then table.insert(bytes, 1, first_asks()) end
+    add_asks(bytes)
+  end
   out:write(table.concat(bytes))
 end)

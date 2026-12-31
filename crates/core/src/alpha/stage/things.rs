@@ -16,6 +16,10 @@ const TILE_ANIMATIONS: [u32; 3] = [0x3B_2E54, 0x3B_3344, 0x3C_7624];
 /// stage.
 const PALETTES: u32 = Memory::encrypted(0x1_B788);
 const BY_STAGE: u16 = 0x10;
+/// The animations with the colors of each side of a stage.
+const COLORS_OF_SIDES: u32 = 0xA_F3E0;
+/// How far the second one is of the things that are twice.
+const AWAY: i32 = 0x200 << 16;
 
 /// The kinds of thing, as the ROM numbers them.
 mod kind {
@@ -98,10 +102,17 @@ impl Animation {
         Ok(Self { frame, left, flags, mark: [a, b] })
     }
 
-    /// The first picture of one of a list.
+    /// The first picture of one of a list, which can be before the list itself.
     pub(in crate::alpha) fn of(program: &Memory, list: u32, index: u8) -> Result<Self, DataError> {
-        let offset = word(program, list + 2 * u32::from(index))?;
-        Self::at(program, list + u32::from(offset))
+        Self::from(program, list, index.into())
+    }
+
+    pub(in crate::alpha) fn from(
+        program: &Memory,
+        list: u32,
+        index: u32,
+    ) -> Result<Self, DataError> {
+        Self::row(program, list, index, 0)
     }
 
     /// One of the pictures of a list, which can be the parts of a strip.
@@ -111,8 +122,8 @@ impl Animation {
         index: u32,
         row: u32,
     ) -> Result<Self, DataError> {
-        let own = u32::from(word(program, list + 2 * index)?);
-        Self::at(program, list + own + Self::FRAME * row)
+        let own = word(program, list + 2 * index)?.cast_signed();
+        Self::at(program, list.wrapping_add_signed(own.into()) + Self::FRAME * row)
     }
 
     pub(in crate::alpha) fn is_over(&self) -> bool {
@@ -531,7 +542,7 @@ impl Thing {
                     scene.show(self, self.index)?;
                 }
                 let is_near = self.home.0 >> 16 > i32::from(scene.around.view.x) - 0x40;
-                self.x = self.home.0 + if is_near { 0 } else { 0x200 << 16 };
+                self.x = self.home.0 + if is_near { 0 } else { AWAY };
                 scene.go_on(self)
             }
             kind::LOOKING => self.look(scene, is_first, is_still),
@@ -561,11 +572,10 @@ impl Thing {
                 scene.go_on_with_colors(self)
             }
             kind::SIDE_COLORS => {
-                const LIST: u32 = 0xA_F3E0;
                 let side = u8::from(scene.around.view.x >= MIDDLE);
                 if is_first || self.phase != side {
                     self.phase = side;
-                    scene.start_colors(self, LIST, side)?;
+                    scene.start_colors(self, COLORS_OF_SIDES, side)?;
                 }
                 Ok(())
             }
@@ -578,6 +588,42 @@ impl Thing {
             kind::FAN => self.cheer(scene),
             _ => Ok(()),
         }
+    }
+
+    /// What there is at the other side, if it is one of those that are only at the side that is seen. A wide view can show both.
+    pub(in crate::alpha) fn beside(&self) -> Option<Self> {
+        let mut other = *self;
+        match (self.kind, self.more) {
+            (kind::TWO_SIDES, More::Side { sides, .. }) => {
+                other.take_side(sides[usize::from(self.phase ^ 1)]);
+            }
+            (kind::TWICE, _) => {
+                let is_first = self.x == self.home.0;
+                other.x = self.home.0 + if is_first { AWAY } else { 0 };
+            }
+            _ => return None,
+        }
+        Some(other)
+    }
+
+    /// It is behind the stage and only as large as what the original can show of it.
+    pub(in crate::alpha) fn is_far(&self) -> bool {
+        self.kind == kind::FAR
+    }
+
+    /// The colors of the other side of the stage, if it is what this one decides.
+    pub(super) fn color_beside(
+        &self,
+        program: &Memory,
+        colors: &mut [u16],
+        stage: u8,
+    ) -> Result<bool, DataError> {
+        if self.kind != kind::SIDE_COLORS {
+            return Ok(false);
+        }
+        let animation = Animation::of(program, COLORS_OF_SIDES, self.phase ^ 1)?;
+        change_colors(program, colors, animation.content(program)?, (PALETTES, stage), 0)?;
+        Ok(true)
     }
 
     /// How far the third layer is from where it started, upwards.
@@ -1518,5 +1564,20 @@ impl Cycle {
         let offset = word(scene.program, COLORS + 2 * STAGE)?;
         let from = COLORS + u32::from(offset) + u32::from(from);
         repaint(scene.program, &mut scene.stage.colors, 16 * usize::from(FIRST + to / 32), from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_animation_can_be_before_its_list() {
+        const LIST: u32 = 0x100;
+        let mut data = alloc::vec![0; 0x200];
+        data[LIST as usize..][..4].copy_from_slice(&[0, 0x40, 0xFF, 0xC0]);
+        let program = Memory::plain(data);
+        let frame = |index| Animation::of(&program, LIST, index).unwrap().frame;
+        assert_eq!([0, 1].map(frame), [0x140, 0xC0]);
     }
 }

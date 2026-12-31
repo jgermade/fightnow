@@ -8,6 +8,7 @@ use fightnow_core::{
     game::{CHARACTERS, EVERYONE, HARDEST, Match},
     rom::{Kind, Variant},
     smooth::Smoothing,
+    training::{Guarding, Options, Room, Stance},
 };
 use std::path::PathBuf;
 
@@ -22,10 +23,14 @@ pub struct Settings {
     pub fullscreen: bool,
     /// Shows more of the stage to the sides, as 16:9.
     pub wide: bool,
+    /// With that, the players can go as far as it shows, which is not how the arcade plays.
+    pub wide_walls: bool,
     /// How the edges are drawn.
     pub smoothing: Smoothing,
     /// What the arcade draws with one point of every two is transparent, and so are the shadows.
     pub blends: bool,
+    /// The fighters move between their drawings.
+    pub between: bool,
     /// The game of the arcade, from its title. If not, a fight between [these](Self::characters).
     pub arcade: bool,
     /// Which one the last game was, of those that came from *Street Fighter II*.
@@ -38,6 +43,10 @@ pub struct Settings {
     /// The numbers of the characters of both players. Only the computer is [`EVERYONE`], one after another. In
     /// *The World Warrior* they are never the same, and only the computer has the bosses.
     pub characters: [u32; 2],
+    /// A training instead of a single fight. It only counts out of the arcade.
+    pub trains: bool,
+    /// How that is.
+    pub training: Options,
     /// The number of the stage.
     pub stage: u32,
     /// How well the computer plays, if there is only one player.
@@ -56,11 +65,20 @@ impl Default for Settings {
             volume: 100,
             fullscreen: false,
             wide: false,
+            wide_walls: false,
             smoothing: Smoothing::Off,
             blends: false,
+            between: false,
             arcade: true,
             variant: Variant::default(),
             is_alpha: false,
+            trains: false,
+            training: Options {
+                room: Some(Room::Dojo),
+                shows_boxes: true,
+                shows_data: true,
+                ..Options::default()
+            },
             alpha: alpha::game::Match { everyone: true, ..Default::default() },
             characters: [playing.players[0].index.into(), EVERYONE],
             stage: playing.stage,
@@ -81,16 +99,22 @@ impl Settings {
                     settings.volume = value.parse().map_or(100, |volume: u32| volume.min(100));
                 }
                 "wide" => settings.wide = value == "1",
+                "wide walls" => settings.wide_walls = value == "1",
                 "smooth" => {
                     let all = Smoothing::ALL;
                     let one = value.parse().ok().and_then(|place: usize| all.get(place));
                     settings.smoothing = one.copied().unwrap_or_default();
                 }
                 "transparent" => settings.blends = value == "1",
+                "interpolation" => settings.between = value == "1",
                 "arcade" => settings.arcade = value != "0",
                 "variant" => {
                     let one = value.parse().ok().and_then(|place: usize| Variant::ALL.get(place));
                     settings.variant = one.copied().unwrap_or_default();
+                }
+                "trains" => settings.trains = value == "1",
+                "training" => {
+                    settings.training = read_training(value).unwrap_or(settings.training);
                 }
                 "alpha" => settings.is_alpha = value == "1",
                 "alpha fight" => settings.alpha = read_alpha(value).unwrap_or(settings.alpha),
@@ -113,7 +137,7 @@ impl Settings {
                 _ => settings.controls.load(name, value),
             }
         }
-        settings.leave_bosses();
+        settings.settle();
         settings
     }
 
@@ -128,7 +152,7 @@ impl Settings {
         let is = |one: Character| u32::from(one.index) == number;
         match player {
             0 => self.variant.characters().any(is),
-            _ => number == EVERYONE || self.variant.opponents().any(is),
+            _ => number == EVERYONE && !self.is_training() || self.variant.opponents().any(is),
         }
     }
 
@@ -171,6 +195,48 @@ impl Settings {
         self.leave_bosses();
     }
 
+    /// Goes to the arcade, to a single fight or to a training.
+    pub fn play_mode(&mut self, arcade: bool, trains: bool) {
+        (self.arcade, self.trains) = (arcade, trains);
+        self.settle();
+    }
+
+    /// It is a training.
+    pub fn is_training(&self) -> bool {
+        self.trains && !self.arcade
+    }
+
+    /// Changes what the partner of the training does. Only when it is free it matters whether there are `two` players.
+    pub fn choose_partner(&mut self, stance: Stance, two: bool) {
+        self.training.stance = stance;
+        self.controls.two = two;
+        self.settle();
+    }
+
+    /// Leaves what goes together.
+    fn settle(&mut self) {
+        // Only the partner that is free has somebody who moves it.
+        if self.is_training() && self.training.stance != Stance::Free {
+            self.controls.two = false;
+        }
+        self.leave_bosses();
+    }
+
+    /// The computer moves the second one.
+    pub fn has_computer(&self) -> bool {
+        !self.controls.two && (!self.is_training() || self.training.stance == Stance::Free)
+    }
+
+    /// There can be an opponent after another.
+    pub fn can_have_everyone(&self) -> bool {
+        !self.controls.two && !self.is_training()
+    }
+
+    /// What the game needs to know of the training.
+    pub fn options(&self) -> Option<Options> {
+        self.is_training().then_some(self.training)
+    }
+
     /// The stage is the one of the opponent: they are everyone, or a boss who is only in his stage.
     pub fn has_own_stage(&self) -> bool {
         self.characters[1] == EVERYONE || self.variant.is_boss(self.characters[1])
@@ -179,11 +245,14 @@ impl Settings {
     /// The players who cannot have a boss take somebody else.
     fn leave_bosses(&mut self) {
         let numbers = self.variant.characters().map(|one| u32::from(one.index));
-        let players = if self.controls.two { 2 } else { 1 };
+        let players = if self.has_computer() { 1 } else { 2 };
         for player in 0..players {
             if !numbers.clone().any(|one| one == self.characters[player]) {
                 self.characters[player] = self.free_for(player);
             }
+        }
+        if self.is_training() && self.characters[1] == EVERYONE {
+            self.characters[1] = self.free_for(1);
         }
     }
 
@@ -204,13 +273,13 @@ impl Settings {
         if self.arcade {
             return alpha::game::Match::arcade(self.level);
         }
-        let computer = (!self.controls.two).then_some(self.level);
+        let computer = self.has_computer().then_some(self.level);
         alpha::game::Match { computer, everyone: self.has_alpha_everyone(), ..self.alpha }
     }
 
     /// The computer has all the opponents of that game, one after another.
     pub fn has_alpha_everyone(&self) -> bool {
-        self.alpha.everyone && !self.controls.two
+        self.alpha.everyone && self.can_have_everyone()
     }
 
     /// That of the games that came from *Street Fighter II*.
@@ -218,7 +287,7 @@ impl Settings {
         if self.arcade {
             return Match::arcade(self.level);
         }
-        let computer = (!self.controls.two).then_some(self.level);
+        let computer = self.has_computer().then_some(self.level);
         Match::choose(self.variant, self.characters, self.stage, computer).unwrap_or_default()
     }
 
@@ -228,10 +297,14 @@ impl Settings {
         lines.push(("volume".into(), self.volume.to_string()));
         lines.push(("fullscreen".into(), u32::from(self.fullscreen).to_string()));
         lines.push(("wide".into(), u32::from(self.wide).to_string()));
+        lines.push(("wide walls".into(), u32::from(self.wide_walls).to_string()));
         lines.push(("smooth".into(), (self.smoothing as usize).to_string()));
         lines.push(("transparent".into(), u32::from(self.blends).to_string()));
+        lines.push(("interpolation".into(), u32::from(self.between).to_string()));
         lines.push(("arcade".into(), u32::from(self.arcade).to_string()));
         lines.push(("variant".into(), (self.variant as usize).to_string()));
+        lines.push(("trains".into(), u32::from(self.trains).to_string()));
+        lines.push(("training".into(), write_training(self.training)));
         lines.push(("alpha".into(), u32::from(self.is_alpha).to_string()));
         lines.push(("alpha fight".into(), write_alpha(self.alpha)));
         lines.push(("player 1".into(), self.characters[0].to_string()));
@@ -244,6 +317,26 @@ impl Settings {
         }
         lines.iter().map(|(name, value)| format!("{name}={value}\n")).collect()
     }
+}
+
+/// The places of what the partner does, those of when it guards and of the room after a 0 for none, and a 1 for each thing
+/// that is shown.
+fn write_training(training: Options) -> String {
+    let Options { stance, guarding, room, shows_boxes, shows_data } = training;
+    let room = room.map_or(0, |room| room as u8 + 1);
+    let [boxes, data] = [shows_boxes, shows_data].map(u8::from);
+    format!("{} {} {room} {boxes} {data}", stance as u8, guarding as u8)
+}
+
+fn read_training(text: &str) -> Option<Options> {
+    let numbers: Vec<usize> = text.split(' ').map_while(|one| one.parse().ok()).collect();
+    let &[stance, guarding, room, boxes, data] = numbers.as_slice() else { return None };
+    let room = match room.checked_sub(1) {
+        Some(place) => Some(*Room::ALL.get(place)?),
+        None => None,
+    };
+    let (stance, guarding) = (*Stance::ALL.get(stance)?, *Guarding::ALL.get(guarding)?);
+    Some(Options { stance, guarding, room, shows_boxes: boxes == 1, shows_data: data == 1 })
 }
 
 /// The numbers of both characters, those of their styles, that of the stage, and a 1 for all the opponents.
@@ -278,12 +371,20 @@ mod tests {
         settings.controls.set_key(2, 5, Scancode::Comma);
         settings.controls.set_button(1, 5, PadButton::LeftTrigger);
         (settings.volume, settings.fullscreen) = (30, true);
-        settings.wide = true;
+        (settings.wide, settings.wide_walls) = (true, true);
         settings.smoothing = Smoothing::Triple;
         settings.blends = true;
+        settings.between = true;
         settings.arcade = false;
         settings.level = 7;
         (settings.characters, settings.stage) = ([4, 2], 1);
+        settings.trains = true;
+        settings.training = Options {
+            stance: Stance::Free,
+            guarding: Guarding::Always,
+            room: Some(Room::Gym),
+            ..Options::default()
+        };
         settings.is_alpha = true;
         settings.alpha.players = [(26, Style::V), (0, Style::X)];
         settings.alpha.stage = 25;
@@ -299,6 +400,7 @@ mod tests {
         assert_eq!(Settings::read("volume=300").volume, 100);
         assert_eq!(Settings::read("alpha fight=0 1 2").alpha, Settings::default().alpha);
         assert_eq!(Settings::read("alpha fight=0 20 0 0 0").alpha, Settings::default().alpha);
+        assert_eq!(Settings::read("training=0 0 9 1 1").training, Settings::default().training);
         assert_eq!(Settings::read("smooth=5").smoothing, Smoothing::Off);
         assert!(Settings::read("level=5").street().arcade);
         assert_eq!(Settings::read("player 1=4\nplayer 2=4").characters, [0, 4]);
@@ -317,6 +419,28 @@ mod tests {
         settings.change_players();
         assert_eq!((settings.characters, settings.street().computer), ([0, 4], None));
         assert_eq!(Settings::read("players=2\nplayer 2=8").characters, [0, 4]);
+    }
+
+    #[test]
+    fn a_partner_is_one_character_and_can_be_still() {
+        let mut settings = Settings::default();
+        settings.change_players();
+        settings.play_mode(false, true);
+        assert_eq!((settings.characters, settings.controls.two), ([0, 4], false));
+        assert_eq!(settings.street().computer, None);
+        assert_eq!(settings.alpha().computer, None);
+        assert!(!settings.alpha().everyone && settings.options().is_some());
+        // The computer can be a boss there too.
+        settings.choose_partner(Stance::Free, false);
+        settings.set_character(1, 9);
+        assert_eq!((settings.street().computer, settings.street().players[1].index), (Some(3), 9));
+        assert_eq!(Settings::read(&settings.write()), settings);
+        settings.choose_partner(Stance::Crouch, false);
+        assert_eq!(settings.characters, [0, 4]);
+        settings.choose_partner(Stance::Free, true);
+        assert_eq!((settings.has_computer(), settings.street().computer), (false, None));
+        settings.play_mode(true, false);
+        assert_eq!(settings.options(), None);
     }
 
     #[test]

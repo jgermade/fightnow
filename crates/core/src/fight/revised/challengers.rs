@@ -357,10 +357,10 @@ mod tests {
     fn who_is_in_the_hammer_can_leave_the_screen() {
         let [mut held, mut hawk] = [KEN, HAWK].map(|who| Fighter::ready(who, 5, true));
         held.revised.loose = true;
-        held.keep_on_screen(&mut hawk, 0, 384);
+        held.keep_on_screen(&mut hawk, crate::edges::Edges::original(0));
         assert_eq!(held.pixel_x(), 5);
         held.revised.loose = false;
-        held.keep_on_screen(&mut hawk, 0, 384);
+        held.keep_on_screen(&mut hawk, crate::edges::Edges::original(0));
         assert_eq!(held.pixel_x(), KEN.half_width);
     }
 

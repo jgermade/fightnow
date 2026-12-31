@@ -9,6 +9,7 @@ use fightnow_core::{
     mods::Mod,
     rom::{Kind, Variant, is_key},
     smooth::{Look, Smoother, Smoothing},
+    training::{Guarding, Options, Order, Room, Stance},
 };
 use std::cell::RefCell;
 
@@ -17,6 +18,8 @@ struct State {
     upload: Vec<u8>,
     /// The mods that are on, in their order.
     mods: Vec<Mod>,
+    /// The known mistakes of the original are corrected.
+    fixes: bool,
     about: String,
     /// Those that came apart from the ROM sets.
     keys: Vec<Vec<u8>>,
@@ -27,6 +30,10 @@ struct State {
     /// What was asked for, which can wait for a game that has it.
     choice: Option<Choice>,
     view: View,
+    /// The players can go as far as the wide view shows.
+    wide_walls: bool,
+    /// If this is a training.
+    training: Option<Options>,
     look: Look,
     smoother: Smoother,
     picture: Vec<u8>,
@@ -120,10 +127,20 @@ pub extern "C" fn add_mod() -> u32 {
     })
 }
 
+/// Turns on the mod that comes with the game, which corrects the known mistakes of the original. It counts from the next
+/// [`load_rom`] on.
+#[unsafe(no_mangle)]
+pub extern "C" fn fix_bugs() {
+    STATE.with_borrow_mut(|state| state.fixes = true);
+}
+
 /// Turns all the mods off, from the next [`load_rom`] on.
 #[unsafe(no_mangle)]
 pub extern "C" fn clear_mods() {
-    STATE.with_borrow_mut(|state| state.mods.clear());
+    STATE.with_borrow_mut(|state| {
+        state.mods.clear();
+        state.fixes = false;
+    });
 }
 
 /// Where the text of the last mod is, in UTF-8: its name, its author, what it does and the name of its
@@ -147,11 +164,18 @@ pub extern "C" fn load_rom(luck: u32) -> u32 {
         let data = std::mem::take(&mut state.upload);
         let set = AnySet::from_zip(&data, &state.keys);
         let game = set.map_err(|e| e.to_string()).and_then(|mut set| {
+            if state.fixes {
+                set.fix_bugs();
+            }
             state.mods.iter().for_each(|one| one.apply(&mut set));
             let playing = state.chosen(set.kind());
             AnyGame::new(set, playing, luck as u16).map_err(|e| e.to_string())
         });
-        let result = game.map(|game| state.game = Some(game));
+        let result = game.map(|mut game| {
+            game.widen_walls(state.wide_walls);
+            game.set_training(state.training);
+            state.game = Some(game);
+        });
         finish(state, result)
     })
 }
@@ -245,6 +269,35 @@ pub extern "C" fn set_alpha_match(
     })
 }
 
+/// Starts a training, or ends it with a 0 in `on`. The others are the places of what the partner does in
+/// [`Stance::ALL`] and in [`Guarding::ALL`], that of the room in [`Room::ALL`] after a 0 for the stage, and what is shown
+/// over the picture: 1 for the boxes and 2 for the numbers. It can change at any time, and stays for the next games.
+#[unsafe(no_mangle)]
+pub extern "C" fn set_training(on: u32, stance: usize, guarding: usize, room: usize, shown: u32) {
+    STATE.with_borrow_mut(|state| {
+        state.training = (on != 0).then(|| Options {
+            stance: Stance::ALL.get(stance).copied().unwrap_or_default(),
+            guarding: Guarding::ALL.get(guarding).copied().unwrap_or_default(),
+            room: room.checked_sub(1).and_then(|room| Room::ALL.get(room)).copied(),
+            shows_boxes: shown & 1 != 0,
+            shows_data: shown & 2 != 0,
+        });
+        if let Some(game) = &mut state.game {
+            game.set_training(state.training);
+        }
+    });
+}
+
+/// Asks for something in the training, by its place in [`Order::ALL`].
+#[unsafe(no_mangle)]
+pub extern "C" fn train(order: usize) {
+    STATE.with_borrow_mut(|state| {
+        if let (Some(game), Some(order)) = (&mut state.game, Order::ALL.get(order)) {
+            game.train(*order);
+        }
+    });
+}
+
 /// Starts the game again: in the arcade, from its title.
 #[unsafe(no_mangle)]
 pub extern "C" fn restart() -> u32 {
@@ -288,14 +341,18 @@ pub extern "C" fn waits_for_start() -> u32 {
     STATE.with_borrow(|state| state.game.as_ref().is_some_and(AnyGame::waits_for_start).into())
 }
 
-/// Chooses the wide view, or the original one with a zero, and how its edges are smoothed, by the
-/// place in [`Smoothing::ALL`], and whether there are transparent things. Returns how many columns the picture has.
+/// Chooses the original view with a 0, the wide one with a 1, or with a 2 also that the players can go as far as it shows, and how its edges are smoothed, by the
+/// place in [`Smoothing::ALL`], whether there are transparent things, and whether the fighters move between their drawings. Returns how many columns the picture has.
 #[unsafe(no_mangle)]
-pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32) -> usize {
+pub extern "C" fn set_view(wide: u32, smoothing: usize, blends: u32, between: u32) -> usize {
     STATE.with_borrow_mut(|state| {
         state.view = if wide == 0 { View::Original } else { View::Wide };
+        state.wide_walls = wide == 2;
+        if let Some(game) = &mut state.game {
+            game.widen_walls(state.wide_walls);
+        }
         let smoothing = Smoothing::ALL.get(smoothing).copied().unwrap_or_default();
-        state.look = Look { smoothing, blends: blends != 0 };
+        state.look = Look { smoothing, blends: blends != 0, between: between != 0 };
         if let Err(error) = state.draw() {
             state.error = error;
         }
@@ -377,10 +434,12 @@ mod tests {
     #[test]
     fn smooth_pictures_can_be_larger() {
         let size = || STATE.with_borrow(|s| s.picture.len());
-        assert_eq!((set_view(0, 0, 0), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(0, 1, 1), size()), (384, 384 * 224 * 4));
-        assert_eq!((set_view(1, 3, 0), size()), (1536, 1536 * 672 * 4));
-        assert_eq!(set_view(1, 9, 0), 512);
+        assert_eq!((set_view(0, 0, 0, 0), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(0, 1, 1, 1), size()), (384, 384 * 224 * 4));
+        assert_eq!((set_view(1, 3, 0, 0), size()), (1536, 1536 * 672 * 4));
+        assert_eq!((set_view(1, 9, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (512, false));
+        assert_eq!((set_view(2, 0, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (512, true));
+        assert_eq!((set_view(0, 0, 0, 0), STATE.with_borrow(|s| s.wide_walls)), (384, false));
     }
 
     #[test]
@@ -389,6 +448,14 @@ mod tests {
         assert_eq!((is_mod(), add_mod()), (0, 0));
         assert_eq!(STATE.with_borrow(|s| s.error.clone()), "not a zip file");
         assert_eq!((STATE.with_borrow(|s| s.mods.len()), mod_length()), (0, 0));
+    }
+
+    #[test]
+    fn the_mod_of_the_game_goes_off_with_the_others() {
+        fix_bugs();
+        assert!(STATE.with_borrow(|s| s.fixes));
+        clear_mods();
+        assert!(!STATE.with_borrow(|s| s.fixes));
     }
 
     #[test]

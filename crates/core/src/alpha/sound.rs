@@ -98,8 +98,8 @@ pub(super) mod orders {
         Ok(Some(track(number.into())))
     }
 
-    /// When there is only a round with each one (`0x3A64`).
-    pub fn survival_music(program: &Memory) -> Result<Order, DataError> {
+    /// That of the last *M. Bison*, whom the computer moves (`0x3A64`).
+    pub fn bison_music(program: &Memory) -> Result<Order, DataError> {
         const MUSIC: u32 = Memory::encrypted(0x3ADB);
         Ok(track(byte(program, MUSIC)?.into()))
     }
@@ -125,7 +125,10 @@ impl Character {
     /// One of the sounds of their voice list, if there is one.
     pub(super) fn voice(self, program: &Memory, number: u8) -> Result<Option<u16>, DataError> {
         const BYTES: u32 = 8;
-        let list = long(program, VOICES + 4 * u32::from(self.index))?;
+        /// That of *Vega* without his claw, whose blows sound like those of the others (`0xB1874`).
+        const BARE: u32 = 0x14_1764;
+        let list =
+            if self.is_bare { BARE } else { long(program, VOICES + 4 * u32::from(self.index))? };
         Ok(Some(word(program, list + BYTES * u32::from(number))?).filter(|sound| *sound != 0))
     }
 
@@ -196,7 +199,7 @@ pub(super) fn ask(
 ) -> Result<(), DataError> {
     for Said { sound, x, side } in said {
         let sound = sound + if side == 0 { 0 } else { SECOND };
-        orders.push(at_column(program, sound, x - view.x)?);
+        orders.push(at_column(program, sound, view.place(x))?);
     }
     Ok(())
 }

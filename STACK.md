@@ -8,10 +8,10 @@ on conflicts. The plan is in the latest directory under [`ROADMAP/`](./ROADMAP/)
 A moddable reimplementation of the *Street Fighter II: The World Warrior* engine
 (MAME set `sf2`, World 910522). The user supplies their own CPS1 ROM set.
 Its second variant, *Champion Edition* (MAME set `sf2ceea`), is also there, and so is *Super Street Fighter II* (`ssf2r1`).
-*Street Fighter Alpha 3* can be played by two players or against the computer, with its own engine in `crates/core/src/alpha/`. It does not have
-yet the fight against *Juni* and *Juli* together, or some of the effects. Its set is `sfa3.zip`, and `sfa3.key` can be next to it.
+*Street Fighter Alpha 3* has its own engine in `crates/core/src/alpha/`. Its set is `sfa3.zip`, and `sfa3.key` can be next to it. All of them can be
+played from the title to the endings, on the desktop and the web.
 
-## Stack (planned; so far: MAME tooling, a viewer, and the fights of Ryu, Ken, Guile, Blanka, E. Honda, Chun-Li, Zangief and Dhalsim, also against the computer and the four bosses, in the twelve stages, with their sound, for the desktop and the web)
+## Stack
 
 | Piece | Choice |
 |---|---|
@@ -78,6 +78,8 @@ See `RECORD/2026-12-25.alpha-3-engine`.
 With `scene`, the objects that our fight would leave for the hardware have to be in the list of the game. With `signs`, whole matches are
 compared: the big texts, what the announcer says, and the bars (`RECORD/2026-12-25.alpha-3-engine`). With FN_LAST=1, their second round is
 the one that decides, as after some draws.
+With FN_POSE from 1 to 6, `scene` fights end soon, with the first one as the winner and holding that button for a pose; with 0, the clock ends
+the round, and with FN_LAST=1 it is the last one of the match, which the winner wins (`RECORD/2026-12-27.alpha-3-fight-effects`).
 With `computer`, the original plays against somebody at random (`RECORD/2026-12-26.alpha-3-computer`). With `intros`, how the characters
 come in is compared, as `intros 0-3:1`, or `0-10:1:computer` with the second one played by the computer (`RECORD/2026-12-26.alpha-3-intros`).
 `fightnow-viewer alpha-play ROM FIRST SECOND STAGE PICTURES OUT.ppm` plays a match with inputs at random; with `OUT.wav`, it writes its sound.
@@ -153,12 +155,22 @@ tools/check_web.sh    # needs Node.js and the user's set. With another one: roms
 make up               # to try it, at http://localhost:8000
 ```
 
+`crates/web/engine/` turns the same page into an engine for launchers, with the contract of `@wasm-gaming/engine-specs`
+(`RECORD/2026-12-31.engine-for-launchers`). `engine-specs.js` is that package as it is published, and is not edited here.
+
+```bash
+make build-engine                                                             # dist/engine
+node tools/check_engine.cjs sfa3=roms/sfa3.zip key=roms/sfa3.key              # needs Playwright
+```
+
 ## Releases
 
 - `.github/workflows/build.yml` tests and builds every commit to `main`, without the ROM.
 - `.github/workflows/release.yml` is started by hand on `main`, choosing which part of the
   version to increase. It runs the build, publishes a GitHub release with the packages and
   deploys the web version to GitHub Pages.
+- One of its packages is `fightnow.tar.gz`, the engine for launchers, which is the web version again with its version written in it.
+  [play.germade](https://github.com/jgermade/play.germade) downloads it by its version: its name and its folders cannot change.
 - If the macOS build does not finish, the release goes on without it and says so in the
   summary of the run, which GitHub marks as failed. Everything else is required.
 - Its pre-release option publishes `v1.2.3-rc.1`, `-rc.2`... of the chosen version, marked as
@@ -171,6 +183,8 @@ make up               # to try it, at http://localhost:8000
 - **No Capcom assets in the repository**: no ROMs, no extracted data, no captures, no
   memory dumps, and no such data embedded in tests or documentation. Local copies go in
   the git-ignored `roms/` and `dumps/`.
+- **The rooms of the training** (`crates/core/assets/rooms`) are art of the owner of the project. `tools/make_rooms.py` makes them from the
+  originals, which are not here. It needs Python with Pillow, and only has to be used to change them.
 - **The project is MIT (`LICENSE`), so no GPL code.** SF2Recomp is GPL-2.0: do not copy or
   translate its code. Facts learned from its documentation must be cited and then checked
   against the ROM or MAME before the code relies on them.

@@ -562,7 +562,7 @@ impl Fighter {
             };
             if let Some(variant) = variant {
                 world.effects.put(place, Effect::piece(code + variant, self));
-            } else if program.is_champion() {
+            } else if program.is_champion() || program.fixes() {
                 world.effects.leave_place(place);
             }
         }

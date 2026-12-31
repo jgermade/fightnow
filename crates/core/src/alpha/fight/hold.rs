@@ -399,9 +399,25 @@ impl Player {
         other.lose(strike, damage.into());
         self.earn(strike.points(scene.program, self.is(Secret::Classic))?);
         if other.is_beaten() {
-            self.finish = strike.covers(self.doing.is_free, self.looks_right);
-            self.victory = strike.wins(self, self.doing.is_free);
+            self.decide(scene.program, strike, other)?;
             other.harm.has_fallen = true;
+        }
+        Ok(())
+    }
+
+    /// Wins the round, unless there is somebody else with who has just been beaten (`0x23F5C`).
+    fn decide(
+        &mut self,
+        program: &Memory,
+        strike: Strike,
+        other: &Player,
+    ) -> Result<(), DataError> {
+        if !other.has_company {
+            self.finish = strike.covers(self.doing.is_free, self.looks_right);
+            self.has_decided = true;
+            self.victory = strike.wins(self, self.doing.is_free);
+            let burst = self.covers_stage(program)?;
+            self.made.extend(burst);
         }
         Ok(())
     }
@@ -412,7 +428,7 @@ impl Player {
         let (program, other) = (scene.program, &mut *scene.other);
         let strike = self.character.strike_at(program, index)?;
         other.action = Action::Hurt(Hurt::Start);
-        strike.throw(self, other, scene.asked.view.x);
+        strike.throw(self, other, &scene.asked.view);
         other.harm.was_held = true;
         if !self.ending.is_near() && !other.is_beaten() && !self.is_beaten() {
             let mut damage = strike.damage_before_defense(
@@ -428,8 +444,7 @@ impl Player {
             other.lose(strike, damage);
             self.earn(strike.points(program, self.is(Secret::Classic))?);
             if other.is_beaten() {
-                self.finish = strike.covers(self.doing.is_free, self.looks_right);
-                self.victory = strike.wins(self, self.doing.is_free);
+                self.decide(program, strike, other)?;
                 strike.finish(other, false);
             }
         }
@@ -541,14 +556,16 @@ impl Player {
             self.is_in_air = true;
             self.hurt_held(scene, if self.hold.has_hurt { next } else { first })?;
             self.hold.has_hurt = true;
-            if scene.other.is_beaten() {
-                self.follow(scene, lost)?;
-                return Ok(true);
-            }
         }
-        Ok(!self.hold.has_hurt
-            || scene.other.harm.has_fallen
-                && !scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
+        if !self.hold.has_hurt {
+            return Ok(true);
+        }
+        // They also let go of those who had already got up.
+        if scene.other.is_beaten() || !scene.other.harm.has_fallen {
+            self.follow(scene, lost)?;
+            return Ok(true);
+        }
+        Ok(!scene.other.resist(scene.program, scene.random, &mut self.hold.left)?)
     }
 
     /// With style V active, some of them throw the other one as if they were free.
@@ -728,14 +745,15 @@ impl Player {
     }
 
     /// Who is held stops the other one at the edges of the view (`0x2AE4C`).
-    pub(super) fn keep_both_inside(&mut self, other: &mut Self, view: i16) {
+    pub(super) fn keep_both_inside(&mut self, other: &mut Self, view: &View) {
         if self.harm.leaves_view {
             return;
         }
         let (left, right) =
             if other.column() >= self.column() { (&*self, &*other) } else { (&*other, &*self) };
-        let before = left.column().wrapping_sub(left.half_width).wrapping_sub(view);
-        let after = right.column().wrapping_add(right.half_width).wrapping_sub(view) - View::WIDTH;
+        let edges = view.edges();
+        let before = left.column().wrapping_sub(left.half_width).wrapping_sub(edges.left);
+        let after = right.column().wrapping_add(right.half_width).wrapping_sub(edges.right);
         let (edge, out) = if before < 0 {
             (Edge::Left, before)
         } else if after >= 0 {

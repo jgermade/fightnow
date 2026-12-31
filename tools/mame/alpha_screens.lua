@@ -10,8 +10,10 @@ for _, port in pairs(machine.ioport.ports) do
 end
 local out = assert(io.open(os.getenv("FN_OUT"), "wb"))
 local who, style = tonumber(os.getenv("FN_WHO") or ""), tonumber(os.getenv("FN_STYLE") or "")
--- With FN_SECRET, they play as with some buttons of the start: 4 is for the three punches.
+-- With FN_SECRET, they play as with some buttons of the start: 4 is for the three punches, and 5 for the three kicks, with which two of
+-- them go against one. With FN_LOSE they lose their fights, by the clock.
 local secret = os.getenv("FN_SECRET") or ""
+local loses = (os.getenv("FN_LOSE") or "") ~= ""
 local seed, has_two = tonumber(os.getenv("FN_SEED") or "") or 1, (os.getenv("FN_TWO") or "") ~= ""
 local is_quiet = (os.getenv("FN_QUIET") or "") ~= ""
 -- With this (FN_ENDING), the first fight that they win is taken as the last but one, and only their ending is written: one of each so many pictures.
@@ -77,6 +79,7 @@ controls = emu.add_machine_frame_notifier(function()
   if has_two then tap("2 Players Start", 1400) end
   local was_choosing = is_choosing
   is_choosing = frame > FROM and memory:read_u16(PART) == CHOOSING
+  if is_choosing and secret == "5" then memory:write_u8(0xFF8168, 1) end
   if (is_choosing or was_choosing) and (frame % 7 == 0 or not is_choosing) then
     choose("P1")
     if has_two then choose("P2") end
@@ -86,7 +89,14 @@ controls = emu.add_machine_frame_notifier(function()
     elseif frame % 40 == 4 then press("P1 Button 1", false) end
   end
   if state == FIGHT and memory:read_u16(SUBSTATE) == 6 then
-    local health = PLAYERS[2] + 0x50
+    local foe = secret == "5" and 0xFF8C00 or PLAYERS[2]
+    if loses then
+      for _, player in ipairs({ PLAYERS[1], secret == "5" and PLAYERS[2] or PLAYERS[1] }) do memory:write_u32(player + 0x50, 0x10001) end
+      memory:write_u32(foe + 0x50, 0x900090)
+      if memory:read_u8(0xFF8109) > 1 then memory:write_u8(0xFF8109, 1) end
+      return
+    end
+    local health = foe + 0x50
     if memory:read_i16(health) > 8 then
       memory:write_u16(health, 4)
       memory:write_u16(health + 2, 4)

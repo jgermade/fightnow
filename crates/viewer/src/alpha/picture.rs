@@ -76,6 +76,7 @@ impl Dump<'_> {
             x: i32::from(register(6 + 2 * index)) + 64,
             y: i32::from(register(7 + 2 * index)) + 16,
             shifts,
+            ends: None,
         };
         let colors: Vec<_> = (0..0x800).map(|color| self.of(register(5), 2 * color)).collect();
         let picture = Picture {
@@ -83,6 +84,8 @@ impl Dump<'_> {
             order: [self.word(SECOND + 0x26), self.word(OBJECT_REGISTERS + 4)],
             objects: &self.objects(list),
             colors: &colors,
+            room: None,
+            beside: None,
         };
         let drawn = picture.draw(&set.graphics);
         let pixels = self.0[PIXELS..].chunks_exact(4).map(|pixel| [pixel[2], pixel[1], pixel[0]]);

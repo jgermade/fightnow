@@ -1,5 +1,6 @@
 //! The flames and sparks around who burns or gets a shock (`0x838C2`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -113,8 +114,8 @@ fn put(
     let list = long(program, places + 4 * u32::from(by.character.index))?;
     let at = list + 0x10 * u32::from(part) + u32::from(which);
     let [x, y] = [word(program, at)? as i16, word(program, at + 2)? as i16];
-    effect.x = near(by.column() + if by.looks_right { -x } else { x });
-    effect.y = near(by.row() + y);
+    place_at(&mut effect.x, near(by.column() + if by.looks_right { -x } else { x }));
+    place_at(&mut effect.y, near(by.row() + y));
     effect.turns = [by.looks_right, false];
     Ok(())
 }

@@ -2,7 +2,7 @@
 //! knocked down flies into them. The rest of the time nobody touches them.
 
 use super::{
-    Fighter,
+    Camera, Fighter,
     effects::{Effect, Effects, LARGE_SPLINTERS, PLANKS, Seen},
     hit::{self, Anchor},
     score,
@@ -189,7 +189,7 @@ impl Crate {
     pub(super) fn step(
         &mut self,
         program: &Program,
-        (stage, camera_x): (u32, i16),
+        (stage, camera): (u32, &Camera),
         fighters: &mut [Fighter; 2],
         (rng, effects, sounds): (&mut Rng, &mut Effects, &mut Asked),
     ) -> Result<(), DataError> {
@@ -197,12 +197,12 @@ impl Crate {
         let gone = self.phase == Phase::Broken && vanishes;
         let before = self.seen;
         if self.line != 0 {
-            let x = self.position.0 - stage::line_of(program, stage, self.line, camera_x)?;
-            self.seen = Seen { x, camera: camera_x };
+            let x = self.position.0 - stage::line_of(program, stage, self.line, camera.x)?;
+            self.seen = Seen { x, camera: camera.x };
         }
         let x = self.seen.x;
         self.near = (self.phase != Phase::New && !gone)
-            .then(|| (-0x40..=self.make.last).contains(&(x - camera_x)));
+            .then(|| (-0x40..=self.make.last).contains(&camera.place(x)));
         match self.phase {
             Phase::New => {
                 self.phase = Phase::Whole;
@@ -289,6 +289,10 @@ mod tests {
     use crate::fight::{HurtPhase, State, fighter};
     use alloc::vec;
 
+    fn camera(x: i16) -> Camera {
+        Camera { x, y: 0, x_range: (0, 640), y_range: (0, 0), wide: None }
+    }
+
     /// The boxes of the crates and those of the players, of 20 by 20 pixels.
     fn program() -> Program {
         let mut data = vec![0; 0x8_0000];
@@ -323,7 +327,7 @@ mod tests {
         let mut sounds = Asked::default();
         let mut step = |one: &mut Crate, fighters: &mut _| {
             let shown = (&mut rng, &mut effects, &mut sounds);
-            one.step(&program, (stage::GUILE, 448), fighters, shown).unwrap();
+            one.step(&program, (stage::GUILE, &camera(448)), fighters, shown).unwrap();
             effects.iter().count()
         };
         // Whoever walks or jumps goes through it.
@@ -362,14 +366,14 @@ mod tests {
         let mut one = Crate::new(&program, &CHAMPION_BARRELS, (500, 40), false).unwrap();
         let mut effects = Effects::new(6, true);
         let shown = (&mut rng, &mut effects, &mut Asked::default());
-        one.step(&program, (stage::KEN, 448), &mut fighters, shown).unwrap();
+        one.step(&program, (stage::KEN, &camera(448)), &mut fighters, shown).unwrap();
         assert_eq!((one.pose.duration, one.phase), (1 + look, Phase::Whole));
         // Breaking, it is seen as it was for one more step, and then it is gone.
         one.phase = Phase::Hit(0);
         let places = effects.free().len();
         for seen in [true, false] {
             let shown = (&mut rng, &mut effects, &mut Asked::default());
-            one.step(&program, (stage::KEN, 448), &mut fighters, shown).unwrap();
+            one.step(&program, (stage::KEN, &camera(448)), &mut fighters, shown).unwrap();
             assert_eq!((one.pose.duration, one.is_visible(true)), (1 + look, seen));
             assert_eq!(effects.free().len(), places - 2);
         }
@@ -385,7 +389,7 @@ mod tests {
         {
             let mut effects = Effects::new(6, true);
             let shown = (&mut { Rng::POWER_ON }, &mut effects, &mut Asked::default());
-            one.step(&program, (stage::GUILE, camera_x), &mut fighters, shown).unwrap();
+            one.step(&program, (stage::GUILE, &camera(camera_x)), &mut fighters, shown).unwrap();
             assert_eq!((one.is_visible(false), one.is_visible(true)), (seen, step > 0));
         }
     }

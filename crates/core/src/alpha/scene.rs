@@ -3,7 +3,7 @@
 use super::{
     AlphaSet,
     character::{self, Character, byte, long, word},
-    fight::{Accessory, Cover, Effect, FLOOR, Fight, Loose, Player, Shot, View, effects},
+    fight::{Accessory, Cover, Effect, FLOOR, Fight, Loose, Player, Shot, effects},
     picture::{Frame, Picture, Seen},
     sprite::{ADDED_TILES, Sprite},
     stage::{Stage, Thing, change_colors},
@@ -12,6 +12,7 @@ use crate::{
     DataError,
     rom::Memory,
     smooth::Canvas,
+    training,
     video::{FLIP_X, FLIP_Y, Object, SCREEN, SCREEN_ORIGIN, WIDE_SCREEN},
 };
 use alloc::{vec, vec::Vec};
@@ -314,8 +315,68 @@ fn order(fight: &Fight, program: &Memory) -> Result<Vec<usize>, DataError> {
 
 /// The things of the stage that are behind everything else, or in front.
 fn things(program: &Memory, stage: &Stage, is_behind: bool) -> Result<Vec<Drawn>, DataError> {
-    let things = stage.things.iter().flatten().filter(|one| one.is_behind == is_behind);
+    let is_seen = |one: &&Thing| !stage.is_bare && one.is_behind == is_behind;
+    let things = stage.things.iter().flatten().filter(is_seen);
     things.filter_map(|thing| Drawn::thing(thing, program).transpose()).collect()
+}
+
+/// What a wide view has of the things that the original never shows: those of the other side, and the rest of what is far.
+pub(super) fn beside(
+    program: &Memory,
+    stage: &Stage,
+    is_behind: bool,
+) -> Result<Vec<Object>, DataError> {
+    let mut objects = Vec::new();
+    for thing in stage.things.iter().flatten() {
+        if stage.is_bare || thing.is_behind != is_behind {
+            continue;
+        }
+        let compose = |thing| match Drawn::thing(thing, program)? {
+            Some(piece) => piece.compose(program, stage),
+            None => Ok(Vec::new()),
+        };
+        if let Some(other) = thing.beside() {
+            let own = compose(&other)?;
+            if own.iter().all(is_aside) {
+                objects.extend(own);
+            }
+        } else if thing.is_far() {
+            objects.extend(mirrored(&compose(thing)?).into_iter().filter(is_aside));
+        }
+    }
+    Ok(objects)
+}
+
+/// The columns of the picture where an object starts and ends.
+fn columns_of(object: &Object) -> (i32, i32) {
+    const TILE: i32 = 16;
+    const AROUND: i32 = POSITION as i32 + 1;
+    let first = SCREEN_ORIGIN.0 as i32;
+    // Those of the end are before the first one.
+    let start = (i32::from(object.x & POSITION) - first + AROUND / 4) % AROUND - AROUND / 4;
+    (start, start + TILE * i32::from(object.columns()))
+}
+
+/// Whether nothing of it is where the original shows something.
+fn is_aside(object: &Object) -> bool {
+    let (start, end) = columns_of(object);
+    end <= 0 || start >= SCREEN.0 as i32
+}
+
+/// The same objects at both sides of them, as in a mirror.
+fn mirrored(objects: &[Object]) -> Vec<Object> {
+    let start = objects.iter().map(|one| columns_of(one).0).min();
+    let end = objects.iter().map(|one| columns_of(one).1).max();
+    let edges = start.into_iter().chain(end);
+    let turn = |object: &Object, edge: i32| {
+        let to = 2 * edge - columns_of(object).1 + SCREEN_ORIGIN.0 as i32;
+        Object {
+            x: object.x & !POSITION | to as u16 & POSITION,
+            attributes: object.attributes ^ FLIP_X,
+            ..*object
+        }
+    };
+    edges.flat_map(|edge| objects.iter().map(move |one| turn(one, edge))).collect()
 }
 
 /// All that is seen of a fight but the texts, from back to front.
@@ -350,8 +411,22 @@ fn shots(program: &Memory, fight: &Fight, are_shadows: bool) -> Result<Vec<Drawn
 
 /// The effects of one of the rows.
 fn effects(program: &Memory, fight: &Fight, row: u8) -> Result<Vec<Drawn>, DataError> {
-    let seen = fight.effects.iter().filter(|one| one.row == row);
-    seen.map(|one| Drawn::effect(one, fight, program)).collect()
+    let mut pieces = Vec::new();
+    for one in fight.effects.all().filter(|one| one.row == row) {
+        // What goes with one of them is right behind it, and is there even when it is not seen.
+        for (at, looks_right, animation) in one.beside() {
+            let [x, y] = at.map(|at| (at >> 16) as i16);
+            pieces.push(Drawn {
+                turns: [looks_right, false],
+                part: fight.players[usize::from(one.side)].character.part(program)?,
+                ..Drawn::new(animation.content(program)?, x, y, Paint::Own)
+            });
+        }
+        if one.is_seen() {
+            pieces.push(Drawn::effect(one, fight, program)?);
+        }
+    }
+    Ok(pieces)
 }
 
 /// What is behind the players and the bars.
@@ -450,7 +525,7 @@ pub(super) fn list_with(
     [behind, front]: [Vec<Object>; 2],
 ) -> Result<Vec<Object>, DataError> {
     let columns = wide.unwrap_or(0);
-    let compose = |pieces: Vec<Drawn>| {
+    let compose_with = |pieces: Vec<Drawn>, columns| {
         let mut objects = Vec::new();
         for piece in pieces {
             let own = piece.compose(program, stage)?;
@@ -458,7 +533,13 @@ pub(super) fn list_with(
         }
         Ok(objects)
     };
-    let mut objects = compose(backs(program, fight, stage)?)?;
+    let compose = |pieces| compose_with(pieces, columns);
+    // The things of the stage follow the view, each one at its own pace, also those that go with no layer.
+    let compose_stage = |pieces| compose_with(pieces, 0);
+    let mut objects = compose_stage(backs(program, fight, stage)?)?;
+    if wide.is_some() && fight.cover().is_none() {
+        objects.extend(beside(program, stage, true)?);
+    }
     let signs = |are_behind| {
         let own = match fight.hides_signs {
             true => Vec::new(),
@@ -475,7 +556,10 @@ pub(super) fn list_with(
     let [players, stages, lights] = fronts(program, fight, stage)?;
     objects.extend(compose(players)?);
     objects.extend(behind);
-    objects.extend(compose(stages)?);
+    objects.extend(compose_stage(stages)?);
+    if wide.is_some() && fight.cover().is_none() {
+        objects.extend(beside(program, stage, false)?);
+    }
     objects.extend(compose(lights)?);
     objects.extend(front);
     objects.extend(bars(true));
@@ -573,15 +657,13 @@ pub fn stage_list(
 /// The first column of a wide view, from the one that the original shows. It stops at the ends of the stage, because there is
 /// nothing more there.
 pub(super) fn wide_left(fight: &Fight) -> i32 {
-    let extra = (WIDE_SCREEN.0 - SCREEN.0) as i16;
-    let first = fight.view.x - extra / 2;
-    i32::from(first.min(View::RIGHT - extra).max(View::LEFT) - fight.view.x)
+    i32::from(fight.view.wide_edges().left - fight.view.x)
 }
 
 /// Paints some objects over a stage, or over the color that hides it. `over` are those that hide it while the screen changes.
 pub(super) fn paint(
     set: &AlphaSet,
-    (stage, cover): (&Stage, Option<Cover>),
+    (stage, cover, room): (&Stage, Option<Cover>, Option<training::Scene<'_>>),
     [objects, over]: [&[Object]; 2],
     mut colors: Vec<u16>,
     mut frame: Frame,
@@ -604,7 +686,13 @@ pub(super) fn paint(
     }
     let layer = |index: usize, shifts| {
         let (x, y) = stage.layers[index].place(stage.shaken);
-        Seen { map: stage.map(index), x: x.into(), y: HEIGHTS[index] - i32::from(y) + 16, shifts }
+        Seen {
+            map: stage.map(index),
+            x: x.into(),
+            y: HEIGHTS[index] - i32::from(y) + 16,
+            shifts,
+            ends: stage.ends(index),
+        }
     };
     let mut layers = [layer(0, Vec::new()), layer(1, shifts), layer(2, Vec::new())];
     let mut order = stage.order(&set.program)?;
@@ -622,7 +710,12 @@ pub(super) fn paint(
             }
         };
     }
-    let picture = Picture { layers, order, objects, colors: &colors };
+    let beside = if frame.columns().is_some() && cover.is_none() {
+        stage.beside(&set.program)?
+    } else {
+        None
+    };
+    let picture = Picture { layers, order, objects, colors: &colors, beside, room };
     picture.paint(&set.graphics, frame, over, canvas);
     Ok(())
 }
@@ -645,5 +738,20 @@ mod tests {
         // The other bits are the same.
         let object = Object { x: 0x6000 | 100, y: 0, code: 1, attributes: 0 };
         assert_eq!(moved(alloc::vec![object], -20)[0].x, 0x6000 | 80);
+    }
+
+    #[test]
+    fn what_is_far_goes_on_as_in_a_mirror_out_of_the_original_view() {
+        let object = |x: u16, code| Object { x: 0x2000 | x, y: 0, code, attributes: 3 };
+        // From the third column of the original view to the end of it.
+        let objects = [object(64 + 32, 1), object(64 + 384 - 16, 2)];
+        let mirrored = mirrored(&objects);
+        let at: Vec<_> = mirrored.iter().map(|one| (columns_of(one).0, one.code)).collect();
+        assert_eq!(at, [(16, 1), (704, 2), (720, 1), (384, 2)]);
+        assert!(mirrored.iter().all(|one| one.attributes == 3 | FLIP_X && one.x & 0x2000 != 0));
+        let aside: Vec<_> = mirrored.iter().map(is_aside).collect();
+        assert_eq!(aside, [false, true, true, true]);
+        // One that is partly seen is not aside.
+        assert!(!is_aside(&object(64 - 15, 1)) && is_aside(&object(64 - 16, 1)));
     }
 }

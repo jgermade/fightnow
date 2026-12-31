@@ -1,6 +1,7 @@
 //! What falls from *Sodom*, *Dan* and *Sakura* when they win or lose (`0xA3FB4`), and what *Sodom* leaves while he drags
 //! somebody (`0x93752`).
 
+use super::super::FRACTION;
 use super::{Effect, Extra, What, World, extra};
 use crate::{
     DataError,
@@ -112,10 +113,6 @@ impl Sodom {
             effect.animation = Animation::of(program, list, show)?;
             return Ok(());
         }
-        if world.around.is_still {
-            extra.end(effect);
-            return Ok(());
-        }
         let has_landed = |effect: &Effect| effect.y >> 16 <= FLOOR >> 16;
         match (thing, extra.part) {
             (Thing::Floats | Thing::FloatsToo, _) => {
@@ -129,7 +126,7 @@ impl Sodom {
                 extra.go(effect);
                 if has_landed(effect) {
                     extra.next();
-                    effect.y = FLOOR;
+                    effect.y = FLOOR | effect.y & FRACTION;
                     let is_odd = thing == Thing::BouncesToo;
                     let to_right = is_odd == effect.turns[0];
                     extra.speed = [if to_right { 0x2000 } else { -0x2000 }, 0x1_C000];
@@ -140,7 +137,7 @@ impl Sodom {
                 extra.go(effect);
                 if has_landed(effect) {
                     extra.next();
-                    effect.y = FLOOR;
+                    effect.y = FLOOR | effect.y & FRACTION;
                     let show = 0x18 + u8::from(thing == Thing::BouncesToo);
                     effect.animation = Animation::of(program, ANIMATIONS, show)?;
                 }
@@ -152,7 +149,7 @@ impl Sodom {
                     return Ok(());
                 }
                 extra.next();
-                effect.y = FLOOR;
+                effect.y = FLOOR | effect.y & FRACTION;
                 extra.count = 8;
             }
             (Thing::Drops | Thing::Other, _) => {

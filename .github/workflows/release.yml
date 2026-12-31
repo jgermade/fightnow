@@ -65,7 +65,11 @@ jobs:
           PRE: ${{ inputs.prerelease && 'pre' || '' }}
         run: |
           version=$(git tag | tools/next_version.sh "$PART" "$PRE")
-          gh release create "$version" packages/* \
+          # The web version again, as an engine that says its version to the launchers.
+          mkdir -p dist/web
+          tar -xzf packages/fightnow-web.tar.gz -C dist/web
+          tools/build_engine.sh "${version#v}"
+          gh release create "$version" packages/* dist/engine/fightnow.tar.gz \
             --target "$GITHUB_SHA" --title "$version" --generate-notes ${PRE:+--prerelease}
           echo "Released $version" >> "$GITHUB_STEP_SUMMARY"
 

@@ -1,6 +1,7 @@
 //! What *Guy* and *Cody* come in with when they meet (`0x902DE`): the pieces of each one fall while the other one hits
 //! them, wait until enough blows have been given, and jump away in two halves.
 
+use super::super::place_at;
 use super::{COMMON, Effect, Extra, Half, What, World, change, extra};
 use crate::{
     DataError,
@@ -228,7 +229,7 @@ fn step_image(extra: &mut Extra, effect: &mut Effect, world: &World<'_>, is_new:
     } else if extra.part == 0 {
         extra.next();
         extra.count = 0x10;
-        [effect.x, effect.y] = [by.column(), by.row()].map(|at| i32::from(at) << 16);
+        effect.go_to([by.column(), by.row()].map(super::near));
         extra.picture = Some(by.animation.frame.sprite);
     } else {
         extra.ends = true;
@@ -253,7 +254,7 @@ fn start_fall(
     let across = i32::from(word(program, COLUMNS + 2 * u32::from(place))? as i16) << 16;
     let up = i32::from(word(program, ROWS + 2 * u32::from(place))? as i16) << 16;
     effect.x = by.x + if effect.side == 0 { across } else { -across };
-    effect.y = TOP;
+    place_at(&mut effect.y, TOP);
     extra.floor = FLOOR + up;
     extra.faster = [0, -0x5800];
     effect.animation = Animation::of(program, PIECES, PIECE)?;
@@ -311,8 +312,8 @@ fn start_waiting(
         Ok(i32::from(word(program, table + 2 * u32::from(place))? as i16) << 16)
     };
     let across = from(COLUMNS)?;
-    effect.x = world.view() + if effect.side == 0 { across } else { SECOND - across };
-    effect.y = FLOOR + from(ROWS)?;
+    place_at(&mut effect.x, world.view() + if effect.side == 0 { across } else { SECOND - across });
+    place_at(&mut effect.y, FLOOR + from(ROWS)?);
     effect.animation = Animation::of(program, PIECES, PIECE)?;
     let _ = extra;
     Ok(())
@@ -411,7 +412,7 @@ fn step_break(
                 speed: [sign * x, y],
                 faster: [sign * more_x, more_y],
                 animation: Animation::of(program, PIECES, HALVES[index as usize])?,
-                is_gone: false,
+                ..Half::default()
             };
         }
     } else {
@@ -447,8 +448,8 @@ fn step_cloud(
         effect.palette = Some(Paint::Only(PALETTE));
         effect.part = COMMON;
         let from = if effect.side == 0 { 0x5E } else { 0x122 };
-        effect.x = world.view() + (from << 16);
-        effect.y = FLOOR + (4 << 16);
+        place_at(&mut effect.x, world.view() + (from << 16));
+        place_at(&mut effect.y, FLOOR + (4 << 16));
         extra.count = 0x52;
         effect.animation = Animation::of(program, SMOKE, PICTURE)?;
     } else if extra.has_counted() {
@@ -460,8 +461,9 @@ fn step_cloud(
         extra.count = 0x20;
         effect.layer = None;
         let at = WHERE + 4 * u32::from(effect.side);
-        [effect.x, effect.y] =
-            [word(program, at)?, word(program, at + 2)?].map(|one| i32::from(one as i16) << 16);
+        effect.go_to(
+            [word(program, at)?, word(program, at + 2)?].map(|one| i32::from(one as i16) << 16),
+        );
         let mut light = armour(Light, world.owner(effect));
         [light.x, light.y] = [effect.x, effect.y];
         change(&mut light, |one| one.count = 0x20);

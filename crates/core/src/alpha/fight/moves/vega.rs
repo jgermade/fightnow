@@ -79,7 +79,7 @@ const GOES_TO_EDGE: Part =
     &[Also(NoMark, &[Next, Fly, Rise(0x4_E666), Pull(-0x3000), Call(choose_edge)]), Step];
 /// To the side of the stick, or to the nearest one.
 fn choose_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
-    let edge = scene.asked.view.x + if chooses_left(player, scene) { 0 } else { View::WIDTH };
+    let edge = scene.asked.view.column(if chooses_left(player, scene) { 0 } else { View::WIDTH });
     let away = (i32::from(edge) << 16).wrapping_sub(player.x);
     player.motion.x = away.wrapping_mul(12) >> 8;
     player.motion.more_x = 0;
@@ -88,7 +88,7 @@ fn choose_edge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataE
 }
 fn chooses_left(player: &Player, scene: &Scene<'_>) -> bool {
     match player.raw & (LEFT | RIGHT) {
-        0 => (player.column() as u16) <= (scene.asked.view.x + View::WIDTH / 2) as u16,
+        0 => scene.asked.view.place(player.column()) <= View::WIDTH / 2,
         sides => sides & LEFT != 0,
     }
 }
@@ -228,7 +228,7 @@ fn throw_down(player: &mut Player, _: &mut Scene<'_>) -> Result<bool, DataError>
 /// Once more to the side that he chooses.
 fn look_to_side(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
     player.looks_right = match player.raw & (LEFT | RIGHT) {
-        0 => player.column() as u16 <= (scene.asked.view.x + View::WIDTH / 2) as u16,
+        0 => scene.asked.view.place(player.column()) <= View::WIDTH / 2,
         sides => sides & LEFT != 0,
     };
     Ok(false)
@@ -244,7 +244,7 @@ const THROW_DOWN: Script = &[
         BY_STRIDE,
         Part(6),
         Call(look_to_side),
-        Also(Is(is_low), &[LandQuietly, Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
+        Also(Is(is_low), &[LowerTo(0), Part(2), Speed([-0x1000, 6 << 16, 0, -0x8000]), Times(8)]),
         Show(0x19),
     ],
     &[BY_STRIDE, When(IsLeft, &[]), Next, All(RISES)],

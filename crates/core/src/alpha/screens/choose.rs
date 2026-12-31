@@ -123,6 +123,8 @@ struct Chooser {
     is_new: bool,
     /// They always have style X.
     is_x: bool,
+    /// They chose the character with a punch.
+    is_punch: bool,
 }
 
 /// Places of the board in each row and column, and the last place in each table.
@@ -160,6 +162,7 @@ impl Chooser {
             before: (who, 0),
             is_new: true,
             is_x: false,
+            is_punch: false,
         }
     }
 
@@ -325,6 +328,12 @@ impl Chooser {
         self.chosen |= 1 << CHARACTER;
         self.find(now);
         self.before.0 = self.look.who;
+        self.is_punch = is_punch;
+        if let Some(style) = screen.friend_style() {
+            self.look.style = style;
+            self.take_colors(screen, is_punch);
+            return Ok(());
+        }
         if self.is_x {
             self.look.style = signed(Style::X);
             self.take_colors(screen, is_punch);
@@ -379,9 +388,16 @@ impl Chooser {
             }
             Stage::Chooses => {
                 let is_late = self.count();
-                if is_late || pressed & BUTTONS != 0 {
+                let friend = screen.friend_style().filter(|_| !is_late);
+                if is_late || friend.is_some() || pressed & BUTTONS != 0 {
                     self.wait();
-                    self.take_colors(screen, is_late || pressed & PUNCHES != 0);
+                    self.look.style = friend.unwrap_or(self.look.style);
+                    let is_punch = if friend.is_some() {
+                        self.is_punch
+                    } else {
+                        is_late || pressed & PUNCHES != 0
+                    };
+                    self.take_colors(screen, is_punch);
                     return Ok(());
                 }
                 let style = &mut self.look.style;
@@ -448,10 +464,18 @@ struct Shared<'a> {
     side: usize,
     /// The other one, if they have already chosen.
     taken: Option<Look>,
+    are_friends: bool,
     has_all: bool,
     clock: u8,
     speed: &'a mut u8,
     is_speed_taken: &'a mut bool,
+}
+
+impl Shared<'_> {
+    /// The one that the other one has already chosen, if they have to have the same (`0x1E796` and `0x1EA5E`).
+    fn friend_style(&self) -> Option<i8> {
+        self.taken.filter(|_| self.are_friends).map(|one| one.style)
+    }
 }
 
 /// What is drawn. All but the first three have three phases, like what is chosen.
@@ -597,6 +621,8 @@ pub struct Choose {
     choosers: [Option<Chooser>; 2],
     speed: u8,
     is_speed_taken: bool,
+    /// They will fight together.
+    are_friends: bool,
     has_all: bool,
     /// Its background.
     look: u8,
@@ -663,6 +689,7 @@ impl Choose {
             choosers,
             speed: 1,
             is_speed_taken: false,
+            are_friends: false,
             look,
             has_all,
             clock,
@@ -744,6 +771,11 @@ impl Choose {
         Ok(())
     }
 
+    /// Both will fight together, with the style of the first one who chooses it.
+    pub fn share_style(&mut self) {
+        self.are_friends = true;
+    }
+
     /// This player cannot choose the style (`0x1E7B0`).
     pub fn keep_to_x(&mut self, side: usize) {
         if let Some(chooser) = &mut self.choosers[side] {
@@ -767,6 +799,7 @@ impl Choose {
                 says: &mut self.says,
                 side,
                 taken: taken.map(|one| one.look),
+                are_friends: self.are_friends,
                 has_all: self.has_all,
                 clock: self.clock,
                 speed: &mut self.speed,

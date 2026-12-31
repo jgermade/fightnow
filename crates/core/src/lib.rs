@@ -11,8 +11,10 @@ extern crate alloc;
 pub mod alpha;
 pub mod animation;
 pub mod any;
+mod between;
 pub mod boxes;
 pub mod checksum;
+mod edges;
 pub mod fight;
 pub mod game;
 pub mod hud;
@@ -31,6 +33,7 @@ pub mod smooth;
 pub mod sound;
 pub mod sprite;
 pub mod stage;
+pub mod training;
 pub mod video;
 pub mod zip;
 

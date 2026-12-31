@@ -11,6 +11,7 @@ use fightnow_core::{
     fight::Character,
     game::{EVERYONE, HARDEST},
     smooth::Smoothing,
+    training::{Guarding, Room, Stance},
 };
 use sdl3::keyboard::Scancode;
 
@@ -83,9 +84,16 @@ enum Item {
     Open(Page),
     Rom,
     Quit,
-    /// The game of the arcade, or a single fight.
+    /// The game of the arcade, a single fight or a training.
     Game,
     Players,
+    /// What the partner of the training does, and when it guards.
+    Partner,
+    Guarding,
+    /// What is seen instead of the stage.
+    Room,
+    Boxes,
+    Data,
     /// The character of a player.
     Character(usize),
     /// How a character fights, in *Street Fighter Alpha 3*.
@@ -96,8 +104,10 @@ enum Item {
     Volume,
     Fullscreen,
     Wide,
+    Walls,
     Smooth,
     Blend,
+    Between,
     /// One of the mods, by its place.
     Mod(usize),
     AddMod,
@@ -156,11 +166,16 @@ fn name(number: u32) -> &'static str {
     NAMES.get(number as usize).copied().unwrap_or("?")
 }
 
-/// The next number of a list, or the previous one.
+/// The next one of a list, or the previous one.
+fn one_more<T: Copy + PartialEq>(all: &[T], now: T, back: bool) -> T {
+    let place = all.iter().position(|one| *one == now).unwrap_or(0);
+    let step = if back { all.len() - 1 } else { 1 };
+    all[(place + step) % all.len()]
+}
+
+/// The same with the numbers of the original.
 fn next(numbers: &[u32], now: u32, back: bool) -> u32 {
-    let place = numbers.iter().position(|number| *number == now).unwrap_or(0);
-    let step = if back { numbers.len() - 1 } else { 1 };
-    numbers[(place + step) % numbers.len()]
+    one_more(numbers, now, back)
 }
 
 /// The characters of *Street Fighter Alpha 3*, and their stages.
@@ -208,23 +223,36 @@ impl Menu {
             // In the arcade the characters are chosen in the game.
             Page::Game if settings.arcade => vec![Item::Game, Item::Players, Item::Level],
             Page::Game if settings.is_alpha => {
-                let first = [Item::Game, Item::Players, Item::Character(0), Item::Fighting(0)];
+                let first = [Item::Character(0), Item::Fighting(0)];
                 let style = (!settings.has_alpha_everyone()).then_some(Item::Fighting(1));
-                let level = (!settings.controls.two).then_some(Item::Level);
+                let level = settings.has_computer().then_some(Item::Level);
                 let second = [Item::Character(1)].into_iter().chain(style).chain(level);
-                first.into_iter().chain(second).chain([Item::Stage]).collect()
+                Self::around(settings, first.into_iter().chain(second).chain([Item::Stage]))
             }
             Page::Game => {
-                let level = (!settings.controls.two).then_some(Item::Level);
-                let first = [Item::Game, Item::Players, Item::Character(0), Item::Character(1)];
-                first.into_iter().chain(level).chain([Item::Stage]).collect()
+                let level = settings.has_computer().then_some(Item::Level);
+                let first = [Item::Character(0), Item::Character(1)];
+                Self::around(settings, first.into_iter().chain(level).chain([Item::Stage]))
             }
             Page::Picture => {
-                vec![Item::Wide, Item::Smooth, Item::Blend, Item::Fullscreen, Item::Volume]
+                let walls = settings.wide.then_some(Item::Walls);
+                let rest =
+                    [Item::Smooth, Item::Blend, Item::Between, Item::Fullscreen, Item::Volume];
+                [Item::Wide].into_iter().chain(walls).chain(rest).collect()
             }
             Page::Mods => (0..self.mods.len()).map(Item::Mod).chain([Item::AddMod]).collect(),
             Page::Controls => Vec::new(),
         }
+    }
+
+    /// What goes before and after who fights and where.
+    fn around(settings: &Settings, fight: impl Iterator<Item = Item>) -> Vec<Item> {
+        if !settings.is_training() {
+            return [Item::Game, Item::Players].into_iter().chain(fight).collect();
+        }
+        let guarding = (settings.training.stance != Stance::Free).then_some(Item::Guarding);
+        let first = [Item::Game, Item::Partner].into_iter().chain(guarding);
+        first.chain(fight).chain([Item::Room, Item::Boxes, Item::Data]).collect()
     }
 
     /// A key, before it is used to go around the menu. Returns whether it was for an action.
@@ -293,10 +321,34 @@ impl Menu {
             (Press::Accept, Item::AddMod) => return Some(Request::AddMod),
             (_, Item::Mod(place)) => self.change_mod(place, settings),
             (Press::Accept, Item::Quit) => return Some(Request::Quit),
-            (_, Item::Game) => settings.arcade ^= true,
+            (_, Item::Game) => {
+                let modes = [(true, false), (false, false), (false, true)];
+                let now = (settings.arcade, settings.is_training());
+                let (arcade, trains) = one_more(&modes, now, press == Press::Left);
+                settings.play_mode(arcade, trains);
+            }
+            (_, Item::Partner) => {
+                let free = [(Stance::Free, false), (Stance::Free, true)];
+                let still = [Stance::Stand, Stance::Crouch, Stance::Jump].map(|one| (one, false));
+                let now = (settings.training.stance, settings.controls.two);
+                let all = [&still[..], &free].concat();
+                let (stance, two) = one_more(&all, now, press == Press::Left);
+                settings.choose_partner(stance, two);
+            }
+            (_, Item::Guarding) => {
+                let guarding = &mut settings.training.guarding;
+                *guarding = one_more(&Guarding::ALL, *guarding, press == Press::Left);
+            }
+            (_, Item::Room) => {
+                let rooms: Vec<_> = [None].into_iter().chain(Room::ALL.map(Some)).collect();
+                let room = &mut settings.training.room;
+                *room = one_more(&rooms, *room, press == Press::Left);
+            }
+            (_, Item::Boxes) => settings.training.shows_boxes ^= true,
+            (_, Item::Data) => settings.training.shows_data ^= true,
             (_, Item::Players) => settings.change_players(),
             (_, Item::Character(player)) if settings.is_alpha => {
-                let can_be_all = player == 1 && !settings.controls.two;
+                let can_be_all = player == 1 && settings.can_have_everyone();
                 let everyone = can_be_all.then_some(EVERYONE);
                 let numbers: Vec<_> = everyone.into_iter().chain(alpha_numbers()).collect();
                 let now = &mut settings.alpha.players[player].0;
@@ -321,9 +373,12 @@ impl Menu {
                 *stage = next(&alpha_numbers(), (*stage).into(), press == Press::Left) as u8;
             }
             (_, Item::Character(player)) => {
-                let plays = player == 1 && !settings.controls.two;
+                let plays = player == 1 && settings.has_computer();
                 let number = |one: Character| u32::from(one.index);
-                let mut numbers: Vec<_> = plays.then_some(EVERYONE).into_iter().collect();
+                let mut numbers: Vec<_> = (plays && settings.can_have_everyone())
+                    .then_some(EVERYONE)
+                    .into_iter()
+                    .collect();
                 if plays {
                     numbers.extend(settings.variant.opponents().map(number));
                 } else {
@@ -348,7 +403,9 @@ impl Menu {
             }
             (_, Item::Fullscreen) => settings.fullscreen ^= true,
             (_, Item::Wide) => settings.wide ^= true,
+            (_, Item::Walls) => settings.wide_walls ^= true,
             (_, Item::Blend) => settings.blends ^= true,
+            (_, Item::Between) => settings.between ^= true,
             (_, Item::Smooth) => {
                 let change = if press == Press::Left { Smoothing::ALL.len() - 1 } else { 1 };
                 let place = settings.smoothing as usize + change;
@@ -560,11 +617,48 @@ fn page_name(page: Page) -> &'static str {
 fn option(item: Item, settings: &Settings) -> (&'static str, String) {
     let two = settings.controls.two;
     let is = |on| if on { "on" } else { "off" };
+    let second = if settings.is_training() {
+        "Partner is"
+    } else if two {
+        "Player 2"
+    } else {
+        "Computer"
+    };
     match item {
+        Item::Game if settings.is_training() => ("Game", "training".into()),
         Item::Game => ("Game", if settings.arcade { "arcade" } else { "single fight" }.into()),
+        Item::Partner => {
+            let value = match settings.training.stance {
+                Stance::Stand => "stands",
+                Stance::Crouch => "crouches",
+                Stance::Jump => "jumps",
+                Stance::Free if two => "player 2",
+                Stance::Free => "computer",
+            };
+            ("Partner", value.into())
+        }
+        Item::Guarding => {
+            let value = match settings.training.guarding {
+                Guarding::Never => "never",
+                Guarding::AfterHit => "after a blow",
+                Guarding::Always => "always",
+            };
+            ("  Guards", value.into())
+        }
+        Item::Room => {
+            let value = match settings.training.room {
+                None => "the stage",
+                Some(Room::Dojo) => "dojo",
+                Some(Room::Gym) => "gym",
+                Some(Room::Square) => "city square",
+            };
+            ("Room", value.into())
+        }
+        Item::Boxes => ("Boxes", is(settings.training.shows_boxes).into()),
+        Item::Data => ("Frame data", is(settings.training.shows_data).into()),
         Item::Players => ("Players", if two { "two" } else { "one" }.into()),
         Item::Character(player) if settings.is_alpha => {
-            let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
+            let who = ["Player 1", second][player];
             let is_all = player == 1 && settings.has_alpha_everyone();
             let name = alpha_name(settings.alpha.players[player].0);
             (who, if is_all { "everyone" } else { name }.into())
@@ -584,7 +678,7 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
             ("Stage", format!("{}'s", alpha_name(settings.alpha.stage)))
         }
         Item::Character(player) => {
-            let who = ["Player 1", if two { "Player 2" } else { "Computer" }][player];
+            let who = ["Player 1", second][player];
             let number = settings.characters[player];
             (who, if number == EVERYONE { "everyone" } else { name(number) }.into())
         }
@@ -601,7 +695,9 @@ fn option(item: Item, settings: &Settings) -> (&'static str, String) {
         Item::Volume => ("Volume", settings.volume.to_string()),
         Item::Fullscreen => ("Full screen", is(settings.fullscreen).into()),
         Item::Wide => ("Widescreen", is(settings.wide).into()),
+        Item::Walls => ("Wide walls", is(settings.wide_walls).into()),
         Item::Blend => ("Transparency", is(settings.blends).into()),
+        Item::Between => ("Interpolation", is(settings.between).into()),
         Item::Smooth => {
             let value = match settings.smoothing {
                 Smoothing::Off => "off",
@@ -624,6 +720,19 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Restart => "From the first round",
         Item::Rom => "The zip file of the arcade game",
         Item::Game if settings.arcade => "From the title to the last opponent",
+        Item::Game if settings.is_training() => "1 records, 2 plays, and 3 starts again",
+        Item::Partner if settings.has_computer() => "It fights as in the arcade",
+        Item::Partner if settings.controls.two => "Somebody else moves the partner",
+        Item::Guarding => match settings.training.guarding {
+            Guarding::Never => "",
+            Guarding::AfterHit => "Shows if what comes after a blow is a combo",
+            Guarding::Always => "Crouched or standing, as each blow needs",
+        },
+        Item::Room if settings.training.room.is_some() => {
+            "Instead of the stage, whose music is heard"
+        }
+        Item::Boxes => "Blue can be hit, and red hits",
+        Item::Data => "What the last blow does, in frames",
         Item::Game => "You choose here who fights, and where",
         Item::Players if settings.controls.two => "One against the other",
         Item::Players => "Against the computer",
@@ -649,7 +758,9 @@ fn note(item: Item, settings: &Settings) -> &'static str {
         Item::Stage if settings.has_own_stage() => "The bosses never leave theirs",
         Item::AddMod => "A zip file with changes to the game",
         Item::Wide => "16:9, with more of the stage at the sides",
+        Item::Walls => "Fighters can go as far as it shows, not as in the arcade",
         Item::Blend => "Lights and shadows are see-through",
+        Item::Between => "Fighters move at 60 fps, not in Alpha 3",
         Item::Smooth => "Each fighter is smoothed apart from the stage",
         _ => "",
     }
@@ -714,6 +825,32 @@ mod tests {
     }
 
     #[test]
+    fn a_training_has_its_own_options() {
+        let (mut menu, mut settings) = (open(Page::Game), Settings::default());
+        times(&mut menu, &mut settings, 1, Press::Left);
+        assert_eq!(chosen(&menu, &settings), "Game training < >");
+        assert_eq!(menu.items(&settings).len(), 9);
+        times(&mut menu, &mut settings, 1, Press::Down);
+        assert_eq!(chosen(&menu, &settings), "Partner stands < >");
+        times(&mut menu, &mut settings, 1, Press::Left);
+        assert_eq!(chosen(&menu, &settings), "Partner player 2 < >");
+        assert!(settings.controls.two && !menu.items(&settings).contains(&Item::Guarding));
+        times(&mut menu, &mut settings, 1, Press::Left);
+        assert!(!settings.controls.two && menu.items(&settings).contains(&Item::Level));
+        times(&mut menu, &mut settings, 3, Press::Left);
+        assert_eq!(settings.training.stance, Stance::Stand);
+        times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Left);
+        assert_eq!(settings.training.guarding, Guarding::Always);
+        times(&mut menu, &mut settings, 4, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert_eq!(chosen(&menu, &settings), "Room gym < >");
+        times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert!(!settings.training.shows_boxes && settings.training.shows_data);
+    }
+
+    #[test]
     fn goes_around_the_pages() {
         let (mut menu, mut settings) = (open(Page::Main), Settings::default());
         assert_eq!(chosen(&menu, &settings), "Go on playing");
@@ -745,11 +882,15 @@ mod tests {
         assert!(menu.bar && settings.wide);
         assert_eq!(chosen(&menu, &settings), "Widescreen on < >");
         times(&mut menu, &mut settings, 1, Press::Down);
+        times(&mut menu, &mut settings, 1, Press::Right);
+        assert!(settings.wide_walls);
+        assert_eq!(chosen(&menu, &settings), "Wide walls on < >");
+        times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 2, Press::Right);
         assert_eq!(chosen(&menu, &settings), "Soft edges 2x < >");
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Soft edges 4x < >");
-        times(&mut menu, &mut settings, 2, Press::Up);
+        times(&mut menu, &mut settings, 3, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
         assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
         times(&mut menu, &mut settings, 1, Press::Back);
@@ -807,7 +948,7 @@ mod tests {
     fn what_is_not_usual_is_bright() {
         let (menu, mut settings) = (open(Page::Picture), Settings::default());
         let volume = |settings: &Settings| {
-            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 15 && text.at.0 > 8)
+            menu.texts(settings, 0).into_iter().find(|text| text.at.1 == 17 && text.at.0 > 8)
         };
         assert_eq!(volume(&settings).unwrap().style, Style::Normal);
         settings.volume = 50;
@@ -882,10 +1023,11 @@ mod tests {
     #[test]
     fn everything_fits() {
         let message = "word ".repeat(200) + &"é".repeat(90);
-        for i in 0..64 {
+        for i in 0..128 {
             let on = |bit: u32| i >> bit & 1 == 1;
             let mut settings = Settings { arcade: on(0), ..Settings::default() };
             settings.controls.two = on(1);
+            settings.play_mode(on(0), on(6));
             if on(1) || on(2) {
                 settings.characters = [0, 1];
             }

@@ -155,7 +155,7 @@ impl Knife {
         self.x = x & !0xFFFF | self.x & 0xFFFF;
         self.y = y & !0xFFFF | self.y & 0xFFFF;
         self.motion = SPEED;
-        if ((x >> 16) as i16).wrapping_sub(view.x) < View::WIDTH / 2 {
+        if view.place((x >> 16) as i16) < View::WIDTH / 2 {
             self.motion.x = -SPEED.x;
             self.motion.more_x = -SPEED.more_x;
         }

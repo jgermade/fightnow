@@ -19,6 +19,34 @@ turned on and off there. The game starts again with the changes when the menu is
 If two mods change the same thing, the last one wins. If a mod breaks the game, all of them are
 turned off.
 
+### Bug fixes
+
+The first of the list comes with the game, for all the games. It corrects mistakes of the original, which are there as in the arcade while
+it is off. Mistakes that people play with, such as the combos, stay. So do those whose right behavior is not known.
+
+*The World Warrior* and *Champion Edition*:
+
+- The camera does not go up when a player is under the floor.
+- *The World Warrior*: who wins the last round wins the match, also if the other one had won one before. *Chun-Li*'s spinning kick
+  that comes by luck is as strong as its button. *E. Honda* can charge from the first step of a round. A strong hit no longer takes for
+  the rest of the round a place for objects that it does not use, and the pieces of the car last what they should.
+- *Champion Edition*: after a turn punch with the kicks, *Balrog* no longer does another one. His dash punch waits, as his other moves do, if
+  somebody is hitting him. The computer sees that *Sagat* attacks with his special moves. The psycho crusher of *M. Bison* lasts 32, 34 or
+  36 steps, and not 32, 36 or 62. The dust of *E. Honda* stops when he does.
+
+*Super Street Fighter II*:
+
+- The camera, the dust and the psycho crusher, as above.
+- *Vega* can dive from the wall with a kick that comes after the stick.
+- *Ryu*'s weak punch from near can be repeated, and his weak kick from near is the near one again.
+- The computer: the legs of *E. Honda* go to the side to which he moves, and *Guile*'s low kick is repeated as a kick.
+- The water of the bath of *E. Honda* does not blink, and the end of the first health bar is always drawn.
+
+*Street Fighter Alpha 3*:
+
+- *Cammy*'s move that waits for a blow no longer makes the game believe that it is the other one who stops attacking.
+- What *Blanka* juggles with after winning is seen from the start, also when it goes to the left.
+
 ## Making one
 
 A mod is a zip file with a text file called `mod.txt`, and the files that it names. They can be

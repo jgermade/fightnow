@@ -403,6 +403,8 @@ enum Ending {
     Step,
     /// The third layer.
     Far,
+    /// The first one.
+    Sky,
 }
 
 /// Some lines, one over the other, that do not move the same. In the middle of the floor they
@@ -450,6 +452,9 @@ pub(crate) struct Layout {
     ends: (i32, i32),
     /// What ends there, at each side. The rest goes on.
     ending: (Ending, Ending),
+    /// A layer that is only as wide as what the original shows, and its columns. At the sides of that, a wide view has a
+    /// reflection of it.
+    reflected: Option<(usize, (i32, i32))>,
     /// Which layer is drawn over the others, from the back to the front (`0x83E9A`).
     order: [usize; 3],
     /// The last one of them is also over the sprites.
@@ -496,6 +501,7 @@ const STILL_LAYOUT: Layout = Layout {
     edge: 0,
     ends: NO_ENDS,
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [2, 2, 1],
     covers: false,
     split: None,
@@ -516,6 +522,7 @@ const RYU_LAYOUT: Layout = Layout {
     edge: 64,
     ends: (304, 976),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [0, 2, 1],
     covers: false,
     split: None,
@@ -543,6 +550,7 @@ const HONDA_LAYOUT: Layout = Layout {
     // On the right the floor ends a bit before, in the corner that the original shows too.
     ends: (328, 950),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [2, 1, 0],
     covers: false,
     split: None,
@@ -565,6 +573,7 @@ const GUILE_LAYOUT: Layout = Layout {
     edge: 0,
     ends: NO_ENDS,
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [0, 1, 2],
     covers: false,
     split: None,
@@ -583,6 +592,7 @@ const ZANGIEF_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (256, 967),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [2, 1, 0],
     covers: true,
     split: None,
@@ -601,6 +611,7 @@ const BLANKA_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (192, 1024 + 64),
     ending: (Ending::Floor, Ending::Floor),
+    reflected: None,
     order: [0, 1, 2],
     covers: false,
     split: None,
@@ -620,6 +631,7 @@ const KEN_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (320, 1024 + 64),
     ending: (Ending::Far, Ending::Floor),
+    reflected: None,
     order: [0, 1, 2],
     covers: false,
     split: None,
@@ -638,6 +650,7 @@ const CHUN_LI_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (320, 1024),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [0, 2, 1],
     covers: false,
     split: None,
@@ -657,6 +670,7 @@ const DHALSIM_LAYOUT: Layout = Layout {
     // Of the nearest elephants, only what the original shows is drawn.
     ends: (300, 979),
     ending: (Ending::Far, Ending::Far),
+    reflected: None,
     order: [1, 2, 0],
     covers: false,
     split: None,
@@ -680,6 +694,7 @@ const BISON_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (192, 1024 + 64),
     ending: (Ending::Floor, Ending::Floor),
+    reflected: None,
     order: [1, 2, 0],
     covers: false,
     split: None,
@@ -698,6 +713,7 @@ const SAGAT_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (NO_ENDS.0, 992),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [0, 1, 2],
     covers: true,
     split: None,
@@ -719,6 +735,7 @@ const BALROG_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (352, 928),
     ending: (Ending::Wall, Ending::Wall),
+    reflected: None,
     order: [0, 1, 2],
     covers: false,
     split: None,
@@ -737,6 +754,7 @@ const VEGA_LAYOUT: Layout = Layout {
     edge: 0,
     ends: (256, 1024),
     ending: (Ending::Step, Ending::Step),
+    reflected: None,
     order: [1, 2, 0],
     covers: false,
     split: None,
@@ -744,8 +762,22 @@ const VEGA_LAYOUT: Layout = Layout {
     shines: false,
 };
 
-const SUPER_BLANKA_LAYOUT: Layout = Layout { sky: Sky::Still, rise: 0, ..BLANKA_LAYOUT };
+// Some drawings of *Super Street Fighter II* end before the others.
+const SUPER_RYU_LAYOUT: Layout =
+    Layout { ends: (320, 928), ending: (Ending::Wall, Ending::Far), ..RYU_LAYOUT };
+const SUPER_KEN_LAYOUT: Layout =
+    Layout { ends: (320, 928), ending: (Ending::Far, Ending::Wall), ..KEN_LAYOUT };
+const SUPER_BISON_LAYOUT: Layout =
+    Layout { ends: (192, 896), ending: (Ending::Floor, Ending::Wall), ..BISON_LAYOUT };
+const SUPER_BLANKA_LAYOUT: Layout = Layout {
+    sky: Sky::Still,
+    rise: 0,
+    ends: (192, 992),
+    ending: (Ending::Floor, Ending::Far),
+    ..BLANKA_LAYOUT
+};
 const SUPER_SAGAT_LAYOUT: Layout = Layout {
+    ends: (288, 992),
     shakes: (true, true),
     far_is_still: true,
     sky: Sky::Line(24),
@@ -755,7 +787,8 @@ const SUPER_SAGAT_LAYOUT: Layout = Layout {
 };
 const SUPER_BALROG_LAYOUT: Layout =
     Layout { split: Some((112, Split::SkyAsFar(0))), ..BALROG_LAYOUT };
-const SUPER_VEGA_LAYOUT: Layout = Layout { sky: Sky::Cage(4), ..VEGA_LAYOUT };
+const SUPER_VEGA_LAYOUT: Layout =
+    Layout { sky: Sky::Cage(4), ending: (Ending::Sky, Ending::Sky), ..VEGA_LAYOUT };
 
 /// The stages of the new characters of *Super Street Fighter II* (`0x9D9EA` there, and what follows). Their
 /// places are counted in the program.
@@ -769,7 +802,9 @@ const CAMMY_LAYOUT: Layout = Layout {
     far_rise: Some(2),
     lines: &[floor(9), wall(9)],
     below: 9,
-    ends: NO_ENDS,
+    ends: (320, 960),
+    ending: (Ending::Sky, Ending::Sky),
+    reflected: Some((2, (448, 832))),
     order: [2, 1, 0],
     split: Some((112, Split::Aurora([2, 0, 1]))),
     ..STILL_LAYOUT
@@ -784,7 +819,8 @@ const HAWK_LAYOUT: Layout = Layout {
     far_rise: Some(6),
     lines: &[floor(20), wall(20)],
     below: FLOOR_END - 1 - FLOOR_MIDDLE,
-    ends: NO_ENDS,
+    ends: (288, 992),
+    ending: (Ending::Wall, Ending::Wall),
     order: [0, 2, 1],
     split: Some((121, Split::SkyAsFar(0x10))),
     ..STILL_LAYOUT
@@ -799,7 +835,8 @@ const FEI_LONG_LAYOUT: Layout = Layout {
     far_rise: Some(2),
     lines: &[floor(20), wall(20)],
     below: FLOOR_END - 1 - FLOOR_MIDDLE,
-    ends: NO_ENDS,
+    ends: (352, 896),
+    ending: (Ending::Far, Ending::Sky),
     order: [2, 0, 1],
     ..STILL_LAYOUT
 };
@@ -813,7 +850,9 @@ const DEE_JAY_LAYOUT: Layout = Layout {
     far_rise: Some(4),
     lines: &[floor(24), wall(24)],
     below: FLOOR_END - 1 - FLOOR_MIDDLE,
-    ends: NO_ENDS,
+    ends: (296, 984),
+    ending: (Ending::Wall, Ending::Wall),
+    reflected: Some((0, (448, 832))),
     order: [0, 2, 1],
     split: Some((132, Split::SkyAsWall)),
     ..STILL_LAYOUT
@@ -832,6 +871,7 @@ const CAR_LAYOUT: Layout = Layout {
     edge: 0,
     ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
+    reflected: None,
     order: [2, 1, 0],
     covers: false,
     split: None,
@@ -850,6 +890,7 @@ const BARRELS_LAYOUT: Layout = Layout {
     edge: 0,
     ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
+    reflected: None,
     order: [2, 1, 0],
     covers: false,
     split: None,
@@ -868,6 +909,7 @@ const DRUMS_LAYOUT: Layout = Layout {
     edge: 0,
     ends: BONUS_ENDS,
     ending: (Ending::Floor, Ending::Floor),
+    reflected: None,
     order: [0, 1, 2],
     covers: false,
     split: None,
@@ -918,6 +960,9 @@ pub(crate) fn layout(number: u32) -> &'static Layout {
 /// The same, with what each variant changes.
 fn layout_of(program: &Program, number: u32) -> &'static Layout {
     match number {
+        RYU if program.is_super() => &SUPER_RYU_LAYOUT,
+        KEN if program.is_super() => &SUPER_KEN_LAYOUT,
+        BISON if program.is_super() => &SUPER_BISON_LAYOUT,
         BLANKA if program.is_super() => &SUPER_BLANKA_LAYOUT,
         BALROG if program.is_super() => &SUPER_BALROG_LAYOUT,
         SAGAT if program.is_super() => &SUPER_SAGAT_LAYOUT,
@@ -1353,6 +1398,8 @@ pub struct State {
 /// The stage of a round.
 #[derive(Clone)]
 pub struct Stage {
+    /// Something else is seen instead of it, so nothing of it is drawn: a [room](crate::training::Room).
+    pub(crate) is_bare: bool,
     layout: &'static Layout,
     layers: [TileLayer; 3],
     /// The second and the third one without people.
@@ -1448,6 +1495,7 @@ impl Stage {
         let empty = [near(program, number)?, far(program, number, 1)?];
         let [near, far] = empty.clone();
         let mut stage = Self {
+            is_bare: false,
             layout,
             layers: [sky(program, number)?, near, far],
             empty,
@@ -2150,6 +2198,9 @@ impl Stage {
         wide: bool,
     ) -> Result<Vec<Drawn>, DataError> {
         let mut sprites = Vec::new();
+        if self.is_bare {
+            return Ok(sprites);
+        }
         for prop in self.props.iter().filter(|prop| prop.depth == depth && (wide || prop.near)) {
             self.draw_prop(program, prop, wide, &mut sprites)?;
         }
@@ -2198,7 +2249,7 @@ impl Stage {
     /// screen is in the middle, except near the ends of the stage: there the view stops where
     /// the drawing ends.
     pub fn wide_left(&self) -> i32 {
-        if self.is_narrow() {
+        if self.is_narrow() || self.is_bare {
             return (SCREEN.0 as i32 - WIDE_SCREEN.0 as i32) / 2;
         }
         let camera = i32::from(self.camera.0);
@@ -2208,6 +2259,7 @@ impl Stage {
             Ending::Wall => [self.line(wall); 2],
             Ending::Step => [self.line(FLOOR_MIDDLE - STEP); 2],
             Ending::Far => [i32::from(self.far.0 - self.camera.0); 2],
+            Ending::Sky => [(self.sky.0 >> 16) - camera; 2],
         };
         let (left, right) = (moves(self.layout.ending.0), moves(self.layout.ending.1));
         let first = self.layout.ends.0 - camera - left[0].min(left[1]);
@@ -2346,6 +2398,14 @@ impl Stage {
         if layer == 0 && matches!(self.layout.sky, Sky::Rising(_)) && column < SKY_START {
             column = 2 * SKY_START - 1 - column;
         }
+        // What the original shows is never touched.
+        let is_aside = !(0..SCREEN.0 as i32).contains(&x) && split.is_none();
+        let reflected = self.layout.reflected.filter(|(one, _)| *one == layer && is_aside);
+        column = match reflected {
+            Some((_, (first, _))) if column < first => 2 * first - 1 - column,
+            Some((_, (_, end))) if column >= end => 2 * end - 1 - column,
+            _ => column,
+        };
         let (palette, pen) = self.layers[layer].get(graphics, column, row)?;
         Some(self.palettes[layer][usize::from(palette)][usize::from(pen)])
     }

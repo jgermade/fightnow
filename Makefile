@@ -10,7 +10,7 @@ SDL_PACKAGES := libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-de
 EXE := $(if $(filter Windows_NT,$(OS)),.exe)
 
 .DEFAULT_GOAL := help
-.PHONY: help install i install-sdl test up play build build-native build-web clean
+.PHONY: help install i install-sdl test up play build build-native build-web build-engine clean
 
 help: ## Show this list
 	@awk -F':.*## ' '/^[a-z][a-z -]*:.*## / { printf "  make %-14s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -45,6 +45,9 @@ build-native: ## Build the programs for this computer in dist/bin
 
 build-web: ## Build the web version in dist/web
 	tools/build_web.sh
+
+build-engine: build-web ## Build the engine for launchers in dist/engine (VERSION=...)
+	tools/build_engine.sh $(VERSION)
 
 clean: ## Delete everything that was built
 	cargo clean

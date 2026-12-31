@@ -185,6 +185,11 @@ impl SecondBoard {
         self.machine.shared[usize::from(at & 0xFFF)] = value;
     }
 
+    /// What there is in it.
+    pub fn read_shared(&self, at: u16) -> u8 {
+        self.machine.shared[usize::from(at & 0xFFF)]
+    }
+
     /// Goes on for a frame of the game.
     pub fn frame(&mut self) {
         self.player.frame();

@@ -135,9 +135,9 @@ impl Fighter {
                     let right = if world.sideways() {
                         world.buttons.held & input::LEFT == 0
                     } else {
-                        (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2
+                        world.camera.place(self.pixel_x()) as u16 >= SCREEN as u16 / 2
                     };
-                    let edge = world.camera_x + if right { SCREEN } else { 0 };
+                    let edge = world.camera.edges().column(if right { SCREEN } else { 0 });
                     self.velocity =
                         ((edge - self.pixel_x()) << 3, (EDGE_HEIGHT - self.pixel_y()) << 3);
                     self.deceleration.0 = 0;
@@ -294,7 +294,7 @@ impl Fighter {
         } else if world.sideways() {
             world.buttons.held & input::LEFT == 0
         } else {
-            (self.pixel_x() - world.camera_x) as u16 >= SCREEN as u16 / 2
+            world.camera.place(self.pixel_x()) as u16 >= SCREEN as u16 / 2
         };
         self.opponent_at_right = self.faces_right;
     }

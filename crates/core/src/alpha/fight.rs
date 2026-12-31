@@ -25,6 +25,7 @@ mod round;
 mod script;
 mod shot;
 mod special;
+mod training;
 mod view;
 mod worn;
 
@@ -52,8 +53,8 @@ use accessories::Accessories;
 pub(super) use accessories::Accessory;
 
 use super::{
-    character::{self, Character},
-    hud::{self, Hud, Shown},
+    character::{self, Character, Way},
+    hud::{self, Hud, Partner, Shown},
     score::{self, Rest, Tally},
     secret::Secret,
     signs::{Call, Count, Cue, End as Ended, Says, Signs},
@@ -106,6 +107,33 @@ pub enum Cover {
     Burst(u8),
 }
 
+/// When all the colors are white, which is only for a picture or two. The game changes where they are (`0x128C`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct White {
+    /// The last picture that there have been steps for.
+    picture: u8,
+    /// It has been white from its start, because of the one before.
+    is_going_on: bool,
+    /// Something has made it white in this step, or in another one for the same picture (`$48`).
+    pub is_new: bool,
+    /// It is going to be so from the next picture on (`$20`).
+    pub stays: bool,
+}
+
+impl White {
+    /// There can be more than a step for a picture.
+    fn start(&mut self, picture: u8) {
+        if picture != self.picture {
+            *self = Self { picture, is_going_on: self.stays, is_new: false, stays: self.stays };
+        }
+    }
+
+    /// Whether there is only white in the picture.
+    pub fn is_seen(self) -> bool {
+        self.is_going_on || self.is_new
+    }
+}
+
 /// A fight between two players.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fight {
@@ -138,6 +166,8 @@ pub struct Fight {
     pub shakes: Option<u8>,
     /// For how much longer it does from the next one, because something has fallen.
     pub shakes_more: u8,
+    /// When the whole picture is white.
+    pub white: White,
     /// The big texts, which say how the round goes on.
     pub signs: Signs,
     /// The first blow of the round has been told (`$135`).
@@ -172,7 +202,7 @@ impl Fight {
 
     /// Before a round between two people, some help for who has won less of them (`0x2036A`).
     pub fn help_loser(&mut self, program: &Memory) -> Result<(), DataError> {
-        const HELP: u32 = 0x2_039C;
+        const HELP: u32 = Memory::encrypted(0x2_039C);
         let more = character::byte(program, HELP + u32::from(self.random.roll() & 0xF))?;
         let loser = match self.round.wins {
             [one, two] if one == two => return Ok(()),
@@ -215,6 +245,7 @@ impl Fight {
             others_take: 0,
             shakes: None,
             shakes_more: 0,
+            white: White::default(),
             signs: Signs::default(),
             has_first: false,
             hud: Hud::default(),
@@ -241,12 +272,15 @@ impl Fight {
         let [near, far] = if with == 1 { [NEAR, START] } else { [-NEAR, -START] };
         let mut third = Player::new(program, character, MIDDLE + far, with == 0)?;
         (third.side, third.number, third.team) = (2, 2, with as u8);
+        third.way = Way::None;
         self.players[with].x = MIDDLE + near;
         self.worn[2] = Worn::new(&third);
         self.players.join(alone, third);
         self.knife = Knife::new(&self.players);
         self.players.all_mut().for_each(|one| one.is_of_three = true);
         self.players[alone].level = LEVEL;
+        // Who plays first has a table of their own.
+        self.players.share_reach(|number| number != 0 || alone != 0);
         Ok(())
     }
 
@@ -270,6 +304,7 @@ impl Fight {
             self.players[place].level = LEVEL;
         }
         self.players.are_friends = true;
+        self.players.share_reach(|number| number != 0);
         self.players[alone].whole = Whole::More;
         self.players[2].whole = Whole::Nobody;
         Ok(())
@@ -301,7 +336,8 @@ impl Fight {
     pub fn open(&mut self, program: &Memory, round: u8) -> Result<(), DataError> {
         self.round.phase = Phase::Opening;
         self.round.number = round;
-        if round != 0 {
+        // Nobody comes in when there are two friends (`0x27C34`).
+        if round != 0 || self.players.are_friends {
             return self.signs.say(program, Says::Round(round));
         }
         self.waits_for = Some(round);
@@ -360,13 +396,19 @@ impl Fight {
     ) -> Result<(), DataError> {
         self.players.all_mut().for_each(Player::see_whether_has_come);
         self.shakes = None;
+        self.white.start(self.view.all_pictures);
         self.follow_round(program, controls)?;
         let is_still = self.round.is_still;
         let picture = self.view.all_pictures;
+        let persons = self.players.all().filter(|one| !one.is_alone()).count();
+        let is_duo = self.players.are_friends && persons == 2;
+        self.players.all_mut().for_each(|one| one.is_unscored = is_duo);
         self.signs.news.points = [0; 2];
         self.signs.news.is_safe = self.round.is_safe();
         self.signs.news.is_covered = self.cover().is_some();
         self.signs.step(program, &mut self.random, picture, is_still, &mut self.sounds)?;
+        // The round starts after this one (`0x9B26`).
+        self.white.is_new |= self.round.phase == Phase::Opening && self.signs.cue == Cue::Last;
         for (player, told) in self.players.all_mut().zip(self.signs.news.points) {
             player.earn(told);
         }
@@ -374,6 +416,7 @@ impl Fight {
         if !is_still {
             self.move_players(program, controls)?;
             self.collect_shakes();
+            self.collect_whites();
             self.collect_calls();
             self.collect_points(program)?;
         }
@@ -406,7 +449,7 @@ impl Fight {
         self.shots.bounce(&self.players, stops);
         for (player, worn) in self.players.all_mut().zip(&mut self.worn) {
             if let Some(worn) = worn {
-                worn.fall(program, player, is_still, is_frozen, &mut self.random)?;
+                worn.fall(program, player, is_still, is_frozen, &mut self.random, &self.effects)?;
             }
         }
         self.collect_effects();
@@ -418,7 +461,8 @@ impl Fight {
             shots: &self.shots,
             is_still,
             is_frozen,
-            is_finishing: self.round.finish.is_some(),
+            is_finishing: self.round.finish.is_some()
+                || self.players.all().any(|one| one.finish.is_some()),
             knife: self.knife.as_ref(),
             loose: worn.map(|one| one.map_or([None; 2], Worn::loose)),
             has_metal: worn.map(|one| one.is_some_and(Worn::has_claw)),
@@ -426,6 +470,7 @@ impl Fight {
         let mut said = Vec::new();
         self.effects.step(program, &around, &mut self.random, &mut said)?;
         self.shakes_more = core::mem::take(&mut self.effects.shakes);
+        self.white.stays = self.effects.is_white;
         if let Some((stage, _)) = &mut place {
             stage.shake = stage.shake.wrapping_add(self.shakes_more);
         }
@@ -463,13 +508,12 @@ impl Fight {
             self.collect_effects();
         }
         sound::collect(program, &mut self.players, &self.view, &mut self.sounds)?;
+        self.players.share_victory();
         for player in self.players.all_mut() {
             if let Some(kind) = player.finish.take()
                 && self.round.finish.is_none()
             {
                 self.round.finish = Some(Finish::new(kind));
-                let option = effects::option_of(program, player.victory)?;
-                self.effects.add(effects::burst(kind, player.looks_right, option));
                 self.flash = 0;
                 self.sounds.extend([sound::orders::STOP_MUSIC, sound::orders::FINISH]);
             }
@@ -482,6 +526,12 @@ impl Fight {
         let shakes = self.players.all_mut().map(|player| core::mem::take(&mut player.shakes));
         // All of them are taken, and the last one is the one that counts.
         self.shakes = shakes.fold(None, |last, one| if one == 0 { last } else { Some(one) });
+    }
+
+    fn collect_whites(&mut self) {
+        for player in self.players.all_mut() {
+            self.white.is_new |= core::mem::take(&mut player.whitens);
+        }
     }
 
     /// What the signs have to say of what the players have done (`0x2E8E0`).
@@ -515,7 +565,10 @@ impl Fight {
                 |one: &usize| (side == self.players.alone()) == (*one != self.players.alone());
             for other in (0..self.players.count()).filter(is_foe).collect::<Vec<_>>() {
                 let blows = core::mem::take(&mut self.players[other].ended_combo);
-                self.players[side].earn(score::of_combo(program, blows)?);
+                // Of two friends, the one that they look at has them.
+                let is_foe = self.players.are_friends && other == self.players.alone();
+                let whose = if is_foe { self.players.target } else { side };
+                self.players[whose].earn(score::of_combo(program, blows)?);
             }
         }
         Ok(())
@@ -545,6 +598,12 @@ impl Fight {
         Ok(())
     }
 
+    /// Somebody plays there against the computer. If there are two persons, nobody counts their points.
+    fn is_scored(&self, side: usize) -> bool {
+        let player = &self.players[side];
+        self.players[1 - side].is_alone() && !player.is_alone() && !player.is_unscored
+    }
+
     /// What the bars see of each player now.
     pub fn shown(&self) -> [Shown; 2] {
         let third = self.players.third.as_deref();
@@ -555,11 +614,22 @@ impl Fight {
             let freezing = partner
                 .filter(|one| one.doing.is_freezing && !player.doing.is_freezing)
                 .unwrap_or(player);
-            let is_scored = self.players[1 - side].is_alone() && !player.is_alone();
+            let is_scored = self.is_scored(side);
             Shown {
                 character: player.character,
                 health: player.health,
-                partner: partner.map(|one| one.health),
+                partner: partner.map(|one| {
+                    if self.players.are_friends {
+                        Partner::Friend {
+                            character: one.character,
+                            health: one.health,
+                            is_first: one.number == 0,
+                        }
+                    } else {
+                        Partner::Twin(one.health)
+                    }
+                }),
+                is_outnumbered: self.players.are_friends && side == self.players.alone(),
                 meter: player.meter,
                 is_free: player.shadows.is_some(),
                 has_whole_meter: player.has_whole_meter(),
@@ -689,8 +759,9 @@ impl Fight {
 
     /// What the winner of a round gets if it was against the computer (`0xA1E2`).
     fn tally(&mut self, program: &Memory, side: usize) -> Result<(), DataError> {
-        if self.players[1 - side].is_alone() && !self.players[side].is_alone() {
-            let tally = Tally::new(program, &self.players[side], &self.round)?;
+        if self.is_scored(side) {
+            let friend = self.players.third.as_deref().filter(|_| self.players.are_friends);
+            let tally = Tally::new(program, &self.players[side], friend, &self.round)?;
             self.players[side].earn(tally.points());
             self.tally = Some(tally);
         }
@@ -751,11 +822,17 @@ impl Fight {
 
     fn how_it_ended(&self) -> Ended {
         let is_draw = self.round.winner == Some(Winner::Nobody);
-        // It is not told if there were three.
-        let can_be_perfect = [self.players.third.is_none(), true];
+        // It is not told if there were three, but for two friends if both are whole.
+        let can_be_perfect = [self.players.third.is_none() || self.players.are_friends, true];
+        let are_whole = self.players.are_sides(|one| one.health == HEALTH);
         let is_perfect = (0..2).any(|side| {
+            let is_whole = if self.players.are_friends {
+                are_whole[side]
+            } else {
+                self.players[side].health == HEALTH
+            };
             self.round.winner == Some(Winner::Player(side as u8))
-                && self.players[side].health == HEALTH
+                && is_whole
                 && can_be_perfect[side]
         });
         match (self.round.is_time_over, is_draw) {
@@ -846,11 +923,13 @@ impl Fight {
             None => Some(Threat::default()),
         };
         self.players[index].second = second;
+        self.players.tell_company();
         // The other two know each other, who may do something together.
         self.players.meet_partner(index);
         let done = self.step_alone(program, controls, index);
         self.players.leave_partner(index);
         done?;
+        self.players.stagger(index);
         self.players.look_at_holder(index);
         self.players.share_meter();
         Ok(())
@@ -943,7 +1022,6 @@ impl Fight {
 
     /// Who is over the other's place pushes them (`0x249CC`).
     fn push(&mut self, program: &Memory) -> Result<(), DataError> {
-        self.players.all_mut().for_each(|one| one.touches = false);
         if self.players.third.is_none() && core::mem::take(&mut self.players[0].stays) {
             let [first, second] = self.players.each_mut();
             return Self::push_two(program, [second, first]);
@@ -958,6 +1036,8 @@ impl Fight {
     }
 
     fn push_two(program: &Memory, [first, second]: [&mut Player; 2]) -> Result<(), DataError> {
+        // Of two foes, only the last one counts for who is alone.
+        [first.touches, second.touches] = [false; 2];
         if [&*first, &*second].iter().any(|one| one.hold.link != Link::None || one.is_beaten()) {
             return Ok(());
         }
@@ -1027,6 +1107,16 @@ pub enum Edge {
 pub struct Random(pub u16);
 
 impl Random {
+    /// After giving some numbers since a state that takes the longest to come back, which is two of every three of all that
+    /// there are. From a few others it gives the same one for ever, and then the computer may never find what to do. The
+    /// original does not come to them, as it goes on from where it was when it was turned off (`0x2C48`).
+    pub fn after(numbers: u16) -> Self {
+        const LONGEST: Random = Random(0x56);
+        let mut random = LONGEST;
+        (0..numbers).for_each(|_| _ = random.roll());
+        random
+    }
+
     /// The next one.
     pub fn roll(&mut self) -> u8 {
         let [_, low] = self.0.to_be_bytes();
@@ -1159,6 +1249,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dodge_is_that_of_how_they_are_and_not_of_the_guard() {
+        for is_low in [false, true] {
+            let program = program();
+            let mut fight = start(&program);
+            fight.step(&program, sticks([NONE, NONE])).unwrap();
+            fight.players[1].is_low = is_low;
+            fight.players[1].action = Action::Dodge { is_low: !is_low, is_going: false };
+            fight.step(&program, sticks([NONE, NONE])).unwrap();
+            assert_eq!(fight.players[1].action, Action::Dodge { is_low, is_going: true });
+        }
+    }
+
+    #[test]
     fn stars_go_around_who_is_dizzy_until_they_are_not() {
         let program = program();
         let mut fight = start(&program);
@@ -1183,6 +1286,145 @@ mod tests {
         fight.players[0].health = -1;
         fight.players[0].see_stars(&mut fight.random);
         assert!(fight.players[0].made.is_empty() && fight.players[0].said.is_empty());
+    }
+
+    /// The same as the usual one, and the frame that all of them show has a voice.
+    fn program_with_voice(sound: u16, bare: u16) -> Memory {
+        const LIST: usize = 0x900;
+        const FRAME_ACTIONS: usize = 0xD_D112;
+        const VOICES: usize = 0xD_F812;
+        const BARE: usize = 0x14_1764;
+        let mut data = bytes(&program());
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        for i in [0, 2, 28] {
+            put(FRAME_ACTIONS + 4 * i, &(LIST as u32).to_be_bytes());
+            put(VOICES + 4 * i, &(LIST as u32 + 0x10).to_be_bytes());
+        }
+        put(LIST + 2, &[1]);
+        put(LIST + 0x18, &sound.to_be_bytes());
+        put(BARE + 8, &bare.to_be_bytes());
+        Memory::plain(data)
+    }
+
+    fn heard(player: &mut Player) -> Vec<(u16, i16)> {
+        core::mem::take(&mut player.said).iter().map(|one| (one.sound, one.x)).collect()
+    }
+
+    #[test]
+    fn a_frame_is_heard_at_once_and_where_they_are() {
+        const SOUND: u16 = 0x224;
+        let program = program_with_voice(SOUND, 0);
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.say_frame(&program).unwrap();
+        heard(player);
+        let column = player.column();
+        player.show(&program, 0).unwrap();
+        player.x += 0x40 << 16;
+        player.show(&program, 1).unwrap();
+        // The first one is never seen, and the second one is not said again at the end of the step.
+        player.say_frame(&program).unwrap();
+        assert_eq!(heard(player), [(SOUND, column), (SOUND, column + 0x40)]);
+    }
+
+    #[test]
+    fn vega_sounds_like_the_others_without_his_claw() {
+        let program = program_with_voice(0x224, 0x220);
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.character.index = worn::VEGA;
+        let mut voice = |is_bare: bool| {
+            player.character.is_bare = is_bare;
+            player.character.voice(&program, 1).unwrap()
+        };
+        assert_eq!([voice(false), voice(true)], [Some(0x224), Some(0x220)]);
+    }
+
+    #[test]
+    fn the_images_of_who_slides_end_with_the_move() {
+        let program = program();
+        let mut fight = start(&program);
+        let special = Special { id: 0x10, is_super: false };
+        let seen = |fight: &Fight| fight.effects.count();
+        let slides = effects::slides(&fight.players[0]);
+        fight.players[0].made.extend(slides);
+        fight.players[0].action = Action::Special { special, part: 0 };
+        fight.collect_effects();
+        assert_eq!(seen(&fight), 3);
+        fight.players[0].action = Action::Stand;
+        for _ in 0..0x14 {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+        }
+        assert_eq!(seen(&fight), 0);
+    }
+
+    #[test]
+    fn the_lights_of_akuma_in_the_air_are_not_more_when_it_is_stronger() {
+        const AKUMA: u8 = 2;
+        const IN_AIR: u8 = 0x12;
+        const ON_FLOOR: u8 = 0x16;
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        player.character.index = AKUMA;
+        player.last_strength = 4;
+        let lights = |id: u8| effects::flash(&program, player, id).unwrap().len();
+        assert_eq!([IN_AIR, ON_FLOOR].map(lights), [1, 3]);
+        // They come in two places.
+        let places = [false, true].map(|is_further| {
+            let lights = effects::flash_in_air(&program, player, is_further).unwrap();
+            assert_eq!(lights.len(), 1);
+            alloc::format!("{lights:?}")
+        });
+        assert_ne!(places[0], places[1]);
+    }
+
+    #[test]
+    fn the_last_super_combo_of_ryu_and_sagat_has_other_lights() {
+        const SAGAT: u8 = 0xB;
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        let mut lights = |who: u8, id: u8, style: Style, strength: u8| {
+            (player.character.index, player.character.style) = (who, style);
+            player.last_strength = strength;
+            effects::flash(&program, player, id).unwrap().len()
+        };
+        for (who, id) in [(0, 8), (SAGAT, 0xC)] {
+            assert_eq!([0, 2, 4].map(|strength| lights(who, id, Style::A, strength)), [0, 2, 3]);
+        }
+        assert_eq!(lights(0, 8, Style::X, 4), 1);
+        assert_eq!(lights(SAGAT, 0xC, Style::X, 4), 3);
+        assert_eq!(lights(0, 0xA, Style::A, 0), 1, "the others have one with the weakest");
+    }
+
+    #[test]
+    fn who_calls_their_shadows_shines_on_the_side_that_they_are_drawn() {
+        let program = program();
+        let mut fight = start(&program);
+        let player = &mut fight.players[0];
+        let mut shine = |looks_right: bool| {
+            player.looks_right = looks_right;
+            let x = effects::calls_shadows(player).next().unwrap().x;
+            (x - player.x) >> 16
+        };
+        assert_eq!([shine(true), shine(false)], [-0x13, 0x13]);
+    }
+
+    #[test]
+    fn the_help_for_who_loses_is_read_from_the_code() {
+        const HELP: usize = 0x2_039C;
+        const MORE: u8 = 4;
+        let plain = program();
+        let mut code = bytes(&plain);
+        code[HELP..HELP + 0x10].fill(MORE);
+        let mut data = bytes(&plain);
+        data[HELP..HELP + 0x10].fill(0xEE);
+        let program = Memory::with_code(data, code);
+        let mut fight = start(&plain);
+        fight.round.wins = [1, 0];
+        fight.help_loser(&program).unwrap();
+        assert_eq!(fight.players[1].level, player::PERSON_LEVEL + MORE);
     }
 
     #[test]
@@ -1217,6 +1459,27 @@ mod tests {
         assert_eq!(fight.shakes, Some(0x18));
         fight.step(&program, sticks([NONE; 2])).unwrap();
         assert_eq!(fight.shakes, None);
+    }
+
+    #[test]
+    fn the_players_can_go_as_far_as_a_wide_view_shows() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.view.is_wide = true;
+        for _ in 0..200 {
+            fight.step(&program, sticks([LEFT, RIGHT])).unwrap();
+        }
+        let shown = fight.view.wide_edges();
+        assert_eq!(shown.right - shown.left, 512);
+        assert_eq!(columns(&fight), [shown.left + 24, shown.right - 24]);
+        let edges = fight.players.each_ref().map(|one| one.edge);
+        assert_eq!(edges, [Some(Edge::Left), Some(Edge::Right)]);
+        fight.view.is_wide = false;
+        for _ in 0..60 {
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+        }
+        let [one, two] = columns(&fight);
+        assert_eq!(two - one, View::WIDTH - 48);
     }
 
     #[test]
@@ -1338,6 +1601,23 @@ mod tests {
         assert_eq!((first.action, second.action), (Action::Stand, Action::Stand));
         assert_eq!(second.combo, 0);
         assert_eq!(columns(&fight), [before[0], before[1] + 6]);
+    }
+
+    #[test]
+    fn the_flames_end_before_who_burns_stands_again() {
+        let program = program_with_blows();
+        let mut fight = start_near(&program);
+        fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+        fight.players[1].harm.is_burning = true;
+        let mut was_hurt = false;
+        for _ in 0..12 {
+            fight.step(&program, [PUNCH, Controls::default()]).unwrap();
+            if !fight.players[1].harm.is_burning {
+                was_hurt = matches!(fight.players[1].action, Action::Hurt(_));
+                break;
+            }
+        }
+        assert!(was_hurt);
     }
 
     /// Presses a button with the stick forward, and keeps the frame that comes with this mark.
@@ -1637,6 +1917,23 @@ mod tests {
     }
 
     #[test]
+    fn a_game_never_starts_with_the_same_number_for_ever() {
+        let start = Random::after(0);
+        let mut random = start;
+        random.roll();
+        let mut numbers = 1;
+        while random != start {
+            random.roll();
+            numbers += 1;
+        }
+        assert_eq!(numbers, 43_534);
+        assert_eq!(Random::after(numbers as u16), start);
+        // From this one there would be nothing else.
+        let mut stuck = Random(1);
+        assert_eq!((stuck.roll(), stuck), (1, Random(1)));
+    }
+
+    #[test]
     fn after_the_last_blow_all_is_slower() {
         let program = program_with_blows();
         let mut fight = start_near(&program);
@@ -1657,6 +1954,40 @@ mod tests {
         }
         // They move in one of every three steps.
         assert!((25..30).contains(&still), "{still}");
+    }
+
+    /// Only the players and some lights look at it (`$15C`).
+    #[test]
+    fn what_the_characters_leave_does_not_go_slower() {
+        const LIST: usize = 0x20_44B0;
+        let mut data = bytes(&program_with_blows());
+        let mut put = |at: usize, bytes: &[u8]| data[at..at + bytes.len()].copy_from_slice(bytes);
+        for i in 0..0x100 {
+            put(LIST + 2 * i, &[2, 0]);
+        }
+        // Eight pictures of two steps, and then the one that ends.
+        for i in 0..8 {
+            put(LIST + 0x200 + 8 * i, &[2, 0]);
+        }
+        put(LIST + 0x240, &[2, 0x80]);
+        let program = Memory::plain(data);
+        let steps = [1, -1].map(|health| {
+            let mut fight = start_near(&program);
+            let pole = effects::pole(&fight.players[0]);
+            fight.effects.extend(&mut vec![pole]);
+            fight.players[1].health = health;
+            let mut still = 0;
+            for steps in 0..200 {
+                if fight.effects.count() == 0 {
+                    return (steps, still > 0);
+                }
+                fight.step(&program, sticks([NONE; 2])).unwrap();
+                still += u32::from(fight.round.is_still);
+            }
+            panic!("it does not end");
+        });
+        let [usual, slow] = steps;
+        assert!(usual.0 > 10 && !usual.1 && slow == (usual.0, true), "{steps:?}");
     }
 
     #[test]
@@ -1776,5 +2107,53 @@ mod tests {
         }
         // The others wait for something that this program does not have.
         assert!(ended > 10, "{ended}");
+    }
+
+    #[test]
+    fn a_round_starts_with_a_white_picture() {
+        let program = program();
+        let mut fight = start(&program);
+        fight.round.phase = Phase::Opening;
+        fight.signs.say(&program, Says::Round(0)).unwrap();
+        let mut whites = 0;
+        while fight.round.phase == Phase::Opening {
+            fight.view.all_pictures = fight.view.all_pictures.wrapping_add(1);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            whites += u32::from(fight.white.is_seen());
+        }
+        assert_eq!((whites, fight.white.is_seen()), (1, false));
+    }
+
+    /// It is one picture later than what has caused it, and the steps for the same picture count as one.
+    #[test]
+    fn a_counter_makes_two_pictures_white() {
+        let mut white = White::default();
+        let seen = [(1, true), (2, true), (3, false), (4, false)].map(|(picture, stays)| {
+            white.start(picture);
+            white.stays = stays;
+            white.is_seen()
+        });
+        assert_eq!(seen, [false, true, true, false]);
+        white.start(5);
+        white.is_new = true;
+        white.start(5);
+        assert!(white.is_seen(), "it is for the same picture");
+        white.start(6);
+        assert!(!white.is_seen());
+    }
+
+    #[test]
+    fn a_light_makes_the_next_two_pictures_white() {
+        let program = program();
+        let mut fight = start(&program);
+        let light = effects::last_shake(&fight.players[0]);
+        fight.players[0].made.extend(light);
+        fight.collect_effects();
+        let whites = [0; 5].map(|_| {
+            fight.view.all_pictures = fight.view.all_pictures.wrapping_add(1);
+            fight.step(&program, sticks([NONE; 2])).unwrap();
+            fight.white.is_seen()
+        });
+        assert_eq!(whites, [false, true, true, false, false]);
     }
 }

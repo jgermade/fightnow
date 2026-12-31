@@ -273,7 +273,7 @@ impl Player {
         self.dodges = 0;
         self.end_combo();
         if let Some(computer) = &mut self.computer {
-            computer.has_recovered = false;
+            computer.reset();
         }
         self.guard.blows = 0;
         self.guard.recent = 0;
@@ -489,6 +489,9 @@ impl Player {
             rope: None,
             ..self.doing
         };
+        if let Some(computer) = &mut self.computer {
+            computer.stop_jump();
+        }
         self.harm.is_sliding = false;
         self.harm.slid = 0;
         self.harm.leaves_view = false;
@@ -825,6 +828,11 @@ impl Player {
         self.harm.is_burning = false;
     }
 
+    /// They will come to the floor lying, or have done it.
+    pub fn has_fallen(&self) -> bool {
+        self.harm.has_fallen
+    }
+
     fn start_recover(&mut self) {
         self.action = Action::Hurt(Hurt::Recover);
         self.stop_burning();
@@ -855,6 +863,10 @@ impl Player {
         match part {
             0 | 2 => {
                 let is_over = self.slide(program, random, false)?;
+                if is_over {
+                    // The flames start to end now, before they stand again (`0x292D4`).
+                    self.harm.is_burning = false;
+                }
                 self.end(if is_over { 4 } else { 2 });
                 if self.is_beaten() && self.harm.slid >= DYING {
                     self.end(6);
@@ -1217,9 +1229,6 @@ impl Player {
         random: &mut Random,
     ) -> Result<(), DataError> {
         let mashed = self.mashes(program, random)?;
-        if mashed != 0 {
-            self.glow.flash(glows::MASHES, 1);
-        }
         let left = self.harm.timer.wrapping_sub(mashed.into());
         self.harm.timer = left;
         if asked.threat.other.is_beaten() || (left as i16) < 0 {
@@ -1227,6 +1236,9 @@ impl Player {
             self.start_recover();
             self.say(common::DIZZY);
             return Ok(());
+        }
+        if mashed != 0 {
+            self.glow.flash(glows::MASHES, 1);
         }
         for _ in 0..mashed {
             self.animation.step(program)?;
@@ -1425,7 +1437,9 @@ impl Player {
                 if !self.fall() {
                     return self.animation.step(program);
                 }
+                let has_fallen = self.harm.has_fallen;
                 self.reset();
+                self.harm.has_fallen = has_fallen;
                 self.stop = 0;
                 self.land();
                 self.say_on_floor(common::LAND);

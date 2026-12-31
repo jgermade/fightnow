@@ -29,7 +29,7 @@ const JUMP_BACK: Script = &[
     &[Next, Weaken(3), Bind, SafeFromHolds(8), NotLow, StopAttack, Show(4)],
     &[Step, When(NoMark, &[]), Next, Fly, Speed([-9 << 16, 4 << 16, 0x2000, -0x7000])],
     &[Move, When(Rises, &[Step]), Next, SpeedAcross([-1 << 16, 0x1000]), Show(5)],
-    &[Also(NoStride, &[Step]), When(Stays, &[]), Next, Land, Unbind, Hurry, Step],
+    &[Also(NoStride, &[Step]), When(Stays, &[]), Next, LandQuietly, Unbind, Hurry, Step],
     RECOVER_LOW,
 ];
 
@@ -283,8 +283,6 @@ fn charge(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError>
     if player.character.style == Style::X {
         player.follow_one(scene, Face)?;
     }
-    // The frame that he leaves now may have been seen in this same step.
-    player.say_frame(scene.program)?;
     player.has_hit = false;
     [player.motion.y, player.motion.more_y] = [0; 2];
     let steps = player.animation.steps;

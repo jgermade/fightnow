@@ -1,5 +1,6 @@
 //! What *Rolento* leaves around: his wire, his bombs and what explodes (`0xA42FA`).
 
+use super::super::place_at;
 use super::{Effect, Extra, What, World, extra, near};
 use crate::{
     DataError,
@@ -23,6 +24,10 @@ pub(super) enum Rolento {
     Pole,
     /// It is only seen once.
     Flash,
+    /// A picture on what is seen, not on the stage, while he wins. Some change when he ends (`0xA4592`).
+    Strip {
+        changes: bool,
+    },
     Bomb(Falls),
     /// One of the three grenades that he leaves on who he throws, so far from them.
     Grenade([i16; 2]),
@@ -98,6 +103,21 @@ pub(in crate::alpha::fight) fn explosion(
     Ok([flash(by, 0x51, [near(x), near(y + 0x10)]), more()?, more()?])
 }
 
+/// There is one for each number that his frames have (`0x4F218`).
+pub(in crate::alpha::fight) fn strip(program: &Memory, by: &Player) -> Result<Effect, DataError> {
+    const PLACES: u32 = Memory::encrypted(0x4_F27C);
+    const UP: i16 = 0xF0;
+    let place = PLACES + 4 * u32::from(by.animation.frame.stride as u8 & 0xF);
+    let changes = byte(program, place + 3)? == 3;
+    Ok(Effect {
+        x: near(word(program, place)? as i16),
+        y: near(UP),
+        show: byte(program, place + 2)?,
+        layer: None,
+        ..rolento(Rolento::Strip { changes }, by)
+    })
+}
+
 impl Rolento {
     pub(super) fn step(
         self,
@@ -117,13 +137,13 @@ impl Rolento {
             effect.of = Some(effect.side);
             effect.palette = Some(Paint::of(effect.side));
             effect.row = match self {
-                Self::Pole => 0,
+                Self::Pole | Self::Strip { .. } => 0,
                 Self::Flash | Self::Bomb(Falls::OnThem | Falls::OnHim) => 6,
                 Self::Bomb(Falls::Bounces) | Self::Grenade(_) => 2,
             };
             let index = match self {
                 Self::Pole => 0x56,
-                Self::Flash => effect.show,
+                Self::Flash | Self::Strip { .. } => effect.show,
                 Self::Bomb(falls) => {
                     [extra.speed, extra.faster] = match falls {
                         Falls::Bounces => [[away(7), 3 << 16], [0, -0xA000]],
@@ -144,7 +164,18 @@ impl Rolento {
             effect.animation = show(index)?;
             return Ok(());
         }
-        if world.around.is_still {
+        if let Self::Strip { changes } = self {
+            if world.around.is_frozen {
+            } else if changes && extra.part == 0 && by.animation.is_over() {
+                extra.next();
+                effect.show += 2;
+                effect.animation = show(effect.show)?;
+            } else {
+                effect.animation.step(program)?;
+            }
+            return Ok(());
+        }
+        if world.around.is_frozen {
             return Ok(());
         }
         match (self, extra.part) {
@@ -156,6 +187,7 @@ impl Rolento {
                     effect.animation = show(0x57)?;
                 }
             }
+            (Self::Strip { .. }, _) => {}
             (Self::Pole | Self::Flash, _) => {
                 extra.ends = effect.animation.is_over();
                 effect.animation.step(program)?;
@@ -169,7 +201,7 @@ impl Rolento {
                 extra.go(effect);
                 extra.floor = FLOOR;
                 if effect.y >> 16 < FLOOR >> 16 {
-                    effect.y = FLOOR;
+                    place_at(&mut effect.y, FLOOR);
                     let bounce = match (falls, part) {
                         (Falls::Bounces, 0) => Some([away(7), 4 << 16, -0x8000]),
                         (Falls::Bounces, 1) => Some([away(8), 2 << 16, -0x4000]),
@@ -194,6 +226,7 @@ impl Rolento {
                         }
                         world.more.extend(all);
                         extra.ends = true;
+                        return Ok(());
                     }
                 }
                 effect.animation.step(program)?;
@@ -234,8 +267,11 @@ impl Rolento {
                 let [x, y] = [word(program, at)? as i16, word(program, at + 2)? as i16];
                 let x = x.wrapping_add(away[0]);
                 effect.turns = [other.looks_right, false];
-                effect.x = near(other.column() + if other.looks_right { -x } else { x });
-                effect.y = near(other.row() + y + away[1]);
+                place_at(
+                    &mut effect.x,
+                    near(other.column() + if other.looks_right { -x } else { x }),
+                );
+                place_at(&mut effect.y, near(other.row() + y + away[1]));
                 effect.animation.step(program)?;
             }
             (Self::Grenade(_), 1) => {

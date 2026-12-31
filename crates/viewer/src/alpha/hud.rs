@@ -4,7 +4,7 @@ use super::scene::Dump;
 use fightnow_core::alpha::{
     AlphaSet,
     character::{Character, Style},
-    hud::{Around, Hud, Shown},
+    hud::{Around, Hud, Partner, Shown},
 };
 
 /// Where its parts are, and how big each one is.
@@ -42,24 +42,47 @@ fn objects(dump: &Dump, kind: u8) -> Vec<[u16; 4]> {
 pub(super) fn shown(before: &Dump, dump: &Dump, side: usize) -> Option<Shown> {
     // Two of them at once are in other places.
     let has_pair = side == 1 && dump.low(0x138) == 2;
-    let at = |offset| PLAYER * if has_pair { 3 } else { side + 1 } + offset;
+    // Or one of them is alone against two friends.
+    let lead = usize::from(dump.low(0x156) as u16 == 0x8800);
+    let are_friends = dump.low(0x138) == 6;
+    let (has_friend, is_outnumbered) = (are_friends && side == lead, are_friends && side != lead);
+    let at = |offset| PLAYER * if has_pair || is_outnumbered { 3 } else { side + 1 } + offset;
     let byte = |offset| dump.byte(at(offset));
-    let is_partner = has_pair && byte(0xAB) & 0x80 == 0 && dump.byte(4 * PLAYER + 0xAB) & 0x80 != 0;
-    let freezing = if is_partner { 4 * PLAYER } else { at(0) };
+    let partner = PLAYER * if has_pair { 4 } else { 2 - side };
+    let is_partner =
+        (has_pair || has_friend) && byte(0xAB) & 0x80 == 0 && dump.byte(partner + 0xAB) & 0x80 != 0;
+    let freezing = if is_partner { partner } else { at(0) };
+    let character = |player: usize| Character {
+        index: dump.byte(player + 0x102),
+        style: match dump.byte(player + 0x132) {
+            0 => Style::A,
+            1 => Style::V,
+            _ => Style::X,
+        },
+        is_bare: false,
+    };
     let [health, guards, meters] = [HEALTH, GUARDS, METERS].map(|kind| part(dump, kind));
     let size = byte(0x24C);
     Some(Shown {
-        character: Character {
-            index: byte(0x102),
-            style: match byte(0x132) {
-                0 => Style::A,
-                1 => Style::V,
-                _ => Style::X,
-            },
-            is_bare: false,
+        character: character(at(0)),
+        // The bar only has that of the one of both that it shows.
+        health: if has_friend || has_pair {
+            before.low(at(0x50))
+        } else {
+            dump.low(health? + [0x28, 0x2C][side])
         },
-        health: dump.low(health? + [0x28, 0x2C][side]),
-        partner: has_pair.then(|| dump.low(4 * PLAYER + 0x50)),
+        partner: if has_friend {
+            // The first one is who plays alone, or the first player.
+            let other = PLAYER * (2 - side);
+            Some(Partner::Friend {
+                character: character(other),
+                health: before.low(other + 0x50),
+                is_first: side == 1,
+            })
+        } else {
+            has_pair.then(|| Partner::Twin(before.low(4 * PLAYER + 0x50)))
+        },
+        is_outnumbered,
         meter: dump.low(meters? + 0x28 + 2 * side) as u8,
         is_free: byte(0xB9) != 0,
         has_whole_meter: byte(0x123) == 2,
@@ -151,10 +174,26 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
             (scores[side][0]? <= told && told <= scores[side][1]?).then_some(told)
         });
         let scores = [0, 1].map(|one| scores.map(|scores| scores[one])).into_iter().chain([told]);
-        for (again, scores) in choices.flat_map(|again| scores.clone().map(move |one| (again, one)))
-        {
+        // With three players, the clock goes on after one of them falls, and in one of the steps that are not in the dump. And
+        // the health of each one may have changed before the bars moved, as in a hold, or after, as with a blow.
+        let are_three = after.low(0x138) != 0;
+        let sources: &[_] = if are_three {
+            &[[before; 2], [before, after], [after, before], [after; 2]]
+        } else {
+            &[[before; 2]]
+        };
+        let choices = choices.flat_map(|again| scores.clone().map(move |one| (again, one)));
+        let choices = choices.flat_map(|one| sources.iter().map(move |from| (one, *from)));
+        for ((again, scores), [clock, health]) in choices {
             *hud = start.clone();
             let mut players = [first, second];
+            if are_three {
+                for (side, player) in players.iter_mut().enumerate() {
+                    if player.partner.is_some() {
+                        *player = shown(health, after, side).unwrap_or(*player);
+                    }
+                }
+            }
             for (side, player) in players.iter_mut().enumerate() {
                 player.score = scores[side];
             }
@@ -163,7 +202,7 @@ pub fn check(set: &AlphaSet, dump: &[u8]) -> Result<String, String> {
                 let around = Around {
                     steps: before.byte(0xB4).wrapping_add(step),
                     pictures: before.byte(0x80).wrapping_add(step.min(pictures)),
-                    time: before.byte(0x109),
+                    time: clock.byte(0x109),
                     breaking: before.byte(0x170),
                 };
                 hud.step(&set.program, &players, around).map_err(|e| e.to_string())?;
@@ -187,6 +226,10 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
         // Nobody follows what comes from the rounds before, and a guard also gets smaller when it breaks.
         let has_new = [0, 1].map(|round| before.byte(0x400 * (side + 1) + 0x12A + round));
         let is_new = has_new != theirs.marks;
+        // The script lends a whole meter when a special move starts, before the bars look at it.
+        let meter = PLAYER * (side + 1) + 0x11E;
+        let is_lent = after.byte(PLAYER * (side + 1) + 6) == 0xE
+            && [before, after].map(|one| one.low(meter) == 0x90) == [false, true];
         let theirs = Shown {
             marks: if is_new { theirs.marks } else { ours.marks },
             streak: ours.streak,
@@ -202,7 +245,7 @@ pub(super) fn compare_seen(before: &Dump, after: &Dump, hud: &Hud) -> Result<(),
             health: if ours.partner.is_some() { ours.health } else { theirs.health },
             partner: ours.partner,
             // The bar of a whole meter writes there that it is full.
-            meter: if ours.is_freezing { ours.meter } else { theirs.meter },
+            meter: if ours.is_freezing || is_lent { ours.meter } else { theirs.meter },
             ..theirs
         };
         if *ours != theirs {

@@ -712,6 +712,7 @@ impl Ending {
             x: world.views[layer][0].into(),
             y: HEIGHTS[layer] - i32::from(world.views[layer][1]) + TOP,
             shifts: if layer == 1 { core::mem::take(&mut shifts) } else { Vec::new() },
+            ends: None,
         }))
     }
 
@@ -733,6 +734,8 @@ impl Ending {
             order: self.order,
             objects: &objects,
             colors: &self.colors(program)?,
+            room: None,
+            beside: None,
         };
         if !is_wide || !self.has_pages {
             picture.paint(&set.graphics, frame, &[], canvas);

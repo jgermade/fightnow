@@ -4,6 +4,7 @@
 use super::{
     FLOOR, HEALTH, Random, View, effects,
     glow::glows,
+    intro::TOLD,
     player::{Action, Player, animations},
 };
 use crate::{
@@ -44,7 +45,9 @@ const fn poses(how: How, luck: [u8; 16], buttons: [u8; 6]) -> Poses {
     Poses { luck, buttons, how }
 }
 
+const AKUMA: u8 = 2;
 const ADON: u8 = 5;
+const BIRDIE: u8 = 8;
 const GUY: u8 = 7;
 const BISON: u8 = 10;
 const KARIN: u8 = 29;
@@ -54,6 +57,7 @@ const SODOM: u8 = 6;
 const ROSE: u8 = 9;
 const CHUN_LI: u8 = 4;
 const RYU: u8 = 0;
+const KEN: u8 = 1;
 const SAGAT: u8 = 11;
 const DAN: u8 = 12;
 const ROLENTO: u8 = 14;
@@ -67,6 +71,10 @@ const CODY: u8 = 27;
 const VEGA: u8 = 28;
 /// The first of what *Juni* and *Juli* do together.
 const TOGETHER: u8 = 0x27;
+/// What *Ryu* and *Ken* do together, which is not the number of an animation.
+const MEETS: u8 = 0xFF;
+/// Steps that a pose lasts at least.
+const POSE: u8 = 0x3C;
 /// What they have at the start of a round.
 const WHOLE: i16 = 0x90;
 
@@ -163,6 +171,13 @@ pub struct End {
 }
 
 impl End {
+    /// *Cody* comes back after he leaves, with the last button and with the last of his luck (`0x64FB6`).
+    fn comes_back(self) -> bool {
+        const BUTTON: u8 = 6;
+        const LUCK: u8 = 7 + 0xF;
+        matches!(self.button, BUTTON | LUCK)
+    }
+
     /// The numbers that the original has for it.
     pub(super) fn numbers(self, character: u8) -> [u8; 2] {
         match poses_of(character).how {
@@ -185,7 +200,7 @@ impl Player {
                 self.meter = self.meter.saturating_sub(PRICE);
             }
             self.ending.has_won && !self.ending.is_draw
-        } else if other.is_dead() {
+        } else if other.is_dead() && other.is_company_dead {
             true
         } else {
             return Ok(false);
@@ -231,15 +246,22 @@ impl Player {
         // *Cody* only does something special after the last round.
         let is_plain = self.character.index == CODY && !self.ending.is_last;
         if chooses_first && end.part == 0 && end.button == 0 && !is_plain {
-            end.button = 1 + 6 + (random.roll() & 0xF);
             end.step = 1;
-            self.action = Action::End(end);
-            return Ok(());
+            if self.character.index == BLANKA && self.ending.is_time_over {
+                // He does not leave it to his luck.
+                end.button = 1;
+            } else {
+                end.button = 1 + 6 + (random.roll() & 0xF);
+                self.action = Action::End(end);
+                return Ok(());
+            }
         }
         if self.character.index == CODY && end.has_won && end.part == 0 && !is_plain {
             const LEAVES: u8 = 0x23;
-            if self.pose(&mut end, other, random, view) == LEAVES {
-                end.part = 2;
+            // The others are chosen later, as after any other round.
+            let mut chosen = end;
+            if self.pose(&mut chosen, other, random, view) == LEAVES {
+                end = End { part: 2, ..chosen };
                 self.harm.holds_view = true;
                 self.looks_right = self.wants_right;
                 self.action = Action::End(end);
@@ -314,14 +336,25 @@ impl Player {
             self.made.extend(thing);
         }
         if index != ROSE {
-            self.glow_posing(&end, other);
+            self.glow_posing(program, &end, other)?;
         }
-        if index == ZANGIEF {
+        if index == ZANGIEF && end.has_won {
             // The original does this twice.
             self.animation.step(program)?;
         }
         match (index, end.pose, end.part, end.step) {
-            _ if !end.has_won => self.count_end(&mut end, false),
+            // *Rolento* blows himself up when nobody else does it.
+            _ if !end.has_won => {
+                if index == ROLENTO {
+                    self.blow_up(program, &mut end)?;
+                }
+                self.count_end(&mut end, false);
+            }
+            // *Ryu* and *Ken* go to each other.
+            (RYU | KEN, MEETS, _, step) => {
+                goes_on = false;
+                self.meet_rival(program, &mut end, step, other)?;
+            }
             // *Adon* jumps.
             (ADON, 0x24, 4, _) => {
                 goes_on = false;
@@ -339,6 +372,7 @@ impl Player {
                     end.part = 8;
                     self.y = FLOOR;
                     self.is_in_air = false;
+                    self.say_on_floor(common::LAND);
                 }
                 goes_on = !is_marked;
             }
@@ -354,6 +388,7 @@ impl Player {
             (ADON, 0x26, 6, _) => {
                 if self.animation.frame.stride != 0 {
                     end.part = 8;
+                    self.made.extend(effects::glint::<7, 0x63>(self));
                 }
                 self.count_end(&mut end, true);
             }
@@ -420,14 +455,14 @@ impl Player {
                 self.hang(program, &mut end, other)?;
                 self.count_end(&mut end, false);
             }
-            // Or he does it to himself.
-            (ROLENTO, 0x30, ..) => {
-                self.blow_up(program, &mut end)?;
-                self.count_end(&mut end, false);
-            }
             // *Dhalsim* floats.
             (DHALSIM, 0x23 | 0x25 | 0x26, part, _) => {
                 self.float(&mut end, part);
+                self.count_end(&mut end, false);
+            }
+            // *Vega* takes his mask off.
+            (VEGA, 0x25, ..) if end.left == POSE => {
+                self.made.push(effects::unmasks(self));
                 self.count_end(&mut end, false);
             }
             // *Vega* jumps, with this one.
@@ -453,6 +488,33 @@ impl Player {
                 }
                 self.count_end(&mut end, false);
             }
+            (SAKURA, 0x25, 4, _) => {
+                goes_on = false;
+                self.animation.step(program)?;
+                if core::mem::take(&mut self.animation.frame.mark) != 0 {
+                    self.made.push(effects::thrown_by_sakura(self));
+                }
+                self.count_end(&mut end, false);
+            }
+            // *Balrog* throws his gloves away, and they can make him go faster.
+            (BALROG, 0x23, part, _) => {
+                goes_on = false;
+                if part >= 6
+                    && (self.animation.frame.mark as i8) < 0
+                    && !self.is_alone()
+                    && self.pressed != 0
+                {
+                    self.animation.step(program)?;
+                    self.animation.step(program)?;
+                }
+                self.count_end(&mut end, false);
+                self.animation.step(program)?;
+                if part < 6 && self.animation.frame.mark != 0 {
+                    self.animation.frame.mark = 0;
+                    end.part = 6;
+                    self.made.extend(effects::gloves(self));
+                }
+            }
             // *Sakura* has two ways to go on with her first one, again and again.
             (SAKURA, 0x23, 4, _) if self.animation.is_over() => {
                 let index = if random.roll() & 3 == 0 { 0x33 } else { 0x32 };
@@ -465,7 +527,9 @@ impl Player {
                 if self.animation.is_over() {
                     end.part = 6;
                     goes_on = false;
-                    self.show(program, 0x31 + AFTER[usize::from(random.roll() & 0xF)])?;
+                    end.button = AFTER[usize::from(random.roll() & 0xF)];
+                    end.left = 0;
+                    self.show(program, 0x31 + end.button)?;
                 }
             }
             (BLANKA, 0x26, ..) => {
@@ -474,11 +538,20 @@ impl Player {
                     self.animation.steps = 1;
                 }
                 self.is_done = true;
+                goes_on = false;
+                self.animation.step(program)?;
+                if self.animation.frame.mark != 0 {
+                    self.animation.frame.mark = 0;
+                    self.made.push(effects::fruit(self, end.button, end.left));
+                    end.left = end.left.wrapping_add(1);
+                }
             }
             // *R. Mika* walks away.
             (MIKA, 0x27, part, _) => goes_on = self.walk_away(program, &mut end, part, view)?,
             // *Cody* too.
-            (CODY, 0x23, part, _) => goes_on = self.walk_out(program, &mut end, part, view)?,
+            (CODY, 0x23, part, _) => {
+                goes_on = self.walk_out(program, &mut end, (part, other), random, view)?
+            }
             (30 | 31, _, 6, _) => self.go_on_waiting_partner(&mut end),
             (30 | 31, TOGETHER.., ..) => goes_on = self.pose_together(program, &mut end, view)?,
             // The partners start in the step after they choose.
@@ -491,7 +564,9 @@ impl Player {
                 self.show(program, pose.min(0x25))?;
             }
             (KARIN, 0x25, _, 0) => {
-                end.step = 2;
+                let visit = effects::visits(self, end.button);
+                end.step = if visit.is_some() { 2 } else { 0 };
+                self.made.extend(visit);
                 self.count_end(&mut end, false);
             }
             _ => {
@@ -512,7 +587,7 @@ impl Player {
             self.animation.step(program)?;
         }
         if index == ROSE {
-            self.glow_posing(&end, other);
+            self.glow_posing(program, &end, other)?;
         }
         Ok(())
     }
@@ -542,12 +617,16 @@ impl Player {
     }
 
     /// The colors of some of the poses.
-    fn glow_posing(&mut self, end: &End, other: &mut Self) {
-        const AKUMA: u8 = 2;
+    fn glow_posing(
+        &mut self,
+        program: &Memory,
+        end: &End,
+        other: &mut Self,
+    ) -> Result<(), DataError> {
         const HONDA: u8 = 24;
         const PINK: u8 = 0x44;
         if !end.has_won {
-            return;
+            return Ok(());
         }
         let index = self.character.index;
         let frame = &mut self.animation.frame;
@@ -559,25 +638,37 @@ impl Player {
                 let flames = effects::flames(other, effects::Cause::Wire);
                 other.made.extend(flames);
                 self.say(common::BURN);
-                return;
+                return Ok(());
             }
             (ROLENTO, 0x24, 6) if other.y.wrapping_add(self.motion.y) < FLOOR => {
                 other.glow.kind = glows::NONE;
                 glows::NONE
             }
-            (ROLENTO, 0x24 | 0x30, _) => return,
+            (ROLENTO, 0x24 | 0x30, _) => return Ok(()),
+            (ROLENTO, ..) if frame.mark == 1 => {
+                frame.mark = 0;
+                let strip = effects::strip(program, self)?;
+                self.made.push(strip);
+                return Ok(());
+            }
             (ROLENTO, ..) if frame.mark == 2 => {
                 frame.mark = 0;
                 0x2C
             }
             (ZANGIEF, 0x27, _) if frame.stride == 1 => {
                 frame.stride = 0;
+                self.made.extend(effects::company(self, end.button == 6));
                 0x50
+            }
+            (ZANGIEF, 0x27, _) if frame.stride == 2 => {
+                frame.stride = 0;
+                self.made.push(effects::around_company(self));
+                return Ok(());
             }
             (HONDA, ..) if frame.mark != 0 => {
                 frame.mark = 0;
                 if other.character.index == BISON {
-                    return;
+                    return Ok(());
                 }
                 PINK
             }
@@ -586,7 +677,7 @@ impl Player {
             {
                 frame.mark = 0;
                 if other.character.index == BISON {
-                    return;
+                    return Ok(());
                 }
                 self.made.push(effects::floating_bison(self));
                 PINK
@@ -594,15 +685,16 @@ impl Player {
             (AKUMA, ..) if end.part >= 6 && frame.mark == 1 => {
                 frame.mark = 0;
                 self.shakes = 0x18;
-                return;
+                return Ok(());
             }
             (ROSE, 0x27, _) if frame.mark == 2 => {
                 frame.mark = 0;
                 0x20
             }
-            _ => return,
+            _ => return Ok(()),
         };
         self.glow.kind = kind;
+        Ok(())
     }
 
     /// *Juni* and *Juli* do the same when both are there. They wait for each other, but not for ever.
@@ -694,7 +786,7 @@ impl Player {
 
     /// One step less to be done. For some of them it is another part then.
     fn count_end(&mut self, end: &mut End, changes: bool) {
-        let is_later = changes || matches!(self.character.index, BALROG | 30 | 31);
+        let is_later = changes || end.has_won && matches!(self.character.index, BALROG | 30 | 31);
         if end.left != 0 {
             end.left -= 1;
             self.is_done |= end.left == 0 && !is_later;
@@ -890,12 +982,13 @@ impl Player {
         Ok(true)
     }
 
-    /// `0x65026`. Says whether the animation still has to go on.
+    /// A car takes him away (`0x65026`). Says whether the animation still has to go on.
     fn walk_out(
         &mut self,
         program: &Memory,
         end: &mut End,
-        part: u8,
+        (part, other): (u8, &Self),
+        random: &mut Random,
         view: &View,
     ) -> Result<bool, DataError> {
         match part {
@@ -907,6 +1000,8 @@ impl Player {
                     self.animation.frame.mark = 0;
                     if part == 4 {
                         [self.motion.x, self.motion.more_x] = [4 << 16, 0x4000];
+                        self.doing.more[TOLD] = 0;
+                        self.made.push(effects::car(self));
                     }
                 }
                 Ok(false)
@@ -920,17 +1015,77 @@ impl Player {
                 }
                 Ok(true)
             }
+            _ if end.comes_back() => self.walk_back(program, end, (part, other), random, view),
             _ => {
                 let out = if self.looks_right { 0x1C0 } else { -0x40 };
-                self.x = i32::from(view.x + out) << 16;
+                self.x = i32::from(view.x + out) << 16 | self.x & 0xFFFF;
                 Ok(true)
             }
         }
     }
 
+    /// He comes back to the middle once the car has gone, and hits it when it comes back too (`0x65118`).
+    fn walk_back(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        (part, other): (u8, &Self),
+        random: &mut Random,
+        view: &View,
+    ) -> Result<bool, DataError> {
+        const SPEED: i32 = 0xC << 16;
+        const MIDDLE: i16 = 0xC0;
+        const STAYS: u8 = 0xFF;
+        match part {
+            8 => {
+                if self.doing.more[TOLD] != 0 {
+                    end.part = 0xA;
+                    self.looks_right = !self.looks_right;
+                    self.motion = Motion { x: self.ahead(SPEED), ..Motion::default() };
+                    self.made.push(effects::car_that_comes_back(self));
+                }
+                return Ok(false);
+            }
+            0xA => {
+                self.x += self.motion.x;
+                let left = view.x.wrapping_add(MIDDLE).wrapping_sub(self.column());
+                if (left < 0) != (self.motion.x < 0) {
+                    end.part = 0xC;
+                    self.looks_right = !self.looks_right;
+                    self.show(program, 0xA)?;
+                    return Ok(false);
+                }
+            }
+            0xC if self.animation.is_over() => {
+                end.part = 0xE;
+                end.step = 0;
+                self.show_from(program, List::Fourth, 0x1F)?;
+                return Ok(false);
+            }
+            0xE => {
+                let hit = self.animation.frame.attack;
+                if hit != 0 && end.step == 0 {
+                    end.step = 1;
+                    self.made.push(effects::light(program, self, other, hit, random)?);
+                    self.whitens = true;
+                }
+                if self.animation.steps == STAYS {
+                    end.part = 0x10;
+                    self.animation.steps = 1;
+                }
+            }
+            0x10 if self.animation.is_over() => {
+                end.part = 0x12;
+                self.show(program, 0x26)?;
+                return Ok(false);
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
     /// The animation of the pose.
     fn pose(&mut self, end: &mut End, other: &Self, random: &mut Random, view: &View) -> u8 {
-        const POSE: u8 = 0x3C;
         const SHAME: u8 = 0x78;
         const LOST: u8 = 0x28;
         const NOBODY_WON: u8 = 0x29;
@@ -938,6 +1093,9 @@ impl Player {
         let index = self.character.index;
         if !end.has_won {
             end.left = SHAME;
+            if index == AKUMA {
+                self.looks_right = other.looks_right;
+            }
             return if self.ending.is_draw {
                 NOBODY_WON
             } else if index == VEGA && !self.has_mask {
@@ -946,11 +1104,24 @@ impl Player {
                 LOST
             };
         }
+        if self.asks_for_rival(end.button, other) {
+            if self.can_meet_rival(other) {
+                const WALKS: u8 = 2;
+                const SPEED: i32 = 3 << 16;
+                end.pose = MEETS;
+                end.left = POSE;
+                end.step = 0;
+                self.looks_right = other.column() as u16 >= self.column() as u16;
+                self.motion = Motion { x: self.ahead(SPEED), ..Motion::default() };
+                return WALKS;
+            }
+            end.button = 1 + 6 + (random.roll() & 0xF);
+        }
         let poses = poses_of(index);
         let is_whole = self.health == WHOLE;
         let pose = match end.button {
             _ if index == CODY && !self.ending.is_last => 0x26,
-            _ if index == RYU && self.counts[0] != 0 => 0x26,
+            0 if index == RYU && self.counts[0] != 0 => 0x26,
             _ if index == CHUN_LI && is_whole => 0x23,
             _ if index == ZANGIEF && other.character.index == BLANKA => 0x23,
             button @ 1..=6 => poses.buttons[usize::from(button) - 1],
@@ -973,11 +1144,16 @@ impl Player {
             }
             luck => {
                 let luck = if luck == 0 { random.roll() & 0xF } else { luck - 7 };
+                if index == KARIN {
+                    end.button = 7 + luck;
+                }
                 poses.luck[usize::from(luck)]
             }
         };
         let pose = match index {
             ROLENTO if pose == 0x24 && self.ending.is_time_over => 0x30,
+            // One of those of *Birdie* is only for who plays alone.
+            BIRDIE if end.button == 6 && !(self.is_alone() || other.is_alone()) => 0x26,
             SODOM if self.character.style == Style::X && pose >= 0x26 => 0x26,
             VEGA if !self.has_mask && pose == 0x25 => 0x24,
             _ => pose,
@@ -985,7 +1161,65 @@ impl Player {
         end.pose = pose;
         end.left = POSE;
         end.step = 0;
+        if index == MIKA {
+            let helpers = effects::helpers(self, pose);
+            self.made.extend(helpers);
+        }
         pose
+    }
+
+    /// Whether *Ryu* or *Ken* wants to end with the other one: they hold a button for it, or it is what happens to a person who does
+    /// not hold any against another person, or to the computer (`0x34026` and `0x35B3C`).
+    fn asks_for_rival(&self, button: u8, other: &Self) -> bool {
+        match (self.character.index, button) {
+            (RYU, 5) | (KEN, 4) => true,
+            (RYU, 0) => self.counts[0] == 0 && !other.is_alone(),
+            (KEN, 0) => other.is_alone(),
+            _ => false,
+        }
+    }
+
+    /// It is only seen at the end of a match, when they are not too near.
+    fn can_meet_rival(&self, other: &Self) -> bool {
+        const NEAR: u16 = 0x70;
+        const FAR: u16 = 0x100;
+        let apart = other.column().wrapping_sub(self.column()).unsigned_abs();
+        let is_time = match self.character.index {
+            RYU => other.character.index == KEN && self.ending.is_last && self.meter == 0,
+            _ => other.character.index == RYU && self.ending.is_final && apart <= FAR,
+        };
+        is_time
+            && !self.ending.is_time_over
+            && self.looks_right != other.looks_right
+            && apart > NEAR
+    }
+
+    /// One of them walks to the other one, and then both do something together (`0x34166` and `0x35C72`).
+    fn meet_rival(
+        &mut self,
+        program: &Memory,
+        end: &mut End,
+        step: u8,
+        other: &mut Self,
+    ) -> Result<(), DataError> {
+        const NEAR: i16 = 0x50;
+        const HELPS: u8 = 0x31;
+        const IS_HELPED: u8 = 0x32;
+        if step != 0 {
+            self.count_end(end, false);
+            self.animation.step(program)?;
+            other.animation.step(program)?;
+        } else if other.column().wrapping_sub(self.column()).unsigned_abs() > NEAR as u16 {
+            self.x = self.x.wrapping_add(self.motion.x);
+            self.animation.step(program)?;
+        } else {
+            let away = if self.looks_right { -NEAR } else { NEAR };
+            self.x = i32::from(other.column() + away) << 16 | self.x & 0xFFFF;
+            end.step = 2;
+            self.show(program, HELPS)?;
+            other.show(program, IS_HELPED)?;
+        }
+        Ok(())
     }
 
     /// *Dan* has another one for some of the others, and a very rare one (`0x4D072`).
@@ -1020,5 +1254,157 @@ impl Player {
     /// Nobody else waits for them (`$AB`).
     pub(super) fn stop_freezing(&mut self) {
         self.doing.is_freezing = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::tests, *};
+    use crate::alpha::fight::Fight;
+
+    /// *Ryu* and *Ken* after the last blow of a match that the first one has won, so far from each other.
+    fn last_blow(program: &Memory, [winner, loser]: [u8; 2], apart: i32) -> Fight {
+        let mut fight = tests::start(program);
+        let [first, second] = &mut *fight.players;
+        (first.character.index, second.character.index) = (winner, loser);
+        second.x = first.x + (apart << 16);
+        first.ending.is_last = true;
+        first.ending.is_final = true;
+        first.meter = 0;
+        fight
+    }
+
+    #[test]
+    fn ryu_and_ken_only_meet_when_there_is_room_for_it() {
+        let program = tests::program();
+        let can = |who, apart| {
+            let fight = last_blow(&program, who, apart);
+            fight.players[0].can_meet_rival(&fight.players[1])
+        };
+        assert_eq!(
+            [0x70, 0x71, 0x100, 0x101].map(|far| can([RYU, KEN], far)),
+            [false, true, true, true]
+        );
+        assert_eq!(
+            [0x70, 0x71, 0x100, 0x101].map(|far| can([KEN, RYU], far)),
+            [false, true, true, false]
+        );
+        assert!(!can([KEN, KEN], 0x90));
+        let mut fight = last_blow(&program, [KEN, RYU], 0x90);
+        fight.players[0].ending.is_final = false;
+        assert!(!fight.players[0].can_meet_rival(&fight.players[1]), "there are more matches");
+    }
+
+    #[test]
+    fn ryu_and_ken_have_a_button_to_meet() {
+        let program = tests::program();
+        let fight = last_blow(&program, [KEN, RYU], 0x90);
+        let [ken, ryu] = &*fight.players;
+        let asked = |one: &Player, other| {
+            (1..=6).filter(|button| one.asks_for_rival(*button, other)).sum::<u8>()
+        };
+        assert_eq!([asked(ken, ryu), asked(ryu, ken)], [4, 5]);
+    }
+
+    #[test]
+    fn who_wins_walks_to_the_rival_and_then_both_do_the_same() {
+        let program = tests::program();
+        let mut fight = last_blow(&program, [KEN, RYU], 0x90);
+        let [ken, ryu] = &mut *fight.players;
+        ken.motion.x = 3 << 16;
+        let mut end = End { has_won: true, part: 4, button: 4, pose: MEETS, step: 0, left: POSE };
+        let mut steps = 0;
+        while end.step == 0 {
+            ken.meet_rival(&program, &mut end, 0, ryu).unwrap();
+            steps += 1;
+            assert!(steps < 0x40, "they never meet");
+        }
+        // From 0x90 to 0x50, three at a time, and one more to stop there.
+        assert_eq!((steps, ryu.column() - ken.column()), (23, 0x50));
+        assert_eq!(end.left, POSE, "it is only counted from then on");
+        ken.meet_rival(&program, &mut end, 2, ryu).unwrap();
+        assert_eq!(end.left, POSE - 1);
+    }
+
+    /// How many effects are left after so many steps of a pose that has them.
+    fn left_after(
+        steps: usize,
+        character: u8,
+        effects: impl IntoIterator<Item = effects::Effect>,
+    ) -> [usize; 2] {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        fight.players[0].character.index = character;
+        let end = End { has_won: true, part: 4, button: 1, pose: 0x25, step: 2, left: POSE };
+        fight.players[0].action = Action::End(end);
+        fight.players[0].made.extend(effects);
+        fight.collect_effects();
+        let before = fight.effects.count();
+        for _ in 0..steps {
+            fight.players[0].action = Action::End(end);
+            fight.step(&program, Default::default()).unwrap();
+        }
+        [before, fight.effects.count()]
+    }
+
+    #[test]
+    fn the_friends_of_mika_go_past_or_stay() {
+        let program = tests::program();
+        let by = &tests::start(&program).players[0];
+        let come = |pose| left_after(600, 0, effects::helpers(by, pose));
+        assert_eq!([come(0x25), come(0x26)], [[2, 0], [2, 2]]);
+        assert_eq!(come(0x27)[0], 3);
+        assert_eq!(come(0x23), [0, 0]);
+    }
+
+    #[test]
+    fn vega_has_the_mask_in_his_hand_for_all_of_the_pose() {
+        let program = tests::program();
+        let by = &tests::start(&program).players[0];
+        assert_eq!(left_after(100, 0, [effects::unmasks(by)]), [1, 1]);
+    }
+
+    #[test]
+    fn cody_only_comes_back_with_the_last_button_or_the_last_luck() {
+        let end = |button| End { has_won: true, part: 8, button, pose: 0x23, step: 0, left: POSE };
+        assert!((0..=22).filter(|button| end(*button).comes_back()).eq([6, 22]));
+    }
+
+    #[test]
+    fn cody_waits_for_the_car_to_go_and_runs_back_to_the_middle() {
+        let program = tests::program();
+        let mut fight = tests::start(&program);
+        let view = fight.view;
+        let mut random = fight.random;
+        let [cody, other] = &mut *fight.players;
+        cody.looks_right = true;
+        cody.x = i32::from(view.x + 0x1C8) << 16;
+        let mut end = End { has_won: true, part: 8, button: 6, pose: 0x23, step: 0, left: POSE };
+        let mut go = |cody: &mut Player, end: &mut End| {
+            let part = end.part;
+            cody.walk_out(&program, end, (part, other), &mut random, &view).unwrap()
+        };
+        assert!(!go(cody, &mut end), "he is still");
+        assert_eq!((end.part, cody.made.len()), (8, 0));
+        cody.doing.more[TOLD] = 1;
+        go(cody, &mut end);
+        assert_eq!((end.part, cody.looks_right, cody.made.len()), (0xA, false, 1));
+        let steps = (1..).find(|_| {
+            go(cody, &mut end);
+            end.part == 0xC
+        });
+        // From 0x1C8 to 0xC0, twelve at a time.
+        assert_eq!((steps, cody.column() - view.x), (Some(22), 0xC0));
+        assert!(cody.looks_right);
+    }
+
+    #[test]
+    fn the_waves_of_the_biggest_ball_go_a_little_and_end() {
+        let program = tests::program();
+        let by = &tests::start(&program).players[0];
+        let left = |steps| left_after(steps, 0, effects::waves_of_ball(by));
+        assert!(by.looks_right);
+        // One to start, one for each column, and one more to be left.
+        assert_eq!([left(0x21), left(0x22), left(0x23)], [[2, 2], [2, 2], [2, 0]]);
     }
 }

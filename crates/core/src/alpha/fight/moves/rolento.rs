@@ -474,7 +474,7 @@ fn wire_column(player: &Player) -> i16 {
 }
 fn wire_ends(player: &mut Player, scene: &mut Scene<'_>) -> bool {
     const FAR: u16 = 0x180;
-    player.animation.is_over() || wire_column(player).wrapping_sub(scene.asked.view.x) as u16 > FAR
+    player.animation.is_over() || scene.asked.view.place(wire_column(player)) as u16 > FAR
 }
 // The first blow of the wire, and the lists of what is seen while he has somebody, by how far they are.
 const WIRE: u8 = 0x3E;
@@ -779,8 +779,9 @@ const SPRINGS: Script = &[
     SPRINGS_AWAY,
     RECOVER,
 ];
-const SPRINGS_AWAY: Part = &[When(Floats, &[Step]), All(SPRING_ENDS)];
-const SPRING_ENDS: &[Do] = &[Part(0xE), LandWhole, Unbind, Show(0x26)];
+const SPRINGS_AWAY: Part = &[When(Floats, &[Step]), Part(0xE), LandWhole, Unbind, Show(0x26)];
+/// He is on the floor already, and nothing is heard (`0x51530`).
+const SPRING_ENDS: &[Do] = &[Part(0xE), LandQuietlyWhole, Unbind, Show(0x26)];
 const LEAVES: &[Do] = &[
     When(Is(is_free), SPRING_ENDS),
     Next,

@@ -82,6 +82,7 @@ pub(super) struct Ending {
     pub(super) is_draw: bool,
     pub(super) has_won: bool,
     pub(super) is_last: bool,
+    pub(super) is_final: bool,
     /// They still move slowly, or something hides the stage.
     pub(super) is_slow: bool,
     pub(super) is_covered: bool,
@@ -312,6 +313,7 @@ impl Round {
             is_draw: self.winner == Some(Winner::Nobody),
             has_won: self.winner == Some(Winner::Player(side)),
             is_last: self.is_last(),
+            is_final: self.is_final(),
             is_slow: self.slow[0] != 0,
             is_covered,
         }

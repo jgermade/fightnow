@@ -15,6 +15,7 @@ use crate::{
     rng::Rng,
     rom::{Program, Table},
     sound::orders,
+    training::Need,
 };
 
 /// Damage of each attack, 32 bytes per attack: one per level.
@@ -527,6 +528,29 @@ fn guard(
         }
         _ => Guard::Chip,
     })
+}
+
+/// How an attack has to be guarded. Only the legs are open to who guards standing, so it depends on whether it is `low`.
+pub(super) fn need(program: &Program, effect: &AttackEffect, low: bool) -> Result<Need, DataError> {
+    let usual = if low { Need::Crouching } else { Need::Any };
+    if program.is_super() {
+        return Ok(match verdict::needs(effect.reaction) {
+            verdict::Needs::Usual => usual,
+            verdict::Needs::Standing => Need::Standing,
+            verdict::Needs::Crouching => Need::Crouching,
+            verdict::Needs::Any => Need::Any,
+        });
+    }
+    if effect.height == 3 && effect.reaction == reaction::SWEPT {
+        return Ok(Need::Standing);
+    }
+    // Who guards crouched is open to those that come from above.
+    let row = program.at(GUARDS) + 2 * 2;
+    let row = program.at(GUARDS) + u32::from(word(program, row)?);
+    let height = if effect.reaction == reaction::STOMPED { 2 } else { effect.height & 3 };
+    let places: [u8; 3] =
+        program.bytes(row + 4 * u32::from(height)).ok_or(DataError { address: row })?;
+    Ok(if places.contains(&0) { Need::Standing } else { usual })
 }
 
 /// Entry of the damage tables of an attack, before anything random.

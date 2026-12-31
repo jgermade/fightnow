@@ -202,11 +202,16 @@ struct Sight<'a> {
 impl Sight<'_> {
     /// How far from the box of its projectile, if there is one.
     fn shot(&self) -> Option<&Shot> {
-        (self.other.shots != 0).then(|| self.shots.last_of(self.other.team)).flatten()
+        (self.other.shots != 0).then(|| self.shots.last_of(self.other.side)).flatten()
     }
 
     fn rows_up(&self) -> i16 {
         self.other.row() - (super::FLOOR >> 16) as i16
+    }
+
+    /// Whether the other one is not higher than so many rows. They can be under the floor for a step.
+    fn is_below(&self, rows: u16) -> bool {
+        rows.wrapping_add((super::FLOOR >> 16) as u16) >= self.other.row() as u16
     }
 
     /// `$31` of the other one.
@@ -340,6 +345,19 @@ impl Computer {
         let value = byte(program, self.next)?;
         self.next += 1;
         Ok(value)
+    }
+
+    /// What it wanted to do in the air, once something hits it (`0x2BD1A`).
+    pub(super) fn stop_jump(&mut self) {
+        self.holds = false;
+        self.has_recovered = false;
+    }
+
+    /// What is of the jump or the blow that has ended (`0x2BB5A`).
+    pub(super) fn reset(&mut self) {
+        self.has_recovered = false;
+        self.has_doubted = false;
+        self.climbs = false;
     }
 
     /// Something that happens more or less often with each level (`0x30A66`).
@@ -703,11 +721,11 @@ impl Player {
 
     /// Whether they are in the right half of what is seen.
     pub(super) fn is_past_middle(&self, view: View) -> bool {
-        self.column() > view.x.wrapping_add(0xC0)
+        view.place(self.column()) > 0xC0
     }
 
     pub(super) fn is_past_or_in_middle(&self, view: View) -> bool {
-        self.column() >= view.x.wrapping_add(0xC0)
+        view.place(self.column()) >= 0xC0
     }
 
     /// Whom the computer holds goes to where there is more room. Says whether the player has to look to the right, as
@@ -747,7 +765,7 @@ impl Player {
     }
 
     /// How well the computer plays, or what counts for a person (`$127`).
-    pub(super) fn level(&self) -> u32 {
+    pub(in crate::alpha) fn level(&self) -> u32 {
         self.computer.as_ref().map_or(self.level, |one| one.level).into()
     }
 
@@ -1003,8 +1021,7 @@ impl Player {
             8 => {
                 let rows = computer.word(program)?;
                 computer.numbers[0] = rows;
-                let is_low = rows as i16 as u16 >= sight.rows_up() as u16;
-                if !sight.is_flying() || is_low && other.motion.y < 0 {
+                if !sight.is_flying() || sight.is_below(rows) && other.motion.y < 0 {
                     return Ok(Read::Next);
                 }
                 Goal::Low
@@ -1053,7 +1070,7 @@ impl Player {
                 }
                 if which == 0x16 || is_calm { Goal::Steps } else { Goal::StepsOnly }
             }
-            0x12 if self.shots == 0 => return Ok(Read::Next),
+            0x12 if self.has_no_shot(sight) => return Ok(Read::Next),
             0x12 => Goal::OwnShot,
             0x14 if other.is_open(program)? => return Ok(Read::Next),
             0x14 => Goal::Open,
@@ -1098,6 +1115,11 @@ impl Player {
             self.stand_still();
         }
         Ok(Read::Goes)
+    }
+
+    /// It does not wait for one that has already ended (`0x30D7E`).
+    fn has_no_shot(&self, sight: &Sight<'_>) -> bool {
+        self.shots == 0 || !sight.shots.is_known(self.side.into())
     }
 
     fn stand_still(&mut self) {
@@ -1342,9 +1364,7 @@ impl Player {
             Goal::Down => is_idle || self.is_low,
             Goal::Up => is_idle || !self.is_low,
             Goal::Landing => !sight.is_flying(),
-            Goal::Low => {
-                !sight.is_flying() || far >= sight.rows_up() as u16 && sight.other.motion.y < 0
-            }
+            Goal::Low => !sight.is_flying() || sight.is_below(far) && sight.other.motion.y < 0,
             Goal::Blow => {
                 if computer.count() {
                     return Ok(true);
@@ -1360,7 +1380,7 @@ impl Player {
                 Some(shot) if shot.numbers()[0] != 0 => self.far_from(program, shot)? <= far,
                 _ => true,
             },
-            Goal::OwnShot => self.shots == 0,
+            Goal::OwnShot => self.has_no_shot(sight),
             Goal::Open => sight.other.is_open(program)?,
             Goal::Near => computer.count() || far >= distance,
             Goal::Far => computer.count() || far < distance,
@@ -1586,6 +1606,9 @@ impl Player {
             computer.danger = danger;
             computer.answer(Mood::Defends);
         }
+        if !self.can_think() {
+            return Ok(());
+        }
         self.think(program, other, shots, random)
     }
 
@@ -1660,5 +1683,28 @@ impl Computer {
     /// When it walks there are only two ways, and it goes back with zero.
     pub(super) fn walks_forward(&self) -> bool {
         self.way == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_it_wanted_in_the_air_ends_with_the_jump() {
+        let jumps = Computer {
+            has_recovered: true,
+            has_doubted: true,
+            climbs: true,
+            holds: true,
+            ..Computer::new(0)
+        };
+        // A blow leaves what it had thought about guarding.
+        let mut computer = jumps.clone();
+        computer.stop_jump();
+        assert!(!computer.has_recovered && !computer.holds && computer.has_doubted);
+        let mut computer = jumps;
+        computer.reset();
+        assert!(!computer.has_recovered && !computer.has_doubted && !computer.climbs);
     }
 }

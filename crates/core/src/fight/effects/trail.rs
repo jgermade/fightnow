@@ -95,7 +95,7 @@ impl Effect {
         trail.steps = if trail.steps == 0 { STEPS - 1 } else { trail.steps - 1 };
         self.kind = Kind::Trail(trail);
         // Raising a cloud, the original forgets whose pause it was looking at.
-        if fighter.hitstop == 0 || trail.steps == 0 {
+        if fighter.hitstop == 0 || trail.steps == 0 && !program.fixes() {
             self.animate(program)?;
         }
         Ok(())
@@ -143,7 +143,7 @@ impl Effect {
         self.x += i32::from(if to_right { -CLOUD_SPEED } else { CLOUD_SPEED }) << 8;
         self.y += i32::from(speed) << 8;
         // The water would not blink, but the original looks for the stage in the wrong byte.
-        self.visible = odd;
+        self.visible = odd || in_bath && program.fixes();
         self.animate(program)
     }
 }

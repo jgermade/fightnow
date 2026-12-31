@@ -67,7 +67,7 @@ fn read_look(texts: &[&str]) -> Result<Look, String> {
     if number / count > 1 {
         return Err(ERROR.into());
     }
-    Ok(Look { smoothing: Smoothing::ALL[number % count], blends: number >= count })
+    Ok(Look { smoothing: Smoothing::ALL[number % count], blends: number >= count, between: false })
 }
 
 fn run(arguments: &[&str]) -> Result<bool, String> {

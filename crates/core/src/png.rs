@@ -1,4 +1,5 @@
-//! Reader for pictures with a list of up to 16 colors, in PNG. A mod brings its graphics in them.
+//! Reader for pictures with a list of colors, in PNG. A mod brings its graphics in them, with up to 16 colors, and the
+//! training rooms are others with more.
 
 use crate::inflate::inflate;
 use alloc::{vec, vec::Vec};
@@ -16,6 +17,8 @@ pub struct Picture {
     pub height: usize,
     /// Row by row, from 0 to 15.
     pub pens: Vec<u8>,
+    /// Its list of colors.
+    pub colors: Vec<[u8; 3]>,
 }
 
 /// The number that a filter adds to a byte, from those at the left, above, and above that one.
@@ -43,15 +46,25 @@ fn guess(filter: u8, left: u8, up: u8, corner: u8) -> Option<u8> {
 impl Picture {
     /// Reads a PNG file.
     pub fn read(data: &[u8]) -> Result<Self, &'static str> {
+        let picture = Self::read_any(data)?;
+        if picture.pens.iter().any(|pen| *pen > 15) {
+            return Err("the picture has more than 16 colors");
+        }
+        Ok(picture)
+    }
+
+    /// The same with up to 256 colors.
+    pub(crate) fn read_any(data: &[u8]) -> Result<Self, &'static str> {
         const DAMAGED: &str = "the picture is damaged";
         let mut rest = data.strip_prefix(SIGNATURE).ok_or("it is not a PNG file")?;
-        let (mut header, mut packed) = (None, Vec::new());
+        let (mut header, mut packed, mut list) = (None, Vec::new(), Vec::new());
         while let Some((length, after)) = rest.split_first_chunk() {
             let (kind, after) = after.split_first_chunk::<4>().ok_or(DAMAGED)?;
             let length = u32::from_be_bytes(*length) as usize;
             let contents = after.get(..length).ok_or(DAMAGED)?;
             match kind {
                 b"IHDR" => header = contents.first_chunk::<13>(),
+                b"PLTE" => list = contents.as_chunks().0.to_vec(),
                 b"IDAT" => packed.extend(contents),
                 b"IEND" => break,
                 _ => {}
@@ -95,10 +108,7 @@ impl Picture {
                 row[x * depth / 8] >> shift & (0xFF >> (8 - depth))
             }));
         }
-        if pens.iter().any(|pen| *pen > 15) {
-            return Err("the picture has more than 16 colors");
-        }
-        Ok(Self { width, height, pens })
+        Ok(Self { width, height, pens, colors: list })
     }
 }
 

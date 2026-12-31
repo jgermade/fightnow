@@ -4,6 +4,7 @@
 mod arcade;
 mod attract;
 mod chat;
+mod training;
 
 use super::{
     AlphaSet, Version,
@@ -34,6 +35,7 @@ use crate::{
 
 use alloc::{boxed::Box, vec, vec::Vec};
 use arcade::Arcade;
+use training::Training;
 
 /// The characters that can be chosen, by their numbers in the original. Those that are left out are others with another
 /// look, or only for the computer.
@@ -49,6 +51,8 @@ const FADE_STEP: u16 = 2;
 /// What the meter grows in each step before the first round (`0x9B96`).
 const FILLS: u8 = 2;
 const FULL_METER: u8 = 0x90;
+/// The level of the computer when there are two friends (`0x20538`).
+const HIGHEST: u8 = 0x1F;
 
 /// Who fights, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +107,7 @@ impl Match {
         Bout {
             players,
             partner: ladder.and_then(|one| partner(&one)),
+            friend: None,
             kicks: [false, players[0].index == players[1].index],
             secrets: [None; 2],
             stage,
@@ -127,12 +132,23 @@ fn partner(ladder: &Ladder) -> Option<Character> {
     ladder.partner().map(|(index, style)| Character { index, style, is_bare: false })
 }
 
+/// Who goes with the player against each opponent (`$168`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Friend {
+    character: Character,
+    has_kick_colors: bool,
+    /// Somebody else plays with them, and not the computer.
+    is_person: bool,
+}
+
 /// Who fights now.
 #[derive(Debug, Clone, Copy)]
 struct Bout {
     players: [Character; 2],
     /// Who fights with the one that the computer moves.
     partner: Option<Character>,
+    /// Who fights with the one that the computer does not move.
+    friend: Option<Friend>,
     /// They have the colors of the kicks.
     kicks: [bool; 2],
     /// How they play.
@@ -158,6 +174,12 @@ impl Bout {
         if let Some((side, partner)) = self.computer.zip(self.partner) {
             fight.join(program, 1 - side, partner)?;
         }
+        if let Some((side, friend)) = self.computer.zip(self.friend) {
+            fight.join_friend(program, side, friend.character)?;
+            if let Some(third) = &mut fight.players.third {
+                third.has_kick_colors = friend.has_kick_colors;
+            }
+        }
         if let Some(((beaten, health), side)) = self.survived.zip(self.computer) {
             fight.survive(beaten, 1 - side, health);
         }
@@ -167,12 +189,15 @@ impl Bout {
         if let Some(side) = self.computer {
             // The level comes with the first step.
             let mut computer = Computer::new(0);
-            if let Some((rank, beaten)) = rank.filter(|_| self.partner.is_none()) {
+            let is_usual = self.partner.is_none() && self.friend.is_none();
+            if let Some((rank, beaten)) = rank.filter(|_| is_usual) {
                 computer.row = rank.row(program, beaten, round, &mut fight.random)?;
             }
             if let Some(third) = &mut fight.players.third {
                 computer.row = HARDEST_ROW;
-                third.play_alone(Some(computer.clone()));
+                if self.friend.is_none_or(|friend| !friend.is_person) {
+                    third.play_alone(Some(computer.clone()));
+                }
             }
             if self.secrets[1 - side] == Some(Secret::Hardest) {
                 computer.row = HARDEST_ROW;
@@ -226,10 +251,13 @@ pub struct Game {
     lost: u8,
     /// What there is around the fights, if it is the game of the arcade.
     arcade: Option<Box<Arcade>>,
+    training: Option<Training>,
     /// How well the computer plays.
     rank: Option<Rank>,
     fight: Fight,
     stage: Stage,
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    has_wide_walls: bool,
     pace: Pace,
     /// Rounds before this one.
     round: u8,
@@ -242,7 +270,7 @@ pub struct Game {
 impl Game {
     /// Starts with a match. The random numbers depend on the `luck`.
     pub fn new(set: AlphaSet, playing: Match, luck: u16) -> Result<Self, DataError> {
-        let mut random = Random(luck);
+        let mut random = Random::after(luck);
         let ladder = playing.ladder(&set.program, &mut random)?;
         let mut rank = playing.rank(&set.program)?;
         if let Some(rank) = &mut rank {
@@ -250,7 +278,7 @@ impl Game {
         }
         let current = playing.against(ladder);
         let mut fight = current.start(&set.program, random, 0, rank.map(|rank| (rank, 0)))?;
-        fight.players.iter_mut().for_each(|one| one.meter = 0);
+        fight.players.all_mut().for_each(|one| one.meter = 0);
         let stage = new_stage(&set.program, current, &mut fight, 0)?;
         let mut sound = SecondBoard::new(&set.sound_program, &set.samples, Tables::new());
         sound.set_tracks(set.tracks.clone());
@@ -264,9 +292,11 @@ impl Game {
             ladder,
             lost: 0,
             arcade,
+            training: None,
             rank,
             fight,
             stage,
+            has_wide_walls: false,
             pace,
             round: 0,
             pictures: 0,
@@ -275,9 +305,15 @@ impl Game {
         })
     }
 
+    /// See [`AnyGame::widen_walls`](crate::any::AnyGame::widen_walls).
+    pub fn widen_walls(&mut self, are_wide: bool) {
+        self.has_wide_walls = are_wide;
+    }
+
     /// Starts another match.
     pub fn set_match(&mut self, playing: Match) -> Result<(), DataError> {
         self.playing = playing;
+        self.forget_start();
         self.sound.send(sound::orders::START);
         self.arcade = new_arcade(&self.set.program, playing)?;
         self.start_game()?;
@@ -369,7 +405,7 @@ impl Game {
             Some((beaten, _)) => Rank::of_survival(program, beaten.into())?,
             None => self.ladder().map_or(0, |ladder| ladder.beaten()),
         };
-        if let Some(rank) = &mut self.rank {
+        if let Some(rank) = self.rank.as_mut().filter(|_| self.current.friend.is_none()) {
             rank.meet(program, beaten)?;
         }
         let (streaks, clean) = (self.fight.round.streaks, self.fight.round.clean);
@@ -380,8 +416,8 @@ impl Game {
         self.fight.round.clean = clean;
         for (player, score) in self.fight.players.iter_mut().zip(scores) {
             (player.score, player.score_before) = (score, score);
-            player.meter = 0;
         }
+        self.fight.players.all_mut().for_each(|one| one.meter = 0);
         if self.current.computer.is_none() {
             self.fight.help_loser(program)?;
         }
@@ -397,7 +433,7 @@ impl Game {
         let beaten = self.ladder().map_or(0, |ladder| ladder.beaten());
         let rank = self.rank.map(|rank| (rank, beaten));
         let mut next = self.current.start(program, self.fight.random, round, rank)?;
-        for (player, before) in next.players.iter_mut().zip(self.fight.players.iter()) {
+        for (player, before) in next.players.all_mut().zip(self.fight.players.all()) {
             player.meter = before.meter;
             (player.score, player.score_before) = (before.score, before.score);
             player.longest_combo = before.longest_combo;
@@ -424,10 +460,13 @@ impl Game {
     /// Goes on for a picture. The inputs are those of [`crate::fight::input`], with the second player over the first one.
     pub fn step(&mut self, inputs: u32) -> Result<(), DataError> {
         let inputs = [inputs, inputs >> game::SECOND_PLAYER].map(|inputs| inputs as u16);
+        self.fight.view.is_wide = self.has_wide_walls;
         if self.step_screen(inputs)? {
             self.sound.frame();
             return Ok(());
         }
+        self.show_room();
+        let inputs = self.ask_partner(inputs);
         // Nobody plays then.
         let inputs = if self.is_demo() { [0; 2] } else { inputs };
         if self.ended >= PAUSE {
@@ -456,6 +495,11 @@ impl Game {
             let is_idle = self.arcade.is_some() && self.current.computer == Some(side);
             controls(if is_idle { 0 } else { inputs[side] })
         });
+        // The second person has the stick of the side where the opponent is.
+        let friend = self.current.friend.filter(|friend| friend.is_person);
+        if let Some(side) = self.current.computer.filter(|_| friend.is_some()) {
+            self.fight.friend = self::controls(inputs[side]);
+        }
         let view = &mut self.fight.view;
         view.pictures = view.pictures.wrapping_add(1);
         view.all_pictures = view.all_pictures.wrapping_add(1);
@@ -475,8 +519,10 @@ impl Game {
             if let Some(rank) = self.rank {
                 // Two at once know half as much each (`0x20522`).
                 let half = u8::from(self.fight.players.third.is_some());
+                let level =
+                    if self.current.friend.is_some() { HIGHEST } else { rank.level() >> half };
                 let foes = self.fight.players.all_mut().filter(|one| one.is_alone());
-                foes.for_each(|one| one.set_level(rank.level() >> half));
+                foes.for_each(|one| one.set_level(level));
             }
             self.step_chat()?;
             self.fight.step_in(&self.set.program, controls, &mut self.stage, turn)?;
@@ -484,7 +530,7 @@ impl Game {
             if let (Some(rank), Some(side)) = (&mut self.rank, self.current.computer) {
                 let person = 1 - side;
                 let Fight { round, random, players, .. } = &mut self.fight;
-                if was_fight && round.phase != Phase::Fight {
+                if was_fight && round.phase != Phase::Fight && friend.is_none() {
                     let health = players[person].health;
                     rank.end_round(&self.set.program, round, person, health, random)?;
                 }
@@ -499,6 +545,7 @@ impl Game {
                 };
                 self.sound.send(music);
             }
+            self.follow_training()?;
             self.fight.sounds.drain(..).for_each(|order| self.sound.send(order));
             if turn != Turn::Unseen {
                 self.sound.frame();
@@ -557,14 +604,15 @@ impl Game {
         smoother: &mut Smoother,
         picture: &mut [u8],
     ) -> Result<(), DataError> {
-        let Look { smoothing, blends } = look.into();
+        let Look { smoothing, blends, .. } = look.into();
         if smoothing == Smoothing::Off {
-            return self.paint(view, &mut Plain::new(picture, blends));
+            self.paint(view, &mut Plain::new(picture, blends))?;
+        } else {
+            smoother.clear(view.size(), blends);
+            self.paint(view, smoother)?;
+            smoother.finish(smoothing, picture);
         }
-        smoother.clear(view.size(), blends);
-        self.paint(view, smoother)?;
-        smoother.finish(smoothing, picture);
-        Ok(())
+        self.draw_training(view, smoothing.scale(), picture)
     }
 
     fn paint(&self, view: game::View, canvas: &mut impl Canvas) -> Result<(), DataError> {
@@ -574,11 +622,27 @@ impl Game {
         if self.paint_screen(frame, canvas)? {
             return Ok(());
         }
+        if self.fight.white.is_seen() {
+            paint_white(frame, canvas);
+            return Ok(());
+        }
         frame.light = [self.light(), FULL_LIGHT];
         let Self { set, fight, stage, .. } = self;
         let objects = scene::list(&set.program, fight, stage, frame.columns())?;
         let colors = scene::colors(&set.program, fight, stage)?;
-        scene::paint(set, (stage, fight.cover()), [&objects, &[]], colors, frame, canvas)
+        // What hides the stage also hides the room.
+        let room = self.art().filter(|_| fight.cover().is_none()).map(|art| {
+            let (x, y) = (i32::from(fight.view.x), i32::from(fight.view.y - stage.shaken));
+            art.scene(x + left, width, y)
+        });
+        scene::paint(set, (stage, fight.cover(), room), [&objects, &[]], colors, frame, canvas)
+    }
+}
+
+/// All of the colors are white.
+fn paint_white(frame: Frame, canvas: &mut impl Canvas) {
+    for place in 0..frame.width * SCREEN.1 {
+        canvas.put(place, [0xFF; 3]);
     }
 }
 
@@ -726,5 +790,77 @@ mod tests {
         assert!(loud[1] < loud[0] / 4 * 3, "{loud:?}");
         // There was already some of it.
         assert!(green[1] > green[0] + 100, "{green:?}");
+    }
+
+    /// Everybody plays against the computer, as far as the wide view shows.
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_walls_can_be_where_the_wide_view_ends() {
+        use crate::rng::Rng;
+        extern crate std;
+        let read = |path| std::fs::read(path).unwrap();
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let set = AlphaSet::from_zip_with(&read(env!("FIGHTNOW_ALPHA_ROM_PATH")), &keys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut game = Game::new(set, Match::default(), 1).unwrap();
+        game.widen_walls(true);
+        let mut farthest = 0;
+        let who = (0..32).filter(|one| ![18, 19, 20, 23].contains(one));
+        for (number, one) in who.enumerate() {
+            let styles = [Style::ALL[number % 3], Style::ALL[(number + 1) % 3]];
+            let other = if one == 28 { 10 } else { 28 };
+            let players = [(other, styles[0]), (one, styles[1])];
+            game.set_match(Match { players, computer: Some(7), ..Match::default() }).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..2000 {
+                if frame % 6 == 0 {
+                    pressed = u32::from(u16::from_be_bytes([rng.next(), rng.next()])) & 0x077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{players:?} {frame}: {e}"));
+                let [first, second] = game.fight.players.each_ref().map(|one| one.column());
+                farthest = farthest.max((first - second).abs());
+            }
+        }
+        assert!(farthest > SCREEN.0 as i16, "{farthest}");
+    }
+
+    /// *Cammy*, *Blanka* and others do things all the time, with the mistakes of the original corrected.
+    #[test]
+    #[cfg_attr(
+        not(all(has_alpha, has_alpha_key)),
+        ignore = "needs the user's ROM set in roms/sfa3.zip"
+    )]
+    fn the_game_goes_on_with_its_bugs_fixed() {
+        use crate::{any::AnySet, rng::Rng};
+        extern crate std;
+        let read = |path| std::fs::read(path).unwrap();
+        let keys = [read(env!("FIGHTNOW_ALPHA_KEY_PATH"))];
+        let mut set = AnySet::from_zip(&read(env!("FIGHTNOW_ALPHA_ROM_PATH")), &keys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        set.fix_bugs();
+        let AnySet::Alpha(set) = set else { panic!("it is another game") };
+        assert!(set.program.fixes());
+        let mut game = Game::new(*set, Match::default(), 1).unwrap();
+        for players in [
+            [(22, Style::A), (25, Style::X)],
+            [(25, Style::V), (22, Style::A)],
+            [(17, Style::V), (28, Style::X)],
+        ] {
+            let one = Match { players, ..Match::default() };
+            game.set_match(one).unwrap();
+            let mut rng = Rng::POWER_ON;
+            let mut pressed = 0;
+            for frame in 0..3000 {
+                if frame % 6 == 0 {
+                    let mut number = || u32::from(u16::from_be_bytes([rng.next(), rng.next()]));
+                    pressed = (number() | number() << 16) & 0x077F_077F;
+                }
+                game.step(pressed).unwrap_or_else(|e| panic!("{players:?} {frame}: {e}"));
+            }
+        }
     }
 }

@@ -202,11 +202,11 @@ impl GoingOn {
         }
     }
 
-    /// The objects that go behind those who fight, and those that go before them.
+    /// The objects that go behind what the stage has in front, and those that go before it.
     pub fn lists(&self, program: &Memory) -> Result<[Vec<Object>; 2], DataError> {
-        const MIDDLE: u8 = 4;
+        // What the stage has in front is over all but the first row.
         let list = |is_behind| {
-            let things = self.things.iter().filter(|one| (one.piece.row >= MIDDLE) == is_behind);
+            let things = self.things.iter().filter(|one| (one.piece.row > 0) == is_behind);
             let mut things: Vec<_> = things.collect();
             things.sort_by_key(|one| one.piece.row);
             let mut objects = Vec::new();

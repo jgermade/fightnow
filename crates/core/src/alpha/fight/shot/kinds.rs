@@ -103,9 +103,30 @@ pub(super) fn is_seen_first(kind: u8) -> bool {
     kind == FIRE
 }
 
+/// Whether the computer does not count on it since it starts to end. It knows of the others until they are gone.
+pub(super) fn is_forgotten_soon(kind: u8) -> bool {
+    matches!(
+        kind,
+        WAVE | KEN
+            | CHUN_LI
+            | BALL
+            | TIGER
+            | SMALL_WAVE
+            | GROWING
+            | STAFF
+            | FIRE
+            | FIRE_X
+            | WHISTLE
+            | STONE
+            | WHOLE_CRUSHER
+            | TORNADO
+    )
+}
+
 /// Whether its owner cannot throw another one because of it.
 pub(super) fn is_counted(kind: u8) -> bool {
-    !matches!(kind, FRUIT | GRENADE | SHADOW | DOUBLE)
+    is_forgotten_soon(kind)
+        || matches!(kind, AKUMA | CHARLIE | SPARK | PSYCHO | FLAME | SUPER_FLAME)
 }
 
 /// Whether there are two of them with style V active. Some are not projectiles, or only of the other styles.
@@ -600,7 +621,7 @@ impl Shot {
         view: &View,
         owner: &mut Player,
     ) -> Result<(), DataError> {
-        const WAYS: u32 = 0x7_9E1C;
+        const WAYS: u32 = Memory::encrypted(0x7_9E1C);
         const TURN: i32 = 3;
         let mark = owner.animation.frame.mark;
         if view.steps.wrapping_add(owner.number) & 3 != 0 || mark == 0 {
@@ -611,7 +632,6 @@ impl Shot {
         let [x, y] = [0, 2].map(|at| word(program, way + at).map(|one| i32::from(one as i16) << 8));
         let speed = [owner.ahead(x?), y?];
         let at = [owner.x + (owner.ahead(0x28) << 16), owner.y + (0x3A << 16)];
-        let at = [(at[0] & !0xFFFF) + (speed[0] << 3), (at[1] & !0xFFFF) + (speed[1] << 4)];
         owner.made.push(effects::spark_of_dhalsim(owner, at, speed));
         Ok(())
     }
@@ -624,6 +644,14 @@ impl Shot {
             // That of *Charlie* only starts to end.
             Flight::End(has_started) => self.kind[0] != CHARLIE || !has_started,
             _ => false,
+        }
+    }
+
+    /// The one that crosses the whole view starts to end while nothing moves, but it does not move either (`0x7BD22`).
+    pub(super) fn starts_to_end_still(&mut self) {
+        if self.kind[0] == WHOLE_CRUSHER && self.flight == Flight::End(false) {
+            self.flight = Flight::End(true);
+            self.is_ready = false;
         }
     }
 
@@ -688,6 +716,8 @@ impl Shot {
         const HIT: u8 = 2;
         /// For how many steps she carries it, for each strength, and those of the super combo.
         const CARRIED: [[u8; 3]; 2] = [[0xA, 0xE, 0x12], [0xA, 0x12, 0xE]];
+        /// When something starts to be seen around it.
+        const FIRST: u8 = 12;
         const RISES: [i32; 4] = [0x1_8000, 0x2_0000, 0x2_8000, 0x2_8000];
         if self.kind[0] != SPARK {
             return Ok(false);
@@ -697,7 +727,8 @@ impl Shot {
             Flight::Fly if self.part == 0 => {
                 self.carry(owner);
                 self.wait += 1;
-                if self.wait & 1 != 0 && self.wait < CARRIED[usize::from(self.is_strong())][index] {
+                let is_long = self.wait >= FIRST && self.wait.is_multiple_of(2);
+                if is_long && self.wait < CARRIED[usize::from(self.is_strong())][index] {
                     owner.counts[0] = owner.counts[0].wrapping_add(1);
                     owner.made.push(effects::held(owner, [self.x, self.y], owner.counts[0]));
                 }
@@ -1036,7 +1067,7 @@ impl Shot {
         } else {
             self.hits = 3;
             self.wait = WAITS;
-            (view.x + 0x40 + i16::from(luck), 0xD0, 3)
+            (view.column(0x40 + i16::from(luck)), 0xD0, 3)
         };
         self.x = i32::from(column) << 16 | self.x & 0xFFFF;
         self.y = (FLOOR + (row << 16)) | self.y & 0xFFFF;
@@ -1152,7 +1183,7 @@ impl Shot {
         if self.kind[0] != WHOLE_CRUSHER {
             return;
         }
-        let column = view.x.wrapping_add(if self.looks_right { -0x40 } else { 0x1C0 });
+        let column = view.column(if self.looks_right { -0x40 } else { 0x1C0 });
         self.x = i32::from(column) << 16 | self.x & 0xFFFF;
         self.y = ROW << 16 | self.y & 0xFFFF;
     }

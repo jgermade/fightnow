@@ -10,7 +10,7 @@ use super::{
 use crate::{
     DataError,
     alpha::{
-        character::{Character, byte, long, word},
+        character::{Character, Style, byte, long, word},
         fight::Random,
         sound::orders::{self, announcer},
         sprite::{ADDED_PART, ADDED_TILES, Block, Sprite},
@@ -39,6 +39,8 @@ pub struct Won {
     pub has_beaten_player: bool,
     /// They say nothing, because they have already talked (`$163`).
     pub is_silent: bool,
+    /// How who covers it at the end fights, if it is not who talks: the next one who comes against two (`0x337B6`).
+    pub next: Option<Style>,
 }
 
 /// The screen.
@@ -70,6 +72,15 @@ enum State {
     Covers,
 }
 
+/// A remark of the announcer (`0x3CC8`). The last one is not said again.
+pub fn announce(last: &mut u8, random: &mut Random) -> Order {
+    const REMARKS: u16 = 0x120;
+    const REMARK: u8 = 0xF;
+    let next = random.roll() & REMARK;
+    *last = if next == *last { (next + 8) & REMARK } else { next };
+    announcer(REMARKS + u16::from(*last))
+}
+
 impl Quote {
     /// The one of somebody. The last remark of the announcer is not said twice.
     pub fn new(
@@ -81,8 +92,6 @@ impl Quote {
         /// The look of each character.
         const LOOKS: u32 = Memory::encrypted(0xB632);
         const MUSIC: u16 = 4;
-        const REMARKS: u16 = 0x120;
-        const REMARK: u8 = 0xF;
         let mut look = byte(program, LOOKS + u32::from(won.character.index & 0x1F))?;
         // With so many matches it can be any of them.
         if !won.is_computer && won.streak & 3 == 3 {
@@ -90,12 +99,7 @@ impl Quote {
         }
         let mut says = vec![orders::STOP_MUSIC, orders::track(MUSIC)];
         if !won.asks {
-            let mut next = random.roll() & REMARK;
-            if next == *remark {
-                next = (next + 8) & REMARK;
-            }
-            *remark = next;
-            says.push(announcer(REMARKS + u16::from(next)));
+            says.push(announce(remark, random));
         }
         Ok(Self {
             won,
@@ -171,7 +175,8 @@ impl Quote {
                 }
             }
             State::Leaves => {
-                self.wipe = Some(Wipe::new(program, self.won.character.style)?);
+                self.wipe =
+                    Some(Wipe::new(program, self.won.next.unwrap_or(self.won.character.style))?);
                 self.text = None;
                 self.things.retain(|one| matches!(one.kind, Kind::Portrait | Kind::Edge { .. }));
                 self.state = State::Covers;

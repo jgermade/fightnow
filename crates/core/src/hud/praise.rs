@@ -30,6 +30,7 @@ const Y: i16 = 0xA8;
 const TIME: u8 = 120;
 
 /// The message of a player.
+#[derive(Clone)]
 pub(super) struct Praise {
     sprite: Sprite,
     player: usize,

@@ -20,6 +20,8 @@ pub enum Way {
     Story,
     /// Everybody, with a round for each one and the health that is left (`$15D`).
     Survival,
+    /// Some of them, each one alone against two (`$168`).
+    Together,
 }
 
 /// Those of a character. The first ones are at random, with who they have something to settle with in the middle.
@@ -68,15 +70,20 @@ impl Ladder {
     pub fn new(program: &Memory, character: u8, random: &mut Random) -> Result<Self, DataError> {
         const LISTS: u8 = 0xF;
         let lists = [0; 2].map(|_| random.roll() & LISTS);
-        Self::of(program, character, lists, 0)
+        Self::of(program, character, lists)
     }
 
-    /// Those of another character after having lost with this one: who was beaten does not come again.
+    /// Those of another character after having lost with this one. The lists are the same ones, but everybody comes again (`0x1E77C`).
     pub fn with(self, program: &Memory, character: u8) -> Result<Self, DataError> {
         if self.way != Way::Story {
-            return Ok(self);
+            return Ok(Self { beaten: 0, defeated: 0, ..self });
         }
-        Self::of(program, character, self.lists, self.defeated)
+        Self::of(program, character, self.lists)
+    }
+
+    /// Straight to the last one, as if everybody had been beaten.
+    pub fn to_last(self) -> Self {
+        Self { beaten: self.length - 1, defeated: !0, ..self }
     }
 
     /// Everybody, one after another (`0xB914`). Their styles are one of four lists.
@@ -86,7 +93,7 @@ impl Ladder {
         const EACH: u32 = MOST as u32 + 1;
         const LAST_STAGE: u8 = 0xA;
         let styles = STYLES + EACH * u32::from(random.roll() & 3);
-        let mut ladder = Self::empty(Way::Survival, MOST, [0; 2], 0);
+        let mut ladder = Self::empty(Way::Survival, MOST, [0; 2]);
         for place in 0..MOST {
             let index = byte(program, LIST + place as u32)?;
             ladder.opponents[place] = (index, style(byte(program, styles + place as u32)?));
@@ -99,7 +106,27 @@ impl Ladder {
         Ok(ladder)
     }
 
-    fn empty(way: Way, length: usize, lists: [u8; 2], defeated: u32) -> Self {
+    /// Those who fight alone against two (`0xB9DE`).
+    pub fn together(program: &Memory) -> Result<Self, DataError> {
+        const LENGTH: usize = 6;
+        /// They are written by the program itself, four at once.
+        const LIST: [u32; 2] = [0xB9E0, 0xB9E8];
+        const STYLES: [u32; 2] = [0xB9F0, 0xB9F8];
+        const LAST_STAGE: u8 = 0xA;
+        let mut ladder = Self::empty(Way::Together, LENGTH, [0; 2]);
+        for place in 0..LENGTH {
+            let at = |from: [u32; 2]| {
+                byte(program, Memory::encrypted(from[place / 4] + place as u32 % 4))
+            };
+            let index = at(LIST)?;
+            ladder.opponents[place] = (index, style(at(STYLES)?));
+            let is_last = place + 1 == LENGTH;
+            ladder.stages[place] = if is_last { LAST_STAGE } else { Self::home(program, index)? };
+        }
+        Ok(ladder)
+    }
+
+    fn empty(way: Way, length: usize, lists: [u8; 2]) -> Self {
         Self {
             opponents: [(0, Style::A); MOST],
             stages: [0; MOST],
@@ -109,16 +136,11 @@ impl Ladder {
             beaten: 0,
             guard: None,
             lists,
-            defeated,
+            defeated: 0,
         }
     }
 
-    fn of(
-        program: &Memory,
-        character: u8,
-        lists: [u8; 2],
-        defeated: u32,
-    ) -> Result<Self, DataError> {
+    fn of(program: &Memory, character: u8, lists: [u8; 2]) -> Result<Self, DataError> {
         const LISTS: u32 = 0xC09E;
         const STYLES: u32 = 0xBFFE;
         /// The last two are in another one for some of them, or this for none.
@@ -130,7 +152,7 @@ impl Ladder {
         let own = LISTS + u32::from(word(program, LISTS + 2 * who)?);
         let [list, styles] = lists.map(|one| OPPONENTS as u32 * u32::from(one));
         let (list, styles) = (own + list, STYLES + styles);
-        let mut ladder = Self::empty(Way::Story, OPPONENTS, lists, defeated);
+        let mut ladder = Self::empty(Way::Story, OPPONENTS, lists);
         ladder.guard = Some(byte(program, GUARDS + who)?).filter(|guard| *guard != NONE);
         for place in 0..OPPONENTS {
             let index = byte(program, list + place as u32)?;
@@ -144,7 +166,6 @@ impl Ladder {
             ladder.stages[place] = if other == NONE { usual } else { other };
             ladder.are_special[place] = other != NONE;
         }
-        ladder.beaten = ladder.first();
         Ok(ladder)
     }
 
@@ -287,5 +308,14 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), MOST);
+
+        // Two have fewer opponents, and only one of them at once.
+        let mut ladder = Ladder::together(&set.program).unwrap();
+        assert_eq!((ladder.opponent(), ladder.length()), ((5, Style::V), 6));
+        while let Some(next) = ladder.next() {
+            ladder = next;
+            assert!(ladder.partner().is_none() && !ladder.is_special());
+        }
+        assert_eq!((ladder.beaten(), ladder.opponent(), ladder.stage()), (5, (10, Style::A), 0xA));
     }
 }

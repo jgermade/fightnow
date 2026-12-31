@@ -412,7 +412,7 @@ impl Board {
             let x = 0x10 * piece as u16;
             let x = if player == 0 { BARS_X[0] - x } else { BARS_X[1] + x };
             self.put(BARS[player] + piece, (x, BARS_Y), code, attributes);
-            if program.is_super() && player == 0 && (0..16).contains(&left) {
+            if program.is_super() && !program.fixes() && player == 0 && (0..16).contains(&left) {
                 // There, the original writes the rest of the bar of the first player in the wrong place.
                 break;
             }
@@ -427,6 +427,7 @@ impl Board {
 }
 
 /// `ROUND` with its number and then `FIGHT`. They open from the center and close.
+#[derive(Clone)]
 struct Banner {
     phase: BannerPhase,
     pose: Option<Pose>,
@@ -564,13 +565,14 @@ impl Banner {
 }
 
 /// The sign between the health bars.
+#[derive(Clone)]
 struct Sign {
     pose: Pose,
     timer: u16,
     phase: SignPhase,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum SignPhase {
     Still,
     Blinking,
@@ -613,7 +615,7 @@ impl Sign {
 }
 
 /// The clock blinks near the end (`0x916A`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Blink {
     /// The time in the last frame.
     time: Option<u8>,
@@ -657,6 +659,7 @@ impl Blink {
 }
 
 /// The name of the winner, blinking.
+#[derive(Clone)]
 struct Winner {
     /// See [`Fight::effects`].
     place: u8,
@@ -674,6 +677,7 @@ struct Winner {
 }
 
 /// One of the numbers of the tally.
+#[derive(Clone)]
 struct Tally {
     /// See [`Fight::effects`].
     place: u8,
@@ -760,6 +764,7 @@ impl Record {
 }
 
 /// Everything over the fight in a round.
+#[derive(Clone)]
 pub struct Hud {
     board: Board,
     record: Record,
@@ -1161,6 +1166,11 @@ impl Hud {
     /// The players still wait for the round to start.
     pub fn is_waiting(&self) -> bool {
         self.banner.is_some()
+    }
+
+    /// Fills the bar of a player who has more health than it shows.
+    pub(crate) fn heal(&mut self, side: usize, health: i16) {
+        self.health[side] = self.health[side].max(health);
     }
 
     /// The winner has got all the points: the next round can start.

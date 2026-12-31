@@ -438,7 +438,7 @@ fn jump_to_ropes(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, Dat
     /// The original keeps this from the sign of the number of columns.
     const REST: i32 = 0xFFFF;
     let (columns, rest) = if player.looks_right { (-0x60, REST) } else { (0x1E0, 0) };
-    fly_to(player, i32::from(scene.view.x + columns) << 16 | rest);
+    fly_to(player, i32::from(scene.view.column(columns)) << 16 | rest);
     [player.motion.y, player.motion.more_y] = [6 << 16, -0x6000];
     Ok(false)
 }
@@ -519,7 +519,9 @@ fn run(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataError> {
         (pressed & 7 != 0).then(|| 0xA + super::super::special::weakest(pressed & 7))
     };
     if let Some(blow) = blow {
+        const SLIDES: u8 = 0xE;
         turn_into(player, blow, 0);
+        player.goes_through |= blow == SLIDES;
         player.is_attacking = true;
         take_time(player, BLOW_TAKES);
         return Ok(false);
@@ -616,7 +618,7 @@ fn after_blow(player: &mut Player, scene: &mut Scene<'_>) -> Result<bool, DataEr
     turn_into(player, ROPES_ID, 0);
     player.doing.more[HAS_KICKED] = 0;
     let columns = if rope.is_left { 0x2C } else { 0x154 };
-    fly_to(player, i32::from(scene.view.x + columns) << 16);
+    fly_to(player, i32::from(scene.view.column(columns)) << 16);
     [player.motion.y, player.motion.more_y] = [4 << 16, -0x4000];
     player.looks_right = !rope.is_left;
     player.follow(scene, &[Fly, ShowUsual(0x13)])
@@ -923,9 +925,9 @@ pub(in crate::alpha::fight) fn move_rope(player: &mut Player, other: &Player, vi
         rope.is_left = if rope.brings {
             !player.looks_right
         } else {
-            other.column().wrapping_sub(view.x) as u16 >= MIDDLE
+            view.place(other.column()) as u16 >= MIDDLE
         };
-        rope.x = view.x + if rope.is_left { -0x60 } else { 0x1E0 };
+        rope.x = view.column(if rope.is_left { -0x60 } else { 0x1E0 });
         if rope.brings {
             const COLUMNS: i16 = 0x22;
             const ROWS: i32 = 0x39 << 16;

@@ -240,12 +240,15 @@ impl Crowned {
         if self.is_dark() {
             colors.fill(0);
             let layers = self.backdrop.seen(0x100, false);
-            Picture { layers, order: self.backdrop.order, objects: &[], colors: &colors }.paint(
-                &set.graphics,
-                frame,
-                &[],
-                canvas,
-            );
+            Picture {
+                layers,
+                order: self.backdrop.order,
+                objects: &[],
+                colors: &colors,
+                room: None,
+                beside: None,
+            }
+            .paint(&set.graphics, frame, &[], canvas);
             return Ok(());
         }
         let list = self.list(program)?;
@@ -258,7 +261,14 @@ impl Crowned {
                 self.stage.number,
             )?;
             let cover = Some(Cover::Burst(self.rays.number()));
-            return scene::paint(set, (&self.stage, cover), [&objects, &[]], colors, frame, canvas);
+            return scene::paint(
+                set,
+                (&self.stage, cover, None),
+                [&objects, &[]],
+                colors,
+                frame,
+                canvas,
+            );
         }
         put_colors_of(program, &mut colors, self.look)?;
         for (to, from) in [WORDS, NAME] {
@@ -268,12 +278,15 @@ impl Crowned {
             *color = *color & !BRIGHT | u16::from(self.light) << 12;
         }
         let layers = self.backdrop.seen(0x100, false);
-        Picture { layers, order: self.backdrop.order, objects: &objects, colors: &colors }.paint(
-            &set.graphics,
-            frame,
-            &[],
-            canvas,
-        );
+        Picture {
+            layers,
+            order: self.backdrop.order,
+            objects: &objects,
+            colors: &colors,
+            room: None,
+            beside: None,
+        }
+        .paint(&set.graphics, frame, &[], canvas);
         Ok(())
     }
 }
