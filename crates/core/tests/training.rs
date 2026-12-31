@@ -14,8 +14,20 @@ const FULL: i16 = 144;
 
 /// A game with Ryu against Ken.
 fn street(options: Option<Options>) -> AnyGame {
-    let playing = Match::choose(Variant::WorldWarrior, [0, 4], 2, None).unwrap();
-    let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+    ryu_and_ken(env!("FIGHTNOW_ROM_PATH"), Variant::WorldWarrior, options)
+}
+
+fn champion(options: Option<Options>) -> AnyGame {
+    ryu_and_ken(env!("FIGHTNOW_CHAMPION_ROM_PATH"), Variant::ChampionEdition, options)
+}
+
+fn super_street(options: Option<Options>) -> AnyGame {
+    ryu_and_ken(env!("FIGHTNOW_SUPER_ROM_PATH"), Variant::Super, options)
+}
+
+fn ryu_and_ken(path: &str, variant: Variant, options: Option<Options>) -> AnyGame {
+    let playing = Match::choose(variant, [0, 4], 2, None).unwrap();
+    let data = std::fs::read(path).unwrap();
     start(&data, &[], AnyMatch::Street(playing), options)
 }
 
@@ -82,19 +94,21 @@ fn strike(game: &mut AnyGame, blow: &[(usize, u16)]) -> i16 {
 
 // With other times *The World Warrior* does a special move by luck, which is also felt by who guards.
 const SWEEP: [(usize, u16); 2] = [(6, DOWN), (10, DOWN | HIGH_KICK)];
-const JUMP: [(usize, u16); 3] = [(4, UP), (26, 0), (20, HIGH_PUNCH)];
 
 fn the_partner_takes_blows_or_guards_them(mut game: AnyGame) {
+    // The one of *Street Fighter Alpha 3* falls sooner.
+    let wait = if matches!(game, AnyGame::Alpha(_)) { 26 } else { 32 };
+    let jump = [(4, UP), (wait, 0), (20, HIGH_PUNCH)];
     game.set_training(Some(options(Stance::Stand, Guarding::Never)));
     assert!(strike(&mut game, &SWEEP) < FULL);
     assert_eq!(health(&game), [FULL; 2]);
-    assert!(strike(&mut game, &JUMP) < FULL);
+    assert!(strike(&mut game, &jump) < FULL);
     assert_eq!(health(&game), [FULL; 2]);
     // It crouches or stands up when it has to.
     for stance in [Stance::Stand, Stance::Crouch] {
         game.set_training(Some(options(stance, Guarding::Always)));
         assert_eq!(strike(&mut game, &SWEEP), FULL, "{stance:?}");
-        assert_eq!(strike(&mut game, &JUMP), FULL, "{stance:?}");
+        assert_eq!(strike(&mut game, &jump), FULL, "{stance:?}");
     }
     assert_eq!(round(&game), (99, true));
 }
@@ -150,37 +164,43 @@ fn it_is_not_for_every_match(mut game: AnyGame, everyone: AnyMatch) {
 }
 
 macro_rules! in_each_game {
-    ($($name:ident: $check:expr, $street:expr, $alpha:expr;)*) => {
-        mod street {
+    ($($module:ident, $start:path, $needs:meta, $files:literal;)*) => {
+        $(mod $module {
             use super::*;
-            $(#[test]
-            #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
-            fn $name() {
-                $check($street);
-            })*
-        }
-        mod alpha_3 {
-            use super::*;
-            $(#[test]
-            #[cfg_attr(
-                not(all(has_alpha, has_alpha_key)),
-                ignore = "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key"
-            )]
-            fn $name() {
-                $check($alpha);
-            })*
-        }
+
+            #[test]
+            #[cfg_attr(not($needs), ignore = $files)]
+            fn the_partner_takes_blows_or_guards_them() {
+                super::the_partner_takes_blows_or_guards_them($start(Some(Options::default())));
+            }
+
+            #[test]
+            #[cfg_attr(not($needs), ignore = $files)]
+            fn the_round_never_ends() {
+                super::the_round_never_ends($start(Some(Options::default())));
+            }
+
+            #[test]
+            #[cfg_attr(not($needs), ignore = $files)]
+            fn what_is_recorded_is_played() {
+                super::what_is_recorded_is_played($start(Some(Options::default())));
+            }
+
+            #[test]
+            #[cfg_attr(not($needs), ignore = $files)]
+            fn a_room_only_changes_what_is_seen() {
+                super::a_room_only_changes_what_is_seen($start);
+            }
+        })*
     };
 }
 
 in_each_game! {
-    the_partner_takes_blows_or_guards_them: super::the_partner_takes_blows_or_guards_them,
-        street(Some(Options::default())), alpha(Some(Options::default()));
-    the_round_never_ends: super::the_round_never_ends,
-        street(Some(Options::default())), alpha(Some(Options::default()));
-    what_is_recorded_is_played: super::what_is_recorded_is_played,
-        street(Some(Options::default())), alpha(Some(Options::default()));
-    a_room_only_changes_what_is_seen: super::a_room_only_changes_what_is_seen, street, alpha;
+    world_warrior, super::street, has_rom, "needs the user's ROM set in roms/sf2.zip";
+    champion_edition, super::champion, has_champion, "needs the user's ROM set in roms/sf2ce.zip";
+    super_street_fighter, super::super_street, has_super, "needs the user's ROM set in roms/ssf2.zip";
+    alpha_3, super::alpha, all(has_alpha, has_alpha_key),
+        "needs the user's ROM set in roms/sfa3.zip and its key in roms/sfa3.key";
 }
 
 #[test]

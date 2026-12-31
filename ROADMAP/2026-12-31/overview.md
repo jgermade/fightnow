@@ -149,8 +149,8 @@ with Ryu against Ken.)*
       `2026-12-30.bug-fixes-mod` record.)
 - [x] **Wide logic:** walls and distances change, as an option that is off by default. (See the
       [record](../../RECORD/2026-12-30.wide-walls.completed.md).)
-- [x] Review stage edges, HUD and transitions. (See the `2026-12-31.wide-view-review` record. Those of *Champion Edition* and *Super* are
-      not looked at yet: their sets are not in the sessions that did it.)
+- [x] Review stage edges, HUD and transitions. (See the `2026-12-31.wide-view-review` record, and `2026-12-31.super-wide-view` for
+      *Champion Edition* and *Super*.)
 - [x] Define the mod format and, optionally, user-supplied audio tracks. (See [`MODS.md`](../../MODS.md) and
       the [record](../../RECORD/2026-12-23.mods.completed.md). Those of the other two games have
       [another one](../../RECORD/2026-12-26.mods-other-games.completed.md).)
@@ -258,7 +258,7 @@ two CPS2 games also need `dl-1425.bin`, the program inside of the QSound chip.
 - [x] The games as an engine for launchers. (See the `2026-12-31.engine-for-launchers` record.)
 - [ ] The first release, with the web version in GitHub Pages.
 - [ ] The cards of the games in [play.germade](https://github.com/jgermade/play.germade), the launcher of the user, ready to play.
-- [ ] Try *Champion Edition* and *Super Street Fighter II* again with their sets: the wide view, the mod that corrects mistakes, and the training.
+- [x] Try *Champion Edition* and *Super Street Fighter II* again with their sets: the wide view, the mod that corrects mistakes, and the training. (See the `2026-12-31.super-wide-view` record.)
 - [ ] Try a real gamepad, and the window of the desktop on a real computer.
 
 ## Risks

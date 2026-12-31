@@ -973,18 +973,37 @@ mod tests {
         assert!(farthest > SCREEN.0 as i16, "{farthest}");
     }
 
-    /// Everybody does things all the time, with the mistakes of the original corrected.
     #[test]
     #[cfg_attr(not(has_rom), ignore = "needs the user's ROM set in roms/sf2.zip")]
     fn the_game_goes_on_with_its_bugs_fixed() {
-        let data = std::fs::read(env!("FIGHTNOW_ROM_PATH")).unwrap();
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_ROM_PATH"));
+    }
+
+    #[test]
+    #[cfg_attr(not(has_champion), ignore = "needs the user's ROM set in roms/sf2ce.zip")]
+    fn champion_edition_goes_on_with_its_bugs_fixed() {
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_CHAMPION_ROM_PATH"));
+    }
+
+    #[test]
+    #[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+    fn super_goes_on_with_its_bugs_fixed() {
+        goes_on_with_its_bugs_fixed(env!("FIGHTNOW_SUPER_ROM_PATH"));
+    }
+
+    /// Everybody does things all the time, with the mistakes of the original corrected.
+    fn goes_on_with_its_bugs_fixed(path: &str) {
+        let data = std::fs::read(path).unwrap();
         let mut set = AnySet::from_zip(&data, &[]).unwrap_or_else(|e| panic!("{e}"));
         set.fix_bugs();
         let AnySet::Street(rom) = set else { panic!("it is another game") };
         assert!(rom.program.fixes());
-        for one in 0..8 {
-            let playing =
-                Match::choose(WW, [one, 7 - one], 0, (one % 2 == 0).then_some(7)).unwrap();
+        let variant = rom.program.variant();
+        let everybody: Vec<_> = variant.characters().map(|one| u32::from(one.index)).collect();
+        for (at, one) in everybody.iter().copied().enumerate() {
+            let other = everybody[everybody.len() - 1 - at];
+            let computer = (at % 2 == 0).then_some(7);
+            let playing = Match::choose(variant, [one, other], 0, computer).unwrap();
             let mut game = Game::new((*rom).clone(), playing).unwrap();
             let mut rng = Rng::POWER_ON;
             let mut pressed = 0;
@@ -1444,6 +1463,34 @@ mod tests {
                 // The points of the last round are only counted in *World Warrior*. Who loses has one point.
                 let points = game.fight.fighters[0].score - score;
                 assert_eq!(points > 1, outcome != Outcome::Draw && !is_champion);
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(has_super), ignore = "needs the user's ROM set in roms/ssf2.zip")]
+    fn the_wide_view_of_super_has_something_everywhere() {
+        const LEFT: u32 = 0x2_0002;
+        const RIGHT: u32 = 0x1_0001;
+        let data = std::fs::read(env!("FIGHTNOW_SUPER_ROM_PATH")).unwrap();
+        let rom = RomSet::from_zip(&data).unwrap_or_else(|e| panic!("{e}"));
+        let variant = rom.program.variant();
+        for number in variant.stages() {
+            let playing = Match::choose(variant, [0, 4], number, None).unwrap();
+            let mut game = Game::new(rom.clone(), playing).unwrap();
+            for (pressed, steps) in [(0, 200), (LEFT, 400), (RIGHT, 350), (RIGHT, 450)] {
+                (0..steps).for_each(|_| game.step(pressed).unwrap());
+                let left = game.stage.wide_left();
+                assert!((-128..=0).contains(&left), "{number}: {left}");
+                let holes = |x| {
+                    let pixel = |y| game.stage.pixel(&game.rom.graphics, x, y);
+                    (0..SCREEN.1).filter(|y| pixel(*y).is_none()).count()
+                };
+                let seen = left..left + WIDE_SCREEN.0 as i32;
+                let aside = seen.filter(|x| !(0..SCREEN.0 as i32).contains(x));
+                let most = aside.map(holes).max().unwrap();
+                // Some things of the stage, which are not in its layers, cover a few lines.
+                assert!(most < 24, "{number} from {}: {most}", game.stage.camera_of(1).0);
             }
         }
     }
