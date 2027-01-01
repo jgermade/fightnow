@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 fightnow-core = { path = "../core" }
+fontdue = "0.9.5"
 sdl3 = { version = "0.23.0", features = ["build-from-source-static"] }
 
 [lints]

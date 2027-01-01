@@ -88,4 +88,4 @@ make test
 ## Licenses
 
 MIT ([`LICENSE`](LICENSE)). Inside there are translations of parts of [ymfm](LICENSE-ymfm.txt) and of [MAME](LICENSE-cps2crypt.txt), both under BSD-3-Clause,
-and the desktop version has [SDL](https://www.libsdl.org/).
+and the desktop version has [SDL](https://www.libsdl.org/) and the letters of [Inter](crates/desktop/LICENSE-inter.txt) (OFL 1.1).
