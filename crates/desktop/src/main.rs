@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod controls;
+mod letters;
 mod menu;
 mod mods;
 mod settings;
@@ -19,7 +20,8 @@ use fightnow_core::{
     smooth::{Look, Smoother},
     training::Order,
 };
-use menu::{Menu, Press, Request, Style};
+use letters::Letters;
+use menu::{Menu, Press, Request};
 use sdl3::{
     EventPump,
     dialog::{DialogFileFilter, show_open_file_dialog},
@@ -30,7 +32,7 @@ use sdl3::{
     keyboard::Scancode,
     messagebox::{MessageBoxFlag, show_simple_message_box},
     pixels::{Color, PixelFormat},
-    render::{BlendMode, FRect, ScaleMode, Texture, WindowCanvas},
+    render::{FRect, ScaleMode, Texture, WindowCanvas},
 };
 use settings::Settings;
 use sound::Speaker;
@@ -54,12 +56,6 @@ const STICK: i16 = 16_384;
 const TRIGGER: i16 = 8_192;
 /// The arcade monitor shows its pixels as 4:3.
 const WINDOW: (u32, u32) = (1152, 864);
-
-const TEXT: Color = Color::RGB(245, 246, 255);
-const BRIGHT: Color = Color::RGB(255, 210, 31);
-const FAINT: Color = Color::RGB(160, 184, 245);
-const BAR: Color = Color::RGB(36, 86, 208);
-const SHADE: Color = Color::RGBA(8, 12, 40, 200);
 
 /// What the training is asked with, in the order of [`Order::ALL`].
 const ORDER_KEYS: [Scancode; 3] = [Scancode::_1, Scancode::_2, Scancode::_3];
@@ -88,7 +84,7 @@ fn load_game(
     playing: impl Fn(Kind) -> AnyMatch,
     mods: impl Fn(&mut AnySet) -> Result<(), String>,
 ) -> Result<AnyGame, String> {
-    let context = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let context = |error: &dyn std::fmt::Display| format!("{}: {error}", name(path));
     let mut set = AnySet::from_zip(data, &keys(path)).map_err(|e| context(&e))?;
     mods(&mut set)?;
     // Not the same order of the opponents each time.
@@ -147,6 +143,11 @@ fn blurred(picture: &[u8], columns: usize) -> Vec<u8> {
         }
     }
     small
+}
+
+/// The name of a file, for the messages: all of its path does not fit.
+fn name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()
 }
 
 /// The fight, whether there are two players, and the mods.
@@ -217,7 +218,7 @@ impl App {
             Ok(data) if Mod::is_one(&data) => self.add_mod(path, &data),
             Ok(data) => self.open_rom(path, &data),
             Err(error) => {
-                self.menu.message = format!("{}: {error}", path.display());
+                self.menu.message = format!("{}: {error}", name(path));
                 self.pause();
             }
         }
@@ -493,6 +494,7 @@ impl App {
         canvas: &mut WindowCanvas,
         texture: &mut Texture,
         blur: &mut Texture,
+        letters: &mut Letters,
         picture: &[u8],
     ) -> Result<(), Failure> {
         canvas.set_draw_color(Color::BLACK);
@@ -517,38 +519,8 @@ impl App {
             }
         }
         if self.paused {
-            // The letters of SDL have 8 by 8 pixels.
-            let size = (8.0 * menu::SIZE.0 as f32, 8.0 * menu::SIZE.1 as f32);
-            let scale = (width / size.0).min(height / size.1);
-            let scale = if scale > 1.0 { scale.floor() } else { scale };
-            let start =
-                [width / scale - size.0, height / scale - size.1].map(|rest| (rest / 2.0).floor());
-            canvas.set_scale(scale, scale)?;
-            if self.menu.bar {
-                canvas.set_blend_mode(BlendMode::Blend);
-                canvas.set_draw_color(SHADE);
-                let top = start[1] + 8.0 * 21.0;
-                canvas.fill_rect(FRect::new(0.0, top, width / scale, height / scale - top))?;
-            }
-            for text in self.menu.texts(&self.settings, self.gamepads.len()) {
-                let x = start[0] + 8.0 * text.at.0 as f32;
-                let y = start[1] + 8.0 * text.at.1 as f32;
-                if text.style == Style::Chosen {
-                    canvas.set_draw_color(BAR);
-                    let width = 8.0 * text.text.len() as f32 + 8.0;
-                    canvas.fill_rect(FRect::new(x - 4.0, y - 3.0, width, 13.0))?;
-                }
-                canvas.set_draw_color(match text.style {
-                    Style::Title | Style::Normal | Style::Chosen => TEXT,
-                    Style::Bright => BRIGHT,
-                    Style::Faint => FAINT,
-                });
-                let size = if text.style == Style::Title { 2.0 } else { 1.0 };
-                canvas.set_scale(scale * size, scale * size)?;
-                canvas.draw_debug_text(&text.text, (x / size, y / size))?;
-                canvas.set_scale(scale, scale)?;
-            }
-            canvas.set_scale(1.0, 1.0)?;
+            let texts = self.menu.texts(&self.settings, self.gamepads.len());
+            letters.draw(canvas, &texts, self.menu.bar)?;
         }
         canvas.present();
         Ok(())
@@ -569,6 +541,7 @@ fn run() -> Result<(), Failure> {
         .build()?;
     let mut canvas = window.into_canvas();
     let creator = canvas.texture_creator();
+    let mut letters = Letters::new(&creator)?;
     let screen = |(view, Look { smoothing, .. }): (View, Look)| -> Result<_, Failure> {
         let (width, height) = view.size();
         let [width, height] = [width, height].map(|side| side * smoothing.scale());
@@ -740,7 +713,7 @@ fn run() -> Result<(), Failure> {
             app.stop(&error);
         }
         app.tell_menu();
-        app.draw(&mut canvas, &mut texture, &mut blur, &picture)?;
+        app.draw(&mut canvas, &mut texture, &mut blur, &mut letters, &picture)?;
         // Some systems do not wait for the monitor, for example with the window hidden.
         let spent = before.elapsed();
         if spent < Duration::from_millis(3) {

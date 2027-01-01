@@ -17,6 +17,7 @@ played from the title to the endings, on the desktop and the web.
 |---|---|
 | Core simulation | Rust, no platform dependencies |
 | Desktop | SDL3, with the crate `sdl3`, which compiles SDL and leaves it inside of the program. `LICENSE-sdl3.txt` goes with it |
+| Letters of the desktop menu | Inter (OFL 1.1), drawn with the crate `fontdue`. `LICENSE-inter.txt` goes with it |
 | Web | WebAssembly and browser APIs, without SDL3 or Emscripten |
 | FM synthesis (YM2151) | The part of [ymfm](https://github.com/aaronsgiles/ymfm) (BSD-3-Clause) that it needs, translated to Rust. `LICENSE-ymfm.txt` goes with every package |
 | Decryption of the CPS2 sets that bring a key | The code of [MAME](https://github.com/mamedev/mame) for it (BSD-3-Clause), translated to Rust. `LICENSE-cps2crypt.txt` goes with every package |

@@ -58,6 +58,17 @@ pub enum Style {
     Faint,
 }
 
+/// Which side of its place a text keeps, as its letters are narrower than what is taken for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Side {
+    Left,
+    Middle,
+    Right,
+    /// The middle of the screen, without the half letter that its place can be off.
+    Screen,
+}
+
 /// A piece of text, and where it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -65,6 +76,7 @@ pub struct Text {
     pub at: (usize, usize),
     pub text: String,
     pub style: Style,
+    pub side: Side,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -445,17 +457,16 @@ impl Menu {
             false if *works => "off",
             false => "broken",
         };
-        let name = name.chars().map(|letter| if letter.is_ascii() { letter } else { '?' });
-        (name.take(LONGEST_NAME).collect(), value.into())
+        (name.chars().take(LONGEST_NAME).collect(), value.into())
     }
 
     /// What it says.
     pub fn texts(&self, settings: &Settings, pads: usize) -> Vec<Text> {
         let mut texts = Vec::new();
-        let mut put = |x, y, text: &str, style| {
-            texts.push(Text { at: (x, y), text: text.into(), style });
+        let mut put = |side, x, y, text: &str, style| {
+            texts.push(Text { at: (x, y), text: text.into(), style, side });
         };
-        let middle = |text: &str| SIZE.0.saturating_sub(text.len()) / 2;
+        let middle = |text: &str| SIZE.0.saturating_sub(text.chars().count()) / 2;
         let items = self.items(settings);
         if !self.bar {
             let title = match self.page {
@@ -463,14 +474,14 @@ impl Menu {
                 Page::Main => "fightnow",
                 page => page_name(page),
             };
-            put(SIZE.0 / 2 - title.len(), 2, title, Style::Title);
+            put(Side::Screen, SIZE.0 / 2 - title.len(), 2, title, Style::Title);
         }
         match self.page {
             Page::Controls => self.controls(settings, pads, &mut put),
             Page::Main => {
                 if let Some((now, all)) = self.opponent {
                     let text = format!("Opponent {now} of {all}");
-                    put(middle(&text), 5, &text, Style::Faint);
+                    put(Side::Screen, middle(&text), 5, &text, Style::Faint);
                 }
                 for (i, item) in items.iter().enumerate() {
                     let text = match item {
@@ -483,15 +494,15 @@ impl Menu {
                         _ => "Quit",
                     };
                     let style = if i == self.row { Style::Bright } else { Style::Normal };
-                    put(middle(text), SIZE.1 / 2 - items.len() + 2 * i, text, style);
+                    put(Side::Screen, middle(text), SIZE.1 / 2 - items.len() + 2 * i, text, style);
                 }
             }
             _ => {
                 // The chosen one is among those that are seen.
                 let first = (self.row + 1).max(SEEN).min(items.len().max(SEEN)) - SEEN;
-                let more = [(first > 0, 5, "^"), (first + SEEN < items.len(), 20, "v")];
+                let more = [(first > 0, 5, "↑"), (first + SEEN < items.len(), 20, "↓")];
                 for (_, y, sign) in more.into_iter().filter(|(is_there, ..)| *is_there) {
-                    put(8, y, sign, Style::Faint);
+                    put(Side::Left, 8, y, sign, Style::Faint);
                 }
                 for (i, item) in items.iter().enumerate().skip(first).take(SEEN) {
                     let chosen = i == self.row;
@@ -500,16 +511,18 @@ impl Menu {
                     }
                     let y = if self.bar { 22 } else { 7 + 2 * (i - first) };
                     let (name, value) = self.option(*item, settings);
-                    put(8, y, &name, if chosen { Style::Chosen } else { Style::Normal });
+                    let style = if chosen { Style::Chosen } else { Style::Normal };
+                    put(Side::Left, 8, y, &name, style);
                     if value.is_empty() {
                         continue;
                     }
                     let usual = self.option(*item, &Settings::default()).1 == value;
                     let x = VALUES - value.len() / 2;
-                    put(x, y, &value, if usual { Style::Normal } else { Style::Bright });
+                    let style = if usual { Style::Normal } else { Style::Bright };
+                    put(Side::Middle, x, y, &value, style);
                     if chosen {
-                        put(x - 2, y, "<", Style::Bright);
-                        put(x + value.len() + 1, y, ">", Style::Bright);
+                        put(Side::Right, x - 2, y, "‹", Style::Bright);
+                        put(Side::Left, x + value.len() / 2 * 2 + 1, y, "›", Style::Bright);
                     }
                 }
             }
@@ -518,7 +531,7 @@ impl Menu {
             // The notes of the mods can be longer.
             let end = if self.page == Page::Mods { 23 } else { 24 };
             for (y, line) in (21..end).zip(wrap(&self.message, SIZE.0 - 4)) {
-                put(2, y, &line, Style::Bright);
+                put(Side::Screen, middle(&line), y, &line, Style::Bright);
             }
         }
         if let Some(item) = items.get(self.row) {
@@ -530,7 +543,7 @@ impl Menu {
             lines.truncate(2);
             let first = 25 - lines.len();
             for (y, line) in (first..).zip(lines) {
-                put(middle(&line), y, &line, Style::Faint);
+                put(Side::Screen, middle(&line), y, &line, Style::Faint);
             }
         }
         if self.waiting.is_none() {
@@ -540,7 +553,7 @@ impl Menu {
     }
 
     /// The buttons that do something now.
-    fn keys(&self, put: &mut impl FnMut(usize, usize, &str, Style)) {
+    fn keys(&self, put: &mut impl FnMut(Side, usize, usize, &str, Style)) {
         let [accept, back, picture] =
             if self.pad { ["A", "B", "X"] } else { ["Enter", "Esc", "C"] };
         let keys = match self.page {
@@ -554,8 +567,8 @@ impl Menu {
         let all = keys.iter().map(length).sum::<usize>() + 3 * (keys.len() - 1);
         let mut x = (SIZE.0 - all) / 2;
         for one in keys {
-            put(x, 26, one.0, Style::Bright);
-            put(x + one.0.len() + 1, 26, one.1, Style::Normal);
+            put(Side::Right, x, 26, one.0, Style::Bright);
+            put(Side::Left, x + one.0.len() + 1, 26, one.1, Style::Normal);
             x += length(&one) + 3;
         }
     }
@@ -564,7 +577,7 @@ impl Menu {
         &self,
         settings: &Settings,
         pads: usize,
-        put: &mut impl FnMut(usize, usize, &str, Style),
+        put: &mut impl FnMut(Side, usize, usize, &str, Style),
     ) {
         let style = |chosen| if chosen { Style::Bright } else { Style::Normal };
         for (i, (player, device)) in settings.controls.devices(pads).into_iter().enumerate() {
@@ -576,9 +589,9 @@ impl Menu {
             } else {
                 name(settings.characters[player]).into()
             };
-            put(x, 5, &who, Style::Faint);
+            put(Side::Left, x, 5, &who, Style::Faint);
             let kind = if matches!(device, Device::Pad(_)) { "gamepad" } else { "keyboard" };
-            put(x, 6, kind, Style::Faint);
+            put(Side::Left, x, 6, kind, Style::Faint);
             for action in 0..ACTIONS.len() {
                 let name = if self.waiting == Some((device, action)) {
                     "Press..".into()
@@ -586,20 +599,26 @@ impl Menu {
                     settings.controls.name(device, action)
                 };
                 let name: String = name.chars().take(14).collect();
-                put(x, 8 + action, &name, style((self.row, self.column) == (action, i)));
+                put(
+                    Side::Left,
+                    x,
+                    8 + action,
+                    &name,
+                    style((self.row, self.column) == (action, i)),
+                );
             }
         }
         for (i, (name, _)) in ACTIONS.iter().enumerate() {
-            put(3, 8 + i, name, style(i == self.row));
+            put(Side::Left, 3, 8 + i, name, style(i == self.row));
         }
-        put(3, 19, "Default controls", style(self.row == RESET));
-        put(3, 21, "Done", style(self.row == BACK));
+        put(Side::Left, 3, 19, "Default controls", style(self.row == RESET));
+        put(Side::Left, 3, 21, "Done", style(self.row == BACK));
         let help = match self.waiting {
             Some((Device::Keys(_), _)) => "Press the new key. Esc: leave it",
             Some(_) => "Press the new button. Esc: leave it",
             None => return,
         };
-        put((SIZE.0 - help.len()) / 2, 24, help, Style::Bright);
+        put(Side::Screen, (SIZE.0 - help.len()) / 2, 24, help, Style::Bright);
     }
 }
 
@@ -768,15 +787,13 @@ fn note(item: Item, settings: &Settings) -> &'static str {
 
 /// Cuts a text in lines, by its spaces when it can.
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = Vec::new();
+    let mut lines = Vec::<String>::new();
     for word in text.split_whitespace() {
-        // Only the first half of ASCII can be drawn.
-        let letters: Vec<_> =
-            word.chars().map(|letter| if letter.is_ascii() { letter } else { '?' }).collect();
+        let letters: Vec<_> = word.chars().collect();
         for part in letters.chunks(width) {
             let part: String = part.iter().collect();
             match lines.last_mut() {
-                Some(line) if String::len(line) + 1 + part.len() <= width => {
+                Some(line) if line.chars().count() + 1 + part.chars().count() <= width => {
                     line.push(' ');
                     line.push_str(&part);
                 }
@@ -817,9 +834,9 @@ mod tests {
     fn in_the_arcade_the_characters_are_chosen_in_the_game() {
         let (mut menu, mut settings) = (open(Page::Game), Settings::default());
         assert_eq!(menu.items(&settings), [Item::Game, Item::Players, Item::Level]);
-        assert_eq!(chosen(&menu, &settings), "Game arcade < >");
+        assert_eq!(chosen(&menu, &settings), "Game arcade ‹ ›");
         menu.press(Press::Accept, &mut settings, 0);
-        assert_eq!(chosen(&menu, &settings), "Game single fight < >");
+        assert_eq!(chosen(&menu, &settings), "Game single fight ‹ ›");
         assert!(!settings.street().arcade);
         assert_eq!(menu.items(&settings).len(), 6);
     }
@@ -828,12 +845,12 @@ mod tests {
     fn a_training_has_its_own_options() {
         let (mut menu, mut settings) = (open(Page::Game), Settings::default());
         times(&mut menu, &mut settings, 1, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Game training < >");
+        assert_eq!(chosen(&menu, &settings), "Game training ‹ ›");
         assert_eq!(menu.items(&settings).len(), 9);
         times(&mut menu, &mut settings, 1, Press::Down);
-        assert_eq!(chosen(&menu, &settings), "Partner stands < >");
+        assert_eq!(chosen(&menu, &settings), "Partner stands ‹ ›");
         times(&mut menu, &mut settings, 1, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Partner player 2 < >");
+        assert_eq!(chosen(&menu, &settings), "Partner player 2 ‹ ›");
         assert!(settings.controls.two && !menu.items(&settings).contains(&Item::Guarding));
         times(&mut menu, &mut settings, 1, Press::Left);
         assert!(!settings.controls.two && menu.items(&settings).contains(&Item::Level));
@@ -844,7 +861,7 @@ mod tests {
         assert_eq!(settings.training.guarding, Guarding::Always);
         times(&mut menu, &mut settings, 4, Press::Down);
         times(&mut menu, &mut settings, 1, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Room gym < >");
+        assert_eq!(chosen(&menu, &settings), "Room gym ‹ ›");
         times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(!settings.training.shows_boxes && settings.training.shows_data);
@@ -880,19 +897,19 @@ mod tests {
         times(&mut menu, &mut settings, 1, Press::Picture);
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(menu.bar && settings.wide);
-        assert_eq!(chosen(&menu, &settings), "Widescreen on < >");
+        assert_eq!(chosen(&menu, &settings), "Widescreen on ‹ ›");
         times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 1, Press::Right);
         assert!(settings.wide_walls);
-        assert_eq!(chosen(&menu, &settings), "Wide walls on < >");
+        assert_eq!(chosen(&menu, &settings), "Wide walls on ‹ ›");
         times(&mut menu, &mut settings, 1, Press::Down);
         times(&mut menu, &mut settings, 2, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Soft edges 2x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 2x ‹ ›");
         times(&mut menu, &mut settings, 3, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Soft edges 4x < >");
+        assert_eq!(chosen(&menu, &settings), "Soft edges 4x ‹ ›");
         times(&mut menu, &mut settings, 3, Press::Up);
         times(&mut menu, &mut settings, 3, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Volume 70 < >");
+        assert_eq!(chosen(&menu, &settings), "Volume 70 ‹ ›");
         times(&mut menu, &mut settings, 1, Press::Back);
         assert_eq!((menu.bar, menu.page), (false, Page::Picture));
         // The other pages change nothing that is seen.
@@ -921,27 +938,27 @@ mod tests {
     fn the_computer_has_a_level_and_the_bosses() {
         let (mut menu, mut settings) = (open(Page::Game), quick());
         menu.row = 3;
-        assert_eq!(chosen(&menu, &settings), "Computer everyone < >");
+        assert_eq!(chosen(&menu, &settings), "Computer everyone ‹ ›");
         menu.row = 5;
         times(&mut menu, &mut settings, 1, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Stage of each one < >");
+        assert_eq!(chosen(&menu, &settings), "Stage of each one ‹ ›");
         menu.row = 3;
         // Nobody fights against themselves.
         times(&mut menu, &mut settings, 8, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Computer M. Bison < >");
+        assert_eq!(chosen(&menu, &settings), "Computer M. Bison ‹ ›");
         // A boss does not leave his stage.
         menu.row = 5;
         times(&mut menu, &mut settings, 1, Press::Right);
-        assert_eq!(chosen(&menu, &settings), "Stage M. Bison's < >");
+        assert_eq!(chosen(&menu, &settings), "Stage M. Bison's ‹ ›");
         assert_eq!((settings.stage, settings.street().stage), (0, 8));
         menu.row = 4;
-        assert_eq!(chosen(&menu, &settings), "Level 3 < >");
+        assert_eq!(chosen(&menu, &settings), "Level 3 ‹ ›");
         times(&mut menu, &mut settings, 4, Press::Left);
-        assert_eq!(chosen(&menu, &settings), "Level 7 < >");
+        assert_eq!(chosen(&menu, &settings), "Level 7 ‹ ›");
         menu.row = 1;
         times(&mut menu, &mut settings, 1, Press::Accept);
         menu.row = 3;
-        assert_eq!(chosen(&menu, &settings), "Player 2 Ken < >");
+        assert_eq!(chosen(&menu, &settings), "Player 2 Ken ‹ ›");
     }
 
     #[test]
@@ -1005,7 +1022,7 @@ mod tests {
         assert_eq!(menu.press(Press::Accept, &mut settings, 0), Some(Request::AddMod));
         assert_eq!(menu.press(Press::Right, &mut settings, 0), None);
         menu.mods = mods(9);
-        assert_eq!(chosen(&menu, &settings), format!("Mod 0 {} off < >", "?".repeat(14)));
+        assert_eq!(chosen(&menu, &settings), format!("Mod 0 {} off ‹ ›", "é".repeat(14)));
         menu.row = 8;
         times(&mut menu, &mut settings, 1, Press::Accept);
         assert!(chosen(&menu, &settings).contains(" on "));
@@ -1053,5 +1070,6 @@ mod tests {
         }
         assert_eq!(wrap("one two  three", 7), ["one two", "three"]);
         assert_eq!(wrap("/very/long", 5), ["/very", "/long"]);
+        assert_eq!(wrap("año más", 7), ["año más"]);
     }
 }
